@@ -220,6 +220,15 @@ impl super::Service {
         g.cmd_seq = seq;
         let cancel = Cancel::default();
         r.job = j::s(&jb.id);
+        // the line executor (BUILD_PLAN, build/line): the crew's members and its .litematic for the plan
+        if crate::build::line::selected().is_some() {
+            let f = self
+                .cfg
+                .data
+                .join("jobs")
+                .join(jb.spec.get("file").str().unwrap_or(""));
+            crate::build::line::prepare(&jb.crew, &jb.members, f);
+        }
         r.ctl.order(super::brain::Order {
             id: seq,
             name: "construct".into(),
@@ -934,18 +943,26 @@ pub fn run_of(
         let sites = sites.clone();
         let pit_work = pit_work.clone();
         Box::pin(async move {
-            let ended = drive(
-                crew,
-                &name,
-                io,
-                rules,
-                DriveOpts {
-                    cancel,
-                    supply_sites: sites,
-                    pit_work,
-                },
-            )
-            .await;
+            let ended = match crate::build::line::selected() {
+                Some(spec) => {
+                    crate::build::line::exec::drive(crew, &name, io, rules, sites, spec, cancel)
+                        .await
+                }
+                None => {
+                    drive(
+                        crew,
+                        &name,
+                        io,
+                        rules,
+                        DriveOpts {
+                            cancel,
+                            supply_sites: sites,
+                            pit_work,
+                        },
+                    )
+                    .await
+                }
+            };
             let detail = j::o(vec![("ended", j::s(&ended))]);
             if ended == "finished" {
                 Outcome {

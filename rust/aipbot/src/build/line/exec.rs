@@ -1,0 +1,655 @@
+//! One bot of the line executor: its area's queue, step by step. The crew's mover walks (travel only), the drive's pump feeds the bot's
+//! events, supply's trip fetches the kit; the rest is here.
+//!
+//! Per step: the seam waits (other areas' progress), then P/T/R: the wanted block in hand, a click from where the bot stands if a face is in
+//! sight, else a walk to the stance that reaches this step and most of the next ones (the plan's own stance first, toward the area's middle
+//! on ties), the click, the block read back. U/Q: the temporary block broken. A step that cannot be done is retried once from another
+//! stance, then recorded and skipped: never parked on a timer. B and F are recorded as not done (not ported yet).
+
+use super::kit;
+use super::plan::Step;
+use super::Line;
+use crate::build::drive::bot as B;
+use crate::build::drive::feed::{FeedState, Pump, Pumped};
+use crate::build::drive::hooks::{hands_of, Bw, DriveHooks};
+use crate::build::drive::trips::supply_trip;
+use crate::build::drive::{lk, stat_set, time_add, Crew, Dx, Tok};
+use crate::build::mover::{bot_world, DigTool, GotoOpts, Mover, ViewMemo};
+use crate::build::place::{self, Station, WaysOpts};
+use crate::build::state::{item_of, St};
+use crate::build::supply::{self, Reach, Site, Walked};
+use crate::nav::env::Step as NStep;
+use crate::proto::json::Json;
+use crate::skills::exec::Io;
+use crate::skills::options::Rules;
+use crate::skills::runner::Cancel;
+use crate::work::ordmap::Counts;
+use std::future::Future;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+
+/// Eye reach for a click (survival 4.5, a little margin).
+const REACH: f64 = 4.4;
+/// The next steps a stance is scored on.
+const AHEAD: usize = 8;
+/// A seam wait longer than this goes on (logged): another area's bot may be gone.
+const SEAM_MS: f64 = 90_000.0;
+/// The steps the kit list is made of (first-use order).
+const KIT_SPAN: usize = 6000;
+
+/// Bot-seconds by kind, flushed into the job's `time` table.
+#[derive(Default)]
+struct Tm {
+    walk: f64,
+    walk_up: f64,
+    walk_down: f64,
+    place: f64,
+    trip: f64,
+    idle: f64,
+    dig: f64,
+    at: f64,
+}
+
+/// `drive`'s twin for the line executor: the future (with the pump) of one bot. Output: how it ended.
+pub fn drive(
+    crew: Arc<Crew>,
+    name: &str,
+    io: Arc<Io>,
+    rules: Arc<Rules>,
+    sites: Vec<Site>,
+    spec: String,
+    cancel: Cancel,
+) -> Pumped<impl Future<Output = String> + Send> {
+    let hands = hands_of(&crew, name, &io, rules.clone());
+    let toks: crate::build::drive::Toks = Arc::new(Mutex::new(Vec::new()));
+    crew.ds().toks.set(name.to_string(), toks.clone());
+    let dx = Dx {
+        name: name.to_string(),
+        io,
+        crew,
+        rules,
+        hands,
+        cancel: Tok::of(&cancel),
+        toks,
+        fs: Arc::new(Mutex::new(FeedState::default())),
+    };
+    let pump = Pump { dx: dx.clone() };
+    Pumped {
+        inner: Box::pin(async move {
+            if let Some(p) = &dx.crew.pauses {
+                lk(p).attach(&dx.name);
+            }
+            let r = run(&dx, sites, &spec).await;
+            if let Some(p) = &dx.crew.pauses {
+                lk(p).detach(&dx.name);
+            }
+            dx.crew.ds().toks.delete(&dx.name);
+            dx.crew.job().leave(&dx.name);
+            let mut bot = dx.io.bot();
+            for k in crate::act::physics::KEYS {
+                bot.set_control(k, false);
+            }
+            r
+        }),
+        pump,
+    }
+}
+
+struct ReachMv<'a> {
+    mv: &'a mut Mover<DriveHooks>,
+    cancel: Tok,
+}
+impl Reach for ReachMv<'_> {
+    fn reach<'a>(&'a mut self, c: [i32; 3]) -> NStep<'a, Walked> {
+        Box::pin(async move {
+            let r =
+                crate::build::drive::trips::goto_near(self.mv, (c[0], c[1], c[2]), &self.cancel)
+                    .await;
+            Walked {
+                ok: r.ok,
+                why: r.why,
+            }
+        })
+    }
+}
+
+async fn run(dx: &Dx, sites: Vec<Site>, spec: &str) -> String {
+    let name = dx.name.clone();
+    {
+        let f = B::feet(&dx.io.bot());
+        dx.crew.ds().sites = sites.clone();
+        let mut job = dx.crew.job();
+        job.f.sites = sites.iter().map(|s| (s.x, s.y, s.z)).collect();
+        job.own_block = true;
+        if !job.bots.has(&name) {
+            job.bot_set(
+                &name,
+                crate::build::job::BotRec {
+                    station: None,
+                    pos: Some(f),
+                },
+            );
+        }
+        job.mover_rules.insert(name.clone());
+    }
+    let mut mv = Mover::new(
+        dx.io.clone(),
+        DriveHooks {
+            crew: dx.crew.clone(),
+            name: name.clone(),
+            hands: dx.hands.clone(),
+        },
+    );
+    mv.trace_sink = Some(lk(&dx.fs).trace.clone());
+    crate::build::drive::feed::publish(&dx.crew, &name, &dx.io.bot());
+    let line = match super::line_of(&dx.crew, spec) {
+        Ok(l) => l,
+        Err(e) => {
+            dx.say(&format!("line: {name}: {e}"));
+            return "no_plan".into();
+        }
+    };
+    if !read_supply(dx, &mut mv, &line, &sites).await {
+        return "cancelled".into();
+    }
+    let mut tm = Tm {
+        at: dx.now(),
+        ..Tm::default()
+    };
+    while let Some(a) = line.take_area(&name) {
+        dx.say(&format!(
+            "line: {name} takes area {a} ({} steps)",
+            line.plan.areas[a].steps.len()
+        ));
+        if !area(dx, &mut mv, &line, a, &mut tm).await {
+            flush(dx, &line, &mut tm);
+            return "cancelled".into();
+        }
+        dx.say(&format!("line: {name} finished area {a}"));
+    }
+    flush(dx, &line, &mut tm);
+    "finished".into()
+}
+
+/// The stock index, read once for the crew (by the first bot; the others wait for it).
+async fn read_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, sites: &[Site]) -> bool {
+    loop {
+        if dx.is(&dx.cancel) {
+            return false;
+        }
+        if dx.crew.job().available.is_some() || sites.is_empty() {
+            return true;
+        }
+        if line
+            .reading
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            dx.sleep(500.0, "wait: another bot reads the supply").await;
+            continue;
+        }
+        let cells: Vec<[i32; 3]> = sites.iter().map(|s| [s.x, s.y, s.z]).collect();
+        let log = dx.crew.log.clone();
+        let s = {
+            let mut rm = ReachMv {
+                mv,
+                cancel: dx.cancel.clone(),
+            };
+            supply::read_supply(&dx.hands, &cells, &mut rm, &*log).await
+        };
+        if !s.read.is_empty() {
+            let now = dx.now();
+            {
+                let mut ds = dx.crew.ds();
+                for (c, h) in &s.holds {
+                    if let Some(x) = ds.sites.iter_mut().find(|x| x.cell() == *c) {
+                        x.holds_all = Some(h.clone());
+                        x.holds_at = now;
+                    }
+                }
+            }
+            let mut job = dx.crew.job();
+            let mut totals = crate::work::ordmap::OrdMap::new();
+            let mut av = crate::work::ordmap::OrdMap::new();
+            for (k, v) in &s.totals {
+                totals.set(k.clone(), *v);
+                if *v > 0.0 {
+                    av.set(k.clone(), ());
+                }
+            }
+            job.available = Some(av);
+            job.temp_item = supply::temp_from(&dx.crew.temp_only, &s.totals, &dx.crew.items);
+            job.supply = Some(crate::build::job::SupplyTotals { totals });
+            job.say(&format!(
+                "supply read by {}: {} item types; temporary block {:?}",
+                dx.name,
+                s.totals.len(),
+                job.temp_item
+            ));
+        } else {
+            dx.say(&format!("line: {} could not read the supply", dx.name));
+            dx.sleep(2000.0, "wait: the supply read").await;
+        }
+        line.reading.store(false, Ordering::SeqCst);
+        if dx.crew.job().available.is_some() {
+            return true;
+        }
+    }
+}
+
+fn temp_item(dx: &Dx, line: &Line) -> String {
+    dx.crew
+        .job()
+        .temp_item
+        .clone()
+        .unwrap_or_else(|| line.plan.temp_block.clone())
+}
+
+/// The block a P/T/R step puts at its cell, and the item that places it.
+fn want_of(dx: &Dx, line: &Line, s: &Step) -> Option<(St, String)> {
+    let w = line.world(s.c);
+    let st = match s.kind {
+        b'P' => dx.crew.job().t.at(w[0], w[1], w[2])?.clone(),
+        b'T' => St::new(&temp_item(dx, line), Vec::new()),
+        b'R' => St::new("rail", Vec::new()),
+        _ => return None,
+    };
+    let it = item_of(&st.name, &st.props).unwrap_or_else(|| st.name.clone());
+    Some((st, it))
+}
+
+fn carried(dx: &Dx, it: &str) -> f64 {
+    crate::build::mover::count_of(&dx.io.bot(), it)
+}
+
+fn flush(dx: &Dx, line: &Line, tm: &mut Tm) {
+    let s = &line.stats;
+    let mut job = dx.crew.job();
+    for (k, v) in [
+        ("walk", &mut tm.walk),
+        ("walk_up", &mut tm.walk_up),
+        ("walk_down", &mut tm.walk_down),
+        ("place", &mut tm.place),
+        ("trip", &mut tm.trip),
+        ("idle", &mut tm.idle),
+        ("dig", &mut tm.dig),
+    ] {
+        if *v > 0.0 {
+            time_add(&mut job, k, *v);
+            *v = 0.0;
+        }
+    }
+    for (k, a) in [
+        ("placed", &s.placed),
+        ("lineAlready", &s.already),
+        ("lineRemoved", &s.removed),
+        ("lineNoStock", &s.no_stock),
+        ("lineNoWay", &s.no_way),
+        ("lineNotDone", &s.not_done),
+        ("lineSeamWaits", &s.seam_waits),
+        ("lineStances", &s.stances),
+        ("trips", &s.trips),
+    ] {
+        stat_set(&mut job, k, Json::Num(a.load(Ordering::Relaxed) as f64));
+    }
+    tm.at = dx.now();
+}
+
+/// One area's queue from where it stands. False: cancelled.
+async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &mut Tm) -> bool {
+    let steps = &line.plan.areas[a].steps;
+    let mid = line.plan.areas[a].mid();
+    let mid = [
+        mid[0] + f64::from(line.off[0]),
+        mid[1] + f64::from(line.off[2]),
+    ];
+    let mut i = line.done[a].load(Ordering::SeqCst) as usize;
+    while i < steps.len() {
+        if dx.is(&dx.cancel) {
+            return false;
+        }
+        if dx.now() - tm.at > 3000.0 {
+            flush(dx, line, tm);
+        }
+        let s = &steps[i];
+        // the seam: this step waits for the other areas' steps it depends on
+        let t0 = dx.now();
+        let mut waited = false;
+        while !s.deps.iter().all(|&(b, j)| line.reached(b, j)) {
+            if !waited {
+                line.stats.seam_waits.fetch_add(1, Ordering::Relaxed);
+                waited = true;
+            }
+            if dx.now() - t0 > SEAM_MS {
+                dx.say(&format!(
+                    "line: {} area {a} step {i}: seam wait over {} s, goes on",
+                    dx.name,
+                    SEAM_MS / 1000.0
+                ));
+                break;
+            }
+            if dx.is(&dx.cancel) {
+                return false;
+            }
+            dx.sleep(250.0, "wait: seam").await;
+        }
+        tm.idle += dx.now() - t0;
+        match s.kind {
+            b'P' | b'T' | b'R' => put(dx, mv, line, a, i, mid, tm).await,
+            b'U' | b'Q' => take_away(dx, mv, line, s, mid, tm).await,
+            _ => {
+                line.stats.not_done.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        line.done[a].store(i as u32 + 1, Ordering::SeqCst);
+        i += 1;
+    }
+    true
+}
+
+/// A walk with its time by kind (up, down, level).
+async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, to: [i32; 3], tm: &mut Tm) -> bool {
+    let (t0, y0) = (dx.now(), B::feet(&dx.io.bot()).1);
+    let r = mv
+        .goto(
+            to,
+            GotoOpts {
+                cancel: dx.cancel.c.clone(),
+                max_nodes: 20000.0,
+                tries: 3,
+                ..GotoOpts::default()
+            },
+        )
+        .await;
+    let (dt, y1) = (dx.now() - t0, B::feet(&dx.io.bot()).1);
+    if y1 > y0 {
+        tm.walk_up += dt;
+    } else if y1 < y0 {
+        tm.walk_down += dt;
+    } else {
+        tm.walk += dt;
+    }
+    r.ok
+}
+
+fn eye(f: [i32; 3]) -> [f64; 3] {
+    [
+        f64::from(f[0]) + 0.5,
+        f64::from(f[1]) + 1.62,
+        f64::from(f[2]) + 0.5,
+    ]
+}
+fn dist(a: [f64; 3], c: [i32; 3]) -> f64 {
+    let d = [
+        a[0] - f64::from(c[0]) - 0.5,
+        a[1] - f64::from(c[1]) - 0.5,
+        a[2] - f64::from(c[2]) - 0.5,
+    ];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+fn feet(dx: &Dx) -> [i32; 3] {
+    let f = B::feet(&dx.io.bot());
+    [f.0, f.1, f.2]
+}
+
+/// The ways to put `want` at `c` from stance `st` (best: the plan's face).
+fn way_from(
+    dx: &Dx,
+    c: [i32; 3],
+    want: &St,
+    item: &str,
+    st: [i32; 3],
+    face: Option<u8>,
+) -> Option<place::Way> {
+    let bot = dx.io.bot();
+    let w = place::BotWorld::new(Bw(bot_world(&bot)), &bot.kit.reg);
+    let o = WaysOpts {
+        max: 4,
+        ..WaysOpts::default()
+    };
+    let mut r = place::ways(&w, c, want, item, &[Station::at(st)], &o);
+    const NAMES: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+    let pref = face.and_then(|f| NAMES.get(f as usize).copied());
+    let k = r.iter().position(|w| Some(w.face) == pref).unwrap_or(0);
+    (!r.is_empty()).then(|| r.swap_remove(k))
+}
+
+/// Stances that reach world cell `c`, best first: the plan's stance, then standable cells in reach scored by the walk to them, how many
+/// of the next steps they reach too, and the pull toward the area's middle.
+fn stances(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    line: &Line,
+    a: usize,
+    i: usize,
+    c: [i32; 3],
+    mid: [f64; 2],
+) -> Vec<[i32; 3]> {
+    let me = feet(dx);
+    let steps = &line.plan.areas[a].steps;
+    let next: Vec<[i32; 3]> = steps[i..]
+        .iter()
+        .take(AHEAD)
+        .map(|s| line.world(s.c))
+        .collect();
+    let mut cand: Vec<(f64, [i32; 3])> = Vec::new();
+    let mut memo = ViewMemo::default();
+    mv.with_view(&mut memo, |v| {
+        for dy in -4..=1 {
+            for dz in -3..=3 {
+                for dxx in -3..=3 {
+                    let s = [c[0] + dxx, c[1] + dy, c[2] + dz];
+                    if (s[0] == c[0] && s[2] == c[2] && (s[1] == c[1] || s[1] + 1 == c[1]))
+                        || dist(eye(s), c) > REACH
+                    {
+                        continue;
+                    }
+                    if !(v.fits(s[0], s[1], s[2]) && v.stands(s[0], s[1] - 1, s[2])) {
+                        continue;
+                    }
+                    let walk = (f64::from(s[0] - me[0]).powi(2)
+                        + f64::from(s[1] - me[1]).powi(2) * 4.0
+                        + f64::from(s[2] - me[2]).powi(2))
+                    .sqrt();
+                    let covers = next.iter().filter(|n| dist(eye(s), **n) <= REACH).count() as f64;
+                    let pull =
+                        (f64::from(s[0]) + 0.5 - mid[0]).hypot(f64::from(s[2]) + 0.5 - mid[1]);
+                    cand.push((walk * 0.5 - covers * 1.5 + pull * 0.05, s));
+                }
+            }
+        }
+    });
+    cand.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut out: Vec<[i32; 3]> = steps[i].stance.map(|s| line.world(s)).into_iter().collect();
+    for (_, s) in cand {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// A P/T/R step.
+async fn put(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    line: &Line,
+    a: usize,
+    i: usize,
+    mid: [f64; 2],
+    tm: &mut Tm,
+) {
+    let s = &line.plan.areas[a].steps[i];
+    let c = line.world(s.c);
+    let Some((want, item)) = want_of(dx, line, s) else {
+        line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+        return;
+    };
+    if B::name_at(&dx.io.bot(), (c[0], c[1], c[2])).as_deref() == Some(want.name.as_str()) {
+        line.stats.already.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    if carried(dx, &item) <= 0.0 {
+        kit_trip(dx, mv, line, a, i, tm).await;
+        if carried(dx, &item) <= 0.0 {
+            line.stats.no_stock.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+    }
+    let mut tried = 0;
+    let mut cands: Option<Vec<[i32; 3]>> = None;
+    loop {
+        if let Some(w) = way_from(dx, c, &want, &item, feet(dx), s.face) {
+            let t0 = dx.now();
+            if mv.hold(&item).await {
+                crate::build::drive::work::click(mv, &w).await;
+                for _ in 0..8 {
+                    if B::name_at(&dx.io.bot(), (c[0], c[1], c[2])).as_deref()
+                        == Some(want.name.as_str())
+                    {
+                        tm.place += dx.now() - t0;
+                        line.stats.placed.fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
+                    dx.sleep(50.0, "wait: block update").await;
+                }
+            }
+            tm.place += dx.now() - t0;
+        }
+        if tried >= 2 || dx.is(&dx.cancel) {
+            line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        // to a stance that reaches it (a fresh list on the retry: the world changed)
+        let list = match cands.take() {
+            Some(l) if tried == 0 => l,
+            _ => stances(dx, mv, line, a, i, c, mid),
+        };
+        let me = feet(dx);
+        let Some(&st) = list
+            .iter()
+            .filter(|&&st| st != me)
+            .take(12)
+            .find(|&&st| way_from(dx, c, &want, &item, st, s.face).is_some())
+        else {
+            line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        line.stats.stances.fetch_add(1, Ordering::Relaxed);
+        walk(dx, mv, st, tm).await;
+        tried += 1;
+    }
+}
+
+/// A U/Q step: the temporary block broken (from where it is in reach).
+async fn take_away(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    line: &Line,
+    s: &Step,
+    mid: [f64; 2],
+    tm: &mut Tm,
+) {
+    let c = line.world(s.c);
+    let n = B::name_at(&dx.io.bot(), (c[0], c[1], c[2]));
+    if n.as_deref()
+        .is_none_or(|n| n.ends_with("air") || n == "water")
+    {
+        return;
+    }
+    if dist(eye(feet(dx)), c) > REACH {
+        let me = feet(dx);
+        let mut best: Option<(f64, [i32; 3])> = None;
+        let mut memo = ViewMemo::default();
+        mv.with_view(&mut memo, |v| {
+            for dy in -3..=1 {
+                for dz in -3..=3 {
+                    for dxx in -3..=3 {
+                        let st = [c[0] + dxx, c[1] + dy, c[2] + dz];
+                        if st == c
+                            || dist(eye(st), c) > REACH
+                            || !(v.fits(st[0], st[1], st[2]) && v.stands(st[0], st[1] - 1, st[2]))
+                        {
+                            continue;
+                        }
+                        let d = f64::from(
+                            (st[0] - me[0]).abs()
+                                + (st[1] - me[1]).abs() * 2
+                                + (st[2] - me[2]).abs(),
+                        ) + (f64::from(st[0]) - mid[0]).hypot(f64::from(st[2]) - mid[1])
+                            * 0.05;
+                        if best.is_none_or(|b| d < b.0) {
+                            best = Some((d, st));
+                        }
+                    }
+                }
+            }
+        });
+        if let Some((_, st)) = best {
+            walk(dx, mv, st, tm).await;
+        }
+    }
+    let t0 = dx.now();
+    if mv.dig(c, DigTool::Auto).await {
+        line.stats.removed.fetch_add(1, Ordering::Relaxed);
+        dx.crew.job().drop_temp((c[0], c[1], c[2]));
+    } else {
+        line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+    }
+    tm.dig += dx.now() - t0;
+}
+
+/// The kit from step `i` on: the items in first-use order less what the pack holds, as much as the free slots take (the rest is the
+/// unsecured list, logged), fetched in one supply trip.
+async fn kit_trip(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    line: &Line,
+    a: usize,
+    i: usize,
+    tm: &mut Tm,
+) {
+    let steps = &line.plan.areas[a].steps;
+    let names: Vec<Option<String>> = steps[i..]
+        .iter()
+        .take(KIT_SPAN)
+        .map(|s| want_of(dx, line, s).map(|w| w.1))
+        .collect();
+    let mut list = kit::first_use(names.iter().map(Option::as_deref));
+    let pack = dx.hands.carried();
+    let mut left = pack.clone();
+    for e in &mut list {
+        let have = supply::get(&left, &e.0);
+        let used = have.min(e.1);
+        e.1 -= used;
+        crate::build::drive::pure::set_count(&mut left, &e.0, have - used);
+    }
+    list.retain(|e| e.1 > 0.0);
+    let reg = dx.io.bot().kit.reg.clone();
+    let stack = |it: &str| supply::stack_of(reg.item_by_name(it).map(|d| d.stack_size));
+    // a few slots stay free: the pickaxe, the temporary blocks the mover's pillars take, what a box unpacking drops
+    let free = (dx.hands.free_slots() as usize).saturating_sub(3);
+    let k = kit::split(&list, &stack, free, 0);
+    // the pack's own stock of each counts toward the bill (supply's needsFor subtracts it)
+    let mut need = Counts::new();
+    for (it, n) in k.fetched() {
+        let have = supply::get(&pack, &it);
+        crate::build::drive::pure::set_count(&mut need, &it, n + have);
+    }
+    if need.is_empty() {
+        return;
+    }
+    let un: f64 = k.unsecured.iter().map(|e| e.1).sum();
+    dx.say(&format!(
+        "line: {} kit from area {a} step {i}: {} item kinds, {} unsecured ({} kinds; first {})",
+        dx.name,
+        need.len(),
+        un,
+        k.unsecured.len(),
+        k.unsecured.first().map_or("-".to_string(), |e| e.0.clone())
+    ));
+    line.stats.trips.fetch_add(1, Ordering::Relaxed);
+    let t0 = dx.now();
+    supply_trip(dx, mv, &need, &dx.cancel).await;
+    tm.trip += dx.now() - t0;
+}
