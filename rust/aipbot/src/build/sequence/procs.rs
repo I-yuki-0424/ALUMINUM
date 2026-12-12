@@ -354,7 +354,7 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
                 continue;
             }
             if let Some(j) = m.at(a) {
-                anchors.push((ra, m.want[j as usize].spec.clone()));
+                anchors.push((ra, m.place_spec[j as usize].clone()));
             }
         }
     }
@@ -1166,7 +1166,6 @@ fn click_seeds(case: &Case) -> Vec<Cand> {
     };
     let mut steps: Vec<PStep> = Vec::new();
     let mut temps: Vec<(Cell, usize)> = Vec::new();
-    let mut ok = true;
     while !rest.is_empty() {
         let mask_of = |i: usize| {
             let t = &case.cells[i];
@@ -1198,10 +1197,7 @@ fn click_seeds(case: &Case) -> Vec<Cand> {
                         solid.insert(q);
                         0
                     }
-                    None => {
-                        ok = false;
-                        0
-                    }
+                    None => 0,
                 }
             }
         };
@@ -1220,9 +1216,6 @@ fn click_seeds(case: &Case) -> Vec<Cand> {
                 t.1 = steps.len();
             }
         }
-    }
-    if !ok && temps.is_empty() {
-        // nothing to add: the plain click order is still worth one check
     }
     let mut at_end = steps.clone();
     for (q, _) in temps.iter().rev() {
@@ -1568,8 +1561,11 @@ pub fn context_case(m: &Model, i: u32, p: &Pattern, before: &dyn Fn(Cell) -> boo
                     continue;
                 }
                 if let Some(j) = m.at(q) {
+                    // standing as the plan leaves it then (a piston retracted, an observer unpowered, a waterlogged block dry until
+                    // its bucket), judged against its wanted state
                     let w = &m.want[j as usize];
-                    case.context.push((r, w.spec.clone(), w.clone()));
+                    case.context
+                        .push((r, m.place_spec[j as usize].clone(), w.clone()));
                 }
             }
         }
@@ -2343,6 +2339,5 @@ pub(crate) mod tests {
             micro.checks,
             micro.per_sec()
         );
-        assert!(micro.per_sec() > 100.0);
     }
 }

@@ -1801,9 +1801,9 @@ x 1 -2 0 minecraft:white_concrete
 x 1 1 -2 minecraft:white_concrete
 x 1 1 -1 minecraft:white_concrete
 x 1 1 0 minecraft:white_concrete
-x 1 2 -2 minecraft:comparator[powered=true,facing=west,mode=compare]
-x 1 2 -1 minecraft:comparator[powered=true,facing=west,mode=compare]
-x 1 2 0 minecraft:comparator[powered=true,facing=west,mode=compare]
+x 1 2 -2 minecraft:comparator[powered=false,facing=west,mode=compare]
+x 1 2 -1 minecraft:comparator[powered=false,facing=west,mode=compare]
+x 1 2 0 minecraft:comparator[powered=false,facing=west,mode=compare]
 x 2 0 -2 minecraft:white_concrete
 x 2 0 -1 minecraft:white_concrete
 x 2 0 0 minecraft:white_concrete
@@ -1860,9 +1860,9 @@ x 1 -2 0 minecraft:white_concrete
 x 1 1 -2 minecraft:white_concrete
 x 1 1 -1 minecraft:white_concrete
 x 1 1 0 minecraft:white_concrete
-x 1 2 -2 minecraft:comparator[powered=true,facing=west,mode=compare]
-x 1 2 -1 minecraft:comparator[powered=true,facing=west,mode=compare]
-x 1 2 0 minecraft:comparator[powered=true,facing=west,mode=compare]
+x 1 2 -2 minecraft:comparator[powered=false,facing=west,mode=compare]
+x 1 2 -1 minecraft:comparator[powered=false,facing=west,mode=compare]
+x 1 2 0 minecraft:comparator[powered=false,facing=west,mode=compare]
 x 2 0 -2 minecraft:white_concrete
 x 2 0 -1 minecraft:white_concrete
 x 2 0 0 minecraft:white_concrete
@@ -3386,7 +3386,7 @@ c 0 -1 0 minecraft:piston[extended=true,facing=down]
 c 0 0 0 minecraft:observer[powered=false,facing=down]
 c 0 1 0 minecraft:sticky_piston[extended=false,facing=up]
 c 0 1 1 minecraft:blackstone_wall[waterlogged=false,up=true,south=none,north=tall,east=none,west=tall]
-a -2 -1 0 minecraft:piston[extended=true,facing=down]
+a -2 -1 0 minecraft:piston[extended=false,facing=down]
 a -2 1 1 minecraft:blackstone_wall[waterlogged=false,up=true,south=none,north=tall,east=tall,west=tall]
 a -1 -2 -1 minecraft:white_concrete
 a -1 2 1 minecraft:observer[powered=false,facing=down]
@@ -3414,7 +3414,7 @@ c 0 -1 0 minecraft:piston[extended=true,facing=down]
 c 0 0 0 minecraft:observer[powered=false,facing=down]
 c 0 1 0 minecraft:sticky_piston[extended=false,facing=up]
 c 0 1 1 minecraft:blackstone_wall[waterlogged=false,up=true,south=none,north=tall,west=tall,east=tall]
-a -2 -1 0 minecraft:piston[extended=true,facing=down]
+a -2 -1 0 minecraft:piston[extended=false,facing=down]
 a -2 1 1 minecraft:blackstone_wall[waterlogged=false,up=true,south=none,north=tall,west=tall,east=tall]
 a -1 -2 -1 minecraft:white_concrete
 a -1 2 1 minecraft:observer[powered=false,facing=down]
@@ -3447,7 +3447,7 @@ c 1 1 0 minecraft:sticky_piston[extended=false,facing=up]
 a -1 -2 -1 minecraft:white_concrete
 a 0 -2 -1 minecraft:white_concrete
 a 1 -2 -1 minecraft:white_concrete
-a 2 -1 0 minecraft:piston[extended=true,facing=down]
+a 2 -1 0 minecraft:piston[extended=false,facing=down]
 s P -1 -1 -1 0
 s P -1 -1 0 2
 s P 0 -1 -1 0
@@ -5753,7 +5753,7 @@ c 0 0 -1 minecraft:repeater[powered=true,facing=north,locked=false,delay=1]
 c 0 0 0 minecraft:piston[extended=true,facing=down]
 c 0 1 0 minecraft:observer[powered=false,facing=down]
 a -2 -1 -1 minecraft:white_concrete
-a -2 0 0 minecraft:piston[extended=true,facing=down]
+a -2 0 0 minecraft:piston[extended=false,facing=down]
 a -1 -1 -2 minecraft:white_concrete
 a 0 -1 -2 minecraft:white_concrete
 s P -1 -1 -1 2
@@ -5801,7 +5801,7 @@ c -1 1 0 minecraft:note_block[powered=true,instrument=harp,note=0]
 c 0 -1 0 minecraft:free
 c 0 0 0 minecraft:sticky_piston[extended=true,facing=down]
 c 0 1 0 minecraft:note_block[powered=true,instrument=harp,note=0]
-a -2 0 0 minecraft:sticky_piston[extended=true,facing=down]
+a -2 0 0 minecraft:sticky_piston[extended=false,facing=down]
 s P -1 0 0 4
 s P 0 0 0 4
 s P -1 1 0 0
@@ -5817,7 +5817,7 @@ c 0 1 0 minecraft:note_block[powered=true,instrument=harp,note=0]
 c 1 -1 0 minecraft:free
 c 1 0 0 minecraft:sticky_piston[extended=true,facing=down]
 c 1 1 0 minecraft:note_block[powered=true,instrument=harp,note=0]
-a -2 0 0 minecraft:sticky_piston[extended=true,facing=down]
+a -2 0 0 minecraft:sticky_piston[extended=false,facing=down]
 s P -1 0 0 4
 s P 0 0 0 4
 s P 1 0 0 4
@@ -5901,8 +5901,8 @@ c 0 0 -1 minecraft:blackstone_wall[waterlogged=false,up=true,north=none,south=ta
 c 0 0 0 minecraft:sticky_piston[extended=false,facing=up]
 c 0 1 -1 minecraft:observer[powered=false,facing=down]
 a -2 0 -1 minecraft:blackstone_wall[waterlogged=false,up=true,north=none,south=tall,east=tall,west=tall]
-a -1 -2 0 minecraft:piston[extended=true,facing=down]
-a 0 -2 0 minecraft:piston[extended=true,facing=down]
+a -1 -2 0 minecraft:piston[extended=false,facing=down]
+a 0 -2 0 minecraft:piston[extended=false,facing=down]
 s P -1 -1 0 0
 s P 0 -1 0 0
 s P -1 0 -1 4
@@ -5926,9 +5926,9 @@ c 1 0 -1 minecraft:blackstone_wall[waterlogged=false,up=true,north=none,south=ta
 c 1 0 0 minecraft:sticky_piston[extended=false,facing=up]
 c 1 1 -1 minecraft:observer[powered=false,facing=down]
 a -2 0 -1 minecraft:blackstone_wall[waterlogged=false,up=true,north=none,south=tall,east=tall,west=tall]
-a -1 -2 0 minecraft:piston[extended=true,facing=down]
-a 0 -2 0 minecraft:piston[extended=true,facing=down]
-a 1 -2 0 minecraft:piston[extended=true,facing=down]
+a -1 -2 0 minecraft:piston[extended=false,facing=down]
+a 0 -2 0 minecraft:piston[extended=false,facing=down]
+a 1 -2 0 minecraft:piston[extended=false,facing=down]
 s P -1 -1 0 0
 s P 0 -1 0 0
 s P 1 -1 0 0
@@ -5955,9 +5955,9 @@ c 1 -1 0 minecraft:observer[powered=false,facing=down]
 c 1 0 -1 minecraft:blackstone_wall[waterlogged=false,up=true,north=none,south=tall,east=tall,west=tall]
 c 1 0 0 minecraft:sticky_piston[extended=false,facing=up]
 c 1 1 -1 minecraft:observer[powered=false,facing=down]
-a -1 -2 0 minecraft:piston[extended=true,facing=down]
-a 0 -2 0 minecraft:piston[extended=true,facing=down]
-a 1 -2 0 minecraft:piston[extended=true,facing=down]
+a -1 -2 0 minecraft:piston[extended=false,facing=down]
+a 0 -2 0 minecraft:piston[extended=false,facing=down]
+a 1 -2 0 minecraft:piston[extended=false,facing=down]
 a 2 0 -1 minecraft:blackstone_wall[waterlogged=false,up=true,north=none,south=tall,east=none,west=tall]
 s P -1 -1 0 0
 s P 0 -1 0 0
@@ -5982,8 +5982,8 @@ c 0 0 -1 minecraft:blackstone_wall[waterlogged=false,up=true,north=none,south=ta
 c 0 0 0 minecraft:sticky_piston[extended=false,facing=up]
 c 0 1 -1 minecraft:observer[powered=false,facing=down]
 a -2 0 -1 minecraft:blackstone_wall[waterlogged=false,up=true,north=none,south=tall,west=tall,east=tall]
-a -1 -2 0 minecraft:piston[extended=true,facing=down]
-a 0 -2 0 minecraft:piston[extended=true,facing=down]
+a -1 -2 0 minecraft:piston[extended=false,facing=down]
+a 0 -2 0 minecraft:piston[extended=false,facing=down]
 s P -1 -1 0 0
 s P 0 -1 0 0
 s P -1 0 -1 4
