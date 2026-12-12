@@ -355,8 +355,16 @@ impl MoverHooks for DriveHooks {
         B::carries(bot, &it).then_some(it)
     }
     fn on_temp(&mut self, bot: &Bot, c: Cell, how: &str, item: &str) {
-        if self.job().strict_travel.contains(&self.name) {
-            self.job().inc("lineTravelPlaced");
+        let (st, fr) = {
+            let j = self.job();
+            (
+                j.strict_travel.contains(&self.name),
+                j.free_travel.contains(&self.name),
+            )
+        };
+        if st || fr {
+            self.job()
+                .inc(if st { "lineTravelPlaced" } else { "lineFreePlaced" });
         }
         let how = if how.is_empty() { "temp" } else { how };
         self.job().add_temp(c, how, &self.name, Some(item));
@@ -373,8 +381,16 @@ impl MoverHooks for DriveHooks {
         job.inc("untemp");
     }
     fn on_dug(&mut self, _bot: &Bot, c: Cell, name: &str) {
-        if self.job().strict_travel.contains(&self.name) {
-            self.job().inc("lineTravelDug");
+        let (st, fr) = {
+            let j = self.job();
+            (
+                j.strict_travel.contains(&self.name),
+                j.free_travel.contains(&self.name),
+            )
+        };
+        if st || fr {
+            self.job()
+                .inc(if st { "lineTravelDug" } else { "lineFreeDug" });
         }
         self.job().reopen(c, name);
     }

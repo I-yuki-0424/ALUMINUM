@@ -14,7 +14,8 @@ use crate::build::drive::feed::{FeedState, Pump, Pumped};
 use crate::build::drive::hooks::{hands_of, Bw, DriveHooks};
 use crate::build::drive::trips::supply_trip;
 use crate::build::drive::{lk, stat_set, time_add, Crew, Dx, Tok};
-use crate::build::mover::{bot_world, DigTool, GotoOpts, Mover, ViewMemo};
+use crate::build::mover::{bot_world, DigTool, GotoOpts, Mover, PathNode, ViewMemo};
+use aipcore::crew::Move;
 use crate::build::place::{self, Station, WaysOpts};
 use crate::build::state::{item_of, St};
 use crate::build::supply::{self, Reach, Site, Walked};
@@ -326,6 +327,8 @@ fn flush(dx: &Dx, line: &Line, tm: &mut Tm) {
         ("lineNotDone", &s.not_done),
         ("lineSeamWaits", &s.seam_waits),
         ("lineStances", &s.stances),
+        ("lineFreeWalks", &s.free_walks),
+        ("lineJumps", &s.jumps),
         ("trips", &s.trips),
     ] {
         stat_set(&mut job, k, Json::Num(a.load(Ordering::Relaxed) as f64));
@@ -484,20 +487,29 @@ async fn walk(
     tm: &mut Tm,
 ) -> bool {
     let (t0, y0) = (dx.now(), B::feet(&dx.io.bot()).1);
-    // travel only: the mover digs nothing and places nothing on the way (drive/hooks.rs `Strict`); a walk that needs either fails and is counted
+    // travel only: the mover digs nothing and places nothing on the way (drive/hooks.rs `Strict`); a walk that needs either fails, is counted
+    // (`why`), and goes on in the mover's free mode unless BUILD_LINE_STRICT=1 (its digs and placements of non-plan blocks are counted too)
+    let opts = |dx: &Dx| GotoOpts {
+        cancel: dx.cancel.c.clone(),
+        max_nodes: 20000.0,
+        tries: 3,
+        ..GotoOpts::default()
+    };
     dx.crew.job().strict_travel.insert(dx.name.clone());
-    let r = mv
-        .goto(
-            to,
-            GotoOpts {
-                cancel: dx.cancel.c.clone(),
-                max_nodes: 20000.0,
-                tries: 3,
-                ..GotoOpts::default()
-            },
-        )
-        .await;
+    let mut r = mv.goto(to, opts(dx)).await;
     dx.crew.job().strict_travel.remove(&dx.name);
+    if !r.ok && !dx.is(&dx.cancel) && std::env::var("BUILD_LINE_STRICT").ok().as_deref() != Some("1")
+    {
+        line.stats.free_walks.fetch_add(1, Ordering::Relaxed);
+        dx.crew.job().free_travel.insert(dx.name.clone());
+        r = mv.goto(to, opts(dx)).await;
+        dx.crew.job().free_travel.remove(&dx.name);
+        line.why(if r.ok {
+            "walk: strict failed, free walk ok"
+        } else {
+            "walk: strict failed, free walk failed"
+        });
+    }
     let (dt, y1) = (dx.now() - t0, B::feet(&dx.io.bot()).1);
     if y1 > y0 {
         tm.walk_up += dt;
@@ -509,7 +521,12 @@ async fn walk(
     if !r.ok {
         line.why(&format!(
             "walk failed: {}",
-            r.why.as_deref().unwrap_or("no reason").chars().take(60).collect::<String>()
+            r.why
+                .as_deref()
+                .unwrap_or("no reason")
+                .split([',', ':'])
+                .next()
+                .unwrap_or("")
         ));
     }
     r.ok
@@ -567,6 +584,7 @@ fn stances(
     i: usize,
     c: [i32; 3],
     mid: [f64; 2],
+    kind: u8,
 ) -> Vec<[i32; 3]> {
     let me = feet(dx);
     let steps = &line.plan.areas[a].steps;
@@ -582,7 +600,9 @@ fn stances(
             for dz in -3..=3 {
                 for dxx in -3..=3 {
                     let s = [c[0] + dxx, c[1] + dy, c[2] + dz];
-                    if (s[0] == c[0] && s[2] == c[2] && (s[1] == c[1] || s[1] + 1 == c[1]))
+                    // a T step may be set by a jump from its own cell (the bot's pillar, `jump_place`), with a floor under it
+                    let own_cell = kind == b'T' && s == c && v.stands(c[0], c[1] - 1, c[2]);
+                    if (s[0] == c[0] && s[2] == c[2] && (s[1] == c[1] || s[1] + 1 == c[1]) && !own_cell)
                         || dist(eye(s), c) > REACH
                     {
                         continue;
@@ -603,7 +623,10 @@ fn stances(
                     let covers = next.iter().filter(|n| dist(eye(s), **n) <= REACH).count() as f64;
                     let pull =
                         (f64::from(s[0]) + 0.5 - mid[0]).hypot(f64::from(s[2]) + 0.5 - mid[1]);
-                    cand.push((walk * 0.5 - covers * 1.5 + pull * 0.05 + air, s));
+                    cand.push((
+                        walk * 0.5 - covers * 1.5 + pull * 0.05 + air - if own_cell { 3.0 } else { 0.0 },
+                        s,
+                    ));
                 }
             }
         }
@@ -616,6 +639,18 @@ fn stances(
         }
     }
     out
+}
+
+/// How many of the six cells around `w` hold a block (not air, not a fluid).
+fn solid_around(dx: &Dx, w: [i32; 3]) -> usize {
+    let bot = dx.io.bot();
+    [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]
+        .iter()
+        .filter(|d| {
+            B::name_at(&bot, (w[0] + d[0], w[1] + d[1], w[2] + d[2]))
+                .is_some_and(|n| !n.ends_with("air") && n != "water" && n != "lava")
+        })
+        .count()
 }
 
 /// A skipped step, logged (the first 40 of the crew).
@@ -697,6 +732,14 @@ async fn put(
     let mut tried = 0;
     let mut cands: Option<Vec<[i32; 3]>> = None;
     loop {
+        if s.kind == b'T' && feet(dx) == c {
+            let t0 = dx.now();
+            let ok = jump_place(dx, mv, line, c, &want, &item).await;
+            tm.place += dx.now() - t0;
+            if ok {
+                return;
+            }
+        }
         if let Some(w) = way_from(dx, c, &want, &item, feet(dx), s.face) {
             let t0 = dx.now();
             if mv.hold(&item).await {
@@ -738,21 +781,32 @@ async fn put(
         // to a stance that reaches it (a fresh list on the retry: the world changed)
         let list = match cands.take() {
             Some(l) if tried == 0 => l,
-            _ => stances(dx, mv, line, a, i, c, mid),
+            _ => stances(dx, mv, line, a, i, c, mid, s.kind),
         };
         let me = feet(dx);
         let found = list
             .iter()
             .filter(|&&st| st != me)
             // every candidate: the nearest ones are often on the wrong side of the face the click needs
-            .find(|&&st| way_from(dx, c, &want, &item, st, s.face).is_some())
+            .find(|&&st| {
+                (s.kind == b'T' && st == c) || way_from(dx, c, &want, &item, st, s.face).is_some()
+            })
             .copied();
         // none checks out from here: a far bot's view of the place may be stale or partial, so it goes to the best stance and looks
         // again from there (once)
         let far = dist(eye(me), c) > 2.0 * REACH;
         let Some(st) = found.or_else(|| list.first().copied().filter(|_| far && tried == 0)) else {
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
-            line.why(&format!("{}: no stance reaches it with a face in sight", s.kind as char));
+            let n = solid_around(dx, c);
+            if n == 0 {
+                line.why(&format!("{}: nothing around the cell (floating)", s.kind as char));
+            } else {
+                line.why(&format!(
+                    "{}: {n} blocks around, no way ({})",
+                    s.kind as char,
+                    if s.kind == b'P' { item.as_str() } else { "T" }
+                ));
+            }
             tm.failed_now = true;
             let why = format!(
                 "no stance of {} reaches it with a face in sight",
@@ -765,6 +819,50 @@ async fn put(
         walk(dx, mv, line, st, tm).await;
         tried += 1;
     }
+}
+
+/// A T step whose cell holds the bot's feet: jump, put the block into the cell, land on it (the pillar of a T chain). The block is the
+/// ledger's plan temporary from the click on.
+async fn jump_place(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    line: &Line,
+    c: [i32; 3],
+    want: &St,
+    item: &str,
+) -> bool {
+    let stands = {
+        let mut memo = ViewMemo::default();
+        mv.with_view(&mut memo, |v| v.stands(c[0], c[1] - 1, c[2]))
+    };
+    if !stands {
+        return false;
+    }
+    dx.crew
+        .job()
+        .add_temp((c[0], c[1], c[2]), "plan", &dx.name, Some(item));
+    let node = PathNode {
+        x: c[0],
+        y: c[1] + 1,
+        z: c[2],
+        mv: Move::Pillar,
+        dig: None,
+        place: None,
+        off: false,
+        temp_only: true,
+        sink: None,
+    };
+    mv.pillar_with(&node, item, false, false).await;
+    for _ in 0..8 {
+        if B::name_at(&dx.io.bot(), (c[0], c[1], c[2])).as_deref() == Some(want.name.as_str()) {
+            line.stats.temps.fetch_add(1, Ordering::Relaxed);
+            line.stats.jumps.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        dx.sleep(50.0, "wait: block update").await;
+    }
+    dx.crew.job().drop_temp((c[0], c[1], c[2]));
+    false
 }
 
 /// A U/Q step: the temporary block broken (from where it is in reach).

@@ -729,6 +729,8 @@ pub struct BuildJob {
     pub mover_rules: HashSet<String>,
     /// the line executor's bots while they walk to a stance: the mover digs and places nothing then (unit line, drive/hooks.rs `Strict`)
     pub strict_travel: HashSet<String>,
+    /// ... and while it walks on after a strict walk failed (counted: `lineFreeDug`, `lineFreePlaced`)
+    pub free_travel: HashSet<String>,
     ign: Option<(u64, Vec<TaskRef>)>,
     offer_at: f64,
     revive_at: f64,
@@ -894,6 +896,7 @@ impl BuildJob {
             own_block: false,
             mover_rules: HashSet::new(),
             strict_travel: HashSet::new(),
+            free_travel: HashSet::new(),
             ign: None,
             offer_at: 0.0,
             revive_at: 0.0,

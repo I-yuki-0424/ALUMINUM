@@ -46,6 +46,10 @@ pub struct Stats {
     pub lazy_dropped: AtomicU64,
     /// skip lines logged
     pub logged: AtomicU64,
+    /// walks that failed in strict travel and went on with the mover's own pillars, bridges and digs of non-plan blocks; and the
+    /// plan's T steps placed by a jump from the cell itself
+    pub free_walks: AtomicU64,
+    pub jumps: AtomicU64,
 }
 
 /// One build's plan and its shared progress.

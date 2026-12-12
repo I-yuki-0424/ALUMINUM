@@ -1240,6 +1240,15 @@ impl<H: MoverHooks> Mover<H> {
         let Some(item) = own.clone().or_else(|| self.temp()) else {
             return false;
         };
+        self.pillar_with(c, &item, own.is_some(), true).await
+    }
+
+    /// `pillar` with the block given: `item` goes into the cell the feet leave (`c` = the cell they land in); `own`: a block of the
+    /// blueprint (no temporary block, nothing registered); `reg` false: the caller registers the block (the line executor's plan temporaries).
+    pub async fn pillar_with(&mut self, c: &PathNode, item: &str, own: bool, reg: bool) -> bool {
+        let below = [c.x, c.y - 1, c.z];
+        let item = item.to_string();
+        let own = own.then(|| item.clone());
         if !self.hold(&item).await {
             return false;
         }
@@ -1279,7 +1288,7 @@ impl<H: MoverHooks> Mover<H> {
                         Some(_) => below,
                     }
                 };
-                if own.is_none() {
+                if own.is_none() && reg {
                     self.temp_at(into, "pillar", &item);
                 }
                 self.block_place(sup_c, 1, [0.5, 1.0, 0.5]);
