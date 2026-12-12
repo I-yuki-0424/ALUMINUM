@@ -363,8 +363,11 @@ impl MoverHooks for DriveHooks {
             )
         };
         if st || fr {
-            self.job()
-                .inc(if st { "lineTravelPlaced" } else { "lineFreePlaced" });
+            self.job().inc(if st {
+                "lineTravelPlaced"
+            } else {
+                "lineFreePlaced"
+            });
         }
         let how = if how.is_empty() { "temp" } else { how };
         self.job().add_temp(c, how, &self.name, Some(item));

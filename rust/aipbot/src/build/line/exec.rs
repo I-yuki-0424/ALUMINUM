@@ -15,7 +15,6 @@ use crate::build::drive::hooks::{hands_of, Bw, DriveHooks};
 use crate::build::drive::trips::supply_trip;
 use crate::build::drive::{lk, stat_set, time_add, Crew, Dx, Tok};
 use crate::build::mover::{bot_world, DigTool, GotoOpts, Mover, PathNode, ViewMemo};
-use aipcore::crew::Move;
 use crate::build::place::{self, Station, WaysOpts};
 use crate::build::state::{item_of, St};
 use crate::build::supply::{self, Reach, Site, Walked};
@@ -25,6 +24,7 @@ use crate::skills::exec::Io;
 use crate::skills::options::Rules;
 use crate::skills::runner::Cancel;
 use crate::work::ordmap::Counts;
+use aipcore::crew::Move;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -479,13 +479,7 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
 }
 
 /// A walk with its time by kind (up, down, level).
-async fn walk(
-    dx: &Dx,
-    mv: &mut Mover<DriveHooks>,
-    line: &Line,
-    to: [i32; 3],
-    tm: &mut Tm,
-) -> bool {
+async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, to: [i32; 3], tm: &mut Tm) -> bool {
     let (t0, y0) = (dx.now(), B::feet(&dx.io.bot()).1);
     // travel only: the mover digs nothing and places nothing on the way (drive/hooks.rs `Strict`); a walk that needs either fails, is counted
     // (`why`), and goes on in the mover's free mode unless BUILD_LINE_STRICT=1 (its digs and placements of non-plan blocks are counted too)
@@ -498,7 +492,9 @@ async fn walk(
     dx.crew.job().strict_travel.insert(dx.name.clone());
     let mut r = mv.goto(to, opts(dx)).await;
     dx.crew.job().strict_travel.remove(&dx.name);
-    if !r.ok && !dx.is(&dx.cancel) && std::env::var("BUILD_LINE_STRICT").ok().as_deref() != Some("1")
+    if !r.ok
+        && !dx.is(&dx.cancel)
+        && std::env::var("BUILD_LINE_STRICT").ok().as_deref() != Some("1")
     {
         line.stats.free_walks.fetch_add(1, Ordering::Relaxed);
         dx.crew.job().free_travel.insert(dx.name.clone());
@@ -602,7 +598,10 @@ fn stances(
                     let s = [c[0] + dxx, c[1] + dy, c[2] + dz];
                     // a T step may be set by a jump from its own cell (the bot's pillar, `jump_place`), with a floor under it
                     let own_cell = kind == b'T' && s == c && v.stands(c[0], c[1] - 1, c[2]);
-                    if (s[0] == c[0] && s[2] == c[2] && (s[1] == c[1] || s[1] + 1 == c[1]) && !own_cell)
+                    if (s[0] == c[0]
+                        && s[2] == c[2]
+                        && (s[1] == c[1] || s[1] + 1 == c[1])
+                        && !own_cell)
                         || dist(eye(s), c) > REACH
                     {
                         continue;
@@ -624,7 +623,8 @@ fn stances(
                     let pull =
                         (f64::from(s[0]) + 0.5 - mid[0]).hypot(f64::from(s[2]) + 0.5 - mid[1]);
                     cand.push((
-                        walk * 0.5 - covers * 1.5 + pull * 0.05 + air - if own_cell { 3.0 } else { 0.0 },
+                        walk * 0.5 - covers * 1.5 + pull * 0.05 + air
+                            - if own_cell { 3.0 } else { 0.0 },
                         s,
                     ));
                 }
@@ -644,13 +644,20 @@ fn stances(
 /// How many of the six cells around `w` hold a block (not air, not a fluid).
 fn solid_around(dx: &Dx, w: [i32; 3]) -> usize {
     let bot = dx.io.bot();
-    [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]
-        .iter()
-        .filter(|d| {
-            B::name_at(&bot, (w[0] + d[0], w[1] + d[1], w[2] + d[2]))
-                .is_some_and(|n| !n.ends_with("air") && n != "water" && n != "lava")
-        })
-        .count()
+    [
+        [0, -1, 0],
+        [0, 1, 0],
+        [0, 0, -1],
+        [0, 0, 1],
+        [-1, 0, 0],
+        [1, 0, 0],
+    ]
+    .iter()
+    .filter(|d| {
+        B::name_at(&bot, (w[0] + d[0], w[1] + d[1], w[2] + d[2]))
+            .is_some_and(|n| !n.ends_with("air") && n != "water" && n != "lava")
+    })
+    .count()
 }
 
 /// A skipped step, logged (the first 40 of the crew).
@@ -799,7 +806,10 @@ async fn put(
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
             let n = solid_around(dx, c);
             if n == 0 {
-                line.why(&format!("{}: nothing around the cell (floating)", s.kind as char));
+                line.why(&format!(
+                    "{}: nothing around the cell (floating)",
+                    s.kind as char
+                ));
             } else {
                 line.why(&format!(
                     "{}: {n} blocks around, no way ({})",
