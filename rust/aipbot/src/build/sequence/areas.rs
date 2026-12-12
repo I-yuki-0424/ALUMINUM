@@ -230,6 +230,8 @@ pub fn seams(g: &Graph, o: &Order, q: Vec<Vec<u32>>, pos: Vec<(u16, u32)>) -> Ar
 pub struct Split {
     /// Leaf(area) or Cut(axis 0 = x / 2 = z, v: cells with coordinate < v go left, left, right)
     nodes: Vec<SNode>,
+    /// or a column map (`from_cells`): (x0, z0, width, depth, owner per column)
+    cols: Option<(i32, i32, i32, i32, Vec<u16>)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -241,6 +243,10 @@ enum SNode {
 impl Split {
     /// The area of column (x, z); any column, inside the blueprint or not.
     pub fn at(&self, x: i32, z: i32) -> u16 {
+        if let Some((x0, z0, w, d, own)) = &self.cols {
+            let (i, j) = ((x - x0).clamp(0, w - 1), (z - z0).clamp(0, d - 1));
+            return own[(i * d + j) as usize];
+        }
         let mut k = 0;
         loop {
             match self.nodes.get(k) {
@@ -251,6 +257,59 @@ impl Split {
         }
     }
 }
+
+impl Split {
+    /// The column map of any per-cell areas: a column belongs to the area holding most of its cells (ties: the lower area), a column
+    /// the blueprint does not use (within `COL_MARGIN` of the box) to the nearest used one (breadth first, 4-neighbours); beyond the
+    /// margin the edge column's owner.
+    pub fn from_cells(m: &Model, area: &[u16]) -> Split {
+        if m.cells.is_empty() {
+            return Split::default();
+        }
+        let (mut x0, mut z0, mut x1, mut z1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        for c in &m.cells {
+            x0 = x0.min(c[0]);
+            z0 = z0.min(c[2]);
+            x1 = x1.max(c[0]);
+            z1 = z1.max(c[2]);
+        }
+        let (x0, z0) = (x0 - COL_MARGIN, z0 - COL_MARGIN);
+        let (w, d) = (x1 + COL_MARGIN + 1 - x0, z1 + COL_MARGIN + 1 - z0);
+        let mut votes: std::collections::HashMap<(usize, u16), u32> = std::collections::HashMap::new();
+        for (i, c) in m.cells.iter().enumerate() {
+            let k = ((c[0] - x0) * d + (c[2] - z0)) as usize;
+            *votes.entry((k, area[i])).or_default() += 1;
+        }
+        let mut own = vec![u16::MAX; (w * d) as usize];
+        let mut cnt = vec![0u32; (w * d) as usize];
+        let mut v: Vec<_> = votes.into_iter().collect();
+        v.sort();
+        for ((k, a), n) in v {
+            if n > cnt[k] {
+                cnt[k] = n;
+                own[k] = a;
+            }
+        }
+        let mut q: std::collections::VecDeque<usize> = (0..own.len()).filter(|&k| own[k] != u16::MAX).collect();
+        while let Some(k) = q.pop_front() {
+            let (i, j) = (k as i32 / d, k as i32 % d);
+            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (a, b) = (i + di, j + dj);
+                if a >= 0 && b >= 0 && a < w && b < d {
+                    let n = (a * d + b) as usize;
+                    if own[n] == u16::MAX {
+                        own[n] = own[k];
+                        q.push_back(n);
+                    }
+                }
+            }
+        }
+        Split { nodes: Vec::new(), cols: Some((x0, z0, w, d, own)) }
+    }
+}
+
+/// How far around the box `Split::from_cells` maps columns.
+pub const COL_MARGIN: i32 = 12;
 
 /// Area per cell (0..n) and the split.
 pub fn equal(m: &Model, n: usize) -> (Vec<u16>, Split) {

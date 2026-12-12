@@ -33,8 +33,10 @@
 //!                                         U whose stance is the cell above it: digging down the block the bot stands on (the
 //!                                           pillar is taken down from the top before the bot leaves the column).
 //!                                       F, U and Q (removals) click the block itself (face '-').
-//! stats steps=<S> stances=<T> walk=<W>  (version 2) after each area's steps: S steps, T stances (runs of equal consecutive stances),
-//!                                       W the sum of the Euclidean distances between consecutive stances (blocks, 1 decimal).
+//! stats steps=<S> stances=<T> walk=<W> difficulty=<D>
+//!                                       (version 2) after each area's steps: S steps, T stances (runs of equal consecutive stances),
+//!                                       W the sum of the Euclidean distances between consecutive stances (blocks, 1 decimal), D the
+//!                                       area's expected seconds (`difficulty`: steps plus 0.25 s per block walked, 1 decimal).
 //! end
 //! ```
 //! Lines starting with '#' are comments. A reader must reject another version (this one reads 1 and 2).
@@ -52,6 +54,8 @@ pub struct AreaStats {
     pub steps: usize,
     pub stances: usize,
     pub walk: f64,
+    /// seconds: the steps' `difficulty::step_secs` plus `difficulty::WALK` per block walked
+    pub difficulty: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,8 +149,8 @@ pub fn write(p: &PlanFile) -> String {
             let a = p.stats.get(k).cloned().unwrap_or_default();
             let _ = writeln!(
                 s,
-                "stats steps={} stances={} walk={:.1}",
-                a.steps, a.stances, a.walk
+                "stats steps={} stances={} walk={:.1} difficulty={:.1}",
+                a.steps, a.stances, a.walk, a.difficulty
             );
         }
     }
@@ -183,6 +187,7 @@ pub fn read(text: &str) -> Result<PlanFile, String> {
                         "steps" => a.steps = v.parse().map_err(|_| bad())?,
                         "stances" => a.stances = v.parse().map_err(|_| bad())?,
                         "walk" => a.walk = v.parse().map_err(|_| bad())?,
+                        "difficulty" => a.difficulty = v.parse().map_err(|_| bad())?,
                         _ => {}
                     }
                 }
