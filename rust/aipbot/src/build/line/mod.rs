@@ -32,6 +32,8 @@ pub struct Stats {
     /// the cell already held the wanted block
     pub already: AtomicU64,
     pub removed: AtomicU64,
+    /// temporary blocks and rails set
+    pub temps: AtomicU64,
     /// skipped: no stock, no way to place it, kinds not done yet (bucket, fill)
     pub no_stock: AtomicU64,
     pub no_way: AtomicU64,

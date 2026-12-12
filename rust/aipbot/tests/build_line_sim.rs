@@ -232,6 +232,7 @@ P 0 0 0 0\nP 1 0 0 0\nP 2 0 0 0\nP 3 0 0 0\nP 4 0 0 0\nT 5 0 0 0\nP 1 1 0 0\nP 3
         7,
         "every block of the plan stands"
     );
+    assert_eq!(n(&st.temps), 1, "the temporary block was set");
     assert_eq!(n(&st.removed), 1, "the temporary block was taken away");
     assert_eq!(
         n(&st.not_done),

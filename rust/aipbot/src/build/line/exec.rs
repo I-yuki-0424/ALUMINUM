@@ -283,6 +283,7 @@ fn flush(dx: &Dx, line: &Line, tm: &mut Tm) {
         ("placed", &s.placed),
         ("lineAlready", &s.already),
         ("lineRemoved", &s.removed),
+        ("lineTemps", &s.temps),
         ("lineNoStock", &s.no_stock),
         ("lineNoWay", &s.no_way),
         ("lineNotDone", &s.not_done),
@@ -508,7 +509,18 @@ async fn put(
                         == Some(want.name.as_str())
                     {
                         tm.place += dx.now() - t0;
-                        line.stats.placed.fetch_add(1, Ordering::Relaxed);
+                        if s.kind == b'P' {
+                            line.stats.placed.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            // a temporary block (rail): the job's ledger knows it (the mover's rules, the end's clean-up)
+                            line.stats.temps.fetch_add(1, Ordering::Relaxed);
+                            dx.crew.job().add_temp(
+                                (c[0], c[1], c[2]),
+                                "temp",
+                                &dx.name,
+                                Some(&item),
+                            );
+                        }
                         return;
                     }
                     dx.sleep(50.0, "wait: block update").await;
