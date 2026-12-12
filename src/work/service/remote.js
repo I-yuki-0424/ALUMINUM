@@ -86,7 +86,7 @@ class RemoteWorkService extends EventEmitter {
         need(this.o.dataDir, 'dataDir');
         fs.mkdirSync(this.o.dataDir, { recursive: true });
         fs.mkdirSync(path.join(this.o.dataDir, 'structures'), { recursive: true });   // the structure library (structures.js, run on this side)
-        this.runtime = 'rust';
+        this.runtime = 'rust'; this.remote = true;          // `remote`: the world stays in the host (debug/stuck.js reads it as a region, not through bot.blockAt)
         this.shared = this.o.shared ?? process.env.AIPBOT_SHARED === '1';
         this.known = this.o.known || null;
         this.harness = this.o.harness || null;
@@ -282,6 +282,7 @@ class RemoteWorkService extends EventEmitter {
         this.log.push(e); if (this.log.length > 400) this.log.shift();
         this.emit('event', e);
         if (level !== 'debug') console.log(`[work] ${level} ${e.msg}`);
+        try { require('../../debug/stuck').observe(this, e); } catch (_) { /* a snapshot never breaks the service */ }          // stuck snapshots (src/debug/stuck.js), as service/index.js note
     }
 
     _localView(rec) {

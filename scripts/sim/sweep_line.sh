@@ -30,10 +30,15 @@ PY
 x=${xz%,*} z=${xz#*,}
 sp="$x,nan,$z"; [ "$xz" = auto ] && sp=auto   # auto: the vanilla initial world spawn (unit-worldspawn.md)
 env=(-e "SIM_SPAWN=$sp" -e "SIM_SEED=$seed" -e "PROBE_TEST=$script")
+# stuck snapshots (src/debug/stuck.js) go to the shared folder the console's Snapshots page reads, one snapshot run per line (SWEEP_STUCK=0: none; not on a host without the folder, e.g. the PC)
+sd=${SWEEP_STUCK_DIR:-/mnt/data/forgeaip-play/t26/out/stuck}; ss=()
+if [ "${SWEEP_STUCK:-1}" != 0 ] && [ -d "$sd" ]; then
+  ss=(-v "$sd":/out/stuck -e "STUCK_RUN=$(printf '%s' "$cname" | cut -c1-64)"); [ -d /mnt/data/forgeaip/mc-assets ] && ss+=(-v /mnt/data/forgeaip/mc-assets:/mc-assets:ro)
+fi
 for a in "$@"; do env+=(-e "$a"); done
 t0=$(date +%s)
 ( timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "$cname" --network none --cpus "${SWEEP_CPUS:-1}" --cpu-shares 256 --memory "${SWEEP_MEM:-2g}" --add-host sim:127.0.0.1 \
-  -v "$BASE/tree":/app:ro -v "$BASE/nm":/app/node_modules:ro -v "$L/world":/world:ro -v "$L/out":/out -v "$BASE/capture.jsonl":/out/simrec/capture-1.21.1.jsonl:ro "${gc[@]}" \
+  -v "$BASE/tree":/app:ro -v "$BASE/nm":/app/node_modules:ro -v "$L/world":/world:ro -v "$L/out":/out -v "$BASE/capture.jsonl":/out/simrec/capture-1.21.1.jsonl:ro "${ss[@]}" "${gc[@]}" \
   -w /app --env-file "$BASE/env.list" "${env[@]}" "$NODE_IMG" bash scripts/bot/sim_run.sh scripts/sim/seed_probe.js > "$L/log" 2>&1 ) 2>/dev/null   # (no "Killed" job notice from this shell at the wall cap)
 rc=$?
 docker kill "$cname" >/dev/null 2>&1
