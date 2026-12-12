@@ -1442,6 +1442,13 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
 pub fn answer(id: u64, r: Json) -> String {
     j::o(vec![("id", j::n(id as f64)), ("ok", j::b(true)), ("r", r)]).to_string()
 }
+/// A request line -> the request, or the refusal line to send back (an empty line, a bad request).
+pub fn parse_line(line: &str) -> Result<Request, String> {
+    if line.trim().is_empty() {
+        return Err(refuse(0, &Error::new("bad_request", "empty line")));
+    }
+    parse(line).map_err(|(id, e)| refuse(id, &e))
+}
 /// `{"id":N,"ok":false,"err":{...}}`
 pub fn refuse(id: u64, e: &Error) -> String {
     j::o(vec![

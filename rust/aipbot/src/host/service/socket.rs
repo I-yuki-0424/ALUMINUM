@@ -1,6 +1,8 @@
 //! The control socket: a unix socket (mode 0600) and nothing else. Each client gets a reader thread (lines up to `proto::MAX_LINE`, a
 //! longer line closes the connection) and a writer thread fed by a bounded queue (a client that does not read is dropped, it never
-//! blocks the host). At most [`MAX_CLIENTS`] at once.
+//! blocks the host). At most [`MAX_CLIENTS`] at once. A request that takes long and needs no service state (the Litematica preview, a
+//! pure function of a file) is answered from a worker thread of its own through the same writer queue, so the requests behind it on
+//! the connection (the console's metrics poll) are answered meanwhile; replies carry the request's `id`, the client matches by it.
 
 use super::proto;
 use super::Service;
@@ -8,12 +10,16 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::Duration;
 
 pub const MAX_CLIENTS: usize = 4;
+/// Previews computed at once (each is a thread running for seconds): more are refused as `unavailable`.
+pub const MAX_PREVIEWS: usize = 4;
+static PREVIEWS: AtomicUsize = AtomicUsize::new(0);
+
 /// Lines queued for one client before it counts as gone.
 pub const QUEUE: usize = 4096;
 
@@ -21,6 +27,15 @@ pub const QUEUE: usize = 4096;
 pub struct Out {
     tx: SyncSender<String>,
     open: Arc<AtomicBool>,
+}
+
+impl Clone for Out {
+    fn clone(&self) -> Self {
+        Out {
+            tx: self.tx.clone(),
+            open: self.open.clone(),
+        }
+    }
 }
 
 impl Out {
@@ -138,7 +153,11 @@ fn reader(mut s: UnixStream, svc: Arc<Service>, out: Out, open: Arc<AtomicBool>)
                 break 'conn;
             }
             let reply = match std::str::from_utf8(line) {
-                Ok(t) => answer(&svc, t.trim_end_matches('\r')),
+                Ok(t) => match dispatch(&svc, t.trim_end_matches('\r'), &out) {
+                    Some(r) => r,
+                    // answered later, from a worker thread
+                    None => continue,
+                },
                 Err(_) => proto::refuse(0, &proto::Error::new("bad_request", "not UTF-8")),
             };
             if !out.send(&reply) {
@@ -158,16 +177,125 @@ fn reader(mut s: UnixStream, svc: Arc<Service>, out: Out, open: Arc<AtomicBool>)
     open.store(false, Ordering::SeqCst);
 }
 
-/// One request line -> its answer line.
+/// One request line -> its answer line (the request runs on this thread).
 pub fn answer(svc: &Arc<Service>, line: &str) -> String {
-    if line.trim().is_empty() {
-        return proto::refuse(0, &proto::Error::new("bad_request", "empty line"));
+    match proto::parse_line(line) {
+        Err(reply) => reply,
+        Ok(r) => run(svc, r),
     }
-    match proto::parse(line) {
-        Err((id, e)) => proto::refuse(id, &e),
-        Ok(r) => match svc.handle(r.m) {
-            Ok(v) => proto::answer(r.id, v),
-            Err(e) => proto::refuse(r.id, &e),
-        },
+}
+
+fn run(svc: &Arc<Service>, r: proto::Request) -> String {
+    match svc.handle(r.m) {
+        Ok(v) => proto::answer(r.id, v),
+        Err(e) => proto::refuse(r.id, &e),
+    }
+}
+
+/// One request line of a connection: its answer line, or None when a worker thread answers it through `out` when done (the
+/// Litematica preview: seconds of work on a big file, and the connection's other requests must not wait behind it).
+fn dispatch(svc: &Arc<Service>, line: &str, out: &Out) -> Option<String> {
+    let r = match proto::parse_line(line) {
+        Err(reply) => return Some(reply),
+        Ok(r) => r,
+    };
+    if !matches!(
+        r.m,
+        proto::Method::Litematica(super::litematica::Req::Preview { .. })
+    ) {
+        return Some(run(svc, r));
+    }
+    let id = r.id;
+    if PREVIEWS.fetch_add(1, Ordering::SeqCst) >= MAX_PREVIEWS {
+        PREVIEWS.fetch_sub(1, Ordering::SeqCst);
+        let e = proto::Error::new("unavailable", "too many previews running: try again");
+        return Some(proto::refuse(id, &e));
+    }
+    /// Gives the slot back when the worker ends, however it ends.
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            PREVIEWS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let (svc2, out2) = (svc.clone(), out.clone());
+    let spawned = std::thread::Builder::new()
+        .name("preview".into())
+        .spawn(move || {
+            let _slot = Slot;
+            let reply = run(&svc2, r);
+            out2.send(&reply);
+        });
+    match spawned {
+        Ok(_) => None,
+        Err(e) => {
+            PREVIEWS.fetch_sub(1, Ordering::SeqCst);
+            let e = proto::Error::new("internal", format!("preview thread: {e}"));
+            Some(proto::refuse(id, &e))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::service::{litematica, Config};
+    use std::io::{BufRead, BufReader};
+    use std::time::Instant;
+
+    /// A slow preview and a fast request on one connection: the fast one is answered first, the preview's answer follows with its id.
+    #[test]
+    fn a3a_a_slow_preview_does_not_block_the_connection() {
+        let d = std::env::temp_dir().join(format!("aipbot-a3a-conn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("jobs")).expect("tmp dir");
+        let file = "sm-8452b188-941f-487a-a5db-c4c2a9cbf322.litematic";
+        std::fs::write(
+            d.join("jobs").join(file),
+            include_bytes!("../../../tests/fixtures/litematic/sorter-cell.litematic"),
+        )
+        .expect("file");
+        let sock = d.join("h.sock");
+        let cfg = Config::from_args(&[
+            "--socket".into(),
+            sock.display().to_string(),
+            "--data".into(),
+            d.display().to_string(),
+            "--server".into(),
+            "127.0.0.1:1".into(),
+        ])
+        .expect("config");
+        let svc = Service::new(cfg).expect("service");
+        let l = bind(&sock).expect("bind");
+        std::thread::spawn(move || accept(l, svc));
+        litematica::PREVIEW_PAUSE_MS.store(1500, Ordering::SeqCst);
+        let c = UnixStream::connect(&sock).expect("connect");
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let mut w = c.try_clone().unwrap();
+        let mut r = BufReader::new(c);
+        let t = Instant::now();
+        writeln!(
+            w,
+            r#"{{"v":1,"id":1,"m":"litematic_preview","a":{{"file":"{file}","pos":{{"x":0,"y":64,"z":0}}}}}}"#
+        )
+        .unwrap();
+        writeln!(w, r#"{{"v":1,"id":2,"m":"metrics","a":{{}}}}"#).unwrap();
+        let mut got: Vec<(f64, bool, f64)> = Vec::new();
+        for _ in 0..2 {
+            let mut l = String::new();
+            r.read_line(&mut l).expect("an answer");
+            let v = crate::proto::json::Json::parse(l.trim_end()).expect("json");
+            got.push((
+                v.get("id").num().expect("id"),
+                v.get("ok").bool() == Some(true),
+                t.elapsed().as_secs_f64(),
+            ));
+        }
+        litematica::PREVIEW_PAUSE_MS.store(0, Ordering::SeqCst);
+        assert_eq!(got[0].0, 2.0, "the fast request first: {got:?}");
+        assert!(got[0].1 && got[0].2 < 1.0, "fast and ok: {got:?}");
+        assert_eq!(got[1].0, 1.0, "the preview's answer follows: {got:?}");
+        assert!(got[1].1 && got[1].2 >= 1.4, "the preview ran: {got:?}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
