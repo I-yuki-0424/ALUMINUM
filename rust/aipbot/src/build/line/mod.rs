@@ -41,6 +41,8 @@ pub struct Stats {
     pub seam_waits: AtomicU64,
     pub stances: AtomicU64,
     pub trips: AtomicU64,
+    /// lazy temporaries never needed (their removal step came first)
+    pub lazy_dropped: AtomicU64,
     /// skip lines logged
     pub logged: AtomicU64,
 }

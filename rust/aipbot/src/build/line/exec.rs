@@ -289,6 +289,7 @@ fn flush(dx: &Dx, line: &Line, tm: &mut Tm) {
         ("lineAlready", &s.already),
         ("lineRemoved", &s.removed),
         ("lineTemps", &s.temps),
+        ("lineLazyDropped", &s.lazy_dropped),
         ("lineNoStock", &s.no_stock),
         ("lineNoWay", &s.no_way),
         ("lineNotDone", &s.not_done),
@@ -310,6 +311,9 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
         mid[1] + f64::from(line.off[2]),
     ];
     let mut i = line.done[a].load(Ordering::SeqCst) as usize;
+    // BUILD_LINE_LAZY=1: the plan's temporary blocks only where a place step needs them (unit-line.md)
+    let lazy = std::env::var("BUILD_LINE_LAZY").ok().as_deref() == Some("1");
+    let mut pending: Vec<usize> = Vec::new();
     while i < steps.len() {
         if dx.is(&dx.cancel) {
             return false;
@@ -341,6 +345,43 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
         }
         tm.idle += dx.now() - t0;
         match s.kind {
+            // lazy temporaries: set aside until a place step finds no way without them
+            b'T' | b'R' if lazy => pending.push(i),
+            b'U' | b'Q' if lazy && pending.iter().any(|&p| steps[p].c == s.c) => {
+                pending.retain(|&p| steps[p].c != s.c);
+                line.stats.lazy_dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            b'P' if lazy => {
+                let w0 = line.stats.no_way.load(Ordering::Relaxed);
+                put(dx, mv, line, a, i, mid, tm).await;
+                if line.stats.no_way.load(Ordering::Relaxed) > w0 {
+                    // the set-aside temporaries near it (its column, or within 4), in queue order, then the step once more
+                    let near: Vec<usize> = pending
+                        .iter()
+                        .copied()
+                        .filter(|&p| {
+                            let d = [
+                                steps[p].c[0] - s.c[0],
+                                steps[p].c[1] - s.c[1],
+                                steps[p].c[2] - s.c[2],
+                            ];
+                            (d[0].abs() <= 1 && d[2].abs() <= 1 && d[1] <= 0)
+                                || d.iter().all(|v| v.abs() <= 4)
+                        })
+                        .collect();
+                    if !near.is_empty() {
+                        pending.retain(|p| !near.contains(p));
+                        for p in near {
+                            put(dx, mv, line, a, p, mid, tm).await;
+                        }
+                        let w1 = line.stats.no_way.load(Ordering::Relaxed);
+                        put(dx, mv, line, a, i, mid, tm).await;
+                        if line.stats.no_way.load(Ordering::Relaxed) == w1 {
+                            line.stats.no_way.fetch_sub(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
             b'P' | b'T' | b'R' => put(dx, mv, line, a, i, mid, tm).await,
             b'U' | b'Q' => take_away(dx, mv, line, s, mid, tm).await,
             _ => {

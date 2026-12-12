@@ -116,6 +116,7 @@ line = (f"MSBENCH bots={bots} game_min={gmin:.1f} placed={placed} right={right} 
         f"walk_s={tm.get('walk', 0) + tm.get('walk_down', 0):.0f} climb_s={tm.get('walk_up', 0):.0f} place_s={tm.get('place', 0):.0f} wall_s={wall} "
         f"speed={(gmin / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'done' if final else 'finished' if finished else 'ended'} "
         f"steady={steady:.2f} startup_s={startup_s:.0f} temps_per_block={temps_pb:.2f}")
+if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={int(st.get('lineNoWay', 0)) + int(st.get('lineNoStock', 0))}"   # the line executor (MS_PLAN): temporary blocks set, steps skipped
 print(line)
 sys.exit(1 if crash and not (final or finished) else 4 if capped or not (final or finished) else 0)
 PY
