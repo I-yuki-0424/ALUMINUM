@@ -36,7 +36,7 @@ class HelperPart {
     _helperCfg() {
         if (!this._hcfg) {
             let d = {}; try { d = JSON.parse(fs.readFileSync(path.join(this.o.dataDir, 'helper.json'), 'utf8')); } catch (_) { /* none yet: both off */ }
-            this._hcfg = { cheats: d.cheats === true, enabled: d.cheats === true && d.enabled === true, placed: (Array.isArray(d.placed) ? d.placed : []).filter(goodEntry).slice(-MAX_PLACED) };
+            this._hcfg = { cheats: d.cheats === true, enabled: d.cheats === true && d.enabled === true, placed: (Array.isArray(d.placed) ? d.placed : []).filter(goodEntry).slice(-MAX_PLACED), seq: Number.isInteger(d.seq) && d.seq > 0 ? d.seq : 0 };
         }
         return this._hcfg;
     }
@@ -44,7 +44,7 @@ class HelperPart {
     /** helper.json: the two switches and the memory of what the helper placed (`placed`, newest last). */
     _helperSave() {
         const c = this._helperCfg();
-        fs.writeFileSync(path.join(this.o.dataDir, 'helper.json'), JSON.stringify({ cheats: c.cheats, enabled: c.enabled, placed: c.placed }), { mode: 0o600 });
+        fs.writeFileSync(path.join(this.o.dataDir, 'helper.json'), JSON.stringify({ cheats: c.cheats, enabled: c.enabled, placed: c.placed, seq: c.seq || 0 }), { mode: 0o600 });
     }
 
     /** { cheats, enabled, active, busy, last, kinds, rcon }: what the Helper page shows. */
@@ -58,7 +58,7 @@ class HelperPart {
         need(b && typeof b === 'object' && !Array.isArray(b), 'a JSON object: { cheats, enabled }');
         for (const k of Object.keys(b)) need(k === 'cheats' || k === 'enabled', `unknown field ${String(k).slice(0, 20)}`);
         for (const k of ['cheats', 'enabled']) need(b[k] === undefined || typeof b[k] === 'boolean', `${k}: true or false`);
-        const c = this._helperCfg(), next = { cheats: b.cheats === undefined ? c.cheats : b.cheats, enabled: b.enabled === undefined ? c.enabled : b.enabled, placed: c.placed };
+        const c = this._helperCfg(), next = { cheats: b.cheats === undefined ? c.cheats : b.cheats, enabled: b.enabled === undefined ? c.enabled : b.enabled, placed: c.placed, seq: c.seq || 0 };
         if (!next.cheats) next.enabled = false;
         need(!(b.enabled === true && !next.cheats), 'turn on "Debug cheats" for this world first', 409);
         this._hcfg = next;
@@ -189,7 +189,11 @@ class HelperPart {
             for (const c of mats ? SK.chestCommands(lay.chests) : lay.chests.map((ch) => `setblock ${ch.x} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=single] replace`)) await R(c);
             for (const c of SK.slotCommands(lay.chests, plan.chestSlots, { x: spot.x, y: spot.y + 1, z: spot.z })) await R(c);
             // the label the game shows: the chest's custom name, both halves (not fatal: the tag below carries the label too)
-            const sites = [], names = new Set(this.sites.list().map((s) => s.name)); let untagged = 0, why = '', n = 0;
+            // a site name is never used twice: the bot host removes a site asynchronously, and a new site under the old name kept the OLD cell there (2026-12-13: the job read chests two blocks
+            // above the real ones and waited for ever at "the supply read"). The numbering goes on from the highest number ever given (helper.json `seq`).
+            if (replaced) await sleep(2500);
+            const hc = this._helperCfg(), sites = [], names = new Set(this.sites.list().map((s) => s.name)); let untagged = 0, why = '', n = Number.isInteger(hc.seq) && hc.seq > 0 ? hc.seq : 0;
+            for (const nm of names) { const m = /^h[mkt](\d+)$/.exec(nm); if (m) n = Math.max(n, Number(m[1])); }
             for (const [i, ch] of lay.chests.entries()) {
                 const label = this._helperLabel(plan, i);
                 for (const x of mats ? [ch.x, ch.x + 1] : [ch.x]) { try { await R(`data merge block ${x} ${ch.y} ${ch.z} {CustomName:'{"text":"${label}"}'}`); } catch (_) { /* the name is cosmetic */ } }
@@ -202,7 +206,7 @@ class HelperPart {
             const c = this._helperCfg();                                     // remember what was placed: the next run for the same key replaces it
             c.placed = c.placed.filter((e) => e.key !== plan.key);
             c.placed.push({ kind: plan.kind, key: plan.key, sites: [...sites], chests: lay.chests.map((ch) => ({ x: ch.x, y: ch.y, z: ch.z, double: mats })), rect: { x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 }, y: spot.y, at: Date.now() });
-            c.placed = c.placed.slice(-MAX_PLACED);
+            c.placed = c.placed.slice(-MAX_PLACED); c.seq = n;
             try { this._helperSave(); } catch (e) { this.note('warn', `helper: the memory of the placed chests was not saved: ${e.message}`); }
             this._helperEnd(plan, { ok: true, sites, untagged, ...(why ? { why } : {}), ...(replaced ? { replaced } : {}), pos: { x: spot.x, y: spot.y, z: spot.z }, chests: plan.nCh, stacks: plan.stacks, skipped: plan.skipped });
         } finally {
