@@ -170,6 +170,18 @@ Finish is now monotonic in crew size: 8 > 12 > 16 > 24 > 32 > 50.
 - Difficulty spread under 10 %: NOT met (20-42 %). The round is now chosen for waits, not spread, as the owner's priority says.
 - Planning CPU under 5 min: NOT met on main storage (380-594 s, was 613-812 s). Met on CI-build (12 s).
 
+**From the main-storage logs (8, 12, 32 bots).**
+- Before mitigation, every area is blocked about equally: 8 bots 99k-236k s each, 32 bots 43k-90k s each. That pattern is a convoy
+  of waits running through the whole crew, not one bad seam.
+- The largest final waits are in the middle of the queues (queue positions 30-60 %), not at the end.
+- At 32 bots, the old lowest-spread rule would have kept the same round (round 3). The regression comes from the mitigation passes,
+  not from the round choice.
+- Caveats:
+  - The 16-bot "after" row comes from the binary before the `list_sched` ready-time fix; that fix only affects runs that hit the
+    linear-extension drop.
+  - `seam_table` counts direct edges only; edges through a gate are not counted.
+  - The cut was not measured per phase (bisect, connect, balance); the logs show bisect spread 0.63 balanced to 0.05 at 8 bots.
+
 **What remains.**
 1. `stance.rs` needs a seam-urgency input: a step another area waits for must not be overtaken by pulled steps for long. Its rewrite is
    another unit. Until then every order handed to it loses most of its seam priority.
