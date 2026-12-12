@@ -668,9 +668,6 @@ impl<L: PitCrew + 'static> PitJob<L> {
         let resealed = reseal(&self.plan, &self.st, env, &seals).await;
         end_trace(&self.plan, env, "seals+reseal");
         let left0 = box_left(&self.plan, super::pit_env::wv(env), 256);
-        // unit mineb-timeouts: a cell with water behind air outside the box is mined only once that way is sealed (s015: the deep leftover
-        // opened the wall and flooded the finished box)
-        let (left0, held) = seal_or_hold(env, &b, left0).await;
         let movement2: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
         let (leftover, after) = if left0.is_empty() {
             (Json::Null, Json::Null)
@@ -701,7 +698,6 @@ impl<L: PitCrew + 'static> PitJob<L> {
             ("seals", seals),
             ("resealed", resealed),
             ("leftover", leftover),
-            ("leakHeld", j::i(held as i64)),
             ("afterLeftover", after),
             ("boxLeft", j::i(box_n as i64)),
             ("terrain", terrain),
@@ -939,30 +935,6 @@ async fn seal_leaks(env: &mut BotEnv, c: C3, cells: &[C3]) -> bool {
     }
     true
 }
-
-/// Unit mineb-timeouts: the cells of `cells` that may be mined without letting water into the box: those with no [`leaks`], and those whose
-/// ways were sealed ([`seal_leaks`], within [`SEAL_HOLD_MS`]); the rest stay (counted).
-async fn seal_or_hold(env: &mut BotEnv, b: &PitBox, cells: Vec<C3>) -> (Vec<C3>, usize) {
-    let t0 = env.now();
-    let mut ok = Vec::with_capacity(cells.len());
-    let mut held = 0usize;
-    for c in cells {
-        let lk = leaks(env, Some(*b), c);
-        if lk.is_empty()
-            || (env.now() - t0 < SEAL_HOLD_MS
-                && seal_leaks(env, c, &lk).await
-                && leaks(env, Some(*b), c).is_empty())
-        {
-            ok.push(c);
-        } else {
-            held += 1;
-        }
-    }
-    (ok, held)
-}
-
-/// The time [`seal_or_hold`] spends sealing before it holds the remaining cells back.
-const SEAL_HOLD_MS: f64 = 180000.0;
 
 /// temps.js `cleanTemps`'s options.
 pub struct CleanOpts {
