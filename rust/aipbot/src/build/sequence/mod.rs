@@ -123,12 +123,12 @@ pub fn make(
     let mut machines = machine_edges::MachineStats::default();
     machine_edges::add_rails(&model, &mut graph, &mut machines);
     lap("basins + rails");
-    let rails = (machines.rail_groups, machines.rail_temps);
+    let rails = (machines.rail_groups, machines.rail_temps, machines.rail_failed);
     // the cut first (from the cell-to-cell edges): the machines' gates are per area
     let area = areas::cut(&model, &graph, n_areas);
     lap("areas");
     machines = machine_edges::add_machines(&model, &mut graph, &area);
-    (machines.rail_groups, machines.rail_temps) = rails;
+    (machines.rail_groups, machines.rail_temps, machines.rail_failed) = rails;
     lap("machines");
     let order = static_order::order(&model, &mut graph, &area);
     lap("order");

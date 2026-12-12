@@ -759,21 +759,23 @@ pub fn plan_all(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Seq 
             }
         }
     };
-    let commit = |c: P, temps: Vec<P>, w: &mut W, seq: &mut Seq| {
-        // the world after the step: the target-shaped placement on top of the temporary rails, which then go
+    // the world after a step: the target-shaped placement on top of the temporary rails, which then go; returns the old values (undo)
+    let apply = |c: P, temps: &[P], w: &mut W| -> Vec<(P, Option<(String, String)>)> {
         let base = |p: P| w.get(&p).cloned();
         let mut o = Overlay {
             base: &base,
             ch: HashMap::new(),
         };
-        for t in &temps {
+        for t in temps {
             place_init(&mut o, *t, TEMP, "north_south", false);
         }
         let (tn, ts) = tg[&c].clone();
         place_init(&mut o, c, &tn, &ts, false);
         let ch: Vec<(P, Option<(String, String)>)> = o.ch.into_iter().collect();
+        let mut undo = Vec::new();
         for (p, v) in ch {
             if p == c || w.contains_key(&p) {
+                undo.push((p, w.get(&p).cloned()));
                 match v {
                     Some(v) => {
                         w.insert(p, v);
@@ -784,7 +786,19 @@ pub fn plan_all(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Seq 
                 }
             }
         }
-        seq.steps.push(Step { c, temps });
+        undo
+    };
+    let revert = |undo: Vec<(P, Option<(String, String)>)>, w: &mut W| {
+        for (p, v) in undo.into_iter().rev() {
+            match v {
+                Some(v) => {
+                    w.insert(p, v);
+                }
+                None => {
+                    w.remove(&p);
+                }
+            }
+        }
     };
     let mut done: HashSet<P> = HashSet::new();
     loop {
@@ -793,7 +807,8 @@ pub fn plan_all(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Seq 
                 continue;
             }
             if step_ok(&w, &tg, &[], c, &mut sims) {
-                commit(c, Vec::new(), &mut w, &mut seq);
+                apply(c, &[], &mut w);
+                seq.steps.push(Step { c, temps: Vec::new() });
                 done.insert(c);
                 wake(c, &mut waiting, &mut queue, &mut tried);
             } else {
@@ -803,23 +818,41 @@ pub fn plan_all(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Seq 
         if waiting.is_empty() {
             break;
         }
+        // temporary rails for the first waiting rail (in track order) that leaves every waiting rail beside it a step of its own (one step
+        // of look-ahead: an art rail placed first can make its neighbour impossible); none: the first that has temporary rails at all
         let mut placed = None;
-        for &r in waiting.iter() {
+        let mut fallback = None;
+        let list: Vec<usize> = waiting.iter().copied().collect();
+        for r in list {
             let c = order[r];
             if tried.contains(&c) {
                 continue;
             }
-            match temps_at(&w, &tg, c, free, &mut sims) {
-                Some(t) => {
-                    placed = Some((r, t));
-                    break;
-                }
-                None => {
-                    tried.insert(c);
+            let Some(t) = temps_at(&w, &tg, c, free, &mut sims) else {
+                tried.insert(c);
+                continue;
+            };
+            let undo = apply(c, &t, &mut w);
+            let mut fine = true;
+            for d in n4(c).into_iter().flat_map(|q| [q, up(q), [q[0], q[1] - 1, q[2]]]) {
+                if fine && tg.contains_key(&d) && !done.contains(&d) && d != c {
+                    fine = step_ok(&w, &tg, &[], d, &mut sims)
+                        || temps_at(&w, &tg, d, free, &mut sims).is_some();
                 }
             }
+            revert(undo, &mut w);
+            if fine {
+                placed = Some((r, t));
+                break;
+            }
+            if fallback.is_none() {
+                fallback = Some((r, t));
+            }
+            if sims > 50_000_000 {
+                break;
+            }
         }
-        let (r, t) = match placed {
+        let (r, t) = match placed.or(fallback) {
             Some(x) => x,
             None => {
                 // nothing helps any waiting rail: the first one is placed as it falls
@@ -830,7 +863,8 @@ pub fn plan_all(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Seq 
         };
         waiting.remove(&r);
         let c = order[r];
-        commit(c, t, &mut w, &mut seq);
+        apply(c, &t, &mut w);
+        seq.steps.push(Step { c, temps: t });
         done.insert(c);
         wake(c, &mut waiting, &mut queue, &mut tried);
     }

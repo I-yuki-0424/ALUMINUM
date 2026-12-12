@@ -387,9 +387,23 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
                 .map(|f| add(m.cells[i as usize], f))
         })
         .collect();
+    // a blueprint block placed later may make way for a temporary rail (it comes after the rail is taken away), unless something
+    // stands on it, hangs from it, or it is a machine part
+    let later = |p: rails::P| {
+        m.at(p).is_some_and(|i| {
+            !rails::is_rail(m.name(i))
+                && !crate::build::machine::is_part(m.name(i))
+                && super::edges::FACES.iter().all(|d| {
+                    m.at(add(p, *d)).is_none_or(|j| {
+                        super::edges::attached_to(m, j) != Some(p)
+                            && !(super::edges::needs_under(m.name(j)) && *d == [0, 1, 0])
+                    })
+                })
+        })
+    };
     let free = |p: rails::P| {
         p[1] >= 0
-            && !m.idx.contains_key(&p)
+            && (!m.idx.contains_key(&p) || later(p))
             && !m.derived.contains_key(&p)
             && !m.free.contains(&p)
             && !watched.contains(&p)
@@ -442,6 +456,9 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
         for (t, un) in outs {
             g.edge(pn, un, why::RAIL_TEMP);
             event(g, t, un, why::RAIL_TEMP);
+            if let Some(b) = m.at(t) {
+                g.edge(un, g.place[b as usize], why::RAIL_TEMP);
+            }
         }
     }
 }
