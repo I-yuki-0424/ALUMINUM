@@ -458,6 +458,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::procs::is_place;
     use crate::build::sequence::edges::tests::bp;
 
     type C<'a> = ([i32; 3], &'a str, &'a [(&'a str, &'a str)]);
@@ -503,7 +504,7 @@ mod tests {
         );
         assert!(r.verified, "{}", r.text());
         assert!(r.breaks.contains(&[2, 0, 2]));
-        assert!(r.redo.iter().any(|s| s.c == [2, 0, 2] && s.k == 'P'));
+        assert!(r.redo.iter().any(|s| s.c == [2, 0, 2] && is_place(s.k)));
     }
 
     #[test]
@@ -528,7 +529,7 @@ mod tests {
         let at = |c: Cell| {
             r.redo
                 .iter()
-                .position(|s| s.c == c && s.k == 'P')
+                .position(|s| s.c == c && is_place(s.k))
                 .expect("redone")
         };
         assert!(at([2, 0, 2]) < at([2, 1, 2]) && at([2, 1, 2]) < at([2, 2, 2]));
@@ -551,7 +552,7 @@ mod tests {
         );
         assert!(r.verified, "{}", r.text());
         assert!(
-            r.redo.iter().any(|s| s.c == [2, 1, 2] && s.k == 'P'),
+            r.redo.iter().any(|s| s.c == [2, 1, 2] && is_place(s.k)),
             "{}",
             r.text()
         );

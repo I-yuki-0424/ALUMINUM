@@ -1223,7 +1223,7 @@ fn with_temp(case: &Case, base: &Cand, rails: bool) -> Vec<Cand> {
 
 // ------------------------------------------------------------------------------------------------ rails
 
-fn is_place(k: char) -> bool {
+pub fn is_place(k: char) -> bool {
     matches!(k, 'P' | 'W' | 'N' | 'E')
 }
 
@@ -3171,15 +3171,14 @@ pub(crate) mod tests {
 
     #[test]
     fn order_procs_slot_world_gives_the_fresh_world_outcomes() {
-        // the reused slot world judges candidates of a search as a fresh world per check does (failures and the success): a rail
-        // corner whose wanted legs are stone never works, so the search runs through its candidates
+        // the reused slot world judges candidates of a search as a fresh world per check does (failures and the success): a powered
+        // rail wanted as a corner (vanilla never gives it) never works, so the search runs through its candidates
         let p = pat(
             "rail",
             Some(-1),
             &[
-                ([0, 0, 0], "rail[shape=south_east]"),
-                ([1, 0, 0], "stone"),
-                ([0, 0, 1], "stone"),
+                ([0, 0, 0], "powered_rail[shape=south_east,powered=false]"),
+                ([0, 0, 1], "rail[shape=north_south]"),
                 ([-1, 0, 1], "rail[shape=north_south]"),
             ],
         );
