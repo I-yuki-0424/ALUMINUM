@@ -485,9 +485,35 @@ fn stances(
 fn skipped(dx: &Dx, line: &Line, why: &str, s: &Step, item: &str) {
     if line.stats.logged.fetch_add(1, Ordering::Relaxed) < 40 {
         let f = feet(dx);
+        let w = line.world(s.c);
+        let around: Vec<String> = {
+            let bot = dx.io.bot();
+            [
+                [0, -1, 0],
+                [0, 1, 0],
+                [0, 0, -1],
+                [0, 0, 1],
+                [-1, 0, 0],
+                [1, 0, 0],
+            ]
+            .iter()
+            .map(|d| {
+                B::name_at(&bot, (w[0] + d[0], w[1] + d[1], w[2] + d[2]))
+                    .unwrap_or_else(|| "?".into())
+            })
+            .collect()
+        };
         dx.say(&format!(
-            "line: {} skips {} {},{},{} ({item}): {why}; feet {},{},{}",
-            dx.name, s.kind as char, s.c[0], s.c[1], s.c[2], f[0], f[1], f[2]
+            "line: {} skips {} {},{},{} ({item}): {why}; feet {},{},{}; around d/u/n/s/w/e {}",
+            dx.name,
+            s.kind as char,
+            s.c[0],
+            s.c[1],
+            s.c[2],
+            f[0],
+            f[1],
+            f[2],
+            around.join(",")
         ));
     }
 }
@@ -572,12 +598,16 @@ async fn put(
             _ => stances(dx, mv, line, a, i, c, mid),
         };
         let me = feet(dx);
-        let Some(&st) = list
+        let found = list
             .iter()
             .filter(|&&st| st != me)
             .take(20)
             .find(|&&st| way_from(dx, c, &want, &item, st, s.face).is_some())
-        else {
+            .copied();
+        // none checks out from here: a far bot's view of the place may be stale or partial, so it goes to the best stance and looks
+        // again from there (once)
+        let far = dist(eye(me), c) > 2.0 * REACH;
+        let Some(st) = found.or_else(|| list.first().copied().filter(|_| far && tried == 0)) else {
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
             let why = format!(
                 "no stance of {} reaches it with a face in sight",
