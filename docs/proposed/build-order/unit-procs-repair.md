@@ -147,7 +147,24 @@ a cell whose only allowed face is an air cell taken by another cell of a tight m
 into a neighbour.
 
 Main storage (`/mnt/data/forgeaip-play/schematics/main-storage/mainstorage-Original-ver1.litematic`, never in the repository): 109,074
-hard cells, 3,246 patterns. These are diode 696, hopper 483, observer 1,257, piston 508, rail 290, waterlogged 12. MAINSTORAGE_RESULT
+hard cells, 3,246 patterns.
+
+Run: `--context --budget 400 --threads 10`, 676,516 checks, 626 s (1,080 checks/s on 10 threads, 124 per thread at load 28). Registry,
+log and output are in `/mnt/data/forgeaip-play/msbuild/procs/` (`ms-reg.txt`, 1,883 procedures; `ms.log`; `ms-run.txt`). They are not in the
+repository because they are fragments of the owner's design.
+
+| kind | instances | patterns | solved | unsolved | context failures (corrected / variant / left) |
+|---|---|---|---|---|---|
+| observer | 43,676 | 1,257 | 816 | 441 | 169 (13 / 75 / 81) |
+| hopper | 13,524 | 483 | 311 | 172 | 161 (0 / 148 / 13) |
+| piston | 17,349 | 508 | 275 | 233 | 40 (5 / 13 / 22) |
+| diode | 22,882 | 696 | 204 | 492 | 2 (0 / 0 / 2) |
+| rail | 11,616 | 290 | 39 | 251 | 18 (12 / 0 / 6) |
+| waterlogged | 27 | 12 | 4 | 8 | 0 |
+| all | 109,074 | 3,246 | 1,649 (51 %) | 1,597 | 390 (30 / 236 / 124) |
+
+Rails are the weak kind (13 % solved): parallel powered-rail tracks need more than two temporaries or the rest of the group. The 400-check
+budget also cuts the search short.
 
 The repair CLI on CI-build's plan (`sequence static --areas 8`):
 - A dump with `10 8 8` missing gives break 1, redo `P 10 8 8 2`, verified, in 1 check.
