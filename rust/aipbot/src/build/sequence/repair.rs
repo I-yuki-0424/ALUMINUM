@@ -363,7 +363,7 @@ pub fn analyse(
         let mut log = Vec::new();
         let left = budget.saturating_sub(r.checks);
         let per = left.min(400);
-        let found = procs::search(micro, &case, &key, stats, per.max(1), &mut log);
+        let (found, best) = procs::search_full(micro, &case, &key, stats, per.max(1), &mut log);
         r.checks += log.len();
         match found {
             Some(f) => {
@@ -381,9 +381,22 @@ pub fn analyse(
                 r.verified = true;
                 return r;
             }
-            None => r
-                .tried
-                .push((label, set.len(), format!("no redo in {} checks", log.len()))),
+            None => {
+                // what the nearest candidate got wrong (the first cells), to see whether the world or the procedure is at fault
+                let bad: Vec<String> = best
+                    .map(|b| b.out.bad.into_iter().take(3).collect())
+                    .unwrap_or_default();
+                let why = if bad.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (nearest: {})", bad.join(" ; "))
+                };
+                r.tried.push((
+                    label,
+                    set.len(),
+                    format!("no redo in {} checks{why}", log.len()),
+                ))
+            }
         }
         if r.checks >= budget {
             break;
