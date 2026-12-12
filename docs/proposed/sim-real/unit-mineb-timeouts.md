@@ -83,3 +83,8 @@ had not flooded when they were mined. Net 21/30, so it was reverted (e675c22e).
 - C2, mid-pit water (s008, r6, t4) and s010: units under or in standing water that are parked twice per layer (`fill_above` not_confirmed, rescue fills, `unreachable at expert`).
 - t6: units sent back again and again at y -36..-40 with fall reflexes.
 - s015: a wall cell high over the floor holds back water. It must be mined and its outside cell plugged from the pillar, in one visit.
+- Stuck snapshots for the next unit: `$AIP_DATA/t26/out/stuck/sweep-mfix1-32cb-{real-mnb-t4,mine_b-s010}` (t4: 13 events, `unreachable` at u5/u6 then
+  `not_confirmed`). This unit did not read them (budget).
+- Not run on this branch: the full `scripts/bot/test.sh`. Run here: `leak_tests`, `work_unit` and `work_registries` pass, and clippy is clean on `src/work`. In the same
+  `--lib` run, 4 `build::` tests failed: 2 because `tools/order-ml` was not mounted, and `rails` / `sequence` for reasons not checked against main.
+  These are files the branch bot-test-clean is changing.
