@@ -21,6 +21,8 @@ pub mod edges;
 pub mod graph;
 pub mod machine_edges;
 pub mod plan;
+pub mod procs;
+pub mod repair;
 pub mod planfile;
 pub mod solve;
 pub mod static_order;
@@ -76,6 +78,8 @@ pub fn main(args: &[String]) -> i32 {
         Some("eval") => run_eval(&args[1..]),
         Some("static") => run_static(&args[1..]),
         Some("verify") => run_verify(&args[1..]),
+        Some("procs") => procs::main(&args[1..]),
+        Some("repair") => repair::main(&args[1..]),
         _ => Err(
             "usage: aipbot sequence plan|eval|static|verify ... (rust/aipbot/src/build/sequence/mod.rs)"
                 .into(),
