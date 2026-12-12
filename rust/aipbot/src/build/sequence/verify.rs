@@ -488,6 +488,11 @@ pub fn per_area(
                         .copied()
                         .filter(|(b, i)| keep.contains(&p.areas[*b as usize][*i as usize].c))
                         .collect();
+                    // VERIFY_MAX=n: only the first n steps of the area's world (profiling)
+                    let mut sub = sub;
+                    if let Some(n) = std::env::var("VERIFY_MAX").ok().and_then(|v| v.parse().ok()) {
+                        sub.truncate(n);
+                    }
                     let r = replay(d.clone(), m, p, &sub, Some(&keep), Some(a as u16));
                     eprintln!(
                         "AREA {a} steps={} replayed={} faults={} {:?} ticks={} secs={:.0}",

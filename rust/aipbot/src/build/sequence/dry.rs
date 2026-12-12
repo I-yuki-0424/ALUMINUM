@@ -67,6 +67,9 @@ pub struct Dry {
     pub interim: HashMap<[i32; 3], Vec<(String, String)>>,
     /// placements stop ticking only after at least this many ticks (water and circuits act late; set by the replay per step)
     pub min_ticks: usize,
+    /// cells (world) that changed during the last two steps' ticks: a running clock; their changes alone do not keep a step ticking
+    /// (they are still judged), so a build next to a clock costs a few ticks per step instead of the whole settle
+    bg: [std::collections::HashSet<[i32; 3]>; 2],
 }
 
 /// Properties the running machine sets, not the builder (Fable, 2026-12-06; build_t.js counts them as `dynamic`): compared nowhere here.
@@ -211,6 +214,7 @@ impl Dry {
             temps: Default::default(),
             interim: HashMap::new(),
             min_ticks: 0,
+            bg: Default::default(),
         }
     }
 
@@ -320,6 +324,7 @@ impl Dry {
     fn run(&mut self, max: usize, just: Option<[i32; 3]>) {
         let mut ch = self.take_changes();
         let mut quiet = 0;
+        let mut seen: std::collections::HashSet<[i32; 3]> = std::collections::HashSet::new();
         for t in 0..max {
             if (quiet >= 2 && t >= self.min_ticks) || self.idle() {
                 break;
@@ -328,8 +333,16 @@ impl Dry {
             TICKS.with(|t| t.set(t.get() + 1));
             let a = self.srv.handle(&J::o(vec![("op", J::st("tick"))]));
             let more = Self::changes_of(a.get("changes"));
-            quiet = if more.is_empty() { quiet + 1 } else { 0 };
+            let new = more.iter().any(|(w, _)| {
+                Some(Self::local(*w)) == just || !(self.bg[0].contains(w) || self.bg[1].contains(w))
+            });
+            quiet = if new { 0 } else { quiet + 1 };
+            seen.extend(more.iter().map(|(w, _)| *w));
             ch.extend(more);
+        }
+        if just.is_some() {
+            self.bg.swap(0, 1);
+            self.bg[0] = seen;
         }
         // a cell judged once per step, by the state it ends the step in (a rail bent and bent back, a piston through moving_piston and
         // back are no fault; what they moved elsewhere is judged there)

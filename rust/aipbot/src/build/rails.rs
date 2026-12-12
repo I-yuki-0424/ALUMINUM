@@ -1129,4 +1129,30 @@ mod tests {
         assert!(s.failed.is_empty(), "{:?}", s.failed);
         replay_seq(&par, &s);
     }
+
+    /// Main storage's grid of short powered tracks (x 45-48, z 182-183 and 185-186 at y 53): four tracks of two side by side, twice.
+    #[test]
+    fn plan_all_grid_of_short_powered_tracks() {
+        let mut g: Vec<(P, String, String)> = Vec::new();
+        for x in 0..4 {
+            for z in [0, 1, 3, 4] {
+                g.push(([x, 0, z], "powered_rail".into(), "north_south".into()));
+            }
+        }
+        for (name, free) in [
+            ("none", Box::new(|_: P| false) as Box<dyn Fn(P) -> bool>),
+            ("gap", Box::new(|p: P| p[1] == 0 && p[2] == 2)),
+        ] {
+            let s = plan_all(&g, &*free);
+            eprintln!("{name}: failed {:?}", s.failed);
+            if name == "gap" {
+                // a free cell between the rows: a temporary rail holds each inner track
+                assert!(s.failed.is_empty(), "{:?}", s.failed);
+                replay_seq(&g, &s);
+            } else {
+                // no free cell: an inner column has no plan (an open pattern, docs/proposed/build-order/unit-plan.md)
+                assert_eq!(s.failed.len(), 4, "{:?}", s.failed);
+            }
+        }
+    }
 }
