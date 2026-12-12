@@ -1,7 +1,8 @@
 """Train the pairwise precedence ranker on the pair rows of prep.py; report holdout numbers; export the better model.
   train.py DATA.pkl OUTDIR [--seeds N]
-Models: xgboost trees (CPU hist), lightgbm trees, a small MLP (torch, GPU when there is one). Holdout by spatial region (common.split).
+Models: xgboost trees (device cuda hist by default), lightgbm trees (CPU only, comparison), a small MLP (torch, GPU when there is one). Holdout by spatial region (common.split).
 Negative control: the same training with the labels shuffled must give chance on the holdout."""
+import os
 import sys
 import json
 import pickle
@@ -9,6 +10,18 @@ import time
 import numpy as np
 from common import split, pair_rows, wilson, fmt
 from feat import NF
+
+
+def device():
+    """GPU by default (owner 2026-12-12: training on the PC's RTX 3060 Ti, not the CPU); ORDERML_DEVICE=cpu forces the CPU for the comparison run."""
+    d = os.environ.get("ORDERML_DEVICE", "")
+    if d:
+        return d
+    try:
+        import torch
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        return "cpu"
 
 
 def logit(p):
@@ -29,10 +42,24 @@ def acc(model_p, X, y, hi):
     return k1, ksym
 
 
+FIT_SECONDS = {}
+
+
+def timed(name, fn, *a):
+    """Wall seconds of each model's fit, summed over the folds (printed at the end: the GPU / CPU comparison)."""
+    t = time.time()
+    r = fn(*a)
+    if name == "mlp" and device() == "cuda":
+        import torch
+        torch.cuda.synchronize()
+    FIT_SECONDS[name] = FIT_SECONDS.get(name, 0.0) + time.time() - t
+    return r
+
+
 def fit_xgb(X, y, Xv, yv, seed=0, n=600, depth=6, lr=0.05):
     import xgboost as xgb
-    m = xgb.XGBClassifier(n_estimators=n, max_depth=depth, learning_rate=lr, subsample=0.8, colsample_bytree=0.8, tree_method="hist",
-                          n_jobs=8, random_state=seed, early_stopping_rounds=40, eval_metric="logloss", min_child_weight=2)
+    m = xgb.XGBClassifier(n_estimators=n, max_depth=depth, learning_rate=lr, subsample=0.8, colsample_bytree=0.8, tree_method="hist", device=device(),
+                          n_jobs=4, random_state=seed, early_stopping_rounds=40, eval_metric="logloss", min_child_weight=2)
     m.fit(X, y, eval_set=[(Xv, yv)], verbose=False)
     return m
 
@@ -40,7 +67,7 @@ def fit_xgb(X, y, Xv, yv, seed=0, n=600, depth=6, lr=0.05):
 def fit_lgb(X, y, Xv, yv, seed=0):
     import lightgbm as lgb
     m = lgb.LGBMClassifier(n_estimators=600, learning_rate=0.05, num_leaves=48, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
-                           n_jobs=8, random_state=seed, verbose=-1, min_child_samples=5)
+                           n_jobs=4, random_state=seed, verbose=-1, min_child_samples=5)
     m.fit(X, y, eval_set=[(Xv, yv)], callbacks=[lgb.early_stopping(40, verbose=False)])
     return m
 
@@ -50,7 +77,7 @@ class MLP:
         import torch
         self.torch = torch
         torch.manual_seed(seed)
-        self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+        self.dev = device()
         self.h, self.L, self.epochs, self.lr, self.wd = hidden, layers, epochs, lr, wd
 
     def net(self):
@@ -171,8 +198,8 @@ def run_fold(hoods, f, keep_models=False):
     info = {"fold": f, "train_hoods": len(th), "valid_hoods": len(vh), "test_hoods": len(test), "dropped": dropped, "train_rows": len(X), "test_pairs": len(Xt) // 2}
     if len(X) < 50 or len(Xv) < 10 or len(Xt) < 2:
         return info, {}, None
-    models = {"xgb": fit_xgb(X, y, Xv, yv), "lgb": fit_lgb(X, y, Xv, yv)}
-    mlp = MLP().fit(X, y, Xv, yv)
+    models = {"xgb": timed("xgb", fit_xgb, X, y, Xv, yv), "lgb": timed("lgb", fit_lgb, X, y, Xv, yv)}
+    mlp = timed("mlp", lambda *a: MLP().fit(*a), X, y, Xv, yv)
     pred = {"xgb": lambda a: models["xgb"].predict_proba(a)[:, 1], "lgb": lambda a: models["lgb"].predict_proba(a)[:, 1], "mlp": mlp.predict}
     cnt = {}
     for name, p in pred.items():
@@ -231,6 +258,9 @@ def main():
         if f == 0:
             keep0 = keep
     res["pooled"] = {k: fmt(*v) for k, v in pooled.items()}
+    res["device"] = device()
+    res["fit_seconds"] = {k: round(v, 1) for k, v in FIT_SECONDS.items()}
+    print("device", device(), "fit seconds summed over the folds:", res["fit_seconds"])
     print("POOLED holdout accuracy over the decisive pairs of 5 spatial folds:")
     for k, v in res["pooled"].items():
         print("  ", k, v)
