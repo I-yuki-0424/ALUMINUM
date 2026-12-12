@@ -22,21 +22,33 @@ use super::areas::{seams, Areas, Split};
 use super::edges::{add, Cell, Graph, Model, Step, FACES};
 use super::planfile::{AreaStats, FStep};
 use super::static_order::{Click, Order};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use super::difficulty::{DIG, PLACE, WALK};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Eye to clicked point (build/place.rs, build/job.rs: the client picks up to 4.5 from the eye).
 pub const REACH: f64 = 4.4;
 pub const EYE: f64 = 1.62;
-/// The highest pillar the plan raises for the bot to stand on.
-pub const MAX_PILLAR: i32 = 64;
+/// Sneaking at the edge of the feet cell toward a free neighbour: the eye moves this far toward it (the body keeps 0.1 on the block)
+/// and drops to the sneaking height.
+pub const EDGE: f64 = 0.7;
+pub const SNEAK_EYE: f64 = 1.27;
 /// Ready steps within this many blocks of the bot are scored when it moves.
 const NEAR: i32 = 12;
 const COVER_CAP: usize = 64;
-const W_DIST: f64 = 0.3;
-const W_MID: f64 = 0.1;
-const W_PILLAR: f64 = 3.0;
+/// Seconds a step covered from a stance is worth when the next stance is scored (a covered step saves a later move).
+const V_COVER: f64 = 0.8;
+/// Seconds per block a stance is pulled toward the area's middle (the sweep ends there).
+const W_MID: f64 = 0.03;
+/// An access temporary costs its place and its dig.
+const TEMP_S: f64 = PLACE + DIG;
+/// The walk search goes on this many seconds past the first stance it finds, and pops at most BUDGET nodes (BUDGET_FAR when the
+/// first search finds none).
+const SLACK: f64 = 4.0;
+const BUDGET: usize = 4_000;
+const BUDGET_FAR: usize = 150_000;
 
 const FLOOR: u8 = 1;
 const PASS: u8 = 2;
@@ -112,6 +124,15 @@ fn eye(f: Cell) -> [f64; 3] {
     [f[0] as f64 + 0.5, f[1] as f64 + EYE, f[2] as f64 + 0.5]
 }
 
+/// The eye of a bot sneaking at the edge of feet cell f toward the horizontal direction d.
+pub fn edge_eye(f: Cell, d: Cell) -> [f64; 3] {
+    [
+        f[0] as f64 + 0.5 + EDGE * d[0] as f64,
+        f[1] as f64 + SNEAK_EYE,
+        f[2] as f64 + 0.5 + EDGE * d[2] as f64,
+    ]
+}
+
 /// The clicked point of a step on `c`: the centre of the face toward its click neighbour, or `c`'s centre.
 pub fn point(c: Cell, face: Option<u8>) -> [f64; 3] {
     let mut p = [c[0] as f64 + 0.5, c[1] as f64 + 0.5, c[2] as f64 + 0.5];
@@ -134,7 +155,11 @@ pub fn cdist(a: Cell, b: Cell) -> f64 {
 
 /// Reach, side and line of sight from feet cell `f` to the step on `c` (`face`); `blocked(v)`: a standing opaque block in v.
 pub fn sight(f: Cell, c: Cell, face: Option<u8>, blocked: &dyn Fn(Cell) -> bool) -> bool {
-    let e = eye(f);
+    sight_from(eye(f), c, face, blocked)
+}
+
+/// As `sight`, from the eye point e.
+pub fn sight_from(e: [f64; 3], c: Cell, face: Option<u8>, blocked: &dyn Fn(Cell) -> bool) -> bool {
     let p = point(c, face);
     if dist(e, p) > REACH {
         return false;
@@ -301,11 +326,14 @@ impl World {
     }
 }
 
-/// What an item of an area's new sequence is: a graph node, or a pillar block of the stance plan (T up, U down).
+/// What an item of an area's new sequence is: a graph node, an access temporary of the stance plan (T on, U off, with its click face),
+/// or a walk waypoint (W: the bot passes this feet cell; emitted where its route turns, so the stances' straight-line distances add up
+/// to the route walked).
 #[derive(Clone, Copy, Debug)]
 enum Item {
     Node(u32),
-    Pillar(char, Cell),
+    Access(char, Cell, Option<u8>),
+    Walk,
 }
 
 /// A step's action as the stance plan sees it.
@@ -351,6 +379,39 @@ struct Ctx<'a> {
     free_gates: Vec<u32>,
     ar: &'a Areas,
     split: &'a Split,
+    /// cells an access temporary may never take (`banned`)
+    ban: HashSet<Cell>,
+}
+
+/// Cells an access temporary may not take: the static order's no-temp cells (an observer's watched cell, beside redstone, beside
+/// scaffolding), derived and free cells, every face neighbour of a rail, a fluid, a waterlogged block or a redstone part (a dirt block
+/// there conducts power or changes a rail's shape), and the cell under a gravity block.
+fn banned(m: &Model, g: &Graph) -> HashSet<Cell> {
+    let mut b: HashSet<Cell> = g.no_temp.iter().chain(g.soft_no_temp.iter()).copied().collect();
+    b.extend(m.derived.keys().copied());
+    b.extend(m.free.iter().copied());
+    for (i, c) in m.cells.iter().enumerate() {
+        let n = m.name(i as u32);
+        if super::plan::redstone(n)
+            || n.ends_with("rail")
+            || fluid(n)
+            || n == "scaffolding"
+            || m.source(i as u32)
+            || m.logged(i as u32)
+        {
+            for d in FACES {
+                b.insert(add(*c, d));
+            }
+        }
+        if n.ends_with("sand")
+            || n == "gravel"
+            || n.ends_with("concrete_powder")
+            || n.ends_with("anvil")
+        {
+            b.insert(add(*c, [0, -1, 0]));
+        }
+    }
+    b
 }
 
 /// The per-area state of the stance plan.
@@ -359,8 +420,16 @@ struct Run<'c, 'a> {
     a: u16,
     /// per occupant id: 0 not yet, 1 standing, 2 removed (own area only)
     st: Vec<u8>,
-    pillar: Vec<Cell>,
-    pillar_set: HashSet<Cell>,
+    /// the access temporaries standing, in the order they were placed (taken down last in, first out at the area's end)
+    access: Vec<Cell>,
+    access_set: HashSet<Cell>,
+}
+
+const H4: [Cell; 4] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+
+/// The FACES index of direction d.
+fn face_of(d: Cell) -> u8 {
+    FACES.iter().position(|f| *f == d).unwrap_or(0) as u8
 }
 
 impl Run<'_, '_> {
@@ -374,7 +443,7 @@ impl Run<'_, '_> {
     }
 
     fn opaque(&self, v: Cell, r: u32) -> bool {
-        if v[1] < 0 || self.pillar_set.contains(&v) {
+        if v[1] < 0 || self.access_set.contains(&v) {
             return true;
         }
         match self.x.w.at(v) {
@@ -385,7 +454,7 @@ impl Run<'_, '_> {
 
     /// The body may be in v now (and v is not another area's blueprint cell).
     fn free(&self, v: Cell, r: u32) -> bool {
-        if self.pillar_set.contains(&v) {
+        if v[1] < 0 || self.access_set.contains(&v) {
             return false;
         }
         match self.x.w.at(v) {
@@ -405,7 +474,7 @@ impl Run<'_, '_> {
             return true;
         }
         let b = add(f, [0, -1, 0]);
-        if self.pillar_set.contains(&b) {
+        if self.access_set.contains(&b) {
             return true;
         }
         match self.x.w.at(b) {
@@ -421,13 +490,46 @@ impl Run<'_, '_> {
         f[1] >= 0 && self.free(f, r) && self.free(add(f, [0, 1, 0]), r) && self.floor_under(f, r)
     }
 
-    /// Legal from f for the task t (at global rank r), standability of f checked by the caller.
+    /// An access temporary may take c: a cell no blueprint block and no temporary of the static order ever holds, nor the two cells
+    /// above it (the walk on it stays open for the whole build), in a column of this area, not `banned`.
+    fn allowed(&self, c: Cell) -> bool {
+        let w = &self.x.w;
+        c[1] >= 0
+            && w.at(c).is_none()
+            && w.at(add(c, [0, 1, 0])).is_none()
+            && w.at(add(c, [0, 2, 0])).is_none()
+            && !self.access_set.contains(&c)
+            && self.x.split.at(c[0], c[2]) == self.a
+            && !self.x.ban.contains(&c)
+    }
+
+    /// Legal from f for the task t (at global rank r), standability of f checked by the caller: from the eye over the feet cell's
+    /// centre, or sneaking at the edge toward a free neighbour (`edge_eye`: the body overhangs that neighbour).
     fn reaches(&self, f: Cell, t: &Task, r: u32) -> bool {
         let head = add(f, [0, 1, 0]);
         if t.places() && (t.c == f || t.c == head) {
             return false;
         }
-        if !sight(f, t.c, t.face, &|v| self.opaque(v, r)) {
+        let p = point(t.c, t.face);
+        if dist(eye(f), p) > REACH + EDGE + 0.01 {
+            return false;
+        }
+        let blocked = |v: Cell| self.opaque(v, r);
+        let mut ok = sight(f, t.c, t.face, &blocked);
+        if !ok {
+            for d in H4 {
+                let n = add(f, d);
+                let nh = add(n, [0, 1, 0]);
+                if n == t.c || nh == t.c || !self.free(n, r) || !self.free(nh, r) {
+                    continue;
+                }
+                if sight_from(edge_eye(f, d), t.c, t.face, &blocked) {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+        if !ok {
             return false;
         }
         // a block placed beside the body must leave a way out
@@ -435,13 +537,11 @@ impl Run<'_, '_> {
             && (t.c[1] == f[1] || t.c[1] == f[1] + 1)
             && (t.c[0] - f[0]).abs() + (t.c[2] - f[2]).abs() == 1
         {
-            let out = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
-                .iter()
-                .any(|d| {
-                    let n = add(f, *d);
-                    let nh = add(n, [0, 1, 0]);
-                    n != t.c && nh != t.c && self.free(n, r) && self.free(nh, r)
-                });
+            let out = H4.iter().any(|d| {
+                let n = add(f, *d);
+                let nh = add(n, [0, 1, 0]);
+                n != t.c && nh != t.c && self.free(n, r) && self.free(nh, r)
+            });
             if !out {
                 return false;
             }
@@ -464,44 +564,194 @@ impl Run<'_, '_> {
             }
         }
     }
+}
 
-    /// A pillar under f: the cells to raise (bottom first), or None (no column of free cells the area owns down to a floor).
-    fn pillar_to(&self, f: Cell, r: u32) -> Option<Vec<Cell>> {
-        let g = self.x.g;
-        let mut cells = Vec::new();
-        let mut y = f[1] - 1;
-        loop {
-            if y < 0 {
-                break;
-            }
-            let c = [f[0], y, f[2]];
-            if self.pillar_set.contains(&c) {
-                break;
-            }
-            if let Some(id) = self.x.w.at(c) {
-                let oc = &self.x.w.occ[id as usize];
-                if oc.area == self.a && oc.cls & FLOOR != 0 && self.standing(id, r) {
-                    break;
-                }
-                return None;
-            }
-            if self.x.split.at(c[0], c[2]) != self.a
-                || g.no_temp.contains(&c)
-                || g.soft_no_temp.contains(&c)
-                || self.x.m.derived.contains_key(&c)
-                || self.x.m.free.contains(&c)
-            {
-                return None;
-            }
-            cells.push(c);
-            if cells.len() as i32 > MAX_PILLAR {
-                return None;
-            }
-            y -= 1;
+/// A node of the walk search: a feet cell, the seconds to get there, and the access blocks placed on the way in (at most two: a stair
+/// step over open air needs the block under it first).
+struct SNode {
+    c: Cell,
+    cost: f64,
+    parent: u32,
+    built: [Option<(Cell, u8)>; 2],
+    /// the nearest ancestor (or self) that placed blocks
+    vlink: u32,
+}
+
+const NONE: u32 = u32::MAX;
+
+fn vhas(nodes: &[SNode], i: u32, c: Cell) -> bool {
+    let mut j = if nodes[i as usize].built[0].is_some() {
+        i
+    } else {
+        nodes[i as usize].vlink
+    };
+    while j != NONE {
+        let n = &nodes[j as usize];
+        if n.built.iter().flatten().any(|b| b.0 == c) {
+            return true;
         }
-        cells.reverse();
-        Some(cells)
+        j = n.vlink;
     }
+    false
+}
+
+/// Best-first search over the bot's cell graph from `from` (walk: a neighbour on the same level, one up with the head clear, a drop
+/// of up to 3; with `build`, also a bridge block under a level neighbour, placed from the edge, and a stair block, the cell under it
+/// first when that is air). Every node popped goes to `eval` (Some(score): a stance); the search ends `SLACK` seconds after the first
+/// stance, or after `budget` nodes. Returns the nodes and the best stance's index.
+fn search(
+    run: &Run,
+    from: Cell,
+    r: u32,
+    build: bool,
+    budget: usize,
+    eval: &mut dyn FnMut(Cell, f64) -> Option<f64>,
+) -> Option<(Vec<SNode>, u32)> {
+    let mut nodes = vec![SNode {
+        c: from,
+        cost: 0.0,
+        parent: NONE,
+        built: [None, None],
+        vlink: NONE,
+    }];
+    let mut best_at: HashMap<Cell, f64> = HashMap::new();
+    best_at.insert(from, 0.0);
+    let mut closed: HashSet<Cell> = HashSet::new();
+    let mut heap: BinaryHeap<Reverse<(u64, u32)>> = BinaryHeap::new();
+    heap.push(Reverse((0, 0)));
+    let mut best: Option<(f64, u32)> = None;
+    let mut first: Option<f64> = None;
+    let mut pops = 0usize;
+    let up = [0, 1, 0];
+    let down = [0, -1, 0];
+    while let Some(Reverse((_, i))) = heap.pop() {
+        let (f, cost) = (nodes[i as usize].c, nodes[i as usize].cost);
+        if !closed.insert(f) {
+            continue;
+        }
+        pops += 1;
+        if pops > budget || first.is_some_and(|c| cost > c + SLACK) {
+            break;
+        }
+        if let Some(s) = eval(f, cost) {
+            first.get_or_insert(cost);
+            if best.is_none_or(|b| s > b.0) {
+                best = Some((s, i));
+            }
+        }
+        let mut next: Vec<(Cell, f64, [Option<(Cell, u8)>; 2])> = Vec::new();
+        {
+            let vh = |c: Cell| vhas(&nodes, i, c);
+            let free = |c: Cell| run.free(c, r) && !vh(c);
+            let floor = |c: Cell| run.floor_under(c, r) || vh(add(c, down));
+            let head_clear = free(add(f, [0, 2, 0]));
+            for d in H4 {
+                let n = add(f, d);
+                let n1 = add(n, up);
+                if free(n) && free(n1) {
+                    if floor(n) {
+                        next.push((n, WALK, [None, None]));
+                        continue;
+                    }
+                    let mut dropped = false;
+                    for k in 1..=3 {
+                        let m = [n[0], n[1] - k, n[2]];
+                        if m[1] < 0 || !free(m) {
+                            break;
+                        }
+                        if floor(m) {
+                            next.push((m, WALK + 0.05 * k as f64, [None, None]));
+                            dropped = true;
+                            break;
+                        }
+                    }
+                    if !dropped && build && f[1] > 0 {
+                        let b = add(n, down);
+                        if run.allowed(b) && !vh(b) {
+                            next.push((
+                                n,
+                                WALK + TEMP_S,
+                                [Some((b, face_of([-d[0], 0, -d[2]]))), None],
+                            ));
+                        }
+                    }
+                }
+                if head_clear {
+                    let u2 = add(n1, up);
+                    if free(n1) && free(u2) {
+                        if floor(n1) {
+                            next.push((n1, WALK * 1.5, [None, None]));
+                        } else if build && free(n) && run.allowed(n) && !vh(n) {
+                            let nb = add(n, down);
+                            if floor(n) {
+                                next.push((n1, WALK * 1.5 + TEMP_S, [Some((n, 0)), None]));
+                            } else if f[1] > 0 && run.allowed(nb) && !vh(nb) {
+                                next.push((
+                                    n1,
+                                    WALK * 1.5 + 2.0 * TEMP_S,
+                                    [Some((nb, face_of([-d[0], 0, -d[2]]))), Some((n, 0))],
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let vl = if nodes[i as usize].built[0].is_some() {
+            i
+        } else {
+            nodes[i as usize].vlink
+        };
+        for (c2, dc, built) in next {
+            if closed.contains(&c2) {
+                continue;
+            }
+            let nc = cost + dc;
+            if best_at.get(&c2).is_some_and(|&b| b <= nc) {
+                continue;
+            }
+            best_at.insert(c2, nc);
+            let k = nodes.len() as u32;
+            nodes.push(SNode {
+                c: c2,
+                cost: nc,
+                parent: i,
+                built,
+                vlink: vl,
+            });
+            heap.push(Reverse(((nc * 1000.0) as u64, k)));
+        }
+    }
+    best.map(|(_, i)| (nodes, i))
+}
+
+/// Walk the found route: its access blocks become T steps (stance: the cell the bot stands in when it places them), its turns W steps.
+fn commit(run: &mut Run, out: &mut AreaOut, nodes: &[SNode], i: u32) -> Cell {
+    let mut path = Vec::new();
+    let mut j = i;
+    while j != NONE {
+        path.push(j as usize);
+        j = nodes[j as usize].parent;
+    }
+    path.reverse();
+    let sub = |a: Cell, b: Cell| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    for w in 1..path.len() {
+        let (p, u) = (&nodes[path[w - 1]], &nodes[path[w]]);
+        for b in u.built.iter().flatten() {
+            out.items.push((Item::Access('T', b.0, Some(b.1)), p.c));
+            run.access.push(b.0);
+            run.access_set.insert(b.0);
+            out.access += 1;
+        }
+        if w + 1 < path.len() {
+            let nx = &nodes[path[w + 1]];
+            if nx.built[0].is_none() && sub(u.c, p.c) != sub(nx.c, u.c) {
+                out.items.push((Item::Walk, u.c));
+                out.waypoints += 1;
+            }
+        }
+    }
+    nodes[i as usize].c
 }
 
 /// The stance plan of every area: the new per-area sequences with a stance per step, the seams recomputed, the stats.
@@ -509,17 +759,23 @@ pub struct Stances {
     pub areas: Areas,
     pub steps: Vec<Vec<FStep>>,
     pub stats: Vec<AreaStats>,
-    /// per area, per step: the graph node (None: a pillar block of the stance plan)
+    /// per area, per step: the graph node (None: an access temporary or a waypoint of the stance plan)
     pub nodes: Vec<Vec<Option<u32>>>,
-    /// steps no legal stance was found for (given the nearest cell in reach)
+    /// steps no stance reachable by walking was found for (given the nearest cell in reach)
     pub forced: usize,
+    /// access temporaries placed (each also taken down: as many U steps)
     pub pillars: usize,
+    /// W steps
+    pub waypoints: usize,
+    /// the static order's temporaries (T and R steps)
+    pub order_temps: usize,
 }
 
 struct AreaOut {
     items: Vec<(Item, Cell)>,
     forced: usize,
-    pillars: usize,
+    access: usize,
+    waypoints: usize,
 }
 
 /// Plan the stances of every area (`threads` areas at a time).
@@ -562,6 +818,7 @@ pub fn sequence(
         free_gates,
         ar,
         split,
+        ban: banned(m, g),
     };
     let n = ar.queues.len();
     let next = AtomicUsize::new(0);
@@ -588,7 +845,8 @@ pub fn sequence(
             o.unwrap_or(AreaOut {
                 items: Vec::new(),
                 forced: 0,
-                pillars: 0,
+                access: 0,
+                waypoints: 0,
             })
         })
         .collect();
@@ -607,7 +865,7 @@ pub fn sequence(
     let mut steps = Vec::with_capacity(n);
     let mut stats = Vec::with_capacity(n);
     let mut nodes = Vec::with_capacity(n);
-    let (mut forced, mut pillars) = (0, 0);
+    let (mut forced, mut pillars, mut waypoints, mut order_temps) = (0, 0, 0, 0);
     for out in &outs {
         let mut v = Vec::with_capacity(out.items.len());
         nodes.push(
@@ -624,10 +882,14 @@ pub fn sequence(
         );
         let (mut walk, mut stances) = (0.0, 0);
         let mut last: Option<Cell> = None;
+        let mut last_work: Option<Cell> = None;
         for (it, f) in &out.items {
             let st = match it {
                 Item::Node(nd) => {
                     let t = task_of(m, g, o, *nd);
+                    if matches!(t.kind, 'T' | 'R') {
+                        order_temps += 1;
+                    }
                     FStep {
                         kind: t.kind,
                         c: t.c,
@@ -636,20 +898,32 @@ pub fn sequence(
                         stance: Some(*f),
                     }
                 }
-                Item::Pillar(k, c) => FStep {
+                Item::Access(k, c, face) => FStep {
                     kind: *k,
                     c: *c,
-                    face: (*k == 'T').then_some(0),
+                    face: *face,
+                    deps: Vec::new(),
+                    stance: Some(*f),
+                },
+                Item::Walk => FStep {
+                    kind: 'W',
+                    c: *f,
+                    face: None,
                     deps: Vec::new(),
                     stance: Some(*f),
                 },
             };
-            if last != Some(*f) {
+            if let Some(l) = last {
+                walk += cdist(l, *f);
+            }
+            last = Some(*f);
+            // a stance = a run of work steps from one feet cell (waypoints are not stances)
+            if st.kind != 'W' && last_work != Some(*f) {
                 stances += 1;
-                if let Some(l) = last {
-                    walk += cdist(l, *f);
-                }
-                last = Some(*f);
+                last_work = Some(*f);
+            }
+            if st.kind == 'W' {
+                last_work = None;
             }
             v.push(st);
         }
@@ -662,7 +936,8 @@ pub fn sequence(
         });
         steps.push(v);
         forced += out.forced;
-        pillars += out.pillars;
+        pillars += out.access;
+        waypoints += out.waypoints;
     }
     Stances {
         areas,
@@ -671,6 +946,8 @@ pub fn sequence(
         nodes,
         forced,
         pillars,
+        waypoints,
+        order_temps,
     }
 }
 
@@ -684,7 +961,8 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
     let mut out = AreaOut {
         items: Vec::with_capacity(q.len() + 16),
         forced: 0,
-        pillars: 0,
+        access: 0,
+        waypoints: 0,
     };
     if q.is_empty() {
         return out;
@@ -693,14 +971,14 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
         x,
         a,
         st: vec![0; x.w.occ.len()],
-        pillar: Vec::new(),
-        pillar_set: HashSet::new(),
+        access: Vec::new(),
+        access_set: HashSet::new(),
     };
     let mut local: HashMap<u32, u32> = HashMap::with_capacity(q.len());
     for (k, &n) in q.iter().enumerate() {
         local.insert(n, k as u32);
     }
-    // the area's middle (x, z) and the start: its column farthest from the middle
+    // the area's middle (x, z) and the start: its column farthest from the middle, on the ground
     let (mut sx, mut sz) = (0.0, 0.0);
     for t in &tasks {
         sx += t.c[0] as f64;
@@ -728,113 +1006,70 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
         }
     }
     let mut head = 0usize;
-    let mut cur: Option<Cell> = None;
+    let mut cur: Cell = start;
     let mut left = q.len();
     // gates with no predecessors complete at once
     let mut gate_stack: Vec<u32> = x.free_gates.clone();
-    let mut first = true;
+    drain(
+        x,
+        &mut gate_stack,
+        &mut unmet,
+        &local,
+        &done,
+        &mut ready,
+        &mut grid,
+        &tasks,
+        &pullable,
+    );
     while left > 0 {
-        if first {
-            first = false;
-            drain(
-                x,
-                &mut gate_stack,
-                &mut unmet,
-                &local,
-                &done,
-                &mut ready,
-                &mut grid,
-                &tasks,
-                &pullable,
-            );
-        }
         while head < q.len() && done[head] {
             head += 1;
         }
-        // the candidates: the head and the ready steps near the bot
+        // from where the bot stands: the lowest legal step among the head and the ready steps near it
         let r_head = x.rank[q[head] as usize];
         let mut pick: Option<usize> = None;
-        if let Some(f) = cur {
-            if run.standable(f, r_head)
-                || run.pillar.last().is_some_and(|t| add(*t, [0, 1, 0]) == f)
-            {
-                let mut best = usize::MAX;
-                let consider = |k: usize, best: &mut usize| {
-                    if k < *best && !done[k] && run.reaches(f, &tasks[k], x.rank[q[k] as usize]) {
-                        *best = k;
-                    }
-                };
-                consider(head, &mut best);
-                let b = bucket(f);
-                for dx in -1..=1 {
-                    for dy in -1..=1 {
-                        for dz in -1..=1 {
-                            if let Some(v) = grid.get(&(b.0 + dx, b.1 + dy, b.2 + dz)) {
-                                for &k in v {
-                                    consider(k as usize, &mut best);
-                                }
+        if run.standable(cur, r_head) {
+            let f = cur;
+            let mut best = usize::MAX;
+            let consider = |k: usize, best: &mut usize| {
+                if k < *best && !done[k] && run.reaches(f, &tasks[k], x.rank[q[k] as usize]) {
+                    *best = k;
+                }
+            };
+            consider(head, &mut best);
+            let b = bucket(f);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(v) = grid.get(&(b.0 + dx, b.1 + dy, b.2 + dz)) {
+                            for &k in v {
+                                consider(k as usize, &mut best);
                             }
                         }
                     }
                 }
-                if best != usize::MAX {
-                    pick = Some(best);
-                }
             }
-        }
-        // the static order's own pillars: a temporary on the block under it is placed by jumping (stance = its cell, the bot then
-        // stands on it); a temporary right under the bot is dug down from on top (stance = the cell above it)
-        let (mut jump, mut dig) = (false, false);
-        if pick.is_none() {
-            let t = tasks[head];
-            let above = add(t.c, [0, 1, 0]);
-            if t.kind == 'U' && cur == Some(above) {
-                pick = Some(head);
-                dig = true;
-            } else if t.kind == 'T'
-                && t.face == Some(0)
-                && run.free(t.c, r_head)
-                && run.free(above, r_head)
-                && run.free(add(above, [0, 1, 0]), r_head)
-                && run.floor_under(t.c, r_head)
-                && cur.is_none_or(|f| cdist(f, t.c) <= 8.0)
-            {
-                leave_pillar(&mut run, &mut out, t.c);
-                cur = Some(t.c);
-                pick = Some(head);
-                jump = true;
+            if best != usize::MAX {
+                pick = Some(best);
             }
         }
         let k = match pick {
             Some(k) => k,
-            None => {
-                let k = move_to(
-                    &mut run, &mut out, &tasks, q, head, &ready, &grid, &done, &mut cur, start,
-                    &dmid,
-                );
-                match k {
-                    Some(k) => k,
-                    None => {
-                        // nothing legal anywhere: the head from the nearest cell in reach
-                        let t = tasks[head];
-                        let f = forced_stance(&t, cur.unwrap_or(start));
-                        leave_pillar(&mut run, &mut out, f);
-                        out.forced += 1;
-                        cur = Some(f);
-                        head
-                    }
+            None => match move_to(
+                &mut run, &mut out, &tasks, q, head, &ready, &grid, &done, &mut cur, &dmid,
+            ) {
+                Some(k) => k,
+                None => {
+                    // nothing legal anywhere the bot can get to: the head from the nearest cell in reach
+                    let t = tasks[head];
+                    cur = forced_stance(&t, cur);
+                    out.forced += 1;
+                    head
                 }
-            }
+            },
         };
-        // do step k from cur
-        let f = cur.unwrap_or(start);
-        out.items.push((Item::Node(q[k]), f));
+        out.items.push((Item::Node(q[k]), cur));
         run.apply(&tasks[k]);
-        if jump {
-            cur = Some(add(tasks[k].c, [0, 1, 0]));
-        } else if dig {
-            cur = Some(tasks[k].c);
-        }
         done[k] = true;
         left -= 1;
         if ready.remove(&(k as u32)) {
@@ -842,7 +1077,6 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
                 v.retain(|&j| j != k as u32);
             }
         }
-        // successors
         gate_stack.push(q[k]);
         drain(
             x,
@@ -856,8 +1090,31 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
             &pullable,
         );
     }
-    if let Some(f) = cur {
-        leave_pillar(&mut run, &mut out, [f[0] + 1000, f[1], f[2]]);
+    // the access temporaries come down last in, first out: the route back is the way up
+    let r_end = u32::MAX - 1;
+    while let Some(&t) = run.access.last() {
+        let task = Task {
+            kind: 'U',
+            c: t,
+            face: None,
+        };
+        let on_top = add(t, [0, 1, 0]);
+        let mut eval = |f: Cell, cost: f64| -> Option<f64> {
+            (f != on_top && run.standable(f, r_end) && run.reaches(f, &task, r_end)).then_some(-cost)
+        };
+        let found = search(&run, cur, r_end, false, BUDGET_FAR, &mut eval);
+        match found {
+            Some((nodes, i)) => {
+                cur = commit(&mut run, &mut out, &nodes, i);
+            }
+            None => {
+                cur = forced_stance(&task, cur);
+                out.forced += 1;
+            }
+        }
+        out.items.push((Item::Access('U', t, None), cur));
+        run.access.pop();
+        run.access_set.remove(&t);
     }
     out
 }
@@ -893,7 +1150,7 @@ fn drain(
     }
 }
 
-/// The nearest feet cell whose eye reaches the task's point (any standability): a forced stance.
+/// The nearest feet cell whose eye reaches the task's point (any standability, any route): a forced stance.
 fn forced_stance(t: &Task, from: Cell) -> Cell {
     let p = point(t.c, t.face);
     let mut best: Option<(f64, Cell)> = None;
@@ -918,24 +1175,8 @@ fn forced_stance(t: &Task, from: Cell) -> Cell {
     best.map_or(t.c, |b| b.1)
 }
 
-/// Before the bot stands at `to`: dig down its pillar (from the top) unless `to` is on the same column above its base.
-fn leave_pillar(run: &mut Run, out: &mut AreaOut, to: Cell) {
-    let Some(&base) = run.pillar.first() else {
-        return;
-    };
-    let same = to[0] == base[0] && to[2] == base[2] && to[1] > base[1];
-    while let Some(&top) = run.pillar.last() {
-        if same && top[1] < to[1] {
-            break;
-        }
-        out.items
-            .push((Item::Pillar('U', top), add(top, [0, 1, 0])));
-        run.pillar.pop();
-        run.pillar_set.remove(&top);
-    }
-}
-
-/// Choose the next stance (cur moves; pillar blocks are emitted) and return the step to do from it, or None.
+/// Choose the next stance: the best-scoring cell the bot can walk to (building access blocks on the way where it must), scored by the
+/// ready steps it covers less the seconds of the route; returns the step to do from it, or None (cur unchanged).
 #[allow(clippy::too_many_arguments)]
 fn move_to(
     run: &mut Run,
@@ -946,12 +1187,11 @@ fn move_to(
     ready: &BTreeSet<u32>,
     grid: &HashMap<(i32, i32, i32), Vec<u32>>,
     done: &[bool],
-    cur: &mut Option<Cell>,
-    start: Cell,
+    cur: &mut Cell,
     dmid: &dyn Fn(Cell) -> f64,
 ) -> Option<usize> {
     let x = run.x;
-    let from = cur.unwrap_or(start);
+    let from = *cur;
     let r = x.rank[q[head] as usize];
     // the steps scored: the head, the ready steps near the bot (nearest 256), the 16 lowest ready steps
     let mut near: Vec<(f64, usize)> = Vec::new();
@@ -989,8 +1229,7 @@ fn move_to(
     targets.extend(near.iter().take(8).map(|p| p.1));
     targets.extend(low.iter().take(4));
     // candidate feet cells around the targets
-    let mut seen: HashSet<Cell> = HashSet::new();
-    let mut cands: Vec<Cell> = Vec::new();
+    let mut cands: HashSet<Cell> = HashSet::new();
     for &k in &targets {
         let t = &tasks[k];
         let p = point(t.c, t.face);
@@ -1002,94 +1241,57 @@ fn move_to(
             for dz in -5..=5 {
                 for y in y0.max(0)..=y1 {
                     let f = [p[0].floor() as i32 + dx, y, p[2].floor() as i32 + dz];
-                    if dist(eye(f), p) <= REACH && seen.insert(f) {
-                        cands.push(f);
+                    if dist(eye(f), p) <= REACH + EDGE {
+                        cands.insert(f);
                     }
                 }
             }
         }
     }
-    let cover = |run: &Run, f: Cell| -> (usize, Option<usize>) {
-        let e = eye(f);
-        let mut n = 0;
-        let mut first: Option<usize> = None;
-        for &k in &scored {
-            let t = &tasks[k];
-            if dist(e, point(t.c, t.face)) > REACH {
-                continue;
+    let mut firsts: HashMap<Cell, usize> = HashMap::new();
+    let found = {
+        let run_ro: &Run = run;
+        let mut eval = |f: Cell, cost: f64| -> Option<f64> {
+            if !cands.contains(&f) {
+                return None;
             }
-            if run.reaches(f, t, x.rank[q[k] as usize]) {
-                n += 1;
-                if first.is_none_or(|j| k < j) {
-                    first = Some(k);
+            let e = eye(f);
+            let mut n = 0;
+            let mut first: Option<usize> = None;
+            for &k in &scored {
+                let t = &tasks[k];
+                if dist(e, point(t.c, t.face)) > REACH + EDGE {
+                    continue;
                 }
-                if n >= COVER_CAP {
-                    break;
+                if run_ro.reaches(f, t, x.rank[q[k] as usize]) {
+                    n += 1;
+                    if first.is_none_or(|j| k < j) {
+                        first = Some(k);
+                    }
+                    if n >= COVER_CAP {
+                        break;
+                    }
                 }
             }
-        }
-        (n, first)
-    };
-    // standable now (a pillar top the bot stands on counts: it is in pillar_set)
-    let mut best: Option<(f64, Cell, usize)> = None;
-    for &f in &cands {
-        if !run.standable(f, r) {
-            continue;
-        }
-        let (n, first) = cover(run, f);
-        let Some(k) = first else { continue };
-        let s = n as f64 - W_DIST * cdist(f, from) - W_MID * dmid(f);
-        if best.is_none_or(|b| s > b.0) {
-            best = Some((s, f, k));
-        }
-    }
-    if let Some((_, f, k)) = best {
-        leave_pillar(run, out, f);
-        *cur = Some(f);
-        return Some(k);
-    }
-    // a pillar
-    let mut bestp: Option<(f64, Cell, usize, Vec<Cell>)> = None;
-    for &f in &cands {
-        if !(run.free(f, r) && run.free(add(f, [0, 1, 0]), r)) {
-            continue;
-        }
-        // the bot's own pillar column: extend from its top
-        let Some(cells) = run.pillar_to(f, r) else {
-            continue;
+            let k = first?;
+            firsts.insert(f, k);
+            Some(n as f64 * V_COVER - cost - W_MID * dmid(f))
         };
-        if cells.is_empty() {
-            continue;
+        match search(run_ro, from, r, true, BUDGET, &mut eval) {
+            Some(v) => Some(v),
+            None => search(run_ro, from, r, true, BUDGET_FAR, &mut eval),
         }
-        let (n, first) = cover(run, f);
-        let Some(k) = first else { continue };
-        let s = n as f64
-            - W_PILLAR * cells.len() as f64
-            - W_DIST * cdist(cells[0], from)
-            - W_MID * dmid(f);
-        if bestp.as_ref().is_none_or(|b| s > b.0) {
-            bestp = Some((s, f, k, cells));
-        }
-    }
-    let (_, f, k, cells) = bestp?;
-    leave_pillar(run, out, f);
-    // the base may have changed when the old pillar came down: recompute
-    let cells = run
-        .pillar_to(f, r)
-        .filter(|c| !c.is_empty())
-        .unwrap_or(cells);
-    for c in cells {
-        out.items.push((Item::Pillar('T', c), c));
-        run.pillar.push(c);
-        run.pillar_set.insert(c);
-    }
-    out.pillars += 1;
-    *cur = Some(f);
-    Some(k)
+    };
+    let (nodes, i) = found?;
+    let f = commit(run, out, &nodes, i);
+    *cur = f;
+    firsts.get(&f).copied()
 }
 
 /// The independent check of a version 2 plan: per area, its own steps replayed in order with their own standing set (other areas'
-/// blocks are not modelled: the planner is stricter there). Returns one line per step whose stance is not legal.
+/// blocks are not modelled: the planner is stricter there). Every stance must be standable, reach its step (from the eye over the
+/// feet cell, or sneaking at an edge over a free neighbour), and be reachable by walking from the stance before it (`walkable`: one
+/// up with the head clear, drops of up to 3, over the ground and the area's standing blocks). Returns one line per bad step.
 pub fn check(m: &Model, areas: &[Vec<FStep>]) -> Vec<String> {
     let mut bad = Vec::new();
     for (a, q) in areas.iter().enumerate() {
@@ -1100,6 +1302,7 @@ pub fn check(m: &Model, areas: &[Vec<FStep>]) -> Vec<String> {
             .collect();
         // standing: cell -> class
         let mut st: HashMap<Cell, u8> = HashMap::new();
+        let mut prev: Option<Cell> = None;
         for (k, s) in q.iter().enumerate() {
             let Some(f) = s.stance else {
                 bad.push(format!("area {a} step {k}: no stance"));
@@ -1107,28 +1310,41 @@ pub fn check(m: &Model, areas: &[Vec<FStep>]) -> Vec<String> {
             };
             let places = matches!(s.kind, 'P' | 'B' | 'T' | 'R');
             let head = add(f, [0, 1, 0]);
-            let body_ok = |v: Cell| st.get(&v).is_none_or(|c| c & PASS != 0);
-            let pillar_jump = s.kind == 'T' && f == s.c;
-            let dig_down = s.kind == 'U' && f == add(s.c, [0, 1, 0]);
+            let body_ok = |v: Cell| v[1] >= 0 && st.get(&v).is_none_or(|c| c & PASS != 0);
             let mut why = Vec::new();
             if f[1] < 0 {
                 why.push("feet under the ground");
             }
-            if places && !pillar_jump && (f == s.c || head == s.c) {
+            if places && (f == s.c || head == s.c) {
                 why.push("in the body");
             }
             if !body_ok(f) || !body_ok(head) {
                 why.push("feet or head blocked");
             }
-            let under = add(f, [0, -1, 0]);
-            if f[1] > 0 && st.get(&under).is_none_or(|c| c & FLOOR == 0) && !dig_down {
+            let floor = |v: Cell| v[1] == 0 || st.get(&add(v, [0, -1, 0])).is_some_and(|c| c & FLOOR != 0);
+            if !floor(f) {
                 why.push("nothing to stand on");
             }
-            if !pillar_jump && !dig_down {
+            if let Some(p) = prev {
+                if p != f && !walkable(p, f, &body_ok, &floor) {
+                    why.push("no walk from the stance before");
+                }
+            }
+            prev = Some(f);
+            if s.kind != 'W' {
                 let face = if places { s.face } else { None };
-                if !sight(f, s.c, face, &|v| {
-                    v[1] < 0 || st.get(&v).is_some_and(|c| c & SEE == 0)
-                }) {
+                let blocked = |v: Cell| v[1] < 0 || st.get(&v).is_some_and(|c| c & SEE == 0);
+                let seen = sight(f, s.c, face, &blocked)
+                    || H4.iter().any(|d| {
+                        let n = add(f, *d);
+                        let nh = add(n, [0, 1, 0]);
+                        n != s.c
+                            && nh != s.c
+                            && body_ok(n)
+                            && body_ok(nh)
+                            && sight_from(edge_eye(f, *d), s.c, face, &blocked)
+                    });
+                if !seen {
                     why.push("out of reach or sight");
                 }
                 if let Some(fc) = face {
@@ -1169,6 +1385,53 @@ pub fn check(m: &Model, areas: &[Vec<FStep>]) -> Vec<String> {
         }
     }
     bad
+}
+
+/// A walk from feet cell `p` to `f` (breadth first, up to 20,000 cells): level, one up with the head clear, drops of up to 3.
+fn walkable(p: Cell, f: Cell, body_ok: &dyn Fn(Cell) -> bool, floor: &dyn Fn(Cell) -> bool) -> bool {
+    let mut seen: HashSet<Cell> = HashSet::new();
+    let mut q = std::collections::VecDeque::new();
+    seen.insert(p);
+    q.push_back(p);
+    while let Some(c) = q.pop_front() {
+        if c == f {
+            return true;
+        }
+        if seen.len() > 20_000 {
+            return false;
+        }
+        let up = [0, 1, 0];
+        let head_clear = body_ok(add(c, [0, 2, 0]));
+        for d in H4 {
+            let n = add(c, d);
+            let n1 = add(n, up);
+            let mut nexts: Vec<Cell> = Vec::new();
+            if body_ok(n) && body_ok(n1) {
+                if floor(n) {
+                    nexts.push(n);
+                } else {
+                    for k in 1..=3 {
+                        let m = [n[0], n[1] - k, n[2]];
+                        if !body_ok(m) {
+                            break;
+                        }
+                        if floor(m) {
+                            nexts.push(m);
+                            break;
+                        }
+                    }
+                }
+            } else if head_clear && body_ok(n1) && body_ok(add(n1, up)) && floor(n1) {
+                nexts.push(n1);
+            }
+            for v in nexts {
+                if seen.insert(v) {
+                    q.push_back(v);
+                }
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]

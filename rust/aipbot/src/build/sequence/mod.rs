@@ -798,7 +798,7 @@ pub fn make2_model(
     let difficulty: Vec<f64> = st.stats.iter().map(|s| s.difficulty).collect();
     let busy: f64 = sc.busy_s.iter().sum();
     let line = format!(
-        "cells={} bots={bots} steps={steps} stances={stances} blocks_per_stance={:.2} walk_per_block={:.3} difficulty_min={:.0} difficulty_max={:.0} seam={} blocked_s_total={:.0} blocked_s_worst={:.0} finish_s={:.0} secs={secs:.1} split={} spread={:.3} blocked_share={:.4} wait_max={:.0} busy_s={busy:.0} cut_deep={}/{} forced={} pillars={} unordered={} stuck={}",
+        "cells={} bots={bots} steps={steps} stances={stances} blocks_per_stance={:.2} walk_per_block={:.3} difficulty_min={:.0} difficulty_max={:.0} seam={} blocked_s_total={:.0} blocked_s_worst={:.0} finish_s={:.0} secs={secs:.1} split={} spread={:.3} blocked_share={:.4} wait_max={:.0} busy_s={busy:.0} cut_deep={}/{} forced={} pillars={} unordered={} stuck={} waypoints={} order_temps={}",
         model.cells.len(),
         steps as f64 / stances.max(1) as f64,
         walk / places.max(1) as f64,
@@ -818,6 +818,8 @@ pub fn make2_model(
         st.pillars,
         order.unordered.len() + order.cycles.len(),
         sc.stuck,
+        st.waypoints,
+        st.order_temps,
     );
     let file = planfile::PlanFile {
         version: 2,
