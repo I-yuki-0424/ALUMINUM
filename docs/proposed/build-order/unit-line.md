@@ -52,8 +52,42 @@ prints `skipped`).
 
 ## Measured
 
-RESULTS
+All on the Rust server, 2026-12-12, host load 10-30. Main storage = the owner's blueprint (`MS_LITEMATIC`, whole, not in the repo), GAME_MIN 30,
+CAP 25, `MS_PLAN=auto` (the planner in the host: cells=295561 steps=425871 temps=64581 for 1 area, 426141 / 64716 for 12, 5-6 s).
+
+```
+old builder (unit-msbench.md):  MSBENCH bots=1  game_min=30.0 placed=354 rate=11.80 ...
+old builder (unit-msbench.md):  MSBENCH bots=12 game_min=30.0 placed=1084 rate=3.01 ...
+line, plan order (35510071):    MSBENCH bots=1  game_min=30.0 placed=0 right=0 rate=0.00 trip_s=180 idle_s=0 walk_s=654 climb_s=88 place_s=496 wall_s=380 speed=4.74 state=done      (temps 1654, skipped 206)
+line, BUILD_LINE_LAZY=1 (69cb98e8): MSBENCH bots=1 game_min=30.0 placed=0 right=0 rate=0.00 trip_s=182 idle_s=0 walk_s=564 climb_s=482 place_s=190 wall_s=465 speed=3.87 state=done temps=633 skipped=1926
+line, plan order (69cb98e8):    MSBENCH bots=12 game_min=16.0 placed=0 right=0 rate=0.00 trip_s=1501 idle_s=1989 walk_s=1668 climb_s=767 place_s=405 wall_s=1531 speed=0.63 state=capped temps=1354 skipped=12495
+```
+
+**The line executor places no blueprint block of the main storage in the first 30 (1 bot) / 16 (12 bots) game minutes.** Why: the
+planner's queue for an area opens with its access temporaries (1 area: the first place step is step 2,063; steps 0-2,062 are T on
+layers 0-6), and the first place steps are high (P 46,6,160 is the first). One bot sets ~55 steps per game minute (1,654 temporaries
+in 30 min: the executor itself is fast), but from layer 2-3 up a part of the temporaries finds no stance with a face in sight
+(`lineNoWay`; the logged skips have all six neighbours air: the support under them was itself skipped or not there), and every step
+above a skipped one fails in turn. `BUILD_LINE_LAZY=1` (temporaries only on demand) does not help: the early place steps need them.
+Two earlier 1-bot lines (37.50, 37.77) counted temporary blocks as `placed` (fixed in c. "temporary blocks counted apart"): not results.
+
+CI-build fixture (`tests/fixtures/CI-build.litematic`, the build_ci line of scripts/ci/plan.txt with BOTS=4 and BUILD_PLAN=auto, own clone
+and CI home, judge on): **placed 318 in 15 game min (5.3 per bot-minute), 1,649 wrong cells** of 1,899 (about 330 right; wrongBy:
+scaffolding 325, note_block 58, powered_rail 54, sticky_piston 50, ...; 81 cells hold something where air belongs), `lineNoWay` 792,
+`lineNoStock` 137 (oak_sign, scaffolding, sticky_piston, sand: "not in the pack after a kit trip"), 109 temporaries, 10 seam waits.
+Log: `t26/out/simci-1212-1900-69cb98e8-line097ci4/build_ci-fixed.log`.
 
 ## Not done
 
-NOTDONE
+- **Climbing.** No stance is ever on top of the bot's own work in the air: a T pillar beyond reach from the ground, a floor at layer 29,
+  a bridge out of a pillar's top all need the bot to stand on what it set (the planner's T pillars assume it). The stance search only
+  takes cells with a floor (or air cells the mover pillars to, at a cost). This is the main fault: fix it first (stance = the top of the
+  plan's own pillar, the mover's jump-place), then the planner's AIPORDER 2 stances.
+- **Kit boxes.** `kit::split` is tested, but the executor carries no shulker boxes and does not set one down beside the stance; the kit is
+  the pack only (`kit::horizon`).
+- **Stock misses.** Items the trip did not bring (`lineNoStock`: CI-build oak_sign, scaffolding, sticky_piston, sand) are not looked into.
+- **B and F steps** (water, container contents) are recorded as `lineNotDone`. Rails (R/Q) are placed as plain `rail`.
+- **Seam waits** run in queue order only (no later independent step meanwhile; the file has no in-area dependencies) and go on after 90 s.
+- **Out-of-order work.** Consecutive steps of one area can be far apart (the queue is wave-major); nothing reorders them locally.
+- **AIPORDER 2** is read (stances, `bots`), but no planner writes it yet; untested on a real version-2 file.
+- The 12-bot run hit the wall cap (load 30, 0.63 game min per wall min).
