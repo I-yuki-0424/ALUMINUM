@@ -321,7 +321,7 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
     let mut cells: Vec<(Cell, String)> = cells.into_iter().map(|(_, _, c, s)| (c, s)).collect();
     cells.sort();
     let mut anchors: Vec<(Cell, String)> = Vec::new();
-    let inside = |r: Cell| r.iter().all(|x| x.abs() <= radius);
+    let kept: HashSet<Cell> = cells.iter().map(|t| t.0).collect();
     for (r, spec) in &cells {
         if spec == FREE {
             continue;
@@ -344,13 +344,17 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
                 .map(|f| add(q, FACES[f]))
                 .collect();
             let rel = |a: Cell| [a[0] - o[0], a[1] - o[1], a[2] - o[2]];
-            if !faces.iter().any(|a| inside(rel(*a)) && m.at(*a).is_some()) {
+            if !faces
+                .iter()
+                .any(|a| kept.contains(&rel(*a)) && m.at(*a).is_some())
+            {
                 on.extend(faces);
             }
         }
         for a in on {
             let ra = [a[0] - o[0], a[1] - o[1], a[2] - o[2]];
-            if inside(ra) || anchors.iter().any(|t| t.0 == ra) {
+            // a cell of the box that the cap dropped is an anchor too: what the pattern stands on stays in the micro world
+            if kept.contains(&ra) || anchors.iter().any(|t| t.0 == ra) {
                 continue;
             }
             if let Some(j) = m.at(a) {
@@ -358,6 +362,7 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
             }
         }
     }
+    add_supports(m, o, &mut anchors, &|r| kept.contains(&r));
     anchors.sort();
     Pattern {
         kind: kind.to_string(),
@@ -368,6 +373,37 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
         } else {
             None
         },
+    }
+}
+
+/// The blocks the cells of `list` (relative to `o`, with their states) stand or hang on, followed down: a rail on a rail on a floor, a
+/// torch on its post. The micro world sets them before anything runs and the first neighbour update pops a cell that has lost its
+/// support, so a support the box left out would be judged as a fault of the procedure. `known(r)`: already a cell of the case.
+pub fn add_supports(
+    m: &Model,
+    o: Cell,
+    list: &mut Vec<(Cell, String)>,
+    known: &dyn Fn(Cell) -> bool,
+) {
+    let mut i = 0;
+    while i < list.len() && list.len() < 4 * MAX_CELLS {
+        let a = add(o, list[i].0);
+        i += 1;
+        let Some(j) = m.at(a) else { continue };
+        let mut on: Vec<Cell> = Vec::new();
+        if edges::needs_under(m.name(j)) {
+            on.push(add(a, [0, -1, 0]));
+        }
+        on.extend(edges::attached_to(m, j));
+        for b in on {
+            let r = [b[0] - o[0], b[1] - o[1], b[2] - o[2]];
+            if known(r) || list.iter().any(|t| t.0 == r) {
+                continue;
+            }
+            if let Some(k) = m.at(b) {
+                list.push((r, m.place_spec[k as usize].clone()));
+            }
+        }
     }
 }
 
@@ -391,6 +427,9 @@ pub struct Case {
     pub prefix: Vec<PStep>,
     pub ground: Option<i32>,
     pub kind: String,
+    /// the height of the origin above the slot floor when the pattern does not stand on the ground (`LIFT`; a case with cells far
+    /// below the origin, a support column, takes more)
+    pub lift: i32,
 }
 
 pub fn want_of(spec: &str) -> Want {
@@ -413,6 +452,7 @@ impl Case {
             prefix: Vec::new(),
             ground: p.ground,
             kind: p.kind.clone(),
+            lift: LIFT,
         };
         let (free, cells): (Vec<_>, Vec<_>) = p.cells.iter().cloned().partition(|t| t.1 == FREE);
         c.free = free.into_iter().map(|t| t.0).collect();
@@ -492,6 +532,8 @@ pub struct Outcome {
     pub refused: bool,
     /// the steps with the click faces found
     pub steps: Vec<PStep>,
+    /// the cells that ended wrong: `dx,dy,dz have <state> want <state>`, or `dx,dy,dz extra <state>` for a cell off the case
+    pub bad: Vec<String>,
 }
 
 impl Outcome {
@@ -527,13 +569,13 @@ pub struct Micro {
     norm: HashMap<String, Want>,
 }
 
-const PITCH: i32 = 24;
+pub const PITCH: i32 = 24;
 const GRID: i32 = 4;
 const LAYERS: i32 = 12;
 const SLOTS: usize = (GRID * GRID * LAYERS) as usize;
 /// The pattern's origin inside its slot (x, z), its height above the slot floor when it does not stand on the ground.
 const MID: i32 = 12;
-const LIFT: i32 = 8;
+pub const LIFT: i32 = 8;
 /// Ticks every step and the final settle run at least (a step also runs until two quiet ticks: an observer's pulse, 2 ticks after its
 /// change, shows within them; slower circuits settle in the final run).
 /// Half the side of the stone floor laid under a grounded pattern above the first layer.
@@ -579,7 +621,7 @@ impl Micro {
     fn at(case: &Case, base: Cell, c: Cell) -> Cell {
         let y = match case.ground {
             Some(g) => c[1] - g - 1,
-            None => c[1] + LIFT,
+            None => c[1] + case.lift,
         };
         [base[0] + MID + c[0], base[1] + y, base[2] + MID + c[2]]
     }
@@ -687,17 +729,17 @@ impl Micro {
             let w = at(st.c);
             let mut st = st.clone();
             let ok = match st.k {
-                'P' | 'B' => {
+                'P' | 'B' | 'W' => {
                     let Some(ti) = case.target(st.c) else {
                         out.refused = true;
                         break;
                     };
                     let (_, wn, place, mask, logged) = &case.cells[ti];
-                    if st.k == 'P' && !Self::free(dry, w) {
+                    if st.k != 'B' && !Self::free(dry, w) {
                         out.refused = true;
                         break;
                     }
-                    if st.k == 'P' {
+                    if st.k != 'B' {
                         let mask = if wn.name == "water" || wn.name == "lava" {
                             0b11_1111
                         } else {
@@ -710,7 +752,12 @@ impl Micro {
                                 break;
                             }
                         }
-                        dry.place_as(w, place, !*logged)
+                        // a rail is put down looking along one axis (the look the player has: the shape it starts from); W looks across
+                        if super::super::rails::is_rail(&wn.name) {
+                            dry.place_as(w, &rail_init(place, st.k == 'W'), !*logged)
+                        } else {
+                            dry.place_as(w, place, !*logged)
+                        }
                     } else {
                         dry.place_as(w, &wn.spec, true)
                     }
@@ -756,14 +803,19 @@ impl Micro {
                 let (n, p) = dry::parse_spec(&dry.state_at(at(c)));
                 n == w.name && dry::decided_of(&n, &p) == w.decided
             };
-            for ((c, ..), w) in case.cells.iter().zip(targets.iter()) {
-                if !holds(*c, w) {
+            let cs = case.cells.iter().map(|t| (t.0, &t.1.spec));
+            let cx = case.context.iter().map(|t| (t.0, &t.2.spec));
+            for ((c, spec), w) in cs.chain(cx).zip(targets.iter().chain(ctx.iter())) {
+                if !holds(c, w) {
                     out.wrong += 1;
-                }
-            }
-            for ((c, ..), w) in case.context.iter().zip(ctx.iter()) {
-                if !holds(*c, w) {
-                    out.wrong += 1;
+                    out.bad.push(format!(
+                        "{},{},{} have {} want {}",
+                        c[0],
+                        c[1],
+                        c[2],
+                        dry.state_at(at(c)),
+                        spec
+                    ));
                 }
             }
             // every other cell of the slot the steps changed must end as air (a temporary taken away, nothing pushed, popped or
@@ -798,6 +850,17 @@ impl Micro {
                 let fluid = n == "water" || n == "lava" || n == "bubble_column";
                 if !dry::is_air(&n) && !(fluids && fluid) {
                     out.wrong += 1;
+                    let y = match case.ground {
+                        Some(g) => c[1] - base[1] + g + 1,
+                        None => c[1] - base[1] - case.lift,
+                    };
+                    out.bad.push(format!(
+                        "{},{},{} extra {}",
+                        c[0] - base[0] - MID,
+                        y,
+                        c[2] - base[2] - MID,
+                        dry.state_at(c)
+                    ));
                 }
             }
             out.ok = out.wrong == 0;
@@ -851,6 +914,19 @@ impl Micro {
             None => (0..6u8).find(|&f| ok(f)),
         }
     }
+}
+
+/// The state a player's placement gives a rail before its neighbours bend it (`BaseRailBlock.getStateForPlacement`): north_south or
+/// east_west, by the way the player looks. `across` takes the other axis than the wanted shape's own (a corner's own: north_south).
+pub fn rail_init(spec: &str, across: bool) -> String {
+    let (n, mut p) = dry::parse_spec(spec);
+    for (k, v) in p.iter_mut() {
+        if k == "shape" {
+            let ew = matches!(v.as_str(), "east_west" | "ascending_east" | "ascending_west");
+            *v = if ew != across { "east_west" } else { "north_south" }.to_string();
+        }
+    }
+    S::str_of(&n, &p)
 }
 
 // ------------------------------------------------------------------------------------------------ the learned statistic and the log
@@ -1065,7 +1141,7 @@ fn with_temp(case: &Case, base: &Cand, rails: bool) -> Vec<Cand> {
     let hard_at = base
         .steps
         .iter()
-        .position(|s| s.c == [0, 0, 0] && s.k == 'P');
+        .position(|s| s.c == [0, 0, 0] && is_place(s.k));
     let mut v = Vec::new();
     for q in spots(case) {
         if base.steps.iter().any(|s| s.c == q) {
@@ -1110,6 +1186,701 @@ fn with_temp(case: &Case, base: &Cand, rails: bool) -> Vec<Cand> {
                 }
             }
         }
+    }
+    v
+}
+
+// ------------------------------------------------------------------------------------------------ rails
+
+fn is_place(k: char) -> bool {
+    k == 'P' || k == 'W'
+}
+
+/// The rail targets of a case: (index into `case.cells`, cell, wanted shape).
+fn rail_targets(case: &Case) -> Vec<(usize, Cell, String)> {
+    case.cells
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| super::super::rails::is_rail(&t.1.name))
+        .map(|(i, t)| {
+            let (_, p) = dry::parse_spec(&t.1.spec);
+            let shape = p
+                .iter()
+                .find(|(k, _)| k == "shape")
+                .map_or("north_south".to_string(), |(_, v)| v.clone());
+            (i, t.0, shape)
+        })
+        .collect()
+}
+
+/// Rail targets touch when they are horizontal neighbours at the same height or one step up or down (they can link).
+fn touch(a: Cell, b: Cell) -> bool {
+    (a[0] - b[0]).abs() + (a[2] - b[2]).abs() == 1 && (a[1] - b[1]).abs() <= 1
+}
+
+/// Orders of the rail targets along the track: every connected group walked from each of its ends (an end: one neighbour; a ring or a
+/// lone rail: its first cell), the groups in the order of their first cell. Variant `rev` starts the walk at the other end.
+fn rail_walks(case: &Case) -> Vec<(Vec<usize>, &'static str)> {
+    let rs = rail_targets(case);
+    if rs.len() < 2 {
+        return Vec::new();
+    }
+    let n = rs.len();
+    let adj: Vec<Vec<usize>> = (0..n)
+        .map(|i| (0..n).filter(|&j| j != i && touch(rs[i].1, rs[j].1)).collect())
+        .collect();
+    // groups
+    let mut group = vec![usize::MAX; n];
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..n {
+        if group[i] != usize::MAX {
+            continue;
+        }
+        let g = groups.len();
+        let mut stack = vec![i];
+        group[i] = g;
+        let mut members = Vec::new();
+        while let Some(x) = stack.pop() {
+            members.push(x);
+            for &y in &adj[x] {
+                if group[y] == usize::MAX {
+                    group[y] = g;
+                    stack.push(y);
+                }
+            }
+        }
+        members.sort_by_key(|&x| rs[x].1);
+        groups.push(members);
+    }
+    let walk = |start: usize| -> Vec<usize> {
+        let mut seen = vec![false; n];
+        let mut out = Vec::new();
+        let mut stack = vec![start];
+        while let Some(x) = stack.pop() {
+            if seen[x] {
+                continue;
+            }
+            seen[x] = true;
+            out.push(x);
+            // the nearest-straight neighbour last on the stack = walked first
+            let mut nb: Vec<usize> = adj[x].iter().copied().filter(|&y| !seen[y]).collect();
+            nb.sort_by_key(|&y| std::cmp::Reverse(rs[y].1));
+            stack.extend(nb);
+        }
+        out
+    };
+    let mut res = Vec::new();
+    for (rev, name) in [(false, "fwd"), (true, "rev")] {
+        let mut order: Vec<usize> = Vec::new();
+        for g in &groups {
+            let ends: Vec<usize> = g.iter().copied().filter(|&x| adj[x].len() <= 1).collect();
+            let start = if rev {
+                ends.last().or(g.last())
+            } else {
+                ends.first().or(g.first())
+            };
+            let Some(&st) = start else { continue };
+            order.extend(walk(st).into_iter().filter(|x| g.contains(x)));
+        }
+        res.push((order.iter().map(|&x| rs[x].0).collect(), name));
+    }
+    res.dedup_by(|a, b| a.0 == b.0);
+    res
+}
+
+/// Candidates that build the rails along the track: the other cells in the base order, the rails in walk order, merged three ways: the
+/// others first; the rails first; each rail after the cells under or below it.
+fn rail_seeds(case: &Case) -> Vec<Cand> {
+    let n = case.cells.len();
+    let pl: Vec<bool> = case
+        .cells
+        .iter()
+        .map(|t| plain(&t.1.name, &t.1.spec))
+        .collect();
+    let mut base: Vec<usize> = (0..n).collect();
+    base.sort_by_key(|&i| (case.cells[i].0[1], !pl[i], case.cells[i].0 == [0, 0, 0], case.cells[i].0));
+    let rails: HashSet<usize> = rail_targets(case).iter().map(|t| t.0).collect();
+    let others: Vec<usize> = base.iter().copied().filter(|i| !rails.contains(i)).collect();
+    let mut v = Vec::new();
+    for (k, plan) in rail_plans(case).iter().enumerate() {
+        v.extend(plan_cands(case, &others, plan, if k == 0 { "fwd" } else { "rev" }));
+    }
+    let mut seen: HashSet<Vec<usize>> = HashSet::new();
+    for (walk, wn) in rail_walks(case) {
+        let mut cands: Vec<(Vec<usize>, &str)> = Vec::new();
+        let mut m1 = others.clone();
+        m1.extend(&walk);
+        cands.push((m1, "others_first"));
+        let mut m2 = walk.clone();
+        m2.extend(&others);
+        cands.push((m2, "rails_first"));
+        let mut m3: Vec<usize> = Vec::new();
+        let mut left = others.clone();
+        for &r in &walk {
+            let rc = case.cells[r].0;
+            let (now, later): (Vec<usize>, Vec<usize>) = left
+                .iter()
+                .partition(|&&i| case.cells[i].0[1] < rc[1] || case.cells[i].0 == add(rc, [0, -1, 0]));
+            m3.extend(now);
+            left = later;
+            m3.push(r);
+        }
+        m3.extend(left);
+        cands.push((m3, "support_first"));
+        for (o, mn) in cands {
+            if seen.insert(o.clone()) {
+                v.push(Cand {
+                    steps: steps_of(case, &o, false),
+                    feats: vec![format!("o:rail_{mn}"), format!("o:walk_{wn}")],
+                    level: 0,
+                });
+            }
+        }
+    }
+    v
+}
+
+/// One step of a rail plan: target `t` (index into `case.cells`) put down looking `across` or along its own axis, with these temporary
+/// rails standing (cell, with a temporary block under it).
+#[derive(Clone, Debug)]
+struct RStep {
+    t: usize,
+    across: bool,
+    /// temporary rails put down before the rail, and after it (a rail beside it that bends it)
+    before: Vec<(Cell, bool)>,
+    after: Vec<(Cell, bool)>,
+}
+
+/// Work cap of one plan search, in `rails::place` calls.
+const PLAN_SIMS: usize = 100_000;
+
+/// Plans for the rails of a case on vanilla's `RailState` as a forward model (`rails::place`, microseconds a call): an order of the rail
+/// targets, a look for each, and the temporary rails that stand when it is put down, such that every placed rail has its wanted shape
+/// after every step (taking a temporary rail away changes no neighbour). The rails of the context stand from the start. A depth-first
+/// search with the placed set as memory (the world after a step depends on nothing else); `rev` tries the targets from the other end.
+/// Not a proof: the micro-simulator checks the steps built from it.
+fn rail_plans(case: &Case) -> Vec<Vec<RStep>> {
+    use super::super::rails as R;
+    let tg = rail_targets(case);
+    if tg.is_empty() || tg.len() > 10 {
+        return Vec::new();
+    }
+    let name_of = |i: usize| case.cells[i].1.name.clone();
+    // the rails standing from the start
+    let mut w0: HashMap<Cell, (String, String)> = HashMap::new();
+    for (c, st, w) in &case.context {
+        if R::is_rail(&w.name) {
+            let (_, p) = dry::parse_spec(st);
+            let shape = p
+                .iter()
+                .find(|(k, _)| k == "shape")
+                .map_or("north_south".to_string(), |(_, v)| v.clone());
+            w0.insert(*c, (w.name.clone(), shape));
+        }
+    }
+    let taken: HashSet<Cell> = case
+        .cells
+        .iter()
+        .map(|t| t.0)
+        .chain(case.occupied_at_start())
+        .collect();
+    let solid: HashSet<Cell> = case
+        .cells
+        .iter()
+        .map(|t| (t.0, &t.1.name))
+        .chain(case.context.iter().map(|t| (t.0, &t.2.name)))
+        .filter(|(_, n)| clickable_name(n) && !R::is_rail(n))
+        .map(|t| t.0)
+        .collect();
+    let held = |q: Cell| solid.contains(&add(q, [0, -1, 0])) || case.ground.is_some_and(|g| q[1] - 1 <= g);
+    let horizontal = |spec: &str, across: bool| {
+        if rail_init(spec, across).contains("east_west") {
+            "east"
+        } else {
+            "north"
+        }
+    };
+    let n = tg.len();
+    let mut plans = Vec::new();
+    for rev in [false, true] {
+        let mut sims = 0usize;
+        let mut dead: HashSet<u32> = HashSet::new();
+        let mut steps: Vec<RStep> = Vec::new();
+        #[allow(clippy::too_many_arguments)]
+        fn dfs(
+            mask: u32,
+            n: usize,
+            rev: bool,
+            tg: &[(usize, Cell, String)],
+            case: &Case,
+            w0: &HashMap<Cell, (String, String)>,
+            held: &dyn Fn(Cell) -> bool,
+            taken: &HashSet<Cell>,
+            name_of: &dyn Fn(usize) -> String,
+            horizontal: &dyn Fn(&str, bool) -> &'static str,
+            sims: &mut usize,
+            dead: &mut HashSet<u32>,
+            steps: &mut Vec<RStep>,
+        ) -> bool {
+            use super::super::rails as R;
+            if mask == (1u32 << n) - 1 {
+                return true;
+            }
+            if dead.contains(&mask) || *sims > PLAN_SIMS {
+                return false;
+            }
+            // the world: the context, the placed targets in their wanted shapes
+            let mut base = w0.clone();
+            for (k, (i, c, shape)) in tg.iter().enumerate() {
+                if mask & (1 << k) != 0 {
+                    base.insert(*c, (name_of(*i), shape.clone()));
+                }
+            }
+            let order: Vec<usize> = if rev { (0..n).rev().collect() } else { (0..n).collect() };
+            for k in order.into_iter().filter(|k| mask & (1 << k) == 0) {
+                let (i, c, shape) = &tg[k];
+                let spec = &case.cells[*i].1.spec;
+                // temporary rails: where the wanted shape links to, beside the target, beside a placed neighbour of it
+                let mut spots: Vec<(Cell, bool)> = Vec::new();
+                let push = |q: Cell, spots: &mut Vec<(Cell, bool)>| {
+                    if q == *c || taken.contains(&q) || base.contains_key(&q) || spots.iter().any(|t| t.0 == q) {
+                        return;
+                    }
+                    if case.ground.is_some_and(|g| q[1] <= g) {
+                        return;
+                    }
+                    let under = add(q, [0, -1, 0]);
+                    if held(q) {
+                        spots.push((q, false));
+                    } else if !taken.contains(&under) && !base.contains_key(&under) {
+                        spots.push((q, true));
+                    }
+                };
+                for l in R::links(*c, shape) {
+                    push(l, &mut spots);
+                }
+                for f in &FACES[2..] {
+                    for dy in [0, 1, -1] {
+                        push(add(add(*c, *f), [0, dy, 0]), &mut spots);
+                    }
+                }
+                for f in &FACES[2..] {
+                    let q = add(*c, *f);
+                    if base.contains_key(&q) {
+                        for g in &FACES[2..] {
+                            push(add(q, *g), &mut spots);
+                        }
+                    }
+                }
+                spots.truncate(8);
+                // (before, after) sets of temporary rails, the fewest first
+                let mut sets: Vec<(Vec<(Cell, bool)>, Vec<(Cell, bool)>)> = vec![(Vec::new(), Vec::new())];
+                for a in 0..spots.len() {
+                    sets.push((vec![spots[a]], Vec::new()));
+                    sets.push((Vec::new(), vec![spots[a]]));
+                }
+                for a in 0..spots.len() {
+                    for b in 0..spots.len() {
+                        if a != b {
+                            sets.push((vec![spots[a]], vec![spots[b]]));
+                        }
+                    }
+                    for b in a + 1..spots.len() {
+                        sets.push((vec![spots[a], spots[b]], Vec::new()));
+                        sets.push((Vec::new(), vec![spots[a], spots[b]]));
+                    }
+                }
+                for (before, after) in sets {
+                    for across in [false, true] {
+                        let h = horizontal(spec, across);
+                        // robust to the look of the temporary rails
+                        let mut ok = true;
+                        'looks: for look in ["north", "east"] {
+                            let perms: Vec<Vec<(Cell, bool)>> = if before.len() == 2 {
+                                vec![before.clone(), vec![before[1], before[0]]]
+                            } else {
+                                vec![before.clone()]
+                            };
+                            for pm in perms {
+                                let mut m = base.clone();
+                                for (q, _) in &pm {
+                                    *sims += 1;
+                                    R::place(&mut m, *q, R::TEMP, look, false);
+                                }
+                                *sims += 1;
+                                R::place(&mut m, *c, &name_of(*i), h, false);
+                                for (q, _) in &after {
+                                    *sims += 1;
+                                    R::place(&mut m, *q, R::TEMP, look, false);
+                                }
+                                let right = m.get(c) == Some(&(name_of(*i), shape.clone()))
+                                    && tg.iter().enumerate().all(|(j, (ii, cc, sh))| {
+                                        mask & (1 << j) == 0
+                                            || m.get(cc) == Some(&(name_of(*ii), sh.clone()))
+                                    })
+                                    && w0.iter().all(|(cc, v)| m.get(cc) == Some(v));
+                                if !right {
+                                    ok = false;
+                                    break 'looks;
+                                }
+                            }
+                        }
+                        if !ok {
+                            continue;
+                        }
+                        steps.push(RStep {
+                            t: *i,
+                            across,
+                            before: before.clone(),
+                            after: after.clone(),
+                        });
+                        if dfs(
+                            mask | (1 << k),
+                            n,
+                            rev,
+                            tg,
+                            case,
+                            w0,
+                            held,
+                            taken,
+                            name_of,
+                            horizontal,
+                            sims,
+                            dead,
+                            steps,
+                        ) {
+                            return true;
+                        }
+                        steps.pop();
+                        if *sims > PLAN_SIMS {
+                            return false;
+                        }
+                    }
+                }
+            }
+            dead.insert(mask);
+            false
+        }
+        let tgv: Vec<(usize, Cell, String)> = tg.iter().map(|t| (t.0, t.1, t.2.clone())).collect();
+        if dfs(
+            0, n, rev, &tgv, case, &w0, &held, &taken, &name_of, &horizontal, &mut sims, &mut dead,
+            &mut steps,
+        ) {
+            plans.push(steps);
+        }
+    }
+    plans.dedup_by(|a, b| {
+        a.iter().map(|s| (s.t, s.across)).collect::<Vec<_>>() == b.iter().map(|s| (s.t, s.across)).collect::<Vec<_>>()
+    });
+    plans
+}
+
+/// The steps of one rail plan step: temporary blocks and rails on before and after the rail, all off after it.
+fn plan_block(case: &Case, st: &RStep) -> Vec<PStep> {
+    let mut v = Vec::new();
+    let on = |list: &[(Cell, bool)], v: &mut Vec<PStep>| {
+        for (q, post) in list {
+            if *post {
+                v.push(PStep::new('T', add(*q, [0, -1, 0])));
+            }
+            v.push(PStep::new('R', *q));
+        }
+    };
+    on(&st.before, &mut v);
+    v.push(PStep::new(if st.across { 'W' } else { 'P' }, case.cells[st.t].0));
+    if case.cells[st.t].4 {
+        v.push(PStep::new('B', case.cells[st.t].0));
+    }
+    on(&st.after, &mut v);
+    for (q, post) in st.after.iter().chain(st.before.iter()).rev() {
+        v.push(PStep::new('Q', *q));
+        if *post {
+            v.push(PStep::new('U', add(*q, [0, -1, 0])));
+        }
+    }
+    v
+}
+
+/// Gives every step of `steps` something to click on: where a placement has no allowed face with a block to click, a temporary block
+/// goes on a free allowed face first (a rail: under it), taken away at the end. The blocks standing are tracked as the micro-simulator
+/// finds them: the context, the ground, what the steps placed.
+fn fix_clicks(case: &Case, steps: &[PStep]) -> Vec<PStep> {
+    let mut solid: HashSet<Cell> = case
+        .context
+        .iter()
+        .filter(|t| clickable_name(&t.2.name))
+        .map(|t| t.0)
+        .collect();
+    let taken: HashSet<Cell> = case
+        .cells
+        .iter()
+        .map(|t| t.0)
+        .chain(case.occupied_at_start())
+        .chain(case.free.iter().copied())
+        .collect();
+    let ground = case.ground;
+    let can = |c: Cell, mask: u8, solid: &HashSet<Cell>| -> bool {
+        (0..6).any(|f| {
+            mask & (1 << f) != 0 && {
+                let q = add(c, FACES[f]);
+                solid.contains(&q) || ground.is_some_and(|g| q[1] <= g)
+            }
+        })
+    };
+    let mut out: Vec<PStep> = Vec::new();
+    let mut autos: Vec<Cell> = Vec::new();
+    for st in steps {
+        let (mask, name): (u8, String) = match st.k {
+            'P' | 'W' => case
+                .target(st.c)
+                .map(|ti| {
+                    let t = &case.cells[ti];
+                    (
+                        if t.1.name == "water" || t.1.name == "lava" { 0b11_1111 } else { t.3 },
+                        t.1.name.clone(),
+                    )
+                })
+                .unwrap_or((0b11_1111, String::new())),
+            'R' => (1, "rail".into()),
+            'T' => (0b11_1111, "temp".into()),
+            _ => (0b11_1111, String::new()),
+        };
+        if matches!(st.k, 'P' | 'W' | 'R' | 'T') && !can(st.c, mask, &solid) {
+            let spot = (0..6)
+                .filter(|f| mask & (1 << f) != 0)
+                .map(|f| add(st.c, FACES[f]))
+                .filter(|q| !taken.contains(q) && !autos.contains(q) && !solid.contains(q))
+                .min_by_key(|q| !can(*q, 0b11_1111, &solid));
+            if let Some(q) = spot {
+                out.push(PStep::new('T', q));
+                autos.push(q);
+                solid.insert(q);
+            }
+        }
+        out.push(st.clone());
+        match st.k {
+            'P' | 'W' if clickable_name(&name) && !super::super::rails::is_rail(&name) => {
+                solid.insert(st.c);
+            }
+            'T' => {
+                solid.insert(st.c);
+            }
+            'U' | 'X' => {
+                solid.remove(&st.c);
+            }
+            _ => {}
+        }
+    }
+    for q in autos.iter().rev() {
+        if solid.contains(q) {
+            out.push(PStep::new('U', *q));
+        }
+    }
+    out
+}
+
+/// Candidates that build the rails by `plan`: the click-greedy build (or the base order) of the others with the rails taken out, the
+/// plan's steps in the place of the last rail, every step given something to click on.
+fn plan_cands(case: &Case, others: &[usize], plan: &[RStep], tag: &str) -> Vec<Cand> {
+    let rails: HashSet<Cell> = rail_targets(case).iter().map(|t| t.1).collect();
+    let block: Vec<PStep> = plan.iter().flat_map(|st| plan_block(case, st)).collect();
+    let temps = plan.iter().map(|s| s.before.len() + s.after.len()).sum::<usize>();
+    let feats = |how: &str| {
+        vec![
+            format!("o:rail_plan_{how}"),
+            format!("t:plan_{tag}"),
+            format!("t:plan_temps{}", temps.min(4)),
+        ]
+    };
+    let mut v = Vec::new();
+    // the base order of the others, then the plan
+    let mut s = steps_of(case, others, false);
+    s.extend(block.iter().cloned());
+    v.push(Cand {
+        steps: fix_clicks(case, &s),
+        feats: feats("others_first"),
+        level: 0,
+    });
+    // the click-greedy seeds with the plan where their last rail was
+    for seed in click_seeds(case) {
+        let last = seed
+            .steps
+            .iter()
+            .rposition(|s| is_place(s.k) && rails.contains(&s.c));
+        let Some(last) = last else { continue };
+        let mut s: Vec<PStep> = Vec::new();
+        for (i, st) in seed.steps.iter().enumerate() {
+            if st.k == 'B' && rails.contains(&st.c) {
+                continue;
+            }
+            if is_place(st.k) && rails.contains(&st.c) {
+                if i == last {
+                    s.extend(block.iter().cloned());
+                }
+                continue;
+            }
+            s.push(st.clone());
+        }
+        v.push(Cand {
+            steps: fix_clicks(case, &s),
+            feats: feats("greedy"),
+            level: 0,
+        });
+    }
+    v
+}
+
+/// The free cells a rail's wanted shape links to that no target rail holds, with the rail they serve: a temporary rail there forces the
+/// corner or the slope.
+fn link_spots(case: &Case) -> Vec<(Cell, Cell)> {
+    let taken: HashSet<Cell> = case
+        .cells
+        .iter()
+        .map(|t| t.0)
+        .chain(case.occupied_at_start())
+        .collect();
+    let mut v: Vec<(Cell, Cell)> = Vec::new();
+    for (_, c, shape) in rail_targets(case) {
+        for l in super::super::rails::links(c, &shape) {
+            if taken.contains(&l) || v.iter().any(|t| t.0 == l && t.1 == c) {
+                continue;
+            }
+            if case.ground.is_some_and(|g| l[1] <= g) {
+                continue;
+            }
+            v.push((l, c));
+        }
+    }
+    v
+}
+
+/// A temporary rail for the rail it serves: put down right before that rail, taken away right after it, after the step after it, or at the
+/// end; on the cells its shape links to first, then the free horizontal neighbours of every rail. A cell with no block under it gets a
+/// temporary block there first (a rail in the air: a slope that climbs to a cell the pattern leaves empty).
+fn with_serve(case: &Case, base: &Cand) -> Vec<Cand> {
+    let mut spots: Vec<(Cell, Cell, &str)> = link_spots(case)
+        .into_iter()
+        .map(|(q, r)| (q, r, "link"))
+        .collect();
+    let taken: HashSet<Cell> = case
+        .cells
+        .iter()
+        .map(|t| t.0)
+        .chain(case.occupied_at_start())
+        .collect();
+    let solid: HashSet<Cell> = case
+        .cells
+        .iter()
+        .map(|t| (t.0, &t.1.name))
+        .chain(case.context.iter().map(|t| (t.0, &t.2.name)))
+        .filter(|(_, n)| clickable_name(n) && !super::super::rails::is_rail(n))
+        .map(|t| t.0)
+        .collect();
+    let held = |q: Cell| solid.contains(&add(q, [0, -1, 0])) || case.ground.is_some_and(|g| q[1] - 1 <= g);
+    for (_, c, _) in rail_targets(case) {
+        for f in &FACES[2..] {
+            for dy in [0, 1, -1] {
+                let q = add(add(c, *f), [0, dy, 0]);
+                if taken.contains(&q)
+                    || spots.iter().any(|t| t.0 == q && t.1 == c)
+                    || q.iter().any(|x| x.abs() > 3)
+                    || case.ground.is_some_and(|g| q[1] <= g)
+                {
+                    continue;
+                }
+                spots.push((q, c, "side"));
+            }
+        }
+    }
+    let mut v = Vec::new();
+    for (q, rc, why) in spots {
+        if base.steps.iter().any(|s| s.c == q) {
+            continue;
+        }
+        let Some(j) = base.steps.iter().position(|s| s.c == rc && is_place(s.k)) else {
+            continue;
+        };
+        // with its own temporary block under it when nothing holds it
+        let under = add(q, [0, -1, 0]);
+        let post = if held(q) {
+            [(PStep::new('R', q), PStep::new('Q', q), "rail")]
+        } else if !taken.contains(&under) && base.steps.iter().all(|s| s.c != under) {
+            [(PStep::new('R', q), PStep::new('Q', q), "rail_post")]
+        } else {
+            continue;
+        };
+        for (on, off, kind) in post {
+            for (at, nm) in [(1usize, "right_after"), (2, "after_next"), (usize::MAX, "end")] {
+                let mut s = base.steps.clone();
+                let mut ons = Vec::new();
+                let mut offs = Vec::new();
+                if kind == "rail_post" {
+                    ons.push(PStep::new('T', under));
+                    offs.push(PStep::new('U', under));
+                }
+                ons.push(on.clone());
+                offs.insert(0, off.clone());
+                let n_on = ons.len();
+                for (k, st) in ons.into_iter().enumerate() {
+                    s.insert(j + k, st);
+                }
+                // the rail step is now at j + n_on; the temporaries come off `at` steps after it
+                let pos = if at == usize::MAX { s.len() } else { (j + n_on + at).min(s.len()) };
+                for (k, st) in offs.into_iter().enumerate() {
+                    s.insert((pos + k).min(s.len()), st);
+                }
+                let mut feats = base.feats.clone();
+                feats.push(format!("t:{kind}_{why}:{}", dir_feat(q)));
+                feats.push(format!("t:off_{nm}"));
+                v.push(Cand {
+                    steps: s,
+                    feats,
+                    level: base.level + 1,
+                });
+            }
+        }
+    }
+    v
+}
+
+/// The look of a rail when it is put down: every rail looking across, and each alone (the other axis than its own shape's).
+fn with_look(case: &Case, base: &Cand) -> Vec<Cand> {
+    let rails: HashSet<Cell> = rail_targets(case).iter().map(|t| t.1).collect();
+    let idx: Vec<usize> = base
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| is_place(s.k) && rails.contains(&s.c))
+        .map(|(i, _)| i)
+        .collect();
+    let mut v = Vec::new();
+    let flip = |s: &PStep| PStep {
+        k: if s.k == 'P' { 'W' } else { 'P' },
+        ..s.clone()
+    };
+    if idx.len() > 1 {
+        let mut s = base.steps.clone();
+        for &i in &idx {
+            s[i] = flip(&s[i]);
+        }
+        let mut feats = base.feats.clone();
+        feats.push("l:all".into());
+        v.push(Cand {
+            steps: s,
+            feats,
+            level: base.level + 1,
+        });
+    }
+    for &i in &idx {
+        let mut s = base.steps.clone();
+        s[i] = flip(&s[i]);
+        let mut feats = base.feats.clone();
+        feats.push("l:one".into());
+        v.push(Cand {
+            steps: s,
+            feats,
+            level: base.level + 1,
+        });
     }
     v
 }
@@ -1257,9 +2028,34 @@ pub fn search(
     budget: usize,
     log: &mut Vec<String>,
 ) -> Option<Found> {
+    search_full(micro, case, key, stats, budget, log).0
+}
+
+/// The candidate that came nearest in a search that found nothing, for the table of unsolved patterns.
+#[derive(Clone, Debug)]
+pub struct Best {
+    pub steps: Vec<PStep>,
+    pub out: Outcome,
+    pub level: u8,
+    pub checks: usize,
+}
+
+/// `search`, and on a miss the nearest candidate (fewest wrong cells, the latest missing click).
+pub fn search_full(
+    micro: &mut Micro,
+    case: &Case,
+    key: &str,
+    stats: &Stats,
+    budget: usize,
+    log: &mut Vec<String>,
+) -> (Option<Found>, Option<Best>) {
+    let mut best: Option<((usize, std::cmp::Reverse<usize>), Best)> = None;
     let rails = case.cells.iter().any(|t| t.1.name.ends_with("rail"));
     let mut checks = 0usize;
     let mut level: Vec<Cand> = click_seeds(case);
+    if rails {
+        level.extend(rail_seeds(case));
+    }
     for (o, f) in orders(case) {
         for bl in [false, true] {
             if bl && !case.cells.iter().any(|t| t.4) {
@@ -1286,7 +2082,7 @@ pub fn search(
         let mut tried: Vec<((usize, std::cmp::Reverse<usize>), Cand)> = Vec::new();
         for c in level {
             if checks >= budget {
-                return None;
+                return (None, best.map(|b| b.1));
             }
             let t0 = std::time::Instant::now();
             let out = micro.check(case, &c.steps);
@@ -1301,14 +2097,29 @@ pub fn search(
                 t0.elapsed().as_micros(),
             ));
             if out.ok {
-                return Some(Found {
-                    steps: out.steps,
-                    checks,
-                    level: lv,
-                });
+                return (
+                    Some(Found {
+                        steps: out.steps,
+                        checks,
+                        level: lv,
+                    }),
+                    None,
+                );
             }
             // a candidate that fails later is nearer: a click missing at step 9 beats one missing at step 0
-            tried.push(((out.wrong, std::cmp::Reverse(out.noclick.unwrap_or(0))), c));
+            let k = (out.wrong, std::cmp::Reverse(out.noclick.unwrap_or(0)));
+            if best.as_ref().is_none_or(|b| k < b.0) {
+                best = Some((
+                    k,
+                    Best {
+                        steps: c.steps.clone(),
+                        out,
+                        level: c.level,
+                        checks,
+                    },
+                ));
+            }
+            tried.push((k, c));
         }
         if lv == 2 {
             break;
@@ -1318,10 +2129,18 @@ pub fn search(
         level = tried
             .into_iter()
             .take(keep)
-            .flat_map(|(_, c)| with_temp(case, &c, rails))
+            .flat_map(|(_, c)| {
+                let mut v = Vec::new();
+                if rails {
+                    v.extend(with_look(case, &c));
+                    v.extend(with_serve(case, &c));
+                }
+                v.extend(with_temp(case, &c, rails));
+                v
+            })
             .collect();
     }
-    None
+    (None, best.map(|b| b.1))
 }
 
 // ------------------------------------------------------------------------------------------------ the registry
@@ -1571,6 +2390,13 @@ pub fn context_case(m: &Model, i: u32, p: &Pattern, before: &dyn Fn(Cell) -> boo
         }
     }
     case.ground = if o[1] <= CTX { Some(-o[1] - 1) } else { None };
+    // what the context stands on, even beyond CTX
+    let mut have: Vec<(Cell, String)> = case.context.iter().map(|t| (t.0, t.1.clone())).collect();
+    let n0 = have.len();
+    add_supports(m, o, &mut have, &|r| inside.contains(&r));
+    for (r, st) in have.split_off(n0) {
+        case.context.push((r, st.clone(), want_of(&st)));
+    }
     case
 }
 
@@ -1588,6 +2414,8 @@ pub struct RunReport {
     /// micro worlds made, slots wiped
     pub worlds: u64,
     pub wiped: u64,
+    /// one `U` line per unsolved pattern (`unsolved_line`)
+    pub unsolved: Vec<String>,
 }
 
 impl RunReport {
@@ -1614,11 +2442,37 @@ impl RunReport {
     }
 }
 
+/// One unsolved pattern as a line: `U <kind> <level> <outcome> <failing step> | <wrong cells> | <steps> | <key>`. The failing step is
+/// the click that found no face (its kind and cell with the wanted state), else `-`.
+pub fn unsolved_line(p: &Pattern, key: &str, best: Option<&Best>) -> String {
+    let Some(b) = best else {
+        return format!("U\t{}\t-\tnone\t-\t\t\t{key}", p.kind);
+    };
+    let step = b.out.noclick.and_then(|i| {
+        let st = b.steps.get(i)?;
+        let want = p
+            .cells
+            .iter()
+            .find(|t| t.0 == st.c)
+            .map_or("temp".to_string(), |t| t.1.clone());
+        Some(format!("{}@{},{},{}={}", st.k, st.c[0], st.c[1], st.c[2], want))
+    });
+    format!(
+        "U\t{}\t{}\t{}\t{}\t{}\t{}\t{key}",
+        p.kind,
+        b.level,
+        b.out.label(),
+        step.unwrap_or_else(|| "-".into()),
+        b.out.bad.join(" ; "),
+        b.steps.iter().map(PStep::short).collect::<Vec<_>>().join(" ")
+    )
+}
+
 /// A context check: the item, the outcome, the pattern's registry entries after it, the candidate log.
 type Checked = (usize, Ctx, Registry, Vec<String>);
 
 /// A pattern's search: its key, what was found, the candidate log.
-type Searched = (String, Option<Found>, Vec<String>);
+type Searched = (String, Option<Found>, Option<Best>, Vec<String>);
 
 #[allow(clippy::too_many_arguments)]
 /// Every hard cell of a model: its pattern solved (registry first, search on a miss), then, with `pos` (the plan position of each cell),
@@ -1631,13 +2485,14 @@ pub fn run_model(
     stats: &Stats,
     budget: usize,
     threads: usize,
+    only: Option<&str>,
     log: &mut Vec<String>,
 ) -> Result<RunReport, String> {
     let t0 = std::time::Instant::now();
     let mut rep = RunReport::default();
     let mut inst: Vec<(u32, &'static str, Pattern)> = Vec::new();
     for i in 0..m.cells.len() as u32 {
-        if let Some(k) = hard_kind(m, i) {
+        if let Some(k) = hard_kind(m, i).filter(|k| only.is_none_or(|o| o == *k)) {
             inst.push((i, k, pattern_at(m, i, k, RADIUS)));
         }
     }
@@ -1677,9 +2532,10 @@ pub fn run_model(
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some((key, cp)) = todo.get(i) else { break };
                     let mut l = Vec::new();
-                    let f = search(&mut micro, &Case::of(cp), key, stats, budget, &mut l);
+                    let (f, b) =
+                        search_full(&mut micro, &Case::of(cp), key, stats, budget, &mut l);
                     if let Ok(mut r) = results.lock() {
-                        r.push((key.clone(), f, l));
+                        r.push((key.clone(), f, b, l));
                     }
                 }
                 checks.fetch_add(micro.checks, std::sync::atomic::Ordering::Relaxed);
@@ -1691,7 +2547,7 @@ pub fn run_model(
     });
     let mut res = results.into_inner().map_err(|e| e.to_string())?;
     res.sort_by(|a, b| a.0.cmp(&b.0));
-    for (key, f, l) in res {
+    for (key, f, best, l) in res {
         log.extend(l);
         let cp = uniq[&key].clone();
         let e = rep.kinds.entry(cp.kind.clone()).or_default();
@@ -1709,7 +2565,10 @@ pub fn run_model(
                     },
                 );
             }
-            None => e[4] += 1,
+            None => {
+                e[4] += 1;
+                rep.unsolved.push(unsolved_line(&cp, &key, best.as_ref()));
+            }
         }
     }
     // the larger context: each instance with the cells the plan places before it, at most CTX_SAMPLES different contexts per pattern;
@@ -1936,9 +2795,13 @@ pub fn main(args: &[String]) -> Result<(), String> {
         &stats,
         super::num(args, "--budget", BUDGET),
         super::threads(args),
+        super::opt(args, "--kind"),
         &mut log,
     )?;
     print!("{}", rep.lines());
+    if let Some(p) = super::opt(args, "--unsolved") {
+        std::fs::write(p, rep.unsolved.join("\n") + "\n").map_err(|e| format!("{p}: {e}"))?;
+    }
     println!(
         "REGISTRY before={} after={} path={}",
         before,
@@ -2080,6 +2943,133 @@ pub(crate) mod tests {
         let (steps, ..) = solve_and_report(&p);
         assert!(steps.iter().any(|s| matches!(s.k, 'T' | 'R')), "{steps:?}");
         assert!(steps.iter().any(|s| matches!(s.k, 'U' | 'Q')), "{steps:?}");
+    }
+
+    #[test]
+    fn order_procs_rail_init_looks_along_or_across() {
+        let spec = "minecraft:powered_rail[shape=ascending_east,powered=false]";
+        assert!(rail_init(spec, false).contains("shape=east_west"));
+        assert!(rail_init(spec, true).contains("shape=north_south"));
+        let corner = "minecraft:rail[shape=south_west]";
+        assert!(rail_init(corner, false).contains("shape=north_south"));
+        assert!(rail_init(corner, true).contains("shape=east_west"));
+    }
+
+    #[test]
+    fn order_procs_rail_walks_start_at_each_end() {
+        // a track of four with a corner: walked from either end, the whole track once
+        let p = pat(
+            "rail",
+            Some(-1),
+            &[
+                ([0, 0, 0], "rail[shape=south_east]"),
+                ([1, 0, 0], "rail[shape=east_west]"),
+                ([0, 0, 1], "rail[shape=north_south]"),
+                ([0, 0, 2], "rail[shape=north_south]"),
+                ([5, 0, 5], "rail[shape=north_south]"),
+            ],
+        );
+        let case = Case::of(&p);
+        let walks = rail_walks(&case);
+        assert_eq!(walks.len(), 2, "{walks:?}");
+        let cell = |w: &Vec<usize>| w.iter().map(|&i| case.cells[i].0).collect::<Vec<_>>();
+        let (f, r) = (cell(&walks[0].0), cell(&walks[1].0));
+        assert_eq!(f.len(), 5);
+        assert_eq!(f[0], [0, 0, 2], "{f:?}");
+        assert_eq!(f[3], [1, 0, 0], "{f:?}");
+        assert_eq!(r[0], [1, 0, 0], "{r:?}");
+        // every rail seed places every target once
+        for c in rail_seeds(&case) {
+            assert_eq!(c.steps.iter().filter(|s| is_place(s.k)).count(), 5);
+        }
+    }
+
+    #[test]
+    fn order_procs_rail_link_spots_name_the_missing_ends() {
+        // a corner with only its south leg: the east end is a free cell a temporary rail can hold
+        let p = pat(
+            "rail",
+            Some(-1),
+            &[
+                ([0, 0, 0], "rail[shape=south_east]"),
+                ([0, 0, 1], "rail[shape=north_south]"),
+            ],
+        );
+        let case = Case::of(&p);
+        let spots = link_spots(&case);
+        assert!(spots.contains(&([1, 0, 0], [0, 0, 0])), "{spots:?}");
+        let base = Cand {
+            steps: vec![PStep::new('P', [0, 0, 1]), PStep::new('P', [0, 0, 0])],
+            feats: vec![],
+            level: 0,
+        };
+        let served = with_serve(&case, &base);
+        assert!(served.iter().any(|c| {
+            let r = c.steps.iter().position(|s| s.k == 'R' && s.c == [1, 0, 0]);
+            let q = c.steps.iter().position(|s| s.k == 'Q' && s.c == [1, 0, 0]);
+            let corner = c.steps.iter().position(|s| s.c == [0, 0, 0] && is_place(s.k));
+            matches!((r, corner, q), (Some(r), Some(k), Some(q)) if r < k && k < q)
+        }));
+        let looks = with_look(&case, &base);
+        assert!(looks.iter().any(|c| c.steps.iter().any(|s| s.k == 'W')));
+    }
+
+    #[test]
+    fn order_procs_rail_l_corner_beside_a_parallel_powered_track() {
+        // an L of plain rails (corner south_east, legs east and south) with a powered track one cell to its west: the powered rails
+        // are ends that bend towards the corner unless the corner is placed with its legs and the track done first
+        let p = pat(
+            "rail",
+            Some(-1),
+            &[
+                ([0, 0, 0], "rail[shape=south_east]"),
+                ([1, 0, 0], "rail[shape=east_west]"),
+                ([0, 0, 1], "rail[shape=north_south]"),
+                ([-1, 0, -1], "powered_rail[shape=north_south,powered=false]"),
+                ([-1, 0, 0], "powered_rail[shape=north_south,powered=false]"),
+                ([-1, 0, 1], "powered_rail[shape=north_south,powered=false]"),
+            ],
+        );
+        let (steps, ..) = solve_and_report(&p);
+        assert_eq!(steps.iter().filter(|s| is_place(s.k)).count(), 6);
+    }
+
+    #[test]
+    fn order_procs_rail_ascending_powered_rail() {
+        // a powered rail climbing east onto a stone with a rail on top: it needs the rail above its east side when it is placed
+        let p = pat(
+            "rail",
+            Some(-1),
+            &[
+                ([0, 0, 0], "powered_rail[shape=ascending_east,powered=false]"),
+                ([-1, 0, 0], "powered_rail[shape=east_west,powered=false]"),
+                ([1, 0, 0], "stone"),
+                ([1, 1, 0], "powered_rail[shape=east_west,powered=false]"),
+            ],
+        );
+        let (steps, ..) = solve_and_report(&p);
+        assert_eq!(steps.iter().filter(|s| is_place(s.k)).count(), 4);
+        // the rail on top stands before the slope
+        let at = |c: Cell| steps.iter().position(|s| s.c == c && is_place(s.k));
+        assert!(at([1, 1, 0]) < at([0, 0, 0]), "{steps:?}");
+    }
+
+    #[test]
+    fn order_procs_rail_curve_between_two_straight_runs() {
+        // a plain-rail curve joining two powered runs: the curve is south_west (links west and south), the runs are straight
+        let p = pat(
+            "rail",
+            Some(-1),
+            &[
+                ([-2, 0, 0], "powered_rail[shape=east_west,powered=false]"),
+                ([-1, 0, 0], "powered_rail[shape=east_west,powered=false]"),
+                ([0, 0, 0], "rail[shape=south_west]"),
+                ([0, 0, 1], "powered_rail[shape=north_south,powered=false]"),
+                ([0, 0, 2], "powered_rail[shape=north_south,powered=false]"),
+            ],
+        );
+        let (steps, ..) = solve_and_report(&p);
+        assert_eq!(steps.iter().filter(|s| is_place(s.k)).count(), 5);
     }
 
     #[test]

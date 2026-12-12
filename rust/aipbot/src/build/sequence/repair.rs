@@ -28,6 +28,8 @@ pub const NEAR: i32 = 2;
 /// Break sets above this size or span are not simulated (the micro slot is 24 cells; the search grows with the cells).
 pub const MAX_SET: usize = 24;
 pub const MAX_SPAN: i32 = 8;
+/// How far below a cell the support column is followed.
+pub const CHAIN: usize = 8;
 
 #[derive(Default, Debug, Clone)]
 pub struct Dump {
@@ -286,6 +288,28 @@ pub fn analyse(
                 }
             }
         }
+        // the support column: what each cell stands on, down to CHAIN cells; a column cut there ends on stone (the micro world must
+        // not lose the cells that hold a structure up at its edge: scaffolding, sand, a rail on a floor)
+        let mut caps: Vec<Cell> = Vec::new();
+        let ring: Vec<Cell> = world.iter().chain(set.iter()).copied().collect();
+        for c in ring {
+            let mut q = c;
+            for k in 0..CHAIN {
+                let b = add(q, [0, -1, 0]);
+                if m.at(b).is_none() || !standing(b) {
+                    break;
+                }
+                if k + 1 == CHAIN {
+                    caps.push(b);
+                    break;
+                }
+                world.insert(b);
+                q = b;
+            }
+        }
+        caps.retain(|c| !world.contains(c) && !set.contains(c));
+        caps.sort();
+        caps.dedup();
         let targets: Vec<(Cell, String)> = set
             .iter()
             .filter_map(|c| m.at(*c).map(|i| (rel(*c), m.want[i as usize].spec.clone())))
@@ -302,8 +326,25 @@ pub fn analyse(
                 None
             },
             kind: "repair".into(),
+            lift: procs::LIFT,
         };
         case.add_targets(&targets);
+        // the slot is PITCH high: a column that does not fit above and below the origin is cut at the neighbourhood after all
+        let lo = world.iter().chain(caps.iter()).map(|c| c[1]).min().unwrap_or(o[1]);
+        let hi = world.iter().chain(set.iter()).map(|c| c[1]).max().unwrap_or(o[1]);
+        if case.ground.is_none() {
+            let lift = procs::LIFT.max(o[1] - lo + 1);
+            if hi - o[1] + lift < procs::PITCH - 3 {
+                case.lift = lift;
+            } else {
+                caps.clear();
+                world.retain(|c| c[1] >= o[1] - procs::LIFT + 1);
+            }
+        }
+        for c in &caps {
+            case.context
+                .push((rel(*c), "minecraft:stone".into(), want_of("minecraft:stone")));
+        }
         for c in &world {
             let Some(st) = state_of(*c) else { continue };
             if set.contains(c) {
