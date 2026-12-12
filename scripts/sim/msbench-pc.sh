@@ -40,7 +40,10 @@ if [ "${1:-}" = --on-pc ]; then
   export AIP_DATA=$PCDATA AIP_NATIVE=0 NODE_MODULES=$NM MS_LITEMATIC=$BP CI_CPUS GIT_LFS_SKIP_SMUDGE=1
   export BOTS GAME_MIN CAP CI_CPUS; [ -n "$REGION" ] && export REGION; [ -n "$MS_VIEW" ] && export MS_VIEW; [ -n "$CI_MEM" ] && export CI_MEM; [ -n "$BENCH_ENV" ] && export BENCH_ENV
   unset MSBENCH_ON
+  # the PC's 1-minute load average every 30 s while the bench runs (other jobs share the box: the wall-time numbers (speed=) must be read with it)
+  ( while :; do cut -d' ' -f1 /proc/loadavg >> "$J/load"; sleep 30; done ) & LP=$!
   nice -n 10 bash scripts/sim/msbench.sh > "$J/line" 2> "$J/err"; rc=$?
+  kill "$LP" 2>/dev/null
   LOG=$(sed -n 's/^msbench: log \([^ ]*\) (wall.*/\1/p' "$J/err" | tail -1)
   if [ -n "$LOG" ] && [ -f "$LOG" ]; then cp "$LOG" "$J/msbench-fixed.log"; cp "$(dirname "$LOG")/tests.txt" "$(dirname "$LOG")/run.env" "$J/" 2>/dev/null; fi
   echo "$rc" > "$J/rc"; exit "$rc"
@@ -113,5 +116,6 @@ echo "tar -C $J -cf - . | gzip -1 | base64 -w0" | timeout 600 "${PCSH[@]}" 2>/de
 printf '%s\n' "rm -rf $J" | timeout 60 "${PCSH[@]}" >/dev/null 2>&1
 [ -s "$OUT/err" ] && sed 's/^/pc: /' "$OUT/err" >&2
 log "result in $OUT (exit $RC)"
+[ -s "$OUT/load" ] && log "PC load average during the run (1 min, every 30 s): mean $(awk '{ t += $1 } END { printf "%.1f", t / NR }' "$OUT/load"), max $(sort -n "$OUT/load" | tail -n 1)"
 [ -s "$OUT/line" ] && cat "$OUT/line"
 exit "$RC"
