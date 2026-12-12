@@ -1,6 +1,6 @@
 //! The procedure registry (docs/proposed/build-order/unit-procs-repair.md, TASK-20261212-097): for every hard cell of a blueprint (a rail
 //! that is not a plain straight track, an observer, a piston, a hopper, a diode, a waterlogged block) the canonical local pattern around it
-//! (the wanted states of its 3x3x3 neighbourhood, the same under rotation and mirroring) maps to a verified step sequence (places, buckets,
+//! (the wanted states of its 3x3x3 neighbourhood, the same under rotation and mirroring; a pattern with a rail in it keeps its frame) maps to a verified step sequence (places, buckets,
 //! temporary blocks and rails on and off, click faces) that produces exactly that pattern. A miss is solved by a bounded breadth-first
 //! search over candidates (orders of the cells, then one, then two temporaries), each checked on the micro-simulator: the Rust server's
 //! block-update logic (`dry::Dry`) in a world holding only the neighbourhood. The first candidate whose end state equals the target is
@@ -19,9 +19,10 @@
 //! a <dx> <dy> <dz> <state>                                      anchors: blueprint cells outside the box it stands or hangs on
 //!                                                               (standing before it, judged to stay)
 //! x <dx> <dy> <dz> <state>                                      a context variant only: the cells standing first it is for
-//! s <K> <dx> <dy> <dz> <face>                                   the steps: K = P place, B bucket, T/U temporary block on/off,
-//!                                                               R/Q temporary rail on/off, X break; face = FACES index toward the
-//!                                                               clicked block, '-' none
+//! s <K> <dx> <dy> <dz> <face>                                   the steps: K = P place, N/E place a rail looking north_south /
+//!                                                               east_west (W: across its own axis, only inside a search), B bucket,
+//!                                                               T/U temporary block on/off, R/Q temporary rail on/off, X break;
+//!                                                               face = FACES index toward the clicked block, '-' none
 //! end
 //! ```
 
@@ -212,11 +213,15 @@ impl Pattern {
         }
     }
     /// The canonical form and the transform from this frame to it (the least key of the eight symmetries).
-    /// A rail pattern keeps its frame: vanilla updates the neighbours of a placed rail in a fixed direction order (west, east, north,
+    /// A pattern with a rail in it (cell or anchor) keeps its frame: vanilla updates the neighbours of a placed rail in a fixed direction order (west, east, north,
     /// south), so a track that comes out right in one frame comes out differently turned or mirrored (a corner next to the open end of
     /// a parallel track bends one of them in one frame only).
     pub fn canonical(&self) -> (Pattern, Tf) {
-        if self.kind == "rail" {
+        let has_rail = |l: &[(Cell, String)]| {
+            l.iter()
+                .any(|t| t.1.split('[').next().is_some_and(|n| n.ends_with("rail")))
+        };
+        if self.kind == "rail" || has_rail(&self.cells) || has_rail(&self.anchors) {
             return (self.clone(), Tf::default());
         }
         let mut best: Option<(String, Pattern, Tf)> = None;
@@ -2927,6 +2932,16 @@ pub(crate) mod tests {
         );
         let rail = pat("rail", Some(-1), &[([0, 0, 0], "rail[shape=south_east]")]);
         assert_eq!(rail.map(Tf { q: 1, mx: true }).canonical().1, Tf::default());
+        // a hopper with a rail over it keeps its frame too
+        let hop = pat(
+            "hopper",
+            Some(-1),
+            &[
+                ([0, 0, 0], "hopper[facing=down,enabled=true]"),
+                ([0, 1, 0], "rail[shape=east_west]"),
+            ],
+        );
+        assert_eq!(hop.map(Tf { q: 1, mx: false }).canonical().1, Tf::default());
         let (c0, _) = p.canonical();
         for tf in Tf::all() {
             let (c1, tf1) = p.map(tf).canonical();
