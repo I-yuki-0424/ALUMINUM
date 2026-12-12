@@ -67,8 +67,11 @@ line, plan order (69cb98e8):    MSBENCH bots=12 game_min=16.0 placed=0 right=0 r
 planner's queue for an area opens with its access temporaries (1 area: the first place step is step 2,063; steps 0-2,062 are T on
 layers 0-6), and the first place steps are high (P 46,6,160 is the first). One bot sets ~55 steps per game minute (1,654 temporaries
 in 30 min: the executor itself is fast), but from layer 2-3 up a part of the temporaries finds no stance with a face in sight
-(`lineNoWay`; the logged skips have all six neighbours air: the support under them was itself skipped or not there), and every step
-above a skipped one fails in turn. `BUILD_LINE_LAZY=1` (temporaries only on demand) does not help: the early place steps need them.
+(`lineNoWay`; the logged skips have all six neighbours air), and every step above a skipped one fails in turn. **Verified cause: the
+crew mover digs the plan's temporary blocks while it walks** (1-bot log 35510071: 8 of 9 sampled `dig packed_mud` cells are T steps of the
+plan; 12 bots: `untemp` 1,234 against `lineTemps` 1,354, `lineRemoved` 0): `add_temp(.., bot name, ..)` makes them the bot's own
+temporaries, which the mover's rules may dig. With 1 bot, 0.00 is also fixed by the plan's order: 1,860 steps handled in 30 min, the
+first place step is 2,063. `BUILD_LINE_LAZY=1` (temporaries only on demand) does not help: the early place steps need them.
 Two earlier 1-bot lines (37.50, 37.77) counted temporary blocks as `placed` (fixed in c. "temporary blocks counted apart"): not results.
 
 CI-build fixture (`tests/fixtures/CI-build.litematic`, the build_ci line of scripts/ci/plan.txt with BOTS=4 and BUILD_PLAN=auto, own clone
@@ -79,10 +82,12 @@ Log: `t26/out/simci-1212-1900-69cb98e8-line097ci4/build_ci-fixed.log`.
 
 ## Not done
 
+- **The mover digs plan temporaries (fix first).** Register them under an owner that is not the bot (or as kept) so the mover's rules
+  never dig them; extend the sim test with a far step between a T pillar and its U steps.
 - **Climbing.** No stance is ever on top of the bot's own work in the air: a T pillar beyond reach from the ground, a floor at layer 29,
   a bridge out of a pillar's top all need the bot to stand on what it set (the planner's T pillars assume it). The stance search only
   takes cells with a floor (or air cells the mover pillars to, at a cost). This is the main fault: fix it first (stance = the top of the
-  plan's own pillar, the mover's jump-place), then the planner's AIPORDER 2 stances.
+  plan's own pillar, the mover's jump-place), then the planner's AIPORDER 2 stances. (Not verified as a cause; see the item above.)
 - **Kit boxes.** `kit::split` is tested, but the executor carries no shulker boxes and does not set one down beside the stance; the kit is
   the pack only (`kit::horizon`).
 - **Stock misses.** Items the trip did not bring (`lineNoStock`: CI-build oak_sign, scaffolding, sticky_piston, sand) are not looked into.
