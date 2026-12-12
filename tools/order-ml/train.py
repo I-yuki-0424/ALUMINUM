@@ -1,5 +1,6 @@
 """Train the pairwise precedence ranker on the pair rows of prep.py; report holdout numbers; export the better model.
-  train.py DATA.pkl OUTDIR [--seeds N]
+  train.py DATA.pkl OUTDIR          5 spatial folds, holdout numbers, controls, export of the better model
+  train.py --public DATA.pkl OUTDIR  one model on all rows of a small public pickle (the repo model), no holdout
 Models: xgboost trees (device cuda hist by default), lightgbm trees (CPU only, comparison), a small MLP (torch, GPU when there is one). Holdout by spatial region (common.split).
 Negative control: the same training with the labels shuffled must give chance on the holdout."""
 import os
@@ -239,10 +240,48 @@ def run_fold(hoods, f, keep_models=False):
     return info, cnt, keep
 
 
+def write_agree(path, hoods, predict_logit):
+    """100 (hood, a, b) samples of the CI-build neighbourhoods: features and the framework's own logit (mlrank_python_scores_agree)."""
+    from feat import pair_features
+    ci = [h for h in hoods if h.tag == "ci" and h.n >= 2]
+    rs = np.random.default_rng(5)
+    with open(path, "w") as fh:
+        for _ in range(100):
+            h = ci[rs.integers(len(ci))]
+            a = int(rs.integers(h.n))
+            b = int((a + 1 + rs.integers(h.n - 1)) % h.n)
+            fv = pair_features(h, [a], [b])
+            fh.write(json.dumps({"c": list(h.c), "a": a, "b": b, "f": fv[0].tolist(), "logit": float(predict_logit(fv)[0])}) + "\n")
+
+
+def public_main(data, outdir):
+    """The model that may live in the repo: trained on ALL pairs of the pickle (the public CI-build fixture + its synthetic proposals; the
+    validation hoods for early stopping are one spatial fold), no holdout (too little data for one: the accuracy numbers come from the
+    5-fold run on the full data, see unit-order-ml.md). Writes model.json (xgboost trees), agree.txt, public.json."""
+    import xgboost as xgb
+    from common import fold
+    hoods = pickle.load(open(data, "rb"))
+    os.makedirs(outdir, exist_ok=True)
+    vh = [h for h in hoods if fold(h, 5) == 0]
+    th = [h for h in hoods if fold(h, 5) != 0]
+    X, y, _ = pair_rows(th)
+    Xv, yv, _ = pair_rows(vh)
+    t = time.time()
+    m = fit_xgb(X, y, Xv, yv)
+    sec = time.time() - t
+    export_xgb(m, f"{outdir}/model.json", X[:100])
+    write_agree(f"{outdir}/agree.txt", hoods, lambda fv: m.get_booster().predict(xgb.DMatrix(fv), output_margin=True))
+    res = {"tags": sorted({h.tag for h in hoods}), "hoods": len(hoods), "train_rows": len(X), "valid_rows": len(Xv), "trees": m.get_booster().num_boosted_rounds(),
+           "device": device(), "fit_seconds": round(sec, 1), "valid_acc": fmt(*acc(lambda a: m.predict_proba(a)[:, 1], Xv, yv, None)[1])}
+    json.dump(res, open(f"{outdir}/public.json", "w"), indent=1)
+    print(json.dumps(res))
+
+
 def main():
+    if sys.argv[1] == "--public":
+        return public_main(sys.argv[2], sys.argv[3])
     data, outdir = sys.argv[1], sys.argv[2]
     hoods = pickle.load(open(data, "rb"))
-    import os
     os.makedirs(outdir, exist_ok=True)
     res = {"hoods": len(hoods), "folds": [], "pooled": {}}
     pooled = {}
@@ -282,17 +321,7 @@ def main():
     # the cross-check vectors for rust/aipbot (`mlrank_python_scores_agree`): 100 pairs of CI-build hoods, features and the framework's
     # own logit of the exported model
     import xgboost as xgb
-    from feat import pair_features
-    ci = [h for h in hoods if h.tag == "ci" and h.n >= 2]
-    rs = np.random.default_rng(5)
-    with open(f"{outdir}/agree.txt", "w") as fh:
-        for _ in range(100):
-            h = ci[rs.integers(len(ci))]
-            a = int(rs.integers(h.n))
-            b = int((a + 1 + rs.integers(h.n - 1)) % h.n)
-            fv = pair_features(h, [a], [b])
-            lg = float(mlp.logit(fv)[0]) if best == "mlp" else float(models["xgb"].get_booster().predict(xgb.DMatrix(fv), output_margin=True)[0])
-            fh.write(json.dumps({"c": list(h.c), "a": a, "b": b, "f": fv[0].tolist(), "logit": lg}) + "\n")
+    write_agree(f"{outdir}/agree.txt", hoods, (lambda fv: mlp.logit(fv)) if best == "mlp" else (lambda fv: models["xgb"].get_booster().predict(xgb.DMatrix(fv), output_margin=True)))
     json.dump(res, open(f"{outdir}/result.json", "w"), indent=1)
     # holdout hoods (fold 0) for mlrank-eval, per blueprint
     for tag in sorted({h.tag for h in test}):
