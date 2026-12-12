@@ -21,6 +21,32 @@ Progress = units done/total at 240 min (`done:stuck`, sampled every ~16 min); th
 
 ## Causes
 
-- **C1, water back in the box (5-7 lines: s010, s011, s015, s016, t6; partly t4, s008):** the layers are dug, then water comes back into the box (the grader reads water as dirty);
-  the layer checks send units back, the end pass does not get the water out, and the job never reaches `finished` before 240 min.
-- **C2, units under a lake surface that cannot be finished (r6, t4, s008):** the first/upper layers are in or under standing water; rescue fills and lake fills cost the time and the units are parked twice per layer.
+- **C1, the job's end floods a finished box (3 lines: s011, s015, s016; s010 and t6 look alike but never reached the end):** every unit is done
+  and the box is dry when the end starts; the end's seal pass breaks water-holding temporary blocks (`seal`/`rescue`/`lake`) whose direct
+  neighbours hold no fluid ([`holds_nothing_back`] passes), but water a few cells away behind air flows in once the hole opens (vanilla's
+  flow turns toward the nearest drop). The reseal finds the broken cells dry or cannot fill them, the range check sends the flooded units back,
+  the end runs again (up to three rounds), and the job is still running at 240 min. PIT_TRACE (box cells left / fluid after each pass of the end,
+  added by this unit), rerun on current main 918e592f:
+
+  | line | after lake_blocks | after seals+reseal | after leftover |
+  |---|---|---|---|
+  | s011 | 7 left, 0 fluid | 49 left, 48 fluid (from 511,58,-95: a broken in-box `rescue` block) | 161 / 160 |
+  | s015 | 7 / 0 | 2 / 0 | 403 / 402 (from 15,31,54, beside the broken seals at 13..15,31,53..58) |
+  | s016 | 0 / 0 | 1660 / 1648 | 1662 / 1648 |
+
+- **C2, mid-pit water (3 lines: r6, t4, s008):** the upper layers are in or under standing water (r6: the lake surface y 63, nothing done for
+  180 min; t4 flat at y 12-14 with 37-49-block rescue fills; s008 every layer from y 5 parked twice at `fill_above`). Not addressed here.
+- **C3, t6:** 60/66, six units sent back again and again at y -36..-40 with 268 fall reflexes. Not addressed here.
+
+## Rerun on current main
+
+Current main (918e592f; the mine guard, the deep leftover and "water is terrain" were already in 9a6f6b7d) gives the same `[det]` hashes on
+s015/s016 and the same table: 19/30, 8 `state timeout` (sweep `mbase-918e`).
+
+## Fix (C1)
+
+`temps::leak_paths` (pure, unit tests `leak_tests`): the open cells beside a block (four sides and above, outside the box) from which fluid or an
+unloaded cell is reached through air outside the box within 8 steps. The end's `clean_temps` breaks a water-holding block only when it has none:
+outside the box such a block stays (the end's `to_terrain` replaces it with rubble, as before for kept seals); inside the box the open cells are
+first sealed with a dug block (`place`, temp `seal`, never the temporary block) and the block is broken only if no way remains. The same check
+gates the cluster breaks. The remedy is the job's (a planner decision), not inside an atomic instruction.
