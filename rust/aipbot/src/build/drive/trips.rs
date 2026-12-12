@@ -142,15 +142,20 @@ pub async fn goto_near(
     .await
 }
 
+/// The most chests one supply trip visits.
+const MAX_LEGS: usize = 12;
+
 /// `supplyTrip(job, name, bot, mv, need, cancel)`: one trip to the materials containers. True when it brought something. The stock is
 /// spread over the chests (the temporary block and the tools in one, the items in others): after a leg that brought something, the next
-/// leg goes to the nearest chest not visited yet that holds something still wanted (at most 3 legs, while the pack has room).
+/// leg goes to the nearest chest not visited yet that holds something still wanted of the trip's bill (the claim's need and the bot's
+/// upcoming tasks in build order that the pack holds: [`trip_bill`]), while the pack has room (TASK-097: up to [`MAX_LEGS`] legs; the
+/// stock is one kind per box, so a bill of ten kinds takes ten chests).
 pub async fn supply_trip(dx: &Dx, mv: &mut Mover<DriveHooks>, need: &Counts, cancel: &Tok) -> bool {
     let mut seen: Vec<Cell> = Vec::new();
     let mut got = false;
-    for leg in 0..3 {
+    for leg in 0..MAX_LEGS {
         if leg > 0 {
-            let w = needs_for(dx, need);
+            let w = needs_for(dx, &trip_bill(dx, need));
             if w.is_empty() || dx.hands.free_slots() <= 2.0 || !holds_wanted_at(dx, &w, &seen) {
                 break;
             }
@@ -174,7 +179,7 @@ async fn supply_leg(
     skip: &[Cell],
 ) -> (bool, Option<Cell>) {
     let name = dx.name.clone();
-    let wants0 = needs_for(dx, need);
+    let wants0 = needs_for(dx, &trip_bill(dx, need));
     let Some(mut sc) = pick_site(dx, &wants0, skip) else {
         return (false, None);
     };
