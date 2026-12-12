@@ -194,8 +194,12 @@ pub fn replay(
     let areas = cell_areas(p);
     let mut rep = Report::default();
     let mut by_step: Vec<u16> = Vec::with_capacity(seq.len() + 1);
+    // VERIFY_SLOW=ms: print every step that took at least that long, with its server ticks (profiling only: wall time)
+    let slow: Option<usize> = std::env::var("VERIFY_SLOW").ok().and_then(|v| v.parse().ok());
     for &(a, i) in seq {
         let st = &p.areas[a as usize][i as usize];
+        let tk0 = super::dry::TICKS.with(|t| t.get());
+        let w0 = slow.map(|_| std::time::Instant::now());
         by_step.push(a);
         rep.steps += 1;
         // the click face must be something to click on now (or the ground)
@@ -276,6 +280,18 @@ pub fn replay(
             }
         }
         dry.min_ticks = 0;
+        if let Some(n) = slow {
+            let used = super::dry::TICKS.with(|t| t.get()) - tk0;
+            let ms = w0.map_or(0, |w| w.elapsed().as_millis() as usize);
+            if ms >= n {
+                eprintln!(
+                    "SLOW area {a} step {i} {}{:?} {} ticks={used} ms={ms}",
+                    st.kind,
+                    st.c,
+                    m.at(st.c).map_or("-", |ci| m.name(ci))
+                );
+            }
+        }
     }
     dry.finish();
     rep.cells = match judge {
@@ -377,37 +393,45 @@ fn passable(m: &Model, c: Cell) -> bool {
         || n.ends_with("pressure_plate")
 }
 
-/// Per-area worlds hold the cells a fluid of the area can reach and the blocks that stop it, so water is held by the neighbouring
-/// areas' walls as in the whole build (built or not at that point of the interleaving), instead of leaving a world cut at `HALO`.
-fn fluid_reach(m: &Model, p: &PlanFile, a: usize, keep: &mut HashSet<Cell>) {
+/// Per-area worlds hold the cells a fluid can reach from any bucket in the world (the area's, a neighbour's in the halo, and so on to a
+/// fixpoint) and the blocks that stop it, so water is held by the neighbouring areas' walls as in the whole build (built or not at that
+/// point of the interleaving), instead of running out of a world cut at `HALO` (main storage: 2,481 water faults of area 57 were that).
+fn fluid_reach(m: &Model, buckets: &[Cell], keep: &mut HashSet<Cell>) {
     let mut seen: HashMap<Cell, u8> = HashMap::new();
+    let mut seeded: HashSet<Cell> = HashSet::new();
     let mut q: std::collections::VecDeque<(Cell, u8, i32)> = std::collections::VecDeque::new();
-    for s in &p.areas[a] {
-        if s.kind == 'B' {
-            q.push_back((s.c, FLUID_SIDE, 0));
-            seen.insert(s.c, FLUID_SIDE);
-        }
-    }
-    while let Some((c, side, down)) = q.pop_front() {
-        keep.insert(c);
-        let mut go = |n: Cell, side: u8, down: i32, q: &mut std::collections::VecDeque<(Cell, u8, i32)>| {
-            keep.insert(n);
-            if n[1] < 0 || !passable(m, n) || seen.get(&n).is_some_and(|&s| s >= side) {
-                return;
-            }
-            seen.insert(n, side);
-            q.push_back((n, side, down));
-        };
-        if down < FLUID_DOWN {
-            go(add(c, [0, -1, 0]), FLUID_SIDE, down + 1, &mut q);
-        }
-        if side > 0 {
-            for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
-                go(add(c, d), side - 1, down, &mut q);
+    loop {
+        for b in buckets {
+            if keep.contains(b) && seeded.insert(*b) {
+                seen.insert(*b, FLUID_SIDE);
+                q.push_back((*b, FLUID_SIDE, 0));
             }
         }
-        // the block above can be washed off only from its own cell; it is kept so a wall on top stands as in the whole build
-        keep.insert(add(c, [0, 1, 0]));
+        if q.is_empty() {
+            break;
+        }
+        while let Some((c, side, down)) = q.pop_front() {
+            keep.insert(c);
+            // the block above is kept so a wall on top stands as in the whole build
+            keep.insert(add(c, [0, 1, 0]));
+            let mut next: Vec<(Cell, u8, i32)> = Vec::new();
+            if down < FLUID_DOWN {
+                next.push((add(c, [0, -1, 0]), FLUID_SIDE, down + 1));
+            }
+            if side > 0 {
+                for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
+                    next.push((add(c, d), side - 1, down));
+                }
+            }
+            for (n, side, down) in next {
+                keep.insert(n);
+                if n[1] < 0 || !passable(m, n) || seen.get(&n).is_some_and(|&s| s >= side) {
+                    continue;
+                }
+                seen.insert(n, side);
+                q.push_back((n, side, down));
+            }
+        }
     }
 }
 
@@ -426,6 +450,7 @@ pub fn per_area(
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out = std::sync::Mutex::new(Report::default());
     let err = std::sync::Mutex::new(None::<String>);
+    let buckets: Vec<Cell> = p.areas.iter().flatten().filter(|s| s.kind == 'B').map(|s| s.c).collect();
     std::thread::scope(|sc| {
         for _ in 0..threads.max(1) {
             sc.spawn(|| {
@@ -444,17 +469,20 @@ pub fn per_area(
                     let a = list[k];
                     // wall: profiling only (the per-area progress line)
                     let t = std::time::Instant::now();
+                    let t0 = super::dry::TICKS.with(|t| t.get());
                     let mut keep: HashSet<Cell> = HashSet::new();
+                    // VERIFY_HALO=n: a wider world (diagnostics: is a fault an artefact of the cut?)
+                    let h = std::env::var("VERIFY_HALO").ok().and_then(|v| v.parse().ok()).unwrap_or(HALO);
                     for s in &p.areas[a] {
-                        for dx in -HALO..=HALO {
-                            for dy in -HALO..=HALO {
-                                for dz in -HALO..=HALO {
+                        for dx in -h..=h {
+                            for dy in -h..=h {
+                                for dz in -h..=h {
                                     keep.insert(add(s.c, [dx, dy, dz]));
                                 }
                             }
                         }
                     }
-                    fluid_reach(m, p, a, &mut keep);
+                    fluid_reach(m, &buckets, &mut keep);
                     let sub: Vec<(u16, u32)> = seq
                         .iter()
                         .copied()
@@ -462,12 +490,12 @@ pub fn per_area(
                         .collect();
                     let r = replay(d.clone(), m, p, &sub, Some(&keep), Some(a as u16));
                     eprintln!(
-                        "AREA {a} steps={} replayed={} faults={} {:?} ticks_all={} secs={:.0}",
+                        "AREA {a} steps={} replayed={} faults={} {:?} ticks={} secs={:.0}",
                         p.areas[a].len(),
                         sub.len(),
                         r.total(),
                         r.faults,
-                        super::dry::TICKS.load(std::sync::atomic::Ordering::Relaxed),
+                        super::dry::TICKS.with(|t| t.get()) - t0,
                         t.elapsed().as_secs_f64()
                     );
                     if forgeaip_sim::tprof::on() {

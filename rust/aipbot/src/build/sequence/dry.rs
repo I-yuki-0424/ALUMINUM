@@ -22,8 +22,10 @@ pub const MARGIN: i32 = 16;
 const SETTLE: usize = 24;
 const FINAL: usize = 60;
 
-/// Server ticks run by all dry builds of this process (profiling: the verifier's per-area line).
-pub static TICKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// Server ticks run by the dry builds of this thread (profiling: the verifier's per-area line and slow steps).
+    pub static TICKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone, Debug)]
 pub struct Want {
@@ -323,7 +325,7 @@ impl Dry {
                 break;
             }
             // the answer carries the tick's changes (handle drains the journal into it)
-            TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            TICKS.with(|t| t.set(t.get() + 1));
             let a = self.srv.handle(&J::o(vec![("op", J::st("tick"))]));
             let more = Self::changes_of(a.get("changes"));
             quiet = if more.is_empty() { quiet + 1 } else { 0 };
