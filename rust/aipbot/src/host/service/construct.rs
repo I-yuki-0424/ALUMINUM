@@ -574,6 +574,35 @@ impl super::Service {
         Ok(j::o(vec![("ok", j::b(true))]))
     }
 
+    /// jobs.js `deleteJob(id)` of a construct job; None: not a construct job. Only a job that is not running or paused: its drives are
+    /// cancelled, its bots' records forget it, it leaves the registry.
+    pub(super) fn construct_delete(&self, id: &str) -> Option<Result<Json, Error>> {
+        let mut g = super::lock(&self.inner);
+        let mut r = super::lock(&self.constructs);
+        let i = r.jobs.iter().position(|j| j.id == id)?;
+        if matches!(r.jobs[i].state.as_str(), "running" | "paused") {
+            return Some(Err(Error::new(
+                "conflict",
+                format!("job is {}: cancel it first", r.jobs[i].state),
+            )));
+        }
+        let jb = r.jobs.remove(i);
+        for b in &jb.bots {
+            b.cancel.cancel();
+        }
+        for n in &jb.members {
+            if let Some(rec) = g.bots.get_mut(n) {
+                if rec.job.str() == Some(id) {
+                    rec.job = Json::Null;
+                }
+            }
+        }
+        super::Service::dirty(&mut g);
+        drop((g, r));
+        self.note("info", &format!("job {id} deleted"));
+        Some(Ok(j::o(vec![("ok", j::b(true)), ("id", j::s(id))])))
+    }
+
     /// `wrapJob(id)`: the build's wrap-up (job.js `wrapUp`: only the temporary blocks are work from now on).
     pub(super) fn wrap_job(&self, id: &str) -> Result<Json, Error> {
         let r = super::lock(&self.constructs);

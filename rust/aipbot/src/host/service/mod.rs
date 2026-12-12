@@ -1781,9 +1781,10 @@ impl Service {
             Method::StartJob { id } => self.start_job(&id),
             Method::DeleteJob { id } if self.is_build(&id) => self.build_delete(&id),
             Method::RepairJob { id } if self.is_build(&id) => self.build_repair(&id),
-            Method::DeleteJob { .. } | Method::RepairJob { .. } => Err(Error::new(
+            Method::DeleteJob { id } => self.other_delete(&id),
+            Method::RepairJob { .. } => Err(Error::new(
                 "not_ported",
-                "delete_job / repair_job: only build jobs are ported (docs/proposed/bot-rust/unit-a3b.md)",
+                "repair_job: only build jobs are ported (docs/proposed/bot-rust/unit-a3b.md)",
             )),
             Method::Assign { id, bots } => self.assign(&id, &bots),
             Method::Unassign { id, bots } => self.unassign(&id, &bots),

@@ -47,6 +47,42 @@ impl super::Service {
         Ok(j::o(vec![("ok", j::b(true)), ("id", j::s(id))]))
     }
 
+    /// jobs.js `deleteJob(id)` of any job kind that is not a build job (pit, construct, or a kind the host only keeps as it read it):
+    /// refused with `conflict` while the job is running or paused, otherwise it leaves its registry, its bots are released and the next
+    /// save (marked here) no longer writes it.
+    pub(super) fn other_delete(&self, id: &str) -> Result<Json, Error> {
+        if let Some(r) = self.pit_delete(id) {
+            return r;
+        }
+        if let Some(r) = self.construct_delete(id) {
+            return r;
+        }
+        {
+            let mut g = lock(&self.inner);
+            let i = g
+                .jobs
+                .iter()
+                .position(|jj| jj.get("id").str() == Some(id))
+                .ok_or_else(|| Error::new("not_found", format!("no job {id}")))?;
+            let st = g.jobs[i].get("state").str().unwrap_or("").to_string();
+            if matches!(st.as_str(), "running" | "paused") {
+                return Err(Error::new(
+                    "conflict",
+                    format!("job is {st}: cancel it first"),
+                ));
+            }
+            g.jobs.remove(i);
+            for rec in g.bots.values_mut() {
+                if rec.job.str() == Some(id) {
+                    rec.job = Json::Null;
+                }
+            }
+            super::Service::dirty(&mut g);
+        }
+        self.note("info", &format!("job {id} deleted"));
+        Ok(j::o(vec![("ok", j::b(true)), ("id", j::s(id))]))
+    }
+
     /// jobs.js `repairJob(id)` of a build job.
     pub(super) fn build_repair(&self, id: &str) -> Result<Json, Error> {
         let now = self.clocks.wall();
@@ -268,6 +304,71 @@ mod tests {
         lock(&s.builds).jobs[0].spec = j::o(vec![("file", j::s("../state.json"))]);
         assert!(s.build_delete("j9").is_ok());
         assert!(d.join("state.json").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn pit_job(s: &Service) -> String {
+        let r = parse(&req(
+            "create_pit",
+            r#"{"box":{"x0":0,"z0":0,"x1":15,"z1":15,"top":70,"bottom":67},"method":"rows","name":"pit 16x16x4"}"#,
+        ))
+        .expect("create_pit");
+        let Method::CreatePit(spec) = r.m else {
+            panic!("create_pit")
+        };
+        let v = s.create_pit(&spec).expect("pit created");
+        v.get("id").str().expect("id").to_string()
+    }
+
+    #[test]
+    fn a3b_delete_job_removes_a_cancelled_pit_job_for_good() {
+        let d = tmp("pitdel");
+        let s = svc(&d);
+        let id = pit_job(&s);
+        assert!(lock(&s.pits).get(&id).is_some());
+        // a ready job is deletable (as a build job); make it run, then it is refused
+        lock(&s.pits).jobs[0].state = "running".into();
+        let Err(e) = s.other_delete(&id) else {
+            panic!("a running job is refused")
+        };
+        assert_eq!(e.code, "conflict");
+        assert!(lock(&s.pits).get(&id).is_some());
+        lock(&s.pits).jobs[0].state = "paused".into();
+        assert_eq!(s.other_delete(&id).err().map(|e| e.code), Some("conflict"));
+        // cancelled: gone from the registry and from state.json after a save / load round trip
+        lock(&s.pits).jobs[0].state = "cancelled".into();
+        s.save().expect("save");
+        assert!(std::fs::read_to_string(d.join("state.json"))
+            .expect("state")
+            .contains(&id));
+        let v = s.other_delete(&id).expect("deleted");
+        assert_eq!(v.get("ok").bool(), Some(true));
+        assert!(lock(&s.pits).get(&id).is_none());
+        assert_eq!(s.other_delete(&id).err().map(|e| e.code), Some("not_found"));
+        s.save().expect("save");
+        let s2 = svc(&d);
+        s2.restore().expect("restore");
+        assert!(lock(&s2.pits).get(&id).is_none());
+        let st = std::fs::read_to_string(d.join("state.json")).expect("state");
+        assert!(!st.contains(&format!("\"id\":\"{id}\"")), "{st}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a3b_delete_job_dispatches_to_every_kind() {
+        let d = tmp("anydel");
+        let s = svc(&d);
+        // a job kind the host only keeps as read: deletable unless running
+        lock(&s.inner).jobs = vec![
+            Json::parse(r#"{"id":"j90","kind":"other","state":"done"}"#).expect("json"),
+            Json::parse(r#"{"id":"j91","kind":"other","state":"running"}"#).expect("json"),
+        ];
+        assert!(s.other_delete("j90").is_ok());
+        assert_eq!(
+            s.other_delete("j91").err().map(|e| e.code),
+            Some("conflict")
+        );
+        assert_eq!(lock(&s.inner).jobs.len(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 

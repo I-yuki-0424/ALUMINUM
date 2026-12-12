@@ -1239,6 +1239,34 @@ impl Service {
         Some(Ok(v))
     }
 
+    /// jobs.js `deleteJob(id)` of a pit job; None: not a pit job. Only a job that is not running or paused (`ready` counts as deletable):
+    /// its bots are released, it leaves the registry and state.json forgets it with the next save.
+    pub(super) fn pit_delete(&self, id: &str) -> Option<Result<Json, Error>> {
+        let mut todo = Todo::default();
+        {
+            let mut g = lock(&self.inner);
+            let mut p = lock(&self.pits);
+            let jb = p.get(id)?;
+            if matches!(jb.state.as_str(), "running" | "paused") {
+                return Some(Err(Error::new(
+                    "conflict",
+                    format!("job is {}: cancel it first", jb.state),
+                )));
+            }
+            self.pit_release(&mut g, &mut p, id);
+            for b in p.bots.values_mut() {
+                if b.end_for.as_deref() == Some(id) {
+                    b.end_for = None;
+                }
+            }
+            p.jobs.retain(|j| j.id != id);
+            todo.notes.push(("info", format!("job {id} deleted")));
+            Service::dirty(&mut g);
+        }
+        self.pit_notes(todo);
+        Some(Ok(j::o(vec![("ok", j::b(true)), ("id", j::s(id))])))
+    }
+
     fn pit_release(&self, g: &mut Inner, p: &mut Registry, id: &str) {
         let bots = p.get(id).map(|j| j.bots.clone()).unwrap_or_default();
         for n in &bots {
