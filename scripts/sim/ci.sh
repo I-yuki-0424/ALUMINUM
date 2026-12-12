@@ -73,9 +73,9 @@ one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its 
     local k; for k in "${!env[@]}"; do [[ ${env[$k]} == SIM_BIN=* ]] && env[k]=SIM_BIN_UNUSED=1; done
     env+=(-e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575 -e "SIM_PACE=$PACE" -e SIM_GAME_PORT=127.0.0.1:25565); cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script"); xh=(--add-host sim:127.0.0.1)
   fi
-  local a; for a in $CI_ENV "$@"; do env+=(-e "$a"); done
   # stuck snapshots (src/debug/stuck.js): /out/stuck is the shared folder the console's Snapshots page reads; one snapshot run per test (RUN stays the result folder's name)
   env+=(-e "STUCK_RUN=$(printf '%s' "simci-$ID-$name" | tr -c 'A-Za-z0-9_\n-' '_' | cut -c1-64)")
+  local a; for a in $CI_ENV "$@"; do env+=(-e "$a"); done
   local as=(); [ -d /mnt/data/forgeaip/mc-assets ] && as=(-v /mnt/data/forgeaip/mc-assets:/mc-assets:ro)          # block textures for the pictures (as scripts/t26/run.sh)
   # unit speed (docs/proposed/sim-real/unit-speed.md): the persistent CARVERS cache per seed (tools/sim wg/gcache.rs; bit-identical by key:
   # code hash, seed, dimension, settings, chunk, beard); SIM_GEN_CACHE_DIR= (empty) turns it off
