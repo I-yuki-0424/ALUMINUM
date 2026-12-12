@@ -601,7 +601,7 @@ async fn put(
         let found = list
             .iter()
             .filter(|&&st| st != me)
-            .take(20)
+            // every candidate: the nearest ones are often on the wrong side of the face the click needs
             .find(|&&st| way_from(dx, c, &want, &item, st, s.face).is_some())
             .copied();
         // none checks out from here: a far bot's view of the place may be stale or partial, so it goes to the best stance and looks
