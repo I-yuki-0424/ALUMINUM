@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks of rust/aipbot (docs/implemented/BOT-RUST-v1.md): fmt and clippy on the host, then cargo test in the rust container (the host has no C linker for
 # native binaries; AIP_NATIVE=1 (scripts/env.sh: where docker is missing) runs cargo test on the host). Target dirs are temporary in $AIP_DATA/tmp and deleted; KEEP_TARGET=1 keeps them. Args go to cargo test.
-# Mounts: rust/ and tools/sim (the simulator, a path dependency of host::sim) read-only at /w, the target dir; CORPUS (default $AIP_DATA/corpus) read-only at /corpus for the parity tests.
+# Mounts: rust/, tools/sim (the simulator, a path dependency of host::sim) and tests, tools/order-ml (the ranker model) and models (what the tests include or read through ../../) read-only at /w, the target dir; CORPUS (default $AIP_DATA/corpus) read-only at /corpus for the parity tests.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); d=$root/rust/aipbot
 . "$root/scripts/env.sh"
@@ -17,4 +17,4 @@ if [ "$AIP_NATIVE" = 1 ]; then
   cd "$d" && CARGO_TARGET_DIR=$t/host exec cargo test --offline -q "$@"
 fi
 [ -f "$SW/meta.json" ] && [ -f "$SC" ] && CV+=(-v "$SW":/simworld:ro -v "$SC":/simcap.jsonl:ro -e AIPBOT_SIM_WORLD=/simworld -e AIPBOT_SIM_CAPTURE=/simcap.jsonl)
-docker run --rm --network none -e CARGO_TARGET_DIR=/t -e AIPBOT_CORPUS=/corpus -v "$root/rust":/w/rust:ro -v "$root/tools/sim":/w/tools/sim:ro -v "$t":/t "${CV[@]}" -w /w/rust/aipbot rust:1-bookworm cargo test --offline -q "$@"
+docker run --rm --network none -e CARGO_TARGET_DIR=/t -e AIPBOT_CORPUS=/corpus -v "$root/rust":/w/rust:ro -v "$root/tools/sim":/w/tools/sim:ro -v "$root/tests":/w/tests:ro -v "$root/tools/order-ml":/w/tools/order-ml:ro -v "$root/models":/w/models:ro -v "$t":/t "${CV[@]}" -w /w/rust/aipbot rust:1-bookworm cargo test --offline -q "$@"

@@ -2,7 +2,7 @@
 # Rust builds and tests, on this VPS by default (owner 2026-12-07: the PC is needed for the owner's own work; the VPS has 12 cores / 62 GB
 # now; runs in a rust:1-bookworm container (the host has no C linker) at nice 10 with RUST_JOBS (default 6) compile jobs and test threads) or, with RUST_ON=pc, on the owner's PC (16 threads, WSL2
 # Ubuntu-24.04, root, rustup with 1.99.1 = the gate's clippy and stable). On the VPS the tree goes to /mnt/data/forgeaip-play/aip/src/<name>,
-# the target to /mnt/data/forgeaip-play/aip/target/<name>, the fixtures are read in place (no `fixtures` / `wgfx` copy needed). The committed HEAD of this checkout (rust/, tools/sim, tests/golden_native, scripts/) goes to
+# the target to /mnt/data/forgeaip-play/aip/target/<name>, the fixtures are read in place (no `fixtures` / `wgfx` copy needed). The committed HEAD of this checkout (rust/, tools/sim, tools/order-ml, tests/, models/, scripts/) goes to
 # /root/aip/src/<name> in WSL; the target dir /root/aip/target/<name> stays between runs. Fixtures (corpus, cached CI world, 1.21.1 capture)
 # are copied once with `fixtures` and read from /root/aip/fx.
 #   scripts/pc/rust.sh fixtures                    copy /mnt/data/forgeaip-play/{corpus,sim/worlds/<CI seed>,t26/out/simrec/capture-1.21.1.jsonl}
@@ -35,8 +35,8 @@ env_lines() {
 }
 sync() {
   # stdin of wsl.exe carries the tar (binary-safe over the Windows OpenSSH), then the script runs in a second call
-  if [ "${DIRTY:-0}" = 1 ]; then (cd "$root" && git ls-files -z -co --exclude-standard -- rust tools/sim tests/golden_native scripts | tar --null -T - -cf -)
-  else git -C "$root" archive --format=tar HEAD rust tools/sim tests/golden_native scripts; fi |
+  if [ "${DIRTY:-0}" = 1 ]; then (cd "$root" && git ls-files -z -co --exclude-standard -- rust tools/sim tests tools/order-ml models scripts | tar --null -T - -cf -)
+  else git -C "$root" archive --format=tar HEAD rust tools/sim tests tools/order-ml models scripts; fi |
     if [ "$ON" = vps ]; then bash -c "rm -rf $A/src/$name && mkdir -p $A/src/$name && tar xf - -C $A/src/$name"; else ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -i "$KEY" "$HOST" "wsl.exe -d Ubuntu-24.04 -- bash -c \"rm -rf /root/aip/src/$name && mkdir -p /root/aip/src/$name && tar xf - -C /root/aip/src/$name\""; fi
 }
 case ${1:-} in
