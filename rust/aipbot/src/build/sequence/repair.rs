@@ -256,6 +256,7 @@ pub fn analyse(
         let mut case = Case {
             cells: Vec::new(),
             context: Vec::new(),
+            free: Vec::new(),
             initial: Vec::new(),
             prefix: Vec::new(),
             ground: if o[1] <= NEAR + 1 {
@@ -451,10 +452,27 @@ mod tests {
                 .expect("redone")
         };
         assert!(at([2, 0, 2]) < at([2, 1, 2]) && at([2, 1, 2]) < at([2, 2, 2]));
-        assert_eq!(
+        assert!(
             r.tried[0].2.contains("no redo"),
-            true,
             "the log alone fails: {}",
+            r.text()
+        );
+    }
+
+    #[test]
+    fn order_repair_a_missing_cell_is_placed_again() {
+        // a rail that popped (the executor sees air): nothing to break, place it again
+        let r = run(
+            &[
+                ([2, 0, 2], "stone", &[]),
+                ([2, 1, 2], "rail", &[("shape", "north_south")]),
+            ],
+            &[([2, 1, 2], "air")],
+        );
+        assert!(r.verified, "{}", r.text());
+        assert!(
+            r.redo.iter().any(|s| s.c == [2, 1, 2] && s.k == 'P'),
+            "{}",
             r.text()
         );
     }
