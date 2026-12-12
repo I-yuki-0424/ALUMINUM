@@ -119,16 +119,17 @@ needs `--registry`.
 
 ## Numbers (2026-12-12; VPS load average 20-30 from parallel units, so rates are low)
 
-**Checks per second, one thread:**
+**Checks per second, one thread** (final code, LTO release build, `--test-threads 1`, host load about 25):
 
 | case | checks/s |
 |---|---|
-| 4-cell rail case, 300 checks | 1,226-2,282 |
-| art-corner search | 480-1,684 |
-| CI-build machine patterns, 10-12 cells + anchors, all 213 registered procedures | 134 |
-| whole CI-build run (`per_thread`) | 247 |
+| 4-cell rail case, 300 checks | 2,651 |
+| art-corner search | 1,788 |
+| L-corner search | 1,789 |
+| slot world vs fresh world per check | 1,644 vs 36 |
+| CI-build machine patterns, 10-12 cells + anchors, all 213 registered procedures | 344 |
 
-Whole CI-build run on 10 threads: 2,175 checks/s. A typical machine-pattern check is 0.3-1.3 ms (35-90 ticks). The slow ones are
+Whole CI-build run on 10 threads (non-LTO build, load 20-25): 2,175 checks/s, 247 per thread. A typical machine-pattern check is 0.3-1.3 ms (35-90 ticks). The slow ones are
 circuits that tick to the 24-tick step limit.
 
 CI-build (`tests/fixtures/CI-build.litematic`), `--context --threads 10`, 158,520 checks, 73 s. The run is deterministic: two runs gave the
