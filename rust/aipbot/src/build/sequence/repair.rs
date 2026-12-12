@@ -25,6 +25,9 @@ use std::fmt::Write as _;
 
 /// The neighbourhood of the wrong cells the micro world holds.
 pub const NEAR: i32 = 2;
+/// Break sets above this size or span are not simulated (the micro slot is 24 cells; the search grows with the cells).
+pub const MAX_SET: usize = 24;
+pub const MAX_SPAN: i32 = 8;
 
 #[derive(Default, Debug, Clone)]
 pub struct Dump {
@@ -62,6 +65,8 @@ pub fn read_dump(text: &str) -> Result<Dump, String> {
 pub struct Repair {
     /// cells not holding their wanted state
     pub wrong: Vec<Cell>,
+    /// (cell, the state seen, the state wanted) of each wrong cell
+    pub seen: Vec<(Cell, String, String)>,
     /// the cells to break, in order
     pub breaks: Vec<Cell>,
     /// the steps that rebuild them (absolute blueprint cells, click faces)
@@ -82,6 +87,13 @@ impl Repair {
             self.verified,
             self.checks
         );
+        for (c, have, want) in &self.seen {
+            let _ = writeln!(
+                s,
+                "# wrong {} {} {} have {have} want {want}",
+                c[0], c[1], c[2]
+            );
+        }
         for (l, n, o) in &self.tried {
             let _ = writeln!(s, "# tried {l} size={n}: {o}");
         }
@@ -234,7 +246,32 @@ pub fn analyse(
     sets.dedup_by(|a, b| a.1 == b.1);
     let o = wrong[0];
     let rel = |c: Cell| [c[0] - o[0], c[1] - o[1], c[2] - o[2]];
+    r.seen = wrong
+        .iter()
+        .map(|c| {
+            let want = m.at(*c).map_or("minecraft:air".to_string(), |i| {
+                m.want[i as usize].spec.clone()
+            });
+            (*c, actual.get(c).cloned().unwrap_or_default(), want)
+        })
+        .collect();
     for (label, set) in sets {
+        // the micro world holds a slot of PITCH cells: a larger break set is not tried here (the executor redoes it from the plan)
+        let span = (0..3)
+            .map(|k| {
+                set.iter().map(|c| c[k]).max().unwrap_or(0)
+                    - set.iter().map(|c| c[k]).min().unwrap_or(0)
+            })
+            .max()
+            .unwrap_or(0);
+        if set.len() > MAX_SET || span > MAX_SPAN {
+            r.tried.push((
+                label,
+                set.len(),
+                format!("too large for the micro world (span {span})"),
+            ));
+            continue;
+        }
         // the micro world: every standing or reported cell within NEAR of a broken one
         let mut world: BTreeSet<Cell> = BTreeSet::new();
         for b in &set {
@@ -382,7 +419,9 @@ mod tests {
     use super::*;
     use crate::build::sequence::edges::tests::bp;
 
-    fn run(cells: &[([i32; 3], &str, &[(&str, &str)])], actual: &[([i32; 3], &str)]) -> Repair {
+    type C<'a> = ([i32; 3], &'a str, &'a [(&'a str, &'a str)]);
+
+    fn run(cells: &[C], actual: &[([i32; 3], &str)]) -> Repair {
         let m = Model::new(&bp(cells));
         let order: Vec<Cell> = m.cells.clone();
         let pos = |c: Cell| order.iter().position(|x| *x == c);
