@@ -840,6 +840,22 @@ pub struct PitState {
     pub floor_pending_on: bool,
     pub wrapping: bool,
     pub end_report: Json,
+    /// TASK-20261213-097 (unit mineb-water): the job met water (a lake fill placed blocks); from then on the pit keeps a larger stock of
+    /// dug stone to fill it with ([`stone_cap`]). Sticky: the water of a box is met again a few layers down.
+    pub wet: bool,
+}
+
+/// TASK-20261213-097 (unit mineb-water): how many of a cheap dug block the expert's drop sweep picks up (`max` = the janitor's keep).
+/// A wet pit fills its water with cobblestone and cobbled deepslate, 100-300 blocks a layer: with the dry cap of 64 each the stock ran
+/// out mid-lake (T26 mine_b s008, r6: every fill `missing_item`, units parked at `fill_above` until the 240 min limit). So once the
+/// job met water those two are picked up to [`WET_STONE`]; every other block keeps its keep.
+pub const WET_STONE: f64 = 256.0;
+pub fn stone_cap(name: &str, max: f64, wet: bool) -> f64 {
+    if wet && matches!(name, "cobblestone" | "cobbled_deepslate") {
+        max.max(WET_STONE)
+    } else {
+        max
+    }
 }
 
 impl PitState {
@@ -1120,6 +1136,18 @@ pub fn plan_json(p: &Plan) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// unit mineb-water: a wet pit's drop sweep keeps up to 256 cobblestone and cobbled deepslate; a dry one and every other block keep their cap
+    #[test]
+    fn mineb_water_stone_cap() {
+        assert_eq!(stone_cap("cobblestone", 64.0, false), 64.0);
+        assert_eq!(stone_cap("cobbled_deepslate", 64.0, false), 64.0);
+        assert_eq!(stone_cap("cobblestone", 64.0, true), WET_STONE);
+        assert_eq!(stone_cap("cobbled_deepslate", 64.0, true), WET_STONE);
+        assert_eq!(stone_cap("dirt", 32.0, true), 32.0);
+        assert_eq!(stone_cap("andesite", 16.0, true), 16.0);
+        assert_eq!(stone_cap("cobblestone", 400.0, true), 400.0);
+    }
 
     #[test]
     fn ring_and_road() {

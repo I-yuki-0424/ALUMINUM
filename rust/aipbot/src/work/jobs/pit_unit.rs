@@ -339,8 +339,12 @@ impl<'p> UnitRun<'p> {
         self.r.set("lake", l.json());
     }
     fn lake_own(&mut self, placed: &[C3]) {
+        let mut st = self.st();
         for q in placed {
-            self.st().lake_add(*q);
+            st.lake_add(*q);
+        }
+        if !placed.is_empty() {
+            st.wet = true;
         }
     }
     fn timed<T>(&mut self, env: &dyn PitEnv, k: &str, t0: f64, v: T) -> T {
@@ -534,7 +538,8 @@ impl<'p> UnitRun<'p> {
         if self.sweep && env.has_items() && self.r.num("mined") > 0.0 {
             let s = self.cells.station.or_else(|| cells.first().copied());
             if let Some(s) = s {
-                let sd = sweep_drops(env, s).await;
+                let wet = self.st().wet;
+                let sd = sweep_drops(env, s, wet).await;
                 self.r.set("picked", sd.get("picked").clone());
                 self.r.set("seen", sd.get("seen").clone());
                 if sd.has("fail") {
@@ -2381,7 +2386,8 @@ impl<'p> UnitRun<'p> {
             last_n = dug;
             self.expert_add("cells", dug as f64);
             if self.r.num("mined") > 0.0 && env.has_items() {
-                let sd = sweep_drops(env, s).await;
+                let wet = self.st().wet;
+                let sd = sweep_drops(env, s, wet).await;
                 self.r.add("picked", sd.get("picked").num().unwrap_or(0.0));
                 self.r.add("seen", sd.get("seen").num().unwrap_or(0.0));
                 if sd.has("fail") {
@@ -2508,7 +2514,7 @@ impl<'p> UnitRun<'p> {
 }
 
 /// pit.js `sweepDrops(env, S)`: item entities near the station, nearest first; cheap stone and dirt are left once the pack has enough.
-pub async fn sweep_drops(env: &mut dyn PitEnv, s: C3) -> Json {
+pub async fn sweep_drops(env: &mut dyn PitEnv, s: C3, wet: bool) -> Json {
     let keep = crate::work::bot::janitor::Policy::default().keep;
     let near = [
         f64::from(s[0]) + 0.5,
@@ -2519,7 +2525,11 @@ pub async fn sweep_drops(env: &mut dyn PitEnv, s: C3) -> Json {
     let seen = list.len();
     let (mut n, mut fail): (usize, Option<Json>) = (0, None);
     for it in &list {
-        let max = keep.iter().find(|k| k.0 == it.name).map_or(16.0, |k| k.2);
+        let max = super::pit::stone_cap(
+            &it.name,
+            keep.iter().find(|k| k.0 == it.name).map_or(16.0, |k| k.2),
+            wet,
+        );
         if crate::work::values::value_of(&it.name, &[]) <= 5.0 && env.have(&it.name) >= max {
             continue;
         }
