@@ -9,7 +9,7 @@ const { Problem, need, int, BOT_NAME, MIN_Y, MAX_Y } = require('./common');
 const SK = require('../operator/stock');
 const KITS = require('../operator/kits');
 
-const KINDS = Object.freeze(['materials', 'mining', 'travel']);
+const KINDS = Object.freeze(['materials', 'mining', 'travel', 'clear']);
 const BODY_KEYS = new Set(['kind', 'placement', 'bot', 'x', 'y', 'z', 'bots']);
 const DIM = 'minecraft:overworld';
 const MAX_CHESTS = 150, RADIUS = 32, STEP = 4, MAX_SPOTS = 60, MAX_PLACED = 20;
@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.un
 const clean = (r) => String(r).replace(/\x1b\[[0-9;]*m/g, '');
 const passed = (r) => /Test passed/i.test(clean(r));
 const bare = (id) => String(id).replace(/^minecraft:/, '');
-const kindName = { materials: 'Materials', mining: 'Mining kit', travel: 'Travel kit' };
+const kindName = { materials: 'Materials', mining: 'Mining kit', travel: 'Travel kit', clear: 'Site cleared' };
 
 /** The vanilla item registry (minecraft-data of the console's game version): the only source of item names that may go into a command. */
 let MCDATA = null;
@@ -87,6 +87,13 @@ class HelperPart {
         if (b.bots !== undefined) need(Number.isInteger(b.bots) && b.bots >= 1 && b.bots <= 64, 'bots: 1..64');
         this._helperBusy = true;
         try {
+            if (b.kind === 'clear') {                                            // the blueprint's box emptied (owner 2026-12-13: a site in natural terrain; the bots' own clearing fails there)
+                const plan = await this._helperClearPlan(b);
+                this._helperLast = { at: Date.now(), kind: 'clear', state: 'running', label: plan.title, chests: 0 };
+                this.note('info', `helper: clearing the site of ${plan.title}: ${plan.box.x1 - plan.box.x0 + 1} x ${plan.box.y1 - plan.box.y0 + 1} x ${plan.box.z1 - plan.box.z0 + 1} at ${plan.box.x0} ${plan.box.y0} ${plan.box.z0}`);
+                this._helperClearRun(plan).catch((e) => this._helperEnd(plan, { ok: false, error: e.message }));
+                return { started: true, kind: 'clear', chests: 0, stacks: 0, skipped: [], box: plan.box };
+            }
             const plan = await this._helperPlan(b);
             this._helperLast = { at: Date.now(), kind: b.kind, state: 'running', label: plan.title, chests: plan.nCh };
             this.note('info', `helper: placing ${plan.title}: ${plan.nCh} chest${plan.nCh > 1 ? 's' : ''}, ${plan.stacks} stacks near ${plan.anchor.x} ${plan.anchor.z}`);
@@ -102,6 +109,43 @@ class HelperPart {
     }
 
     /** Everything decided before the first command: the items, the packing, the anchor, the box to keep clear of. */
+    /** kind `clear`: the box of a shared placement (its preview's origin and size), in the Overworld. */
+    async _helperClearPlan(b) {
+        need(typeof b.placement === 'string' && b.placement.length > 0 && b.placement.length <= 120, 'placement: a shared placement of the Litematica page');
+        let list = []; try { list = await this.syncPlacements(b.bot || null); } catch (e) { throw new Problem(`the placements cannot be read: ${e.message}`, e.status || 503); }
+        const p = (Array.isArray(list) ? list : []).find((q) => q && q.id === b.placement);
+        need(p, 'no such placement in the list of the Litematica page', 404);
+        const pv = await this.litematicPreview({ placement: p.id }), o = pv && pv.origin, sz = pv && pv.size;
+        need(o && Array.isArray(sz) && sz.length === 3 && [o.x, o.y, o.z, ...sz].every(Number.isInteger), 'the placement has no box', 409);
+        need(!pv.dim || pv.dim === 'overworld', 'the helper works in the Overworld only', 409);
+        need(sz[0] >= 1 && sz[1] >= 1 && sz[2] >= 1 && sz[0] <= 512 && sz[2] <= 512 && sz[1] <= 384, 'the placement is too large to clear (512 x 384 x 512 at most)', 409);
+        const box = { x0: o.x, y0: Math.max(MIN_Y, o.y), z0: o.z, x1: o.x + sz[0] - 1, y1: Math.min(MAX_Y, o.y + sz[1] - 1), z1: o.z + sz[2] - 1 };
+        return { kind: 'clear', key: `clear:${p.id}`, title: String(p.name || p.fileName || 'blueprint'), nCh: 0, stacks: 0, skipped: [], box };
+    }
+
+    /** Every cell of the box becomes air: slabs of 32 x 32 x 32 (the fill limit), the box's chunks force-loaded for the time of the work. */
+    async _helperClearRun(plan) {
+        const R = (c) => this._hrcon(c), B = plan.box, added = [];
+        const cx0 = Math.floor(B.x0 / 16), cx1 = Math.floor(B.x1 / 16), cz0 = Math.floor(B.z0 / 16), cz1 = Math.floor(B.z1 / 16);
+        let filled = 0, failed = 0;
+        try {
+            for (let cx = cx0; cx <= cx1; cx += 16) for (let cz = cz0; cz <= cz1; cz += 16) {            // at most 256 chunks per forceload
+                const a = [cx * 16, cz * 16, Math.min(cx1, cx + 15) * 16 + 15, Math.min(cz1, cz + 15) * 16 + 15];
+                await R(`forceload add ${a[0]} ${a[1]} ${a[2]} ${a[3]}`); added.push(a);
+            }
+            for (let i = 0; i < 40 && !passed(await R(`execute if loaded ${B.x1} ${B.y0} ${B.z1}`)); i++) await sleep(500);
+            await sleep(2000);
+            for (let y = B.y1; y >= B.y0; y -= 32) for (let x = B.x0; x <= B.x1; x += 32) for (let z = B.z0; z <= B.z1; z += 32) {     // top down: nothing falls into a cleared slab
+                const o = clean(await R(`fill ${x} ${Math.max(B.y0, y - 31)} ${z} ${Math.min(B.x1, x + 31)} ${y} ${Math.min(B.z1, z + 31)} minecraft:air`));
+                const m = /filled (\d+)/i.exec(o); if (m) filled += Number(m[1]); else if (!/No blocks were filled/i.test(o)) failed++;
+            }
+            await R(`kill @e[type=minecraft:item,x=${B.x0},y=${B.y0},z=${B.z0},dx=${B.x1 - B.x0},dy=${B.y1 - B.y0},dz=${B.z1 - B.z0}]`).catch(() => {});
+            this._helperEnd(plan, { ok: failed === 0, sites: [], pos: { x: B.x0, y: B.y0, z: B.z0 }, chests: 0, stacks: 0, cleared: filled, ...(failed ? { error: `${failed} fill commands were refused (chunks not loaded?)` } : {}), skipped: [] });
+        } finally {
+            for (const a of added) { try { await R(`forceload remove ${a[0]} ${a[1]} ${a[2]} ${a[3]}`); } catch (_) { /* released at the next restart */ } }
+        }
+    }
+
     async _helperPlan(b) {
         const stack = (it) => { const t = itemTable(); const d = t && t.itemsByName[it]; return (d && d.stackSize) || SK.STACK(it); };
         let items = new Map(), skipped = [], title, avoid = null, near = null, prio = [], stacks, yHint = null;

@@ -21,9 +21,9 @@ function helperPage() {
     }
     const place = (kind) => act(async () => {
         const body = { kind, ...position() };
-        if (kind === 'materials') { if (!bp.value) throw new Error('choose a blueprint (the shared placements of the Litematica page)'); body.placement = bp.value; if (!Number.isNaN(num(crew.value))) body.bots = num(crew.value); }
+        if (kind === 'materials' || kind === 'clear') { if (!bp.value) throw new Error('choose a blueprint (the shared placements of the Litematica page)'); body.placement = bp.value; if (!Number.isNaN(num(crew.value))) body.bots = num(crew.value); }
         return api('POST', '/api/helper/place', body);
-    }, (r) => `placing ${r.chests} chest${r.chests > 1 ? 's' : ''} (${r.stacks} stacks): progress below and in the Log`, load);
+    }, (r) => (r.kind === 'clear' ? 'clearing the blueprint\'s box: progress below and in the Log' : `placing ${r.chests} chest${r.chests > 1 ? 's' : ''} (${r.stacks} stacks): progress below and in the Log`), load);
 
     async function loadPlacements() {
         try { plc = await api('GET', '/api/litematic/placements'); } catch (_) { plc = []; }
@@ -56,7 +56,7 @@ function helperPage() {
             h('div', { class: 'row' }, field('Next to bot', bot), field('or x  y  z (Overworld)', h('span', { class: 'row tight' }, xyz))),
             h('p', { class: 'muted small', text: 'Empty = next to the first bot that is online (a blueprint: beside the placement). The chests go on free, flat ground within 32 blocks, never inside the blueprint\'s box and never over an existing structure; the chunks are loaded for the time of the work.' })))),
         h('div', { class: 'span-12' }, panel('Blueprint materials', h('div', { class: 'stack' },
-            h('div', { class: 'row' }, field('Blueprint', bp), field('Crew size (tools)', crew), h('button', { class: 'btn small', onclick: act(loadPlacements, null, () => {}) }, 'Refresh list'), (btn.materials = h('button', { class: 'btn primary', onclick: place('materials') }, 'Place materials chests'))),
+            h('div', { class: 'row' }, field('Blueprint', bp), field('Crew size (tools)', crew), h('button', { class: 'btn small', onclick: act(loadPlacements, null, () => {}) }, 'Refresh list'), (btn.materials = h('button', { class: 'btn primary', onclick: place('materials') }, 'Place materials chests')), (btn.clear = h('button', { class: 'btn small', title: 'every block inside the blueprint\'s box becomes air (terrain, trees, water): cannot be undone', onclick: place('clear') }, 'Clear the blueprint\'s site'))),
             h('p', { class: 'muted small', text: 'Double chests holding every material of the blueprint (+5 %) in shulker boxes, one item kind per box, plus the temporary block, tools and beds the builder takes. Tagged materials, labelled "Materials: <name> (1/3)".' })))),
         h('div', { class: 'span-6' }, panel('Mining kit', h('div', { class: 'stack' }, h('div', { class: 'row' }, (btn.mining = h('button', { class: 'btn primary', onclick: place('mining') }, 'Place mining kit'))),
             h('p', { class: 'muted small', text: 'One chest: the mine tests\' tools, temporary blocks and food, plus torches, a water bucket and a bed. Tagged free, labelled "Mining kit".' })))),
