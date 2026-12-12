@@ -546,8 +546,14 @@ fn build_drive_supply_read_is_shared_by_the_crew() {
     assert_eq!(todo.len(), 138);
     // the last chests: one bot, one chest; empty list: nothing
     let mut few = vec![[0, 0, 0], [0, 0, 5]];
-    assert_eq!(pure::supply_batch(&mut few, [0.0, 0.0, 4.0], 50), vec![[0, 0, 5]]);
-    assert_eq!(pure::supply_batch(&mut few, [0.0, 0.0, 4.0], 50), vec![[0, 0, 0]]);
+    assert_eq!(
+        pure::supply_batch(&mut few, [0.0, 0.0, 4.0], 50),
+        vec![[0, 0, 5]]
+    );
+    assert_eq!(
+        pure::supply_batch(&mut few, [0.0, 0.0, 4.0], 50),
+        vec![[0, 0, 0]]
+    );
     assert!(pure::supply_batch(&mut few, [0.0, 0.0, 4.0], 50).is_empty());
     // every chest is read exactly once however the bots take them
     let mut todo = all.clone();

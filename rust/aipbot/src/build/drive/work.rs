@@ -953,12 +953,14 @@ pub async fn work(
             }
             // (TASK-097) the block update is awaited only for a cell whose state a further click sets (`clicks_for` reads only these
             // properties and gives None without one of them): the other cells go on to the next click at once (120 ms of 730 per block)
-            let click_set = S::decided_props(S::bare(&want.name), &want.props).iter().any(|(k, _)| {
-                matches!(
-                    k.as_str(),
-                    "note" | "delay" | "mode" | "open" | "powered" | "inverted"
-                )
-            });
+            let click_set = S::decided_props(S::bare(&want.name), &want.props)
+                .iter()
+                .any(|(k, _)| {
+                    matches!(
+                        k.as_str(),
+                        "note" | "delay" | "mode" | "open" | "powered" | "inverted"
+                    )
+                });
             if click_set {
                 dx.sleep(120.0, "server: block update after a click").await;
             }

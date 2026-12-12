@@ -686,7 +686,11 @@ pub fn supply_batch(todo: &mut Vec<[i32; 3]>, from: [f64; 3], bots: usize) -> Ve
     let mut out = Vec::with_capacity(k);
     for _ in 0..k {
         let d = |c: &[i32; 3]| {
-            let (x, y, z) = (f64::from(c[0]) - at[0], f64::from(c[1]) - at[1], f64::from(c[2]) - at[2]);
+            let (x, y, z) = (
+                f64::from(c[0]) - at[0],
+                f64::from(c[1]) - at[1],
+                f64::from(c[2]) - at[2],
+            );
             x * x + y * y + z * z
         };
         let Some(i) = (0..todo.len()).min_by(|a, b| d(&todo[*a]).total_cmp(&d(&todo[*b]))) else {

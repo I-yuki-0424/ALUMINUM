@@ -285,8 +285,17 @@ impl BuildJob {
     /// neighbour to click (air and fluid on all six sides, the support is not placed yet); `reach`: the cell centre is beyond the
     /// eye's reach; `face-or-ray`: a neighbour stands but no face gives the state within the ray (turned away, another cell in the way,
     /// the predicted state wrong).
-    fn why_no_way<B: JobBot>(&self, bot: &mut B, over: &Over, tk: &Task, f: Stance) -> &'static str {
-        if !matches!(tk.kind, Kind::Place | Kind::Scaffold | Kind::Seal | Kind::Fill) {
+    fn why_no_way<B: JobBot>(
+        &self,
+        bot: &mut B,
+        over: &Over,
+        tk: &Task,
+        f: Stance,
+    ) -> &'static str {
+        if !matches!(
+            tk.kind,
+            Kind::Place | Kind::Scaffold | Kind::Seal | Kind::Fill
+        ) {
             return "dig";
         }
         if tk.kind == Kind::Place {
@@ -312,15 +321,24 @@ impl BuildJob {
                 }
             }
         }
-        let solid = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
-            .iter()
-            .any(|d| match bot.block(over, tk.x + d.0, tk.y + d.1, tk.z + d.2) {
+        let solid = [
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 1, 0),
+            (0, -1, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+        ]
+        .iter()
+        .any(
+            |d| match bot.block(over, tk.x + d.0, tk.y + d.1, tk.z + d.2) {
                 None => false,
                 Some(b) => {
                     let n = S::bare(&b.name);
                     !(S::is_air(n) || n.contains("water") || n.contains("lava"))
                 }
-            });
+            },
+        );
         if !solid {
             return "no-neighbour";
         }
