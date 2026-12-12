@@ -50,3 +50,31 @@ unloaded cell is reached through air outside the box within 8 steps. The end's `
 outside the box such a block stays (the end's `to_terrain` replaces it with rubble, as before for kept seals); inside the box the open cells are
 first sealed with a dug block (`place`, temp `seal`, never the temporary block) and the block is broken only if no way remains. The same check
 gates the cluster breaks. The remedy is the job's (a planner decision), not inside an atomic instruction.
+
+## Before / after (equal seeds: the 30 mine_b lines of b2plan-1213r, explicit seeds; PC + VPS)
+
+| | main 918e592f (`mbase-918e`) | this branch, fix C1 (32cb44eb, `mfix1-32cb`) |
+|---|---|---|
+| passed | 19/30 (63 %) | **22/30 (73 %)** |
+| failures | 8 state timeout, 1 fall, 1 lava, 1 dirty layers | 6 state timeout (s008, s010, s015, r6, t4, t6), 1 fall (s014), 1 lava (s017) |
+| game s median | 7436 | 6976 |
+
+Lines that changed: s002 (dirty layers -> pass), s011 (timeout -> pass, 14418 -> 7948 s), s016 (timeout -> pass, 14418 -> 9412 s); every other line keeps its
+verdict, passing lines end at the same or an earlier game time (q6 8568 -> 6168 s). No new failure class.
+
+move_a and mine_a on 32cb44eb (`mvmna-32cb`, the code of this branch: later commits touch only the pit's end, which neither test runs):
+move_a 97/120 (81 %), all 30 `[det]` hashes equal to sweep-b2-1213r; mine_a 108/120 (90 %), as on 9a6f6b7d. 9 mine_a lines hit the 9-min wall cap under load in that sweep and
+were rerun with CAP=30 (`mfix2-9d9b`): 7 of them give the same `[det]` hash as on 9a6f6b7d. The other 2 (a1, a6) give other hashes but the same passes.
+
+### Tried and reverted: sealing before the end's leftover pass
+
+s015 still floods after fix C1. PIT_TRACE shows its box dry after the seal pass and flooded during the deep leftover (a cell left high on the wall is mined from a pillar).
+Holding back every box cell with a leak path until its way was sealed (9d9bfea5, sweep `mfix2-9d9b`) kept s015 dry: the job ended at 9360 s with one held
+cobblestone at 15,31,54 (the bot cannot reach the outside cell from the floor to seal it). But s016 went from pass back to dirty layers: the cells it held
+had not flooded when they were mined. Net 21/30, so it was reverted (e675c22e).
+
+## Open (next causes)
+
+- C2, mid-pit water (s008, r6, t4) and s010: units under or in standing water that are parked twice per layer (`fill_above` not_confirmed, rescue fills, `unreachable at expert`).
+- t6: units sent back again and again at y -36..-40 with fall reflexes.
+- s015: a wall cell high over the floor holds back water. It must be mined and its outside cell plugged from the pillar, in one visit.
