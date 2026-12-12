@@ -555,6 +555,19 @@ mod tests {
     }
 
     #[test]
+    fn order_repair_a_tall_support_column_is_followed_down() {
+        // the top of a 10-high sand column is missing: the micro world holds the two cells under it, and those would fall at its cut
+        // edge unless the column below them is followed (CHAIN cells, then stone)
+        let mut cells: Vec<C> = vec![([2, 0, 2], "stone", &[])];
+        for y in 1..=10 {
+            cells.push(([2, y, 2], "sand", &[]));
+        }
+        let r = run(&cells, &[([2, 10, 2], "air")]);
+        assert!(r.verified, "{}", r.text());
+        assert!(r.redo.iter().any(|s| s.c == [2, 10, 2] && is_place(s.k)));
+    }
+
+    #[test]
     fn order_repair_a_missing_cell_is_placed_again() {
         // a rail that popped (the executor sees air): nothing to break, place it again
         let r = run(
