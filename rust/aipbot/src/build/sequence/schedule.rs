@@ -221,6 +221,7 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
         done: &mut [bool],
         area_of: &[u16],
         n: usize,
+        woke: &mut Vec<u32>,
     ) {
         let mut st = vec![(x, end)];
         while let Some((v, e)) = st.pop() {
@@ -228,6 +229,9 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
                 ready_t[s as usize] = ready_t[s as usize].max(e);
                 unmet[s as usize] -= 1;
                 let a = area_of.get(s as usize).copied().unwrap_or(u16::MAX);
+                if unmet[s as usize] == 0 && (a as usize) < n {
+                    woke.push(s);
+                }
                 if unmet[s as usize] == 0 && (a as usize) >= n && !done[s as usize] {
                     // a gate (or a node in no queue): completes when its predecessors do
                     done[s as usize] = true;
@@ -237,13 +241,14 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
             }
         }
     }
+    let mut woke: Vec<u32> = Vec::new();
     // nodes in no queue with no predecessor complete at time 0
     for &s in seq {
         let a = area_of.get(s as usize).copied().unwrap_or(u16::MAX);
         if (a as usize) >= n && unmet[s as usize] == 0 && !done[s as usize] {
             done[s as usize] = true;
             start[s as usize] = 0.0;
-            settle(s, 0.0, &succ, &mut unmet, &mut ready_t, &mut start, &mut done, area_of, n);
+            settle(s, 0.0, &succ, &mut unmet, &mut ready_t, &mut start, &mut done, area_of, n, &mut woke);
         }
     }
     let mut head = vec![0usize; n];
@@ -251,6 +256,7 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
     let mut heap: BinaryHeap<Reverse<(i64, usize)>> = (0..n).map(|a| Reverse((0i64, a))).collect();
     let ms = |t: f64| (t * 1000.0).round() as i64;
     let mut idle: Vec<usize> = Vec::new();
+    let mut parked = vec![false; n];
     loop {
         let Some(Reverse((tm, a))) = heap.pop() else {
             if idle.is_empty() {
@@ -259,6 +265,7 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
             // every bot waits on something no one has scheduled: let them look through their whole queue
             let mut moved = false;
             for a in std::mem::take(&mut idle) {
+                parked[a] = false;
                 let t = free[a];
                 let q = &queues[a];
                 if let Some(k) = (head[a]..q.len()).find(|&k| !done[q[k] as usize] && unmet[q[k] as usize] == 0) {
@@ -268,14 +275,23 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
                     start[x as usize] = s0;
                     let e = s0 + dur.get(x as usize).copied().unwrap_or(0.0);
                     free[a] = e;
-                    settle(x, e, &succ, &mut unmet, &mut ready_t, &mut start, &mut done, area_of, n);
+                    settle(x, e, &succ, &mut unmet, &mut ready_t, &mut start, &mut done, area_of, n, &mut woke);
                     heap.push(Reverse((ms(e), a)));
                     moved = true;
                 } else if head[a] < q.len() {
+                    parked[a] = true;
                     idle.push(a);
                 }
             }
-            if !moved {
+            for s in woke.drain(..) {
+                let b = area_of[s as usize] as usize;
+                if parked[b] {
+                    parked[b] = false;
+                    idle.retain(|&x| x != b);
+                    heap.push(Reverse((ms(free[b].max(ready_t[s as usize])), b)));
+                }
+            }
+            if !moved && heap.is_empty() {
                 break;
             }
             continue;
@@ -309,7 +325,7 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
                 start[x as usize] = t;
                 let e = t + dur.get(x as usize).copied().unwrap_or(0.0);
                 free[a] = e;
-                settle(x, e, &succ, &mut unmet, &mut ready_t, &mut start, &mut done, area_of, n);
+                settle(x, e, &succ, &mut unmet, &mut ready_t, &mut start, &mut done, area_of, n, &mut woke);
                 heap.push(Reverse((ms(e), a)));
             }
             None if next_t.is_finite() => {
@@ -317,14 +333,18 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
                 heap.push(Reverse((ms(next_t), a)));
             }
             None => {
-                // wait for the next event anywhere
-                match heap.peek() {
-                    Some(&Reverse((t2, _))) => {
-                        free[a] = free[a].max(t2 as f64 / 1000.0);
-                        heap.push(Reverse((t2.max(ms(t)) + 1, a)));
-                    }
-                    None => idle.push(a),
-                }
+                // parked until one of its steps has all its predecessors scheduled
+                free[a] = t;
+                parked[a] = true;
+                idle.push(a);
+            }
+        }
+        for s in woke.drain(..) {
+            let b = area_of[s as usize] as usize;
+            if parked[b] {
+                parked[b] = false;
+                idle.retain(|&x| x != b);
+                heap.push(Reverse((ms(free[b].max(ready_t[s as usize])), b)));
             }
         }
     }
