@@ -48,7 +48,7 @@ async function boot() {
     await refreshAll(); show(PREFILL && PREFILL.page in pages ? PREFILL.page : location.hash.slice(1) in pages ? location.hash.slice(1) : 'overview');
 }
 
-const NAV = [['overview', 'Overview', 'grid'], ['map', 'Map', 'map'], ['bots', 'Bots', 'bot'], ['pits', 'Pits', 'layers'], ['place', 'Place', 'brick'], ['structures', 'Structures', 'box'], ['litematic', 'Litematica', 'blueprint'], ['jobs', 'Jobs', 'clipboard'], ['inventory', 'Inventory', 'pack'], ['tags', 'Tags', 'tag'], ['auto', 'Automation', 'target'], ['stuck', 'Snapshots', 'eye'], ['brain', 'Brain', 'cpu'], ['ci', 'CI', 'pulse'], ['log', 'Log', 'log']];
+const NAV = [['overview', 'Overview', 'grid'], ['map', 'Map', 'map'], ['bots', 'Bots', 'bot'], ['pits', 'Pits', 'layers'], ['place', 'Place', 'brick'], ['structures', 'Structures', 'box'], ['litematic', 'Litematica', 'blueprint'], ['jobs', 'Jobs', 'clipboard'], ['inventory', 'Inventory', 'pack'], ['tags', 'Tags', 'tag'], ['auto', 'Automation', 'target'], ['stuck', 'Snapshots', 'eye'], ['brain', 'Brain', 'cpu'], ['ci', 'CI', 'pulse'], ['helper', 'Helper', 'chest'], ['log', 'Log', 'log']];
 const blocked = (name) => !S && !GLOBAL_PAGES.includes(name);        // a world page with nothing from its world yet (the world is down): a notice instead
 function show(name) {
     currentPage = name; history.replaceState(null, '', `#${name}`);
@@ -92,7 +92,7 @@ function buildPages() {
     const host = $('#page');
     host.append(h('div', { id: 'offline', class: 'hidden' }, panel('This world is not reachable', h('p', { class: 'muted', text: 'Its console does not answer (the server or the console is stopped, or restarting). The page continues by itself when it comes back. CI and Snapshots do not depend on it; the world list above shows which worlds are up.' }))));
     const add = (name, p) => { pages[name] = p; p.el.classList.add('page', 'hidden'); host.append(p.el); };
-    add('overview', overviewPage()); add('map', mapPage()); add('bots', botsPage()); add('pits', pitsPage()); add('place', placePage()); add('structures', structuresPage()); add('litematic', litematicPage()); add('jobs', jobsPage()); add('inventory', inventoryPage()); add('tags', tagsPage()); add('auto', automationPage()); add('stuck', stuckPage()); add('brain', brainPage()); add('ci', ciPage()); add('log', logPage());
+    add('overview', overviewPage()); add('map', mapPage()); add('bots', botsPage()); add('pits', pitsPage()); add('place', placePage()); add('structures', structuresPage()); add('litematic', litematicPage()); add('jobs', jobsPage()); add('inventory', inventoryPage()); add('tags', tagsPage()); add('auto', automationPage()); add('stuck', stuckPage()); add('brain', brainPage()); add('ci', ciPage()); add('helper', helperPage()); add('log', logPage());
 }
 
 boot();

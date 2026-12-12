@@ -15,15 +15,8 @@ let LAST_REPORT = null;                                    // the last reporter 
 const PROFILE = process.env.TW_PROFILE || null;            // the test-world profile (docker/tw/<name>.json): the game version every result is stated with
 const WORLD = Number(process.env.T26_WORLD || 0), RUN = process.env.RUN || `r${Date.now().toString(36)}`, CONTROL = process.env.CONTROL || '';
 
-/** Tools: plain diamond (the owner's "full set of tools"); BEST=1 netherite, efficiency 255, unbreakable (strip-mining: "give the best possible tools"). */
-function toolItems(best) {
-    const ench = best ? '[enchantments={efficiency:255},unbreakable={}]' : '';
-    const m = best ? 'netherite' : 'diamond';
-    return ['pickaxe', 'axe', 'shovel', 'sword', 'hoe'].map((k) => `minecraft:${m}_${k}${ench} 1`).concat([`minecraft:shears${best ? '[unbreakable={}]' : ''} 1`]);
-}
-
-/** The temporary block of the test worlds (owner Small 4, 2026-11-25: every temporary block is a pumpkin, so a leftover is seen at once). run.sh sets TEMP_BLOCK; the bots' choice reads the same variable. */
-const TEMP_BLOCK = (process.env.TEMP_BLOCK || 'pumpkin').split(',')[0].trim().replace(/^minecraft:/, '');
+/** Tools (plain diamond; BEST=1 netherite, efficiency 255, unbreakable) and the temporary block of the test worlds (TEMP_BLOCK, pumpkins): src/work/operator/kits.js, shared with the console's helper chests. */
+const { toolItems, TEMP_BLOCK } = require('../../src/work/operator/kits');
 
 /** Give the kit: the pack is emptied first, then tools, `blocks` temporary blocks (TEMP_BLOCK: pumpkins), food. */
 async function kit(S, name, { blocks = 64, block = TEMP_BLOCK, best = false, food = 32 } = {}) {

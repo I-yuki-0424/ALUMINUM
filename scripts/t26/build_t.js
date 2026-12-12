@@ -34,7 +34,7 @@ const names = Array.from({ length: BOTS }, (_, i) => `Bd${T.WORLD}${CREW ? 'mnpq
 const sleep = T.sleep, strip = T.strip;
 const rnd = T.rng(Number(process.env.SEED_SITE || Date.now() % 1e9));
 const dimCmd = (c) => (NETHER ? (/^execute /.test(c) ? c.replace(/^execute /, 'execute in minecraft:the_nether ') : `execute in minecraft:the_nether run ${c}`) : c);
-const STACK = (it) => (/(_bed|_bucket|flint_and_steel|shulker_box|_sword|_pickaxe|_shovel|_axe)$/.test(it) ? 1 : /(_sign|snowball|egg|ender_pearl)$/.test(it) ? 16 : 64);
+const SK = require('../../src/work/operator/stock');          // the stock's packing, layout and commands (shared with the console's helper chests, service/helper.js)
 
 async function main() {
     const rep = T.reporter(process.env.REPORT || `${FLAT ? 'build_ci' : NETHER ? 'build_t_nether' : 'build_t'}${CREW ? `-c${CREW}` : ''}`);          // the plan line's name (history.js finds the result by it)
@@ -198,30 +198,12 @@ async function main() {
     // so no pair formed: a bot opened the 27 slots of the left half and never saw the right half's. That is the whole of the missing stacks of the full main-storage run (C2): offline,
     // the old packing's stacks in slots 27..53 of each chest equal need x 1.05 less `supplied` of the [materials] line for every item (observer 12 288, repeater 1 216, white_concrete 21 591 ...).
     const BPC = Math.max(1, Math.min(54, Number(process.env.BOXES_PER_CHEST || 45)));
-    const stackList = (it, n) => { const st = STACK(it), out = []; for (let r = Math.max(1, n); r > 0; r -= st) out.push({ it, n: Math.min(st, r) }); return out; };
     const PRIO = [TEMP_NAME, 'diamond_pickaxe', 'diamond_shovel', 'diamond_axe', 'red_bed', 'respawn_anchor', 'flint_and_steel'];
-    const kinds = [...PRIO.filter((k) => items.has(k)), ...[...items.keys()].filter((k) => !PRIO.includes(k))];
-    const boxes = [], kindSlots = []; let stacks = 0;
-    for (const it of kinds) {
-        const sts = stackList(it, items.get(it)), list = []; stacks += sts.length;
-        // shulker boxes the blueprint uses go loose into the chest (vanilla keeps a shulker box out of another one)
-        if (SUP.SHULKER.test(it)) for (const st of sts) list.push({ it, loose: st });
-        else for (let i = 0; i < sts.length; i += 27) { const b = sts.slice(i, i + 27); boxes.push(b); list.push({ it, box: b }); }
-        kindSlots.push(list);
-    }
-    // chest 0 holds the temporary blocks, tools and beds whatever the cap (the bots take them first; the first site is also the crew's bed and respawn place)
-    const prioSlots = kinds.reduce((a, k, i) => a + (PRIO.includes(k) ? kindSlots[i].length : 0), 0), capOf = (ci) => Math.min(54, ci === 0 ? Math.max(BPC, prioSlots) : BPC);
-    let cur = []; const chestSlots = [cur];                                                            // a kind that fits one chest does not straddle two
-    for (const list of kindSlots) {
-        if (list.length <= capOf(chestSlots.length - 1) && cur.length + list.length > capOf(chestSlots.length - 1)) { cur = []; chestSlots.push(cur); }
-        for (const sl of list) { if (cur.length >= capOf(chestSlots.length - 1)) { cur = []; chestSlots.push(cur); } cur.push(sl); }
-    }
+    const { kinds, chestSlots, boxes, stacks, cap0 } = SK.pack(items, { prio: PRIO, perChest: BPC });
     // the block: `cols` chests across (3 cells apart: two for the chest, one aisle), rows of at most 50 along the site's side (2 apart: one aisle cell), chest 0 at C and the
     // columns going away from the site, so that the block never reaches into the box
-    const nCh = chestSlots.length, cols = Math.max(Math.ceil(nCh / 50), Math.round(Math.sqrt(nCh / 3))), side = C.x + 1 < M.x ? 'w' : C.x > M.x + sx - 1 ? 'e' : C.z < M.z ? 'n' : 's';
-    const alongX = side === 'n' || side === 's', away = { w: -1, e: 1, n: -1, s: 1 }[side];
-    const chests = chestSlots.map((_, i) => { const col = i % cols, row = Math.floor(i / cols); return alongX ? { x: C.x + 3 * row, y: C.y, z: C.z + away * 2 * col } : { x: C.x + away * 3 * col, y: C.y, z: C.z + 2 * row }; });
-    const rect = { x0: Math.min(...chests.map((c) => c.x)), x1: Math.max(...chests.map((c) => c.x)) + 1, z0: Math.min(...chests.map((c) => c.z)), z1: Math.max(...chests.map((c) => c.z)) };
+    const nCh = chestSlots.length, side = SK.sideOf(C, M, sx, sz);
+    const { cols, alongX, chests, rect } = SK.layout(nCh, C, side);
     // (a box over 256 chunks with its margin is refused by the server: the caller force-loads it in parts first, e.g. /mnt/data/forgeaip-play/msbuild/start.sh)
     { const o = strip(await srv.cmd(`forceload add ${M.x - 16} ${M.z - 16} ${M.x + sx + 16} ${M.z + sz + 16}`)); if (/too many/i.test(o)) console.log(`[build_t] forceload: ${o.slice(0, 120)}`); }
     await srv.cmd(`forceload add ${rect.x0 - 2} ${rect.z0 - 2} ${rect.x1 + 2} ${rect.z1 + 2}`); await T.clock.sleep(3000);
@@ -232,20 +214,10 @@ async function main() {
     const fillAll = async (x0, y0, z0, x1, y1, z1, what) => { const per = Math.max(1, Math.floor(30000 / ((x1 - x0 + 1) * (y1 - y0 + 1)))); for (let z = z0; z <= z1; z += per) { const o = strip(await srv.cmd(`fill ${x0} ${y0} ${z} ${x1} ${y1} ${Math.min(z1, z + per - 1)} ${what}`)); if (/not loaded|Unknown|Incorrect|Expected|Invalid/i.test(o)) console.log(`[build_t] fill ${what}: ${o.slice(0, 100)}`); } };
     await fillAll(rect.x0 - 1, C.y, rect.z0 - 1, rect.x1 + 1, C.y + 4, rect.z1 + 1, 'minecraft:air');               // the block's room: aisles and head room
     await fillAll(rect.x0 - 1, C.y - 1, rect.z0 - 1, rect.x1 + 1, C.y - 1, rect.z1 + 1, 'minecraft:stone keep');   // a floor where the ground has holes
-    for (const ch of chests) {
-        await srv.must(`setblock ${ch.x} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=left] replace`);
-        await srv.must(`setblock ${ch.x + 1} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=right] replace`);
-    }
+    for (const c of SK.chestCommands(chests)) await srv.must(c);
     const tmp = { x: C.x, y: C.y + 3, z: C.z };
-    for (const [ci, ch] of chests.entries()) for (const [si, sl] of chestSlots[ci].entries()) {
-        const x = ch.x + (si < 27 ? 0 : 1), slot = si % 27;
-        if (sl.loose) { await srv.must(`item replace block ${x} ${ch.y} ${ch.z} container.${slot} with minecraft:${sl.loose.it} ${sl.loose.n}`); continue; }
-        await srv.must(`setblock ${tmp.x} ${tmp.y} ${tmp.z} minecraft:white_shulker_box replace`);
-        for (const [j, st] of sl.box.entries()) await srv.must(`item replace block ${tmp.x} ${tmp.y} ${tmp.z} container.${j} with minecraft:${st.it} ${st.n}`);
-        await srv.must(`loot replace block ${x} ${ch.y} ${ch.z} container.${slot} mine ${tmp.x} ${tmp.y} ${tmp.z} minecraft:iron_pickaxe`);
-        await srv.must(`setblock ${tmp.x} ${tmp.y} ${tmp.z} minecraft:air replace`);
-    }
-    console.log(`[build_t] stock: ${nCh} chests in ${cols} columns x ${Math.ceil(nCh / cols)} rows (${side} side, ${BPC} of 54 slots used per chest, chest 0: ${capOf(0)}), ${chestSlots.reduce((a, c) => a + c.length, 0)} slots, ${boxes.length} boxes of one kind each, block ${rect.x0},${rect.z0} .. ${rect.x1},${rect.z1}`);
+    for (const c of SK.slotCommands(chests, chestSlots, tmp)) await srv.must(c);
+    console.log(`[build_t] stock: ${nCh} chests in ${cols} columns x ${Math.ceil(nCh / cols)} rows (${side} side, ${BPC} of 54 slots used per chest, chest 0: ${cap0}), ${chestSlots.reduce((a, c) => a + c.length, 0)} slots, ${boxes.length} boxes of one kind each, block ${rect.x0},${rect.z0} .. ${rect.x1},${rect.z1}`);
     if (process.env.STOCK_LOG === '1') { console.log(`[stock] expected ${JSON.stringify(Object.fromEntries(items))}`); for (const [ci, ch] of chests.entries()) console.log(`[stock] chest ${ci} at ${ch.x} ${ch.y} ${ch.z}: ${chestSlots[ci].length} slots, ${[...new Set(chestSlots[ci].map((sl) => sl.it))].join(',')}`); }
     console.log(`[build_t] chest at ${C.x} ${C.y} ${C.z}: ${boxes.length} shulker boxes, ${stacks} stacks, ${items.size} item types`);
     // ---- the Nether's way back (round 4 of TASK-081): a lit portal pair set up by commands as part of the site, tagged as twins for the console's routes. A bot that respawns in

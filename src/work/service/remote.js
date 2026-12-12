@@ -594,4 +594,10 @@ require('./remote_litematica').install(RemoteWorkService);
     Object.defineProperty(RemoteWorkService.prototype, 'createBuild', Object.getOwnPropertyDescriptor(Jobs.prototype, 'createBuild'));
 }
 
+// The helper chests (service/helper.js, owner 2026-12-12): server commands over RCON, no bot and no host call; the two switches are the console's own file (<dataDir>/helper.json).
+{
+    const Helper = Object.values(require('./helper'))[0];
+    for (const m of Object.getOwnPropertyNames(Helper.prototype)) if (m !== 'constructor') Object.defineProperty(RemoteWorkService.prototype, m, Object.getOwnPropertyDescriptor(Helper.prototype, m));
+}
+
 module.exports = { RemoteWorkService, RemoteBot, RemoteTemps, PROTOCOL, siteWire, policyWire };

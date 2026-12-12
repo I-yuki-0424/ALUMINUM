@@ -66,6 +66,7 @@ escalation.js  request to the DPOD router (not wired into any job)
 | picking bots by number (from..to) | `botsInRange`, `_withRange` in `service/jobs.js`, `botRangePicker` in `public/work/widgets.js`, Jobs page |
 | one-off commands from the page | `service/commands.js` (forms: `operator/catalog.js`) |
 | anything that needs RCON (kit, players, terrain) | `service/operator.js` |
+| helper chests for capturing footage (blueprint materials, mining kit, travel kit; the world's debug-cheats box and the helper switch) / how a materials stock is packed and laid out / what the kits hold | `service/helper.js`, `web/routes/helper.js`, `public/work/page_helper.js` (WORK-CONSOLE-v1 v28) / `operator/stock.js` (also used by `scripts/t26/build_t.js`) / `operator/kits.js` (also `scripts/t26/lib.js`) |
 | what is drawn in the game / how long a path is shown | `display/overlay.js` (what and when: keyed by what it shows, updated in place), `display/shapes.js` (lines, summon / update commands), `service/display.js` (the data) / `display/paths.js` |
 | the inventory's pictures, names and durability bar / where the textures come from | `public/work/icons.js`, `public/work/inv.js` / `web/assets/store.js` (client jar, cache `WORK_ASSETS`), `web/assets/models.js`, `web/routes/assets.js` |
 | what a page remembers for the next visit | `Keep`, `KeptSet` in `public/work/ui.js`; map views `makeMap({keep})` / `showMap` in `public/work/widgets.js` |

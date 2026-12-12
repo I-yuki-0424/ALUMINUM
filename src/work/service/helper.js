@@ -1,0 +1,244 @@
+'use strict';
+// Helper chests (owner 2026-12-12): for capturing build and mining footage, the console places a chest with a blueprint's materials, a mining kit or a travel kit, tagged and labelled.
+// Only where the world's "debug cheats" box is ticked AND the helper switch is on (both off by default, kept in <dataDir>/helper.json: per world, the same on both runtimes).
+// Server commands only (RCON), no bot action: a part of WorkService and of RemoteWorkService (remote.js copies these methods). Closed validation of every parameter; the only text that goes
+// into a command is the kit/blueprint item names (vanilla registry, minecraft-data), integers, and a label cut down to [A-Za-z0-9 _.:()/-].
+const fs = require('fs');
+const path = require('path');
+const { Problem, need, int, BOT_NAME, MIN_Y, MAX_Y } = require('./common');
+const SK = require('../operator/stock');
+const KITS = require('../operator/kits');
+
+const KINDS = Object.freeze(['materials', 'mining', 'travel']);
+const BODY_KEYS = new Set(['kind', 'placement', 'bot', 'x', 'y', 'z', 'bots']);
+const DIM = 'minecraft:overworld';
+const MAX_CHESTS = 150, RADIUS = 32, STEP = 4, MAX_SPOTS = 60;
+const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); });
+const clean = (r) => String(r).replace(/\x1b\[[0-9;]*m/g, '');
+const passed = (r) => /Test passed/i.test(clean(r));
+const bare = (id) => String(id).replace(/^minecraft:/, '');
+const kindName = { materials: 'Materials', mining: 'Mining kit', travel: 'Travel kit' };
+
+/** The vanilla item registry (minecraft-data of the console's game version): the only source of item names that may go into a command. */
+let MCDATA = null;
+function itemTable() {
+    if (!MCDATA) { try { MCDATA = require('minecraft-data')(process.env.WORK_MC_VERSION || '1.21.1'); } catch (_) { MCDATA = false; } }
+    return MCDATA || null;
+}
+
+class HelperPart {
+    // ---- the two switches ------------------------------------------------------------------------------------------------------------
+    _helperCfg() {
+        if (!this._hcfg) {
+            let d = {}; try { d = JSON.parse(fs.readFileSync(path.join(this.o.dataDir, 'helper.json'), 'utf8')); } catch (_) { /* none yet: both off */ }
+            this._hcfg = { cheats: d.cheats === true, enabled: d.cheats === true && d.enabled === true };
+        }
+        return this._hcfg;
+    }
+
+    /** { cheats, enabled, active, busy, last, kinds, rcon }: what the Helper page shows. */
+    helperState() {
+        const c = this._helperCfg();
+        return { cheats: c.cheats, enabled: c.enabled, active: c.cheats && c.enabled, busy: !!this._helperBusy, last: this._helperLast || null, kinds: KINDS, rcon: !!this.o.rcon, limits: { chests: MAX_CHESTS, radius: RADIUS } };
+    }
+
+    /** { cheats?: bool, enabled?: bool }. Turning the cheats off turns the helper off with them; the helper cannot be turned on without them. */
+    helperConfig(b) {
+        need(b && typeof b === 'object' && !Array.isArray(b), 'a JSON object: { cheats, enabled }');
+        for (const k of Object.keys(b)) need(k === 'cheats' || k === 'enabled', `unknown field ${String(k).slice(0, 20)}`);
+        for (const k of ['cheats', 'enabled']) need(b[k] === undefined || typeof b[k] === 'boolean', `${k}: true or false`);
+        const c = this._helperCfg(), next = { cheats: b.cheats === undefined ? c.cheats : b.cheats, enabled: b.enabled === undefined ? c.enabled : b.enabled };
+        if (!next.cheats) next.enabled = false;
+        need(!(b.enabled === true && !next.cheats), 'turn on "Debug cheats" for this world first', 409);
+        this._hcfg = next;
+        fs.writeFileSync(path.join(this.o.dataDir, 'helper.json'), JSON.stringify(next), { mode: 0o600 });
+        this.note('info', `helper: debug cheats ${next.cheats ? 'ON' : 'off'}, helper chests ${next.enabled ? 'ON' : 'off'}`);
+        return this.helperState();
+    }
+
+    // ---- the action ------------------------------------------------------------------------------------------------------------------
+    /**
+     * { kind: materials | mining | travel, placement?: a Syncmatica placement id (materials), bot?, x?, y?, z?, bots?: crew size for the tool count }.
+     * Validates, then places in the background (the answer is { started, kind, chests }; the progress is in the log and `helperState().last`).
+     */
+    async helperPlace(b) {
+        need(b && typeof b === 'object' && !Array.isArray(b), 'a JSON object: { kind, ... }');
+        for (const k of Object.keys(b)) need(BODY_KEYS.has(k), `unknown field ${String(k).slice(0, 20)}`);
+        need(KINDS.includes(b.kind), `kind: ${KINDS.join(', ')}`);
+        const c = this._helperCfg();
+        if (!c.cheats) { this.note('warn', `helper: ${b.kind} refused (debug cheats are off for this world)`); throw new Problem('Debug cheats are off for this world: tick "Debug cheats" on the Helper page first', 403); }
+        if (!c.enabled) { this.note('warn', `helper: ${b.kind} refused (the helper switch is off)`); throw new Problem('The helper is switched off: turn on "Helper chests" on the Helper page first', 403); }
+        need(this.o.rcon, 'the helper needs RCON (RCON_PASSWORD)', 503);
+        need(!this._helperBusy, 'a helper action is still running', 409);
+        if (b.bot !== undefined) need(typeof b.bot === 'string' && BOT_NAME.test(b.bot), 'bot: a bot name');
+        const given = ['x', 'y', 'z'].filter((k) => b[k] !== undefined);
+        if (given.length) { need(b.x !== undefined && b.z !== undefined, 'give x and z (y is optional)'); for (const k of given) int(b[k], k); need(b.y === undefined || (b.y >= MIN_Y && b.y <= MAX_Y), `y: ${MIN_Y}..${MAX_Y}`); }
+        if (b.bots !== undefined) need(Number.isInteger(b.bots) && b.bots >= 1 && b.bots <= 64, 'bots: 1..64');
+        this._helperBusy = true;
+        try {
+            const plan = await this._helperPlan(b);
+            this._helperLast = { at: Date.now(), kind: b.kind, state: 'running', label: plan.title, chests: plan.nCh };
+            this.note('info', `helper: placing ${plan.title}: ${plan.nCh} chest${plan.nCh > 1 ? 's' : ''}, ${plan.stacks} stacks near ${plan.anchor.x} ${plan.anchor.z}`);
+            this._helperRun(plan).catch((e) => this._helperEnd(plan, { ok: false, error: e.message }));
+            return { started: true, kind: b.kind, chests: plan.nCh, stacks: plan.stacks, skipped: plan.skipped };
+        } catch (e) { this._helperBusy = false; if (!(e instanceof Problem)) throw e; this.note('warn', `helper: ${b.kind} refused: ${e.message}`); throw e; }
+    }
+
+    _helperEnd(plan, r) {
+        this._helperBusy = false;
+        this._helperLast = { at: Date.now(), kind: plan.kind, state: r.ok ? 'done' : 'failed', label: plan.title, ...r };
+        this.note(r.ok ? 'info' : 'warn', r.ok ? `helper: ${plan.title} placed: ${r.sites.join(', ')} at ${r.pos.x} ${r.pos.y} ${r.pos.z}${r.untagged ? ` (${r.untagged} not tagged: ${r.why})` : ''}` : `helper: ${plan.title} failed: ${r.error}`);
+    }
+
+    /** Everything decided before the first command: the items, the packing, the anchor, the box to keep clear of. */
+    async _helperPlan(b) {
+        const stack = (it) => { const t = itemTable(); const d = t && t.itemsByName[it]; return (d && d.stackSize) || SK.STACK(it); };
+        let items = new Map(), skipped = [], title, avoid = null, near = null, prio = [], stacks;
+        if (b.kind === 'materials') {
+            need(typeof b.placement === 'string' && b.placement.length > 0 && b.placement.length <= 120, 'placement: a shared placement of the Litematica page');
+            let list = []; try { list = await this.syncPlacements(b.bot || null); } catch (e) { throw new Problem(`the placements cannot be read: ${e.message}`, e.status || 503); }
+            const p = (Array.isArray(list) ? list : []).find((q) => q && q.id === b.placement);
+            need(p, 'no such placement in the list of the Litematica page', 404);
+            const pv = await this.litematicPreview({ placement: p.id });
+            need(pv && pv.materials && Object.keys(pv.materials).length, 'the placement has no materials', 409);
+            need(!pv.dim || pv.dim === 'overworld', `the placement is in the ${String(pv.dim).slice(0, 20)}: the helper places chests in the Overworld only`, 409);
+            for (const [k, n] of Object.entries(pv.materials)) {
+                const it = bare(k), t = itemTable();
+                if (!(/^[a-z0-9_]{1,64}$/.test(it) && t && t.itemsByName[it] && Number.isFinite(n) && n > 0)) { skipped.push(String(k).slice(0, 40)); continue; }       // not in the vanilla registry: never into a command
+                items.set(it, Math.ceil(n * 1.05));
+            }
+            need(items.size, 'none of the placement\'s materials is in the item registry', 409);
+            // the temporary block (the first the operator's list / the defaults offer that the blueprint does not use), tools by the work, beds: as the harness stocks a build (build_t.js)
+            const SUP = require('../../build/supply'), own = String(this.settings.tempBlock || '').split(',').map((x) => x.trim().replace(/^minecraft:/, '')).filter((x) => /^[a-z0-9_]{1,40}$/.test(x)), only = own.length ? own : require('../bot/tempblocks').only();
+            const tmp = (only.length ? only : SUP.TEMPS).find((n) => !items.has(n) && itemTable() && itemTable().itemsByName[n]) || 'dirt';
+            const rest = [...items]; items = new Map([[tmp, 64 * 96], ...rest]);
+            const crew = b.bots || Math.max(1, Math.min(64, [...this.bots.values()].filter((r) => r.state === 'online').length || 4)), sz = pv.size || [16, 16, 16], vol = sz[0] * sz[1] * sz[2];
+            for (const [tool, n] of [['diamond_pickaxe', crew * 3 + Math.ceil(vol / 1500)], ['diamond_shovel', crew * 2 + Math.ceil(vol / 8000)], ['diamond_axe', crew * 3]]) items.set(tool, n);
+            items.set('red_bed', 4);
+            prio = [tmp, 'diamond_pickaxe', 'diamond_shovel', 'diamond_axe', 'red_bed'];
+            const o = pv.origin; if (o && sz) { avoid = { x0: o.x - 4, x1: o.x + sz[0] + 3, z0: o.z - 4, z1: o.z + sz[2] + 3 }; near = { x: o.x - 8, z: o.z + Math.floor(sz[2] / 2) }; }
+            title = String(p.name || p.fileName || 'blueprint');
+        } else {
+            for (const [k, n] of KITS.kitItems(b.kind)) { const t = itemTable(); need(t && t.itemsByName[k], `item ${k} is not in the registry`, 503); items.set(k, n); }
+            title = kindName[b.kind];
+        }
+        const packed = SK.pack(items, { prio, perChest: 45, stack });
+        let chestSlots = packed.chestSlots; stacks = packed.stacks;
+        if (b.kind !== 'materials') {                                         // a kit: loose stacks in ONE single chest (27 slots), no shulker boxes
+            const all = []; for (const [k, n] of items) all.push(...SK.stackList(k, n, stack).map((s) => ({ it: s.it, loose: s })));
+            need(all.length <= 27, 'the kit does not fit one chest', 500); chestSlots = [all];
+        }
+        const nCh = chestSlots.length; need(nCh <= MAX_CHESTS, `this blueprint needs ${nCh} double chests (the helper places at most ${MAX_CHESTS}): choose a smaller placement`, 409);
+        // where: the named bot, else x z, else the placement's site, else the first bot online
+        let anchor = null, y0 = b.y === undefined ? null : b.y;
+        if (b.x !== undefined) anchor = { x: b.x, z: b.z };
+        else {
+            const online = (r) => r.state === 'online' && r.bot && r.bot.entity && r.bot.entity.position;
+            const rec = b.bot ? this.bots.get(b.bot) : null;
+            if (b.bot) need(rec && online(rec), `bot ${b.bot} is not online`, 409);
+            const r = rec || (near ? null : [...this.bots.values()].find(online));
+            if (r) { const dim = String((r.bot.game && r.bot.game.dimension) || 'overworld'); need(/overworld/.test(dim), 'the helper places chests in the Overworld only', 409); const p = r.bot.entity.position; anchor = { x: Math.floor(p.x) + 3, z: Math.floor(p.z) }; y0 = Math.floor(p.y); }
+            else if (near) anchor = near;
+        }
+        need(anchor, 'give x and z (or choose a bot that is online)');
+        int(anchor.x, 'x'); int(anchor.z, 'z');
+        return { kind: b.kind, title, items, chestSlots, nCh, stacks, boxes: packed.boxes.length, anchor, y0, avoid, skipped, packed };
+    }
+
+    // ---- placing ---------------------------------------------------------------------------------------------------------------------
+    _hrcon(cmd) {
+        if (!this._rconTail) this._rconTail = Promise.resolve();
+        const c = String(cmd), full = /^execute /.test(c) ? c.replace(/^execute /, `execute in ${DIM} `) : `execute in ${DIM} run ${c}`;
+        return require('./operator').OperatorPart.prototype.rcon.call(this, full);
+    }
+
+    async _helperRun(plan) {
+        const R = (c) => this._hrcon(c), test = async (x, y, z, what) => passed(await R(`execute if block ${x} ${y} ${z} ${what}`));
+        const lay0 = SK.layout(plan.nCh, { x: 0, y: 0, z: 0 }, 's'), fw = lay0.rect.x1 - lay0.rect.x0 + 1, fd = lay0.rect.z1 - lay0.rect.z0 + 1;
+        // the chunks of the search area: those not loaded and not force-loaded by anyone are force-loaded for the time of the work and released after
+        const added = [], cx0 = Math.floor((plan.anchor.x - RADIUS - 2) / 16), cx1 = Math.floor((plan.anchor.x + RADIUS + fw + 2) / 16), cz0 = Math.floor((plan.anchor.z - RADIUS - 2) / 16), cz1 = Math.floor((plan.anchor.z + RADIUS + fd + 2) / 16);
+        try {
+            for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) {
+                if (passed(await R(`execute if loaded ${cx * 16 + 8} 64 ${cz * 16 + 8}`))) continue;
+                await R(`forceload add ${cx * 16 + 8} ${cz * 16 + 8}`); added.push([cx * 16 + 8, cz * 16 + 8]);
+            }
+            for (let i = 0; i < 20 && added.length && !passed(await R(`execute if loaded ${added[added.length - 1][0]} 64 ${added[added.length - 1][1]}`)); i++) await sleep(500);
+            if (added.length) await sleep(1500);
+            const spot = await this._helperFind(plan, lay0, fw, fd, R, test);
+            need(spot, `no free flat ground for ${plan.nCh} chest${plan.nCh > 1 ? 's' : ''} within ${RADIUS} blocks of ${plan.anchor.x} ${plan.anchor.z} (give x, y, z of a clear spot)`);
+            const lay = SK.layout(plan.nCh, { x: spot.x, y: spot.y, z: spot.z }, 's'), r = lay.rect;
+            // nothing is cleared: the spot was checked (solid floor, the chests' cells free: a plant or a leaf is replaced by the chest itself), the aisles are the terrain as it is
+            const mats = plan.kind === 'materials';                           // a kit is ONE single chest, the materials double chests
+            for (const c of mats ? SK.chestCommands(lay.chests) : lay.chests.map((ch) => `setblock ${ch.x} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=single] replace`)) await R(c);
+            for (const c of SK.slotCommands(lay.chests, plan.chestSlots, { x: spot.x, y: spot.y + 1, z: spot.z })) await R(c);
+            // the label the game shows: the chest's custom name, both halves (not fatal: the tag below carries the label too)
+            const sites = [], names = new Set(this.sites.list().map((s) => s.name)); let untagged = 0, why = '', n = 0;
+            for (const [i, ch] of lay.chests.entries()) {
+                const label = this._helperLabel(plan, i);
+                for (const x of mats ? [ch.x, ch.x + 1] : [ch.x]) { try { await R(`data merge block ${x} ${ch.y} ${ch.z} {CustomName:'{"text":"${label}"}'}`); } catch (_) { /* the name is cosmetic */ } }
+                let name; do { n++; name = `h${mats ? 'm' : plan.kind === 'mining' ? 'k' : 't'}${n}`; } while (names.has(name)); names.add(name);
+                await sleep(i === 0 ? 1500 : 0);                                     // the bots' view of the new chest (addSite refuses a cell a bot still sees as air)
+                const rec = { name, x: ch.x, y: ch.y, z: ch.z, purpose: mats ? 'materials' : 'free', label };
+                let ok = false; for (let t = 0; t < 3 && !ok; t++) { try { this.addSite(rec); ok = true; } catch (e) { why = why || e.message; await sleep(1500); } }
+                if (ok) sites.push(name); else untagged++;
+            }
+            this._helperEnd(plan, { ok: true, sites, untagged, ...(why ? { why } : {}), pos: { x: spot.x, y: spot.y, z: spot.z }, chests: plan.nCh, stacks: plan.stacks, skipped: plan.skipped });
+        } finally {
+            for (const [x, z] of added) { try { await R(`forceload remove ${x} ${z}`); } catch (_) { /* released at the next restart */ } }
+        }
+    }
+
+    /** The label of chest i: "Materials: <blueprint> (1/3)", "Mining kit", "Travel kit"; the name cut down to a safe alphabet and the whole to 40 characters. */
+    _helperLabel(plan, i) {
+        if (plan.kind !== 'materials') return kindName[plan.kind];
+        const tail = ` (${i + 1}/${plan.nCh})`, head = 'Materials: ', room = 40 - head.length - tail.length;
+        const nm = plan.title.replace(/[^A-Za-z0-9 _.-]/g, '').trim().slice(0, Math.max(0, room)).trim();
+        return `${head}${nm}${tail}`.replace(/ +/g, ' ');
+    }
+
+    /** The ground height at x z: a scan down from y0 when the level is known (the bot's, or the given y: a pit's floor, not the surface above it), else the world's own heightmap through a marker. null: unknown. */
+    async _helperSurface(R, test, x, z, y0) {
+        if (y0 !== null) {
+            for (let y = y0 + 3; y > Math.max(MIN_Y + 1, y0 - 40); y--) if (await test(x, y, z, '#minecraft:replaceable') && !(await test(x, y - 1, z, '#minecraft:replaceable'))) return y;
+            return null;
+        }
+        const tag = 'aipbot_helper';
+        try {
+            const o = clean(await R(`execute positioned ${x} ${MAX_Y} ${z} positioned over motion_blocking_no_leaves run summon minecraft:marker ~ ~ ~ {Tags:["${tag}"]}`));
+            if (!/Failed|Unknown|Incorrect|Expected|Invalid|not loaded/i.test(o)) {
+                const m = /\[(-?[\d.]+)d, (-?[\d.]+)d, (-?[\d.]+)d\]/.exec(clean(await R(`data get entity @e[type=minecraft:marker,tag=${tag},limit=1] Pos`)));
+                if (m) return Math.floor(Number(m[2]));
+            }
+        } catch (_) { /* no marker */ } finally { try { await R(`kill @e[type=minecraft:marker,tag=${tag}]`); } catch (_) { /* none */ } }
+        return null;
+    }
+
+    /** The first spot (a ring search round the anchor) with ground flat under the whole block, nothing solid in the chests' cells, and clear of the blueprint's box: { x, y, z } or null. */
+    async _helperFind(plan, lay0, fw, fd, R, test) {
+        const spots = [[0, 0]]; for (let r = STEP; r <= RADIUS; r += STEP) for (let d = -r; d <= r; d += STEP) spots.push([d, -r], [d, r], ...(Math.abs(d) === r ? [] : [[-r, d], [r, d]]));
+        const hit = (x0, z0) => plan.avoid && x0 - 1 <= plan.avoid.x1 && x0 + fw + 1 >= plan.avoid.x0 && z0 - 1 <= plan.avoid.z1 && z0 + fd + 1 >= plan.avoid.z0;
+        let tried = 0;
+        for (const [dx, dz] of spots) {
+            const x0 = plan.anchor.x + dx, z0 = plan.anchor.z + dz;
+            if (hit(x0, z0)) continue;
+            if (++tried > MAX_SPOTS) break;
+            const lay = SK.layout(plan.nCh, { x: x0, y: 0, z: z0 }, 's'), r = lay.rect;
+            const pts = [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1], [Math.floor((r.x0 + r.x1) / 2), Math.floor((r.z0 + r.z1) / 2)]];
+            let y = null, ok = true;
+            for (const [px, pz] of pts) { const h = await this._helperSurface(R, test, px, pz, plan.y0); if (h === null || (y !== null && h !== y)) { ok = false; break; } y = h; }
+            if (!ok || y === null || y <= MIN_Y + 1 || y > MAX_Y - 5) continue;
+            for (const ch of lay.chests) {                                               // both halves: solid ground that is no tree and no water, two free cells over it
+                for (const x of [ch.x, ch.x + 1]) {
+                    if (await test(x, y - 1, ch.z, '#minecraft:replaceable') || await test(x, y - 1, ch.z, '#minecraft:logs') || await test(x, y - 1, ch.z, '#minecraft:leaves')) { ok = false; break; }
+                    for (const dy of [0, 1]) if (!(passed(await R(`execute if block ${x} ${y + dy} ${ch.z} #minecraft:replaceable unless block ${x} ${y + dy} ${ch.z} minecraft:water unless block ${x} ${y + dy} ${ch.z} minecraft:lava`)) || await test(x, y + dy, ch.z, '#minecraft:leaves'))) { ok = false; break; }
+                    if (!ok) break;
+                }
+                if (!ok) break;
+            }
+            if (ok) return { x: x0, y, z: z0 };
+        }
+        return null;
+    }
+}
+
+module.exports = { HelperPart };
