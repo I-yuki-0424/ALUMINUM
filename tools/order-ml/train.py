@@ -24,7 +24,8 @@ def acc(model_p, X, y, hi):
     k1 = int(((p > 0.5) & good).sum()), int(good.sum())
     pa, pb = p[0::2], p[1::2]
     ya = y[0::2]
-    ksym = int((((pa > pb) & (ya == 1)) | ((pa < pb) & (ya == 0))).sum()), len(ya)
+    # a tie p(a,b) == p(b,a) counts half (a constant model must score chance, not zero)
+    ksym = float((((pa > pb) & (ya == 1)) | ((pa < pb) & (ya == 0))).sum() + 0.5 * (pa == pb).sum()), len(ya)
     return k1, ksym
 
 

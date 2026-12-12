@@ -6,7 +6,8 @@ cd /root/aip/order-ml
 SKIP=data/ms1.jsonl,data/ci1.jsonl
 for f in bp-other/bp/*.litematic; do
   tag=$(basename "$f" .litematic)
+  if [ -s "data/$tag.jsonl" ] && [ -n "${DONE_OK:-}" ]; then SKIP="$SKIP,data/$tag.jsonl"; continue; fi
   $BIN sequence mlrank-gen "$f" --data bin/data.json --out "data/$tag.jsonl" --tag "$tag" --hoods "$N" --threads "$T" --seed 21 --paths 6 --swaps 3 --skip "$SKIP" 2>&1 | grep -E "MLGEN|mlrank-gen:|error|sequence:" | cut -c1-300
-  SKIP="$SKIP,data/$tag.jsonl"
+  [ -s "data/$tag.jsonl" ] && SKIP="$SKIP,data/$tag.jsonl"
 done
 echo ALLDONE
