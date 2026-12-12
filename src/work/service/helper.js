@@ -93,7 +93,7 @@ class HelperPart {
     /** Everything decided before the first command: the items, the packing, the anchor, the box to keep clear of. */
     async _helperPlan(b) {
         const stack = (it) => { const t = itemTable(); const d = t && t.itemsByName[it]; return (d && d.stackSize) || SK.STACK(it); };
-        let items = new Map(), skipped = [], title, avoid = null, near = null, prio = [], stacks;
+        let items = new Map(), skipped = [], title, avoid = null, near = null, prio = [], stacks, yHint = null;
         if (b.kind === 'materials') {
             need(typeof b.placement === 'string' && b.placement.length > 0 && b.placement.length <= 120, 'placement: a shared placement of the Litematica page');
             let list = []; try { list = await this.syncPlacements(b.bot || null); } catch (e) { throw new Problem(`the placements cannot be read: ${e.message}`, e.status || 503); }
@@ -116,7 +116,7 @@ class HelperPart {
             for (const [tool, n] of [['diamond_pickaxe', crew * 3 + Math.ceil(vol / 1500)], ['diamond_shovel', crew * 2 + Math.ceil(vol / 8000)], ['diamond_axe', crew * 3]]) items.set(tool, n);
             items.set('red_bed', 4);
             prio = [tmp, 'diamond_pickaxe', 'diamond_shovel', 'diamond_axe', 'red_bed'];
-            const o = pv.origin; if (o && sz) { avoid = { x0: o.x - 4, x1: o.x + sz[0] + 3, z0: o.z - 4, z1: o.z + sz[2] + 3 }; near = { x: o.x - 8, z: o.z + Math.floor(sz[2] / 2) }; }
+            const o = pv.origin; if (o && Number.isInteger(o.y)) yHint = o.y; if (o && sz) { avoid = { x0: o.x - 4, x1: o.x + sz[0] + 3, z0: o.z - 4, z1: o.z + sz[2] + 3 }; near = { x: o.x - 8, z: o.z + Math.floor(sz[2] / 2) }; }
             title = String(p.name || p.fileName || 'blueprint');
         } else {
             for (const [k, n] of KITS.kitItems(b.kind)) { const t = itemTable(); need(t && t.itemsByName[k], `item ${k} is not in the registry`, 503); items.set(k, n); }
@@ -142,7 +142,7 @@ class HelperPart {
         }
         need(anchor, 'give x and z (or choose a bot that is online)');
         int(anchor.x, 'x'); int(anchor.z, 'z');
-        return { kind: b.kind, title, items, chestSlots, nCh, stacks, boxes: packed.boxes.length, anchor, y0, avoid, skipped, packed };
+        return { kind: b.kind, title, items, chestSlots, nCh, stacks, boxes: packed.boxes.length, anchor, y0, yHint, avoid, skipped, packed };
     }
 
     // ---- placing ---------------------------------------------------------------------------------------------------------------------
@@ -164,7 +164,8 @@ class HelperPart {
             }
             for (let i = 0; i < 20 && added.length && !passed(await R(`execute if loaded ${added[added.length - 1][0]} 64 ${added[added.length - 1][1]}`)); i++) await sleep(500);
             if (added.length) await sleep(1500);
-            const spot = await this._helperFind(plan, lay0, fw, fd, R, test);
+            let spot = await this._helperFind(plan, lay0, fw, fd, R, test);
+            if (!spot) spot = await this._helperFlatten(plan, lay0, fw, fd, R, test);              // debug cheats are on (the helper runs only then): make the ground instead of giving up
             need(spot, `no free flat ground for ${plan.nCh} chest${plan.nCh > 1 ? 's' : ''} within ${RADIUS} blocks of ${plan.anchor.x} ${plan.anchor.z} (give x, y, z of a clear spot)`);
             const lay = SK.layout(plan.nCh, { x: spot.x, y: spot.y, z: spot.z }, 's'), r = lay.rect;
             // nothing is cleared: the spot was checked (solid floor, the chests' cells free: a plant or a leaf is replaced by the chest itself), the aisles are the terrain as it is
@@ -214,6 +215,23 @@ class HelperPart {
     }
 
     /** The first spot (a ring search round the anchor) with ground flat under the whole block, nothing solid in the chests' cells, and clear of the blueprint's box: { x, y, z } or null. */
+    /** No free flat spot (owner 2026-12-13: "fix it so the placement spot can be forcibly flattened"): the footprint at the anchor, moved west of the blueprint's box if it would
+     *  reach into it, is floored with smooth stone one below the chests and cleared four high, one block of margin all round. null when the ground height is unknown. */
+    async _helperFlatten(plan, lay0, fw, fd, R, test) {
+        let x = plan.anchor.x, z = plan.anchor.z; const a = plan.avoid;
+        if (a && x + lay0.rect.x1 + 1 >= a.x0 && x + lay0.rect.x0 - 1 <= a.x1 && z + lay0.rect.z1 + 1 >= a.z0 && z + lay0.rect.z0 - 1 <= a.z1) x = a.x0 - 2 - lay0.rect.x1;
+        let y = await this._helperSurface(R, test, x, z, plan.y0); if (y === null) y = plan.y0; if (y === null) y = plan.yHint;     // unknown ground: the given y, else the blueprint's own lowest layer
+        if (y === null || y <= MIN_Y + 2 || y >= MAX_Y - 6) return null;
+        const r = { x0: x + lay0.rect.x0 - 1, x1: x + lay0.rect.x1 + 1, z0: z + lay0.rect.z0 - 1, z1: z + lay0.rect.z1 + 1 };
+        for (let xa = r.x0; xa <= r.x1; xa += 32) {                          // slabs of at most 32 x 4 x fd cells: under the fill limit of 32768
+            const xb = Math.min(r.x1, xa + 31);
+            await R(`fill ${xa} ${y - 1} ${r.z0} ${xb} ${y - 1} ${r.z1} minecraft:smooth_stone`);
+            await R(`fill ${xa} ${y} ${r.z0} ${xb} ${y + 3} ${r.z1} minecraft:air`);
+        }
+        this.note('info', `helper: flattened ${r.x1 - r.x0 + 1} x ${r.z1 - r.z0 + 1} at ${x} ${y} ${z} (no free flat ground nearby)`);
+        return { x, y, z };
+    }
+
     async _helperFind(plan, lay0, fw, fd, R, test) {
         const spots = [[0, 0]]; for (let r = STEP; r <= RADIUS; r += STEP) for (let d = -r; d <= r; d += STEP) spots.push([d, -r], [d, r], ...(Math.abs(d) === r ? [] : [[-r, d], [r, d]]));
         const hit = (x0, z0) => plan.avoid && x0 - 1 <= plan.avoid.x1 && x0 + fw + 1 >= plan.avoid.x0 && z0 - 1 <= plan.avoid.z1 && z0 + fd + 1 >= plan.avoid.z0;
