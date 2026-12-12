@@ -10,13 +10,13 @@
 //! * `Ranker`: loads the exported model (xgboost/lightgbm trees or an MLP, JSON) and scores P(A first); `mlrank-eval` orders held-out
 //!   neighbourhoods by the model, at random and by the hand rules and replays them.
 //!
-//! aipbot sequence mlrank-gen <blueprint> --out FILE --tag NAME [--hoods N] [--bases R] [--swaps S] [--seed N] [--threads N] [--hand 1]
+//! aipbot sequence mlrank-gen <blueprint> --out FILE --tag NAME [--hoods N] [--bases R] [--swaps S] [--seed N] [--threads N] [--hand 1] [--skip a.jsonl,b.jsonl]
 //! aipbot sequence mlrank-eval <blueprint> --hoods FILE --model model.json [--out FILE] [--threads N]
 //! The one call the search of sequence/procs.rs would make: `Ranker::order(&Hood::around(&model, cell), &hard_edges)` (see `Ranker`).
 
 use super::dry::Dry;
 use super::edges::{self, Cell, Model, FACES};
-use crate::work::jobs::blueprint::{BpBlock, Blueprint, PState};
+use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
 use forgeaip_sim::data::Data;
 use forgeaip_sim::json::{self, J};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -55,24 +55,67 @@ pub fn kind_of(name: &str) -> u8 {
         "lever" => 13,
         "redstone_block" => 14,
         "water" | "lava" | "bubble_column" => 15,
-        "chest" | "trapped_chest" | "barrel" | "note_block" | "redstone_lamp" | "target" | "daylight_detector" | "tnt"
-        | "shulker_box" | "lectern" | "jukebox" | "tripwire_hook" | "tripwire" | "slime_block" | "honey_block" => 19,
+        "chest" | "trapped_chest" | "barrel" | "note_block" | "redstone_lamp" | "target"
+        | "daylight_detector" | "tnt" | "shulker_box" | "lectern" | "jukebox" | "tripwire_hook"
+        | "tripwire" | "slime_block" | "honey_block" => 19,
         n if n.ends_with("_button") || n.ends_with("_pressure_plate") => 13,
         n if n.ends_with("_slab") || n.ends_with("_stairs") => 16,
         n if forgeaip_sim::sim::gravity_block(n) || n.ends_with("anvil") => 17,
-        n if edges::needs_under(n) || n.ends_with("torch") || n == "ladder" || n.ends_with("_sign") || n.ends_with("_trapdoor") => 18,
+        n if edges::needs_under(n)
+            || n.ends_with("torch")
+            || n == "ladder"
+            || n.ends_with("_sign")
+            || n.ends_with("_trapdoor") =>
+        {
+            18
+        }
         _ => 0,
     }
 }
 
 pub const KIND_NAMES: [&str; NK] = [
-    "solid", "rail", "powered_rail", "det_rail", "piston", "sticky_piston", "observer", "hopper", "repeater", "comparator", "wire", "torch",
-    "dropper", "lever_button", "redstone_block", "fluid", "partial", "gravity", "attached", "special",
+    "solid",
+    "rail",
+    "powered_rail",
+    "det_rail",
+    "piston",
+    "sticky_piston",
+    "observer",
+    "hopper",
+    "repeater",
+    "comparator",
+    "wire",
+    "torch",
+    "dropper",
+    "lever_button",
+    "redstone_block",
+    "fluid",
+    "partial",
+    "gravity",
+    "attached",
+    "special",
 ];
 
 const SUBS: [&str; 19] = [
-    "north_south", "east_west", "ascending_east", "ascending_west", "ascending_north", "ascending_south", "south_east", "south_west",
-    "north_west", "north_east", "x", "y", "z", "top", "bottom", "double", "floor", "wall", "ceiling",
+    "north_south",
+    "east_west",
+    "ascending_east",
+    "ascending_west",
+    "ascending_north",
+    "ascending_south",
+    "south_east",
+    "south_west",
+    "north_west",
+    "north_east",
+    "x",
+    "y",
+    "z",
+    "top",
+    "bottom",
+    "double",
+    "floor",
+    "wall",
+    "ceiling",
 ];
 
 /// One cell of a neighbourhood, numeric.
@@ -125,7 +168,10 @@ pub fn describe(name: &str, props: &[(String, String)]) -> (u8, u8, u8, u8) {
         }
     }
     if name == "redstone_wire" {
-        sub = 1 + ["north", "east", "south", "west"].iter().filter(|k| get(k).is_some_and(|v| v != "none")).count() as u8;
+        sub = 1 + ["north", "east", "south", "west"]
+            .iter()
+            .filter(|k| get(k).is_some_and(|v| v != "none"))
+            .count() as u8;
     }
     let mut flags = 0u8;
     if get("waterlogged") == Some("true") {
@@ -168,7 +214,8 @@ impl Hood {
 
     /// The hood of a sub-model (box coordinates), `center` the hard cell.
     pub fn of_model(sm: &Model, center: Cell) -> Hood {
-        let occupied = |q: Cell| sm.at(q).is_some() || sm.derived.contains_key(&q) || sm.free.contains(&q);
+        let occupied =
+            |q: Cell| sm.at(q).is_some() || sm.derived.contains_key(&q) || sm.free.contains(&q);
         let mut cells = Vec::with_capacity(sm.cells.len());
         for (i, c) in sm.cells.iter().enumerate() {
             let (kind, fac, sub, flags) = describe(&sm.want[i].name, &sm.props[i]);
@@ -178,7 +225,15 @@ impl Hood {
                     nb |= 1 << f;
                 }
             }
-            cells.push(HCell { p: *c, kind, fac, sub, flags, nb, name: sm.want[i].name.clone() });
+            cells.push(HCell {
+                p: *c,
+                kind,
+                fac,
+                sub,
+                flags,
+                nb,
+                name: sm.want[i].name.clone(),
+            });
         }
         let cen = sm.at(center).map_or(0, |i| i as usize);
         Hood { cells, center: cen }
@@ -205,7 +260,13 @@ impl Hood {
         f[o + 2] = d[2] as f32;
         f[o + 3] = d.iter().map(|x| x.abs()).max().unwrap_or(0) as f32;
         f[o + 4] = d.iter().map(|x| x.abs()).sum::<i32>() as f32;
-        let fv = |fac: u8| if fac < 6 { FACES[fac as usize] } else { [0, 0, 0] };
+        let fv = |fac: u8| {
+            if fac < 6 {
+                FACES[fac as usize]
+            } else {
+                [0, 0, 0]
+            }
+        };
         let (va, vb) = (fv(ca.fac), fv(cb.fac));
         let dot = |u: [i32; 3], w: [i32; 3]| u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
         let e = [-d[0], -d[1], -d[2]];
@@ -242,7 +303,10 @@ impl Hood {
 
     /// Cheb distance of two cells.
     pub fn cheb(&self, a: usize, b: usize) -> i32 {
-        (0..3).map(|i| (self.cells[a].p[i] - self.cells[b].p[i]).abs()).max().unwrap_or(0)
+        (0..3)
+            .map(|i| (self.cells[a].p[i] - self.cells[b].p[i]).abs())
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -256,7 +320,10 @@ struct Builder {
 impl Builder {
     fn new() -> Builder {
         Builder {
-            palette: vec![PState { name: "minecraft:air".into(), props: vec![] }],
+            palette: vec![PState {
+                name: "minecraft:air".into(),
+                props: vec![],
+            }],
             map: HashMap::new(),
             blocks: vec![],
         }
@@ -267,12 +334,21 @@ impl Builder {
         let s = match self.map.get(&key) {
             Some(s) => *s,
             None => {
-                self.palette.push(PState { name: format!("minecraft:{name}"), props: props.to_vec() });
+                self.palette.push(PState {
+                    name: format!("minecraft:{name}"),
+                    props: props.to_vec(),
+                });
                 self.map.insert(key, (self.palette.len() - 1) as u32);
                 (self.palette.len() - 1) as u32
             }
         };
-        self.blocks.push(BpBlock { x: p[0], y: p[1], z: p[2], s, nbt: None });
+        self.blocks.push(BpBlock {
+            x: p[0],
+            y: p[1],
+            z: p[2],
+            s,
+            nbt: None,
+        });
     }
 
     fn finish(self) -> Blueprint {
@@ -324,11 +400,11 @@ impl Problem {
         let n = sm.cells.len();
         let mut nodes: Vec<Stp> = (0..n).map(Stp::Place).collect();
         let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for i in 0..n {
+        for (i, pi) in preds.iter_mut().enumerate() {
             for (p, _) in &g.preds[g.place[i] as usize] {
                 if let edges::Step::Place(j) = g.nodes[*p as usize] {
-                    if j as usize != i && !preds[i].contains(&(j as usize)) {
-                        preds[i].push(j as usize);
+                    if j as usize != i && !pi.contains(&(j as usize)) {
+                        pi.push(j as usize);
                     }
                 }
             }
@@ -358,7 +434,10 @@ impl Problem {
         let mut out = Vec::with_capacity(m);
         while out.len() < m {
             if ready.is_empty() {
-                let k = (0..m).filter(|i| !done[*i]).min_by_key(|i| unmet[*i]).unwrap_or(0);
+                let k = (0..m)
+                    .filter(|i| !done[*i])
+                    .min_by_key(|i| unmet[*i])
+                    .unwrap_or(0);
                 ready.push(k);
             }
             let r = pick(&ready).min(ready.len() - 1);
@@ -385,7 +464,7 @@ impl Problem {
 pub struct Rng(pub u64);
 
 impl Rng {
-    pub fn next(&mut self) -> u64 {
+    pub fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -397,7 +476,7 @@ impl Rng {
         if n == 0 {
             0
         } else {
-            (self.next() % n as u64) as usize
+            (self.next_u64() % n as u64) as usize
         }
     }
 }
@@ -410,7 +489,12 @@ static PROF_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 /// Mean microseconds per replay: world setup, the final settle, the whole replay.
 pub fn prof() -> String {
     let n = PROF_N.load(Ordering::Relaxed).max(1);
-    format!("replays={n} new_us={} finish_us={} all_us={}", PROF_NEW.load(Ordering::Relaxed) / n, PROF_FIN.load(Ordering::Relaxed) / n, PROF_ALL.load(Ordering::Relaxed) / n)
+    format!(
+        "replays={n} new_us={} finish_us={} all_us={}",
+        PROF_NEW.load(Ordering::Relaxed) / n,
+        PROF_FIN.load(Ordering::Relaxed) / n,
+        PROF_ALL.load(Ordering::Relaxed) / n
+    )
 }
 
 /// What a replay found: the cells that went wrong (cell index; derived cells 500 + their rank; outside the blueprint 10000 + a hash).
@@ -440,7 +524,11 @@ pub fn replay(d: &Rc<Data>, sm: &Model, steps: &[Stp]) -> Outcome {
         match s {
             Stp::Place(i) => {
                 dry.min_ticks = min_ticks(&sm.want[*i].name, false);
-                dry.place_as(sm.cells[*i], &sm.place_spec[*i].clone(), !sm.logged(*i as u32));
+                dry.place_as(
+                    sm.cells[*i],
+                    &sm.place_spec[*i].clone(),
+                    !sm.logged(*i as u32),
+                );
             }
             Stp::Bucket(i) => {
                 dry.min_ticks = min_ticks("", true);
@@ -464,13 +552,20 @@ pub fn replay(d: &Rc<Data>, sm: &Model, steps: &[Stp]) -> Outcome {
     PROF_N.fetch_add(1, Ordering::Relaxed);
     let mut dk: Vec<Cell> = sm.derived.keys().copied().collect();
     dk.sort();
-    let mut out = Outcome { faults: dry.faults.len(), ..Default::default() };
+    let mut out = Outcome {
+        faults: dry.faults.len(),
+        ..Default::default()
+    };
     for (_, c, _) in &dry.faults {
         let code = match sm.at(*c) {
             Some(i) => i as i64,
             None => match dk.iter().position(|k| k == c) {
                 Some(r) => 500 + r as i64,
-                None => 10000 + (((c[0] + 64) as i64 * 256) + (c[1] + 64) as i64) * 256 + (c[2] + 64) as i64,
+                None => {
+                    10000
+                        + (((c[0] + 64) as i64 * 256) + (c[1] + 64) as i64) * 256
+                        + (c[2] + 64) as i64
+                }
             },
         };
         out.wrong.insert(code);
@@ -514,7 +609,11 @@ pub fn hand_steps(bp: &Blueprint, sm: &Model) -> Vec<Stp> {
 enum Net {
     /// trees: per tree, flat node arrays; leaves have feature -1 (value in `v`); sum of leaves + base -> sigmoid (logistic) or raw
     Gbt { base: f32, trees: Vec<Tree> },
-    Mlp { mean: Vec<f32>, std: Vec<f32>, layers: Vec<(Vec<f32>, Vec<f32>, usize, usize)> },
+    Mlp {
+        mean: Vec<f32>,
+        std: Vec<f32>,
+        layers: Vec<(Vec<f32>, Vec<f32>, usize, usize)>,
+    },
 }
 
 struct Tree {
@@ -543,7 +642,10 @@ impl Ranker {
     pub fn parse(s: &str) -> Result<Ranker, String> {
         let j = json::parse(s)?;
         if j.get("nf").i() as usize != NF {
-            return Err(format!("model has {} features, mlrank has {NF}", j.get("nf").i()));
+            return Err(format!(
+                "model has {} features, mlrank has {NF}",
+                j.get("nf").i()
+            ));
         }
         match j.get("type").s() {
             "gbt" => {
@@ -559,7 +661,12 @@ impl Ranker {
                         v: nums(t.get("v")),
                     })
                     .collect();
-                Ok(Ranker { net: Net::Gbt { base: j.get("base").f() as f32, trees } })
+                Ok(Ranker {
+                    net: Net::Gbt {
+                        base: j.get("base").f() as f32,
+                        trees,
+                    },
+                })
             }
             "mlp" => {
                 let layers = j
@@ -573,7 +680,13 @@ impl Ranker {
                         (w, b, i, o)
                     })
                     .collect();
-                Ok(Ranker { net: Net::Mlp { mean: nums(j.get("mean")), std: nums(j.get("std")), layers } })
+                Ok(Ranker {
+                    net: Net::Mlp {
+                        mean: nums(j.get("mean")),
+                        std: nums(j.get("std")),
+                        layers,
+                    },
+                })
             }
             t => Err(format!("model type {t:?}")),
         }
@@ -587,7 +700,11 @@ impl Ranker {
                 for t in trees {
                     let mut n = 0usize;
                     while t.f[n] >= 0 {
-                        n = if x[t.f[n] as usize] < t.t[n] { t.l[n] } else { t.r[n] } as usize;
+                        n = if x[t.f[n] as usize] < t.t[n] {
+                            t.l[n]
+                        } else {
+                            t.r[n]
+                        } as usize;
                     }
                     s += t.v[n];
                 }
@@ -622,10 +739,10 @@ impl Ranker {
     pub fn matrix(&self, h: &Hood) -> Vec<Vec<f32>> {
         let n = h.cells.len();
         let mut m = vec![vec![0.5f32; n]; n];
-        for a in 0..n {
-            for b in 0..n {
+        for (a, row) in m.iter_mut().enumerate() {
+            for (b, v) in row.iter_mut().enumerate() {
                 if a != b && h.cheb(a, b) <= NEAR {
-                    m[a][b] = self.p_first(h, a, b);
+                    *v = self.p_first(h, a, b);
                 }
             }
         }
@@ -656,7 +773,7 @@ impl Ranker {
             }
             let mx = sc.iter().map(|s| s.1).fold(f32::MIN, f32::max);
             let w: Vec<f32> = sc.iter().map(|s| ((s.1 - mx) / temp).exp()).collect();
-            let mut r = (rng.next() >> 40) as f32 / (1u64 << 24) as f32 * w.iter().sum::<f32>();
+            let mut r = (rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32 * w.iter().sum::<f32>();
             for (i, x) in w.iter().enumerate() {
                 if r < *x {
                     return i;
@@ -668,7 +785,12 @@ impl Ranker {
     }
 
     /// `choose` gets the ready (node, score) list and returns the index to take.
-    fn order_by(&self, h: &Hood, pr: &Problem, mut choose: impl FnMut(&[(usize, f32)]) -> usize) -> Vec<usize> {
+    fn order_by(
+        &self,
+        h: &Hood,
+        pr: &Problem,
+        mut choose: impl FnMut(&[(usize, f32)]) -> usize,
+    ) -> Vec<usize> {
         let m = self.matrix(h);
         let n = pr.n;
         let mut open = vec![true; n];
@@ -716,7 +838,10 @@ fn nums_of(j: &J) -> Vec<f32> {
 // ------------------------------------------------------------------------------------------------------------------------------------
 
 fn opt<'a>(args: &'a [String], k: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).map(String::as_str)
+    args.iter()
+        .position(|a| a == k)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
 }
 
 fn num<T: std::str::FromStr>(args: &[String], k: &str, d: T) -> T {
@@ -788,7 +913,17 @@ fn path_swaps(from: &[usize], to: &[usize]) -> Vec<usize> {
 /// came out alike); in a hood where some pass and some fail, `paths` binary searches along the adjacent-swap path from a failing to a passing
 /// order (the one swap where the verdict flips is a causal pair label: nothing else differs), `swaps` random near adjacent swaps of passing
 /// orders (a flip is a label, no flip a tie) and `temps` orders with one temporary block. ok = the dry build found no fault at all.
-fn make_hood(d: &Rc<Data>, m: &Model, c: Cell, id: usize, tag: &str, cfg: &Cfg, rng: &mut Rng, seen: &Mutex<HashSet<u64>>) -> Option<(u64, String, usize)> {
+#[allow(clippy::too_many_arguments)]
+fn make_hood(
+    d: &Rc<Data>,
+    m: &Model,
+    c: Cell,
+    id: usize,
+    tag: &str,
+    cfg: &Cfg,
+    rng: &mut Rng,
+    seen: &Mutex<HashSet<u64>>,
+) -> Option<(u64, String, usize)> {
     let (h, bp) = Hood::around(m, c);
     let sm = Model::new(&bp);
     if sm.cells.len() < 3 || sm.cells.len() > 110 {
@@ -832,7 +967,12 @@ fn make_hood(d: &Rc<Data>, m: &Model, c: Cell, id: usize, tag: &str, cfg: &Cfg, 
     out.push_str("]}\n");
     let mut ncand = 0usize;
     // one replay, one candidate line; returns (its index in the hood, ok)
-    let mut cand = |out: &mut String, kind: char, base: i64, sw: i64, steps: &[Stp]| -> (i64, bool) {
+    let mut cand = |out: &mut String,
+                    kind: char,
+                    base: i64,
+                    sw: i64,
+                    steps: &[Stp]|
+     -> (i64, bool) {
         let o = replay(d, &sm, steps);
         let idx = ncand;
         ncand += 1;
@@ -852,7 +992,9 @@ fn make_hood(d: &Rc<Data>, m: &Model, c: Cell, id: usize, tag: &str, cfg: &Cfg, 
     // a pair line: cells (Place nodes only) x, y, g = 1: x before y is the good order, 2: no difference
     let pair = |out: &mut String, x: usize, y: usize, g: u8, via: char| {
         if let (Stp::Place(a), Stp::Place(b)) = (&pr.nodes[x], &pr.nodes[y]) {
-            out.push_str(&format!("{{\"t\":\"p\",\"h\":{id},\"x\":{a},\"y\":{b},\"g\":{g},\"via\":\"{via}\"}}\n"));
+            out.push_str(&format!(
+                "{{\"t\":\"p\",\"h\":{id},\"x\":{a},\"y\":{b},\"g\":{g},\"via\":\"{via}\"}}\n"
+            ));
         }
     };
     if cfg.hand {
@@ -926,7 +1068,8 @@ fn make_hood(d: &Rc<Data>, m: &Model, c: Cell, id: usize, tag: &str, cfg: &Cfg, 
             let mut steps = to_steps(&ord);
             let ci = rng.below(sm.cells.len());
             let t = edges::add(sm.cells[ci], FACES[rng.below(6)]);
-            if sm.at(t).is_some() || sm.derived.contains_key(&t) || sm.free.contains(&t) || t[1] < 0 {
+            if sm.at(t).is_some() || sm.derived.contains_key(&t) || sm.free.contains(&t) || t[1] < 0
+            {
                 continue;
             }
             let on = rng.below(steps.len() + 1);
@@ -966,7 +1109,13 @@ fn run_gen(args: &[String]) -> Result<(), String> {
     let want_hoods: usize = num(args, "--hoods", 1000);
     let seed: u64 = num(args, "--seed", 1);
     let threads: usize = num(args, "--threads", 4);
-    let cfg = Cfg { bases: num(args, "--bases", 4), paths: num(args, "--paths", 4), swaps: num(args, "--swaps", 2), temps: num(args, "--temps", 2), hand: num(args, "--hand", 1u8) == 1 };
+    let cfg = Cfg {
+        bases: num(args, "--bases", 4),
+        paths: num(args, "--paths", 4),
+        swaps: num(args, "--swaps", 2),
+        temps: num(args, "--temps", 2),
+        hand: num(args, "--hand", 1u8) == 1,
+    };
     let bp = read_bp(f)?;
     let m = Model::new(&bp);
     // the hard cells by kind
@@ -983,10 +1132,41 @@ fn run_gen(args: &[String]) -> Result<(), String> {
     eprintln!(
         "mlrank-gen {tag}: {} cells, hard cells by kind {:?}",
         m.cells.len(),
-        kinds.iter().map(|k| (if *k == 20 { "waterlogged" } else { KIND_NAMES[*k] }, by[*k].len())).collect::<Vec<_>>()
+        kinds
+            .iter()
+            .map(|k| (
+                if *k == 20 {
+                    "waterlogged"
+                } else {
+                    KIND_NAMES[*k]
+                },
+                by[*k].len()
+            ))
+            .collect::<Vec<_>>()
     );
-    let file = Mutex::new(std::io::BufWriter::new(std::fs::File::create(out_path).map_err(|e| format!("{out_path}: {e}"))?));
+    let file = Mutex::new(std::io::BufWriter::new(
+        std::fs::File::create(out_path).map_err(|e| format!("{out_path}: {e}"))?,
+    ));
     let seen: Mutex<HashSet<u64>> = Mutex::new(HashSet::new());
+    // patterns of earlier runs (--skip a.jsonl,b.jsonl) are not made again
+    for f in opt(args, "--skip")
+        .unwrap_or("")
+        .split(',')
+        .filter(|f| !f.is_empty())
+    {
+        let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+        let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
+        for l in text.lines().filter(|l| l.starts_with("{\"t\":\"h\"")) {
+            if let Some(i) = l.find("\"pat\":\"") {
+                let rest = &l[i + 7..];
+                if let Some(j) = rest.find('"') {
+                    if let Ok(v) = u64::from_str_radix(&rest[..j], 16) {
+                        s.insert(v);
+                    }
+                }
+            }
+        }
+    }
     let accepted = AtomicUsize::new(0);
     let tries = AtomicUsize::new(0);
     let cands = AtomicUsize::new(0);
@@ -1005,21 +1185,33 @@ fn run_gen(args: &[String]) -> Result<(), String> {
                     if accepted.load(Ordering::SeqCst) >= want_hoods || id >= want_hoods * 30 {
                         break;
                     }
-                    let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ (id as u64).wrapping_mul(0x9E37_79B9));
+                    let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D)
+                        ^ (id as u64).wrapping_mul(0x9E37_79B9));
                     let k = kinds[rng.below(kinds.len())];
                     let i = by[k][rng.below(by[k].len())];
                     let c = m.cells[i as usize];
                     let hid = id;
-                    let Some((_, text, n)) = make_hood(&d, &m, c, hid, &tag, &cfg, &mut rng, &seen) else { continue };
+                    let Some((_, text, n)) = make_hood(&d, &m, c, hid, &tag, &cfg, &mut rng, &seen)
+                    else {
+                        continue;
+                    };
                     if accepted.fetch_add(1, Ordering::SeqCst) >= want_hoods {
                         break;
                     }
                     cands.fetch_add(n, Ordering::SeqCst);
-                    let _ = file.lock().unwrap_or_else(|e| e.into_inner()).write_all(text.as_bytes());
+                    let _ = file
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .write_all(text.as_bytes());
                     let a = accepted.load(Ordering::SeqCst);
-                    if a % 200 == 0 {
+                    if a.is_multiple_of(200) {
                         let s = t0.elapsed().as_secs_f64();
-                        eprintln!("  {a} hoods, {} candidates, {:.0} s, {:.1} candidates/s", cands.load(Ordering::SeqCst), s, cands.load(Ordering::SeqCst) as f64 / s);
+                        eprintln!(
+                            "  {a} hoods, {} candidates, {:.0} s, {:.1} candidates/s",
+                            cands.load(Ordering::SeqCst),
+                            s,
+                            cands.load(Ordering::SeqCst) as f64 / s
+                        );
                     }
                 }
             });
@@ -1055,7 +1247,11 @@ fn run_eval(args: &[String]) -> Result<(), String> {
     let bp = read_bp(f)?;
     let m = Model::new(&bp);
     let text = std::fs::read_to_string(hf).map_err(|e| format!("{hf}: {e}"))?;
-    let jobs: Vec<J> = text.lines().filter(|l| !l.trim().is_empty()).filter_map(|l| json::parse(l).ok()).collect();
+    let jobs: Vec<J> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| json::parse(l).ok())
+        .collect();
     let next = AtomicUsize::new(0);
     let res: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
     let dp = data_path(args);
@@ -1092,7 +1288,8 @@ fn run_eval(args: &[String]) -> Result<(), String> {
     });
     let mut r = res.into_inner().unwrap_or_default();
     r.sort();
-    std::fs::write(out_path, r.into_iter().map(|(_, l)| l).collect::<String>()).map_err(|e| format!("{out_path}: {e}"))?;
+    std::fs::write(out_path, r.into_iter().map(|(_, l)| l).collect::<String>())
+        .map_err(|e| format!("{out_path}: {e}"))?;
     Ok(())
 }
 
@@ -1117,7 +1314,9 @@ fn run_dump(args: &[String]) -> Result<(), String> {
     let m = Model::new(&bp);
     let mut rng = Rng(7);
     let mut out = String::new();
-    let hard: Vec<u32> = (0..m.cells.len() as u32).filter(|i| hard_kind(&m, *i).is_some()).collect();
+    let hard: Vec<u32> = (0..m.cells.len() as u32)
+        .filter(|i| hard_kind(&m, *i).is_some())
+        .collect();
     for _ in 0..n {
         let c = m.cells[hard[rng.below(hard.len())] as usize];
         let (h, _) = Hood::around(&m, c);
@@ -1128,7 +1327,16 @@ fn run_dump(args: &[String]) -> Result<(), String> {
         let b = (a + 1 + rng.below(h.cells.len() - 1)) % h.cells.len();
         let x = h.pair_features(a, b);
         let lg = ranker.as_ref().map_or(0.0, |r| r.logit(&x));
-        out.push_str(&format!("{{\"c\":[{},{},{}],\"a\":{a},\"b\":{b},\"f\":[{}],\"logit\":{lg}}}\n", c[0], c[1], c[2], x.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")));
+        out.push_str(&format!(
+            "{{\"c\":[{},{},{}],\"a\":{a},\"b\":{b},\"f\":[{}],\"logit\":{lg}}}\n",
+            c[0],
+            c[1],
+            c[2],
+            x.iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
     }
     std::fs::write(out_path, out).map_err(|e| format!("{out_path}: {e}"))
 }
@@ -1139,11 +1347,21 @@ mod tests {
     use crate::build::sequence::edges::tests::bp;
 
     fn data() -> Rc<Data> {
-        Rc::new(Data::from_file(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/sim/data/data-1.21.1.json")).unwrap())
+        Rc::new(
+            Data::from_file(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tools/sim/data/data-1.21.1.json"
+            ))
+            .unwrap(),
+        )
     }
 
     fn ci_build() -> Blueprint {
-        let buf = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/CI-build.litematic")).unwrap();
+        let buf = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/CI-build.litematic"
+        ))
+        .unwrap();
         crate::work::jobs::litematic::read(&buf, false).unwrap()
     }
 
@@ -1153,14 +1371,22 @@ mod tests {
             ([5, 5, 5], "stone", &[]),
             ([5, 6, 5], "rail", &[("shape", "north_south")]),
             ([6, 5, 5], "observer", &[("facing", "up")]),
-            ([5, 5, 6], "repeater", &[("facing", "north"), ("powered", "false")]),
+            (
+                [5, 5, 6],
+                "repeater",
+                &[("facing", "north"), ("powered", "false")],
+            ),
         ]);
         let m = Model::new(&b);
         let (h, sub) = Hood::around(&m, [5, 6, 5]);
         assert_eq!(h.cells.len(), 4);
         assert_eq!(Model::new(&sub).cells.len(), 4);
         let cen = &h.cells[h.center];
-        assert_eq!((cen.kind, cen.p), (1, [2, 2, 2]), "the rail is the centre of the box");
+        assert_eq!(
+            (cen.kind, cen.p),
+            (1, [2, 2, 2]),
+            "the rail is the centre of the box"
+        );
         assert_eq!(cen.sub, 1, "north_south");
         let rail = h.center;
         let obs = h.cells.iter().position(|c| c.kind == 6).unwrap();
@@ -1170,7 +1396,11 @@ mod tests {
         assert_eq!(f[NK + 1], 1.0, "rail is kind 1 as B");
         let o = 2 * NK;
         assert_eq!((f[o], f[o + 1], f[o + 2]), (-1.0, 1.0, 0.0), "B - A");
-        assert_eq!(f[o + 5], 1.0, "the observer faces up, the rail is up and beside: dot = 1");
+        assert_eq!(
+            f[o + 5],
+            1.0,
+            "the observer faces up, the rail is up and beside: dot = 1"
+        );
         assert_eq!(f[o + 27], 0.0);
         assert_eq!(f[o + 28], 1.0, "B is the centre");
         assert_eq!(f[o + 35 + 1], 1.0, "one rail in the box");
@@ -1194,10 +1424,17 @@ mod tests {
             }
             let steps: Vec<Stp> = o.iter().map(|n| pr.nodes[*n].clone()).collect();
             let r = replay(&d, &sm, &steps);
-            assert_eq!(r.faults, 0, "stone then sand is clean: {:?} {steps:?}", r.wrong);
+            assert_eq!(
+                r.faults, 0,
+                "stone then sand is clean: {:?} {steps:?}",
+                r.wrong
+            );
         }
         // the sand first: it falls (no click faces judged here), the dry build sees it
-        let bad = vec![Stp::Place(sm.at([1, 1, 1]).unwrap() as usize), Stp::Place(sm.at([1, 0, 1]).unwrap() as usize)];
+        let bad = vec![
+            Stp::Place(sm.at([1, 1, 1]).unwrap() as usize),
+            Stp::Place(sm.at([1, 0, 1]).unwrap() as usize),
+        ];
         assert!(replay(&d, &sm, &bad).faults > 0);
     }
 
@@ -1208,7 +1445,10 @@ mod tests {
         let mut cur = from.clone();
         let mut seen = std::collections::HashSet::new();
         for j in &sw {
-            assert!(seen.insert((cur[*j].min(cur[*j + 1]), cur[*j].max(cur[*j + 1]))), "each inverted pair is swapped once");
+            assert!(
+                seen.insert((cur[*j].min(cur[*j + 1]), cur[*j].max(cur[*j + 1]))),
+                "each inverted pair is swapped once"
+            );
             cur.swap(*j, *j + 1);
         }
         assert_eq!(cur, to);
@@ -1220,11 +1460,35 @@ mod tests {
         let d = data();
         let b = ci_build();
         let m = Model::new(&b);
-        let cfg = Cfg { bases: 3, paths: 2, swaps: 1, temps: 1, hand: true };
+        let cfg = Cfg {
+            bases: 3,
+            paths: 2,
+            swaps: 1,
+            temps: 1,
+            hand: true,
+        };
         let mut made = 0;
-        for (k, c) in m.cells.iter().enumerate().filter(|(i, _)| hard_kind(&m, *i as u32).is_some()).step_by(97).take(4) {
+        for (k, c) in m
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| hard_kind(&m, *i as u32).is_some())
+            .step_by(97)
+            .take(4)
+        {
             let mut rng = Rng(k as u64);
-            let Some((_, text, n)) = make_hood(&d, &m, *c, k, "ci", &cfg, &mut rng, &Mutex::new(HashSet::new())) else { continue };
+            let Some((_, text, n)) = make_hood(
+                &d,
+                &m,
+                *c,
+                k,
+                "ci",
+                &cfg,
+                &mut rng,
+                &Mutex::new(HashSet::new()),
+            ) else {
+                continue;
+            };
             let lines: Vec<J> = text.lines().map(|l| json::parse(l).unwrap()).collect();
             assert_eq!(lines[0].get("t").s(), "h");
             let ncell = lines[0].get("cells").arr().len();
@@ -1232,8 +1496,16 @@ mod tests {
             assert_eq!(ncand, n);
             for l in &lines {
                 match l.get("t").s() {
-                    "c" => assert!(l.get("o").arr().iter().all(|s| s.i() < 2000 || !s.s().is_empty())),
-                    "p" => assert!((l.get("x").i() as usize) < ncell && (l.get("y").i() as usize) < ncell && matches!(l.get("g").i(), 1 | 2)),
+                    "c" => assert!(l
+                        .get("o")
+                        .arr()
+                        .iter()
+                        .all(|s| s.i() < 2000 || !s.s().is_empty())),
+                    "p" => assert!(
+                        (l.get("x").i() as usize) < ncell
+                            && (l.get("y").i() as usize) < ncell
+                            && matches!(l.get("g").i(), 1 | 2)
+                    ),
                     _ => {}
                 }
             }
@@ -1254,7 +1526,11 @@ mod tests {
         let mut worst = 0f32;
         for l in text.lines() {
             let j = json::parse(l).unwrap();
-            let c = [j.get("c").at(0).i() as i32, j.get("c").at(1).i() as i32, j.get("c").at(2).i() as i32];
+            let c = [
+                j.get("c").at(0).i() as i32,
+                j.get("c").at(1).i() as i32,
+                j.get("c").at(2).i() as i32,
+            ];
             let (h, _) = Hood::around(&m, c);
             let (a, b) = (j.get("a").i() as usize, j.get("b").i() as usize);
             let f = h.pair_features(a, b);
@@ -1263,7 +1539,11 @@ mod tests {
             }
             let lg = ranker.logit(&f);
             worst = worst.max((lg - j.get("logit").f() as f32).abs());
-            assert!((lg - j.get("logit").f() as f32).abs() < 1e-3, "logit {lg} vs {} at {c:?}", j.get("logit").f());
+            assert!(
+                (lg - j.get("logit").f() as f32).abs() < 1e-3,
+                "logit {lg} vs {} at {c:?}",
+                j.get("logit").f()
+            );
             n += 1;
         }
         assert_eq!(n, 100);
@@ -1275,7 +1555,12 @@ mod tests {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/order-ml/model");
         let ranker = Ranker::load(&format!("{dir}/order-rank.json")).unwrap();
         let m = Model::new(&ci_build());
-        let c = m.cells.iter().copied().find(|c| m.at(*c).is_some_and(|i| m.name(i) == "sticky_piston")).unwrap();
+        let c = m
+            .cells
+            .iter()
+            .copied()
+            .find(|c| m.at(*c).is_some_and(|i| m.name(i) == "sticky_piston"))
+            .unwrap();
         let (h, bp) = Hood::around(&m, c);
         let sm = Model::new(&bp);
         let pr = Problem::new(&sm);

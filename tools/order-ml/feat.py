@@ -97,3 +97,12 @@ def read_jsonl(path, want_cands=True):
             elif want_cands and cur is not None and d["h"] == cur.id:
                 (cur.plines if d["t"] == "p" else cur.cands).append(d)
     return hoods
+
+
+def order_pair_features(h, order):
+    """Candidate-order features: for every adjacent pair of cells in a candidate order (steps are ints, < 1000 = place a cell), the pair
+    features of (earlier, later): kind before kind, relative position, facings, neighbour masks ... -> (m, NF)."""
+    cells = [s for s in order if isinstance(s, int) and s < 1000]
+    if len(cells) < 2:
+        return np.zeros((0, NF), dtype=np.float32)
+    return pair_features(h, cells[:-1], cells[1:])

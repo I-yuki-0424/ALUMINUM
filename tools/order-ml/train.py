@@ -147,89 +147,109 @@ def export_mlp(mlp, path):
     return out
 
 
-def main():
-    data, outdir = sys.argv[1], sys.argv[2]
-    hoods = pickle.load(open(data, "rb"))
-    train, test, dropped = split(hoods)
-    print(f"hoods {len(hoods)}: train {len(train)}, test {len(test)} (dropped {dropped} by overlap/duplicate pattern)")
-    # validation = a region fold of train
+def decisive(hs):
+    """(hood, x, y): x before y is the good order, once per pair."""
+    for h in hs:
+        seen = set()
+        for p in h.plines:
+            if p["g"] == 1 and (p["x"], p["y"]) not in seen and (p["y"], p["x"]) not in seen:
+                seen.add((p["x"], p["y"]))
+                yield h, p["x"], p["y"]
+
+
+def run_fold(hoods, f, keep_models=False):
+    """Train on the folds but f (and its validation fold), test on fold f. Returns counts per model (k, n) and the models of fold 0."""
     from common import fold
-    vh = [h for h in train if fold(h, 5) == 1]
-    th = [h for h in train if fold(h, 5) != 1]
+    train, test, dropped = split(hoods, f)
+    vf = (f + 1) % 5
+    vh = [h for h in train if fold(h, 5) == vf]
+    th = [h for h in train if fold(h, 5) != vf]
     X, y, _ = pair_rows(th)
     Xv, yv, _ = pair_rows(vh)
     Xt, yt, hit = pair_rows(test)
-    print(f"pair rows: train {len(X)}, valid {len(Xv)}, test {len(Xt)} ({len(Xt) // 2} decisive pairs)")
-    res = {"hoods": len(hoods), "train_hoods": len(th), "valid_hoods": len(vh), "test_hoods": len(test), "dropped": dropped,
-           "train_rows": len(X), "test_pairs": len(Xt) // 2}
-    models = {}
-    t = time.time()
-    models["xgb"] = fit_xgb(X, y, Xv, yv)
-    print("xgb", round(time.time() - t, 1), "s, trees", models["xgb"].best_iteration + 1)
-    t = time.time()
-    models["lgb"] = fit_lgb(X, y, Xv, yv)
-    print("lgb", round(time.time() - t, 1), "s")
-    t = time.time()
+    info = {"fold": f, "train_hoods": len(th), "valid_hoods": len(vh), "test_hoods": len(test), "dropped": dropped, "train_rows": len(X), "test_pairs": len(Xt) // 2}
+    if len(X) < 50 or len(Xv) < 10 or len(Xt) < 2:
+        return info, {}, None
+    models = {"xgb": fit_xgb(X, y, Xv, yv), "lgb": fit_lgb(X, y, Xv, yv)}
     mlp = MLP().fit(X, y, Xv, yv)
-    print("mlp", round(time.time() - t, 1), "s on", mlp.dev)
     pred = {"xgb": lambda a: models["xgb"].predict_proba(a)[:, 1], "lgb": lambda a: models["lgb"].predict_proba(a)[:, 1], "mlp": mlp.predict}
+    cnt = {}
     for name, p in pred.items():
         k1, ks = acc(p, Xt, yt, hit)
-        res[name] = {"acc": fmt(*k1), "acc_antisym": fmt(*ks)}
-        print(name, "holdout accuracy (decisive pairs):", res[name])
-    # baselines at pair level: the hand rules' own order (the 'h' candidate), and a lookup of the majority order per (kind A, kind B)
-    def decisive(hs):
-        for h in hs:
-            seen = set()
-            for p in h.plines:
-                if p["g"] == 1 and (p["x"], p["y"]) not in seen and (p["y"], p["x"]) not in seen:
-                    seen.add((p["x"], p["y"]))
-                    yield h, p["x"], p["y"]
+        cnt[name] = ks  # antisymmetric: p(a,b) against p(b,a)
     k = n = 0
-    for h, x, y in decisive(test):
+    for h, x, yy in decisive(test):
         hc = next((c for c in h.cands if c["k"] == "h"), None)
-        if hc is None:
-            continue
-        pos = {v: i for i, v in enumerate(hc["o"]) if isinstance(v, int) and v < 1000}
-        if x in pos and y in pos:
+        pos = {v: i for i, v in enumerate(hc["o"]) if isinstance(v, int) and v < 1000} if hc else {}
+        if x in pos and yy in pos:
             n += 1
-            k += pos[x] < pos[y]
-    res["baseline_hand_rules"] = {"acc": fmt(k, n)}
-    cnt = {}
-    for h, x, y in decisive(th):
-        key = (int(h.kind[x]), int(h.kind[y]))
-        cnt[key] = cnt.get(key, 0) + 1
+            k += pos[x] < pos[yy]
+    cnt["hand_rules"] = (k, n)
+    tab = {}
+    for h, x, yy in decisive(th):
+        key = (int(h.kind[x]), int(h.kind[yy]))
+        tab[key] = tab.get(key, 0) + 1
     k = n = 0
-    for h, x, y in decisive(test):
-        a, b = cnt.get((int(h.kind[x]), int(h.kind[y])), 0), cnt.get((int(h.kind[y]), int(h.kind[x])), 0)
+    for h, x, yy in decisive(test):
+        a, b = tab.get((int(h.kind[x]), int(h.kind[yy])), 0), tab.get((int(h.kind[yy]), int(h.kind[x])), 0)
         n += 1
         k += 1.0 if a > b else (0.5 if a == b else 0.0)
-    res["baseline_kind_lookup"] = {"acc": fmt(k, n)}
-    print("baselines:", res["baseline_hand_rules"], res["baseline_kind_lookup"])
-    # negative control: shuffled labels (mirrored couples keep their antisymmetry)
-    rng = np.random.default_rng(0)
+    cnt["kind_lookup"] = (k, n)
+    # negative control: labels of the training pairs shuffled (couples keep their antisymmetry)
+    rng = np.random.default_rng(f)
     flip = rng.random(len(X) // 2) < 0.5
     ys = y.copy()
     for i in np.nonzero(flip)[0]:
         ys[2 * i], ys[2 * i + 1] = ys[2 * i + 1], ys[2 * i]
-    ctrl = fit_xgb(X, ys, Xv, yv)
-    k1, ks = acc(lambda a: ctrl.predict_proba(a)[:, 1], Xt, yt, hit)
-    res["control_xgb_shuffled"] = {"acc": fmt(*k1), "acc_antisym": fmt(*ks)}
-    print("control (shuffled labels, xgb):", res["control_xgb_shuffled"])
-    # which to export: better antisymmetric holdout accuracy
-    best = max(pred, key=lambda n: acc(pred[n], Xt, yt, hit)[1][0] / max(1, acc(pred[n], Xt, yt, hit)[1][1]))
-    res["best"] = best
+    flipv = rng.random(len(Xv) // 2) < 0.5  # the validation labels too: early stopping must not see the truth
+    yvs = yv.copy()
+    for i in np.nonzero(flipv)[0]:
+        yvs[2 * i], yvs[2 * i + 1] = yvs[2 * i + 1], yvs[2 * i]
+    ctrl = fit_xgb(X, ys, Xv, yvs)
+    cnt["control_shuffled_xgb"] = acc(lambda a: ctrl.predict_proba(a)[:, 1], Xt, yt, hit)[1]
+    keep = {"models": models, "mlp": mlp, "test": test, "Xt": Xt} if keep_models else None
+    return info, cnt, keep
+
+
+def main():
+    data, outdir = sys.argv[1], sys.argv[2]
+    hoods = pickle.load(open(data, "rb"))
     import os
     os.makedirs(outdir, exist_ok=True)
+    res = {"hoods": len(hoods), "folds": [], "pooled": {}}
+    pooled = {}
+    keep0 = None
+    for f in range(5):
+        t = time.time()
+        info, cnt, keep = run_fold(hoods, f, keep_models=(f == 0))
+        print(f"fold {f} ({time.time() - t:.0f} s):", info, {k: (round(v[0], 1), v[1]) for k, v in cnt.items()})
+        res["folds"].append(info)
+        for k, v in cnt.items():
+            a = pooled.get(k, (0, 0))
+            pooled[k] = (a[0] + v[0], a[1] + v[1])
+        if f == 0:
+            keep0 = keep
+    res["pooled"] = {k: fmt(*v) for k, v in pooled.items()}
+    print("POOLED holdout accuracy over the decisive pairs of 5 spatial folds:")
+    for k, v in res["pooled"].items():
+        print("  ", k, v)
+    if keep0 is None:
+        print("fold 0 had too little data to export")
+        json.dump(res, open(f"{outdir}/result.json", "w"), indent=1)
+        return
+    models, mlp, test, Xt = keep0["models"], keep0["mlp"], keep0["test"], keep0["Xt"]
+    # which to export: the better pooled accuracy (mlp / xgb; lightgbm only compared)
+    cand = {k: pooled[k][0] / max(1, pooled[k][1]) for k in ("xgb", "mlp")}
+    best = max(cand, key=cand.get)
+    res["exported"] = best
     if best == "mlp":
         export_mlp(mlp, f"{outdir}/model.json")
     else:
-        if best == "lgb":
-            print("lightgbm is best on the holdout; the exporter handles xgboost trees only: exporting xgb")
-            res["best"] = best = "xgb"
         export_xgb(models["xgb"], f"{outdir}/model.json", Xt[:100])
-    # the cross-check vectors for rust/aipbot (`mlrank_python_scores_agree`): 100 pairs of CI-build hoods, features and the framework's own
-    # logit of the exported model
+    export_mlp(mlp, f"{outdir}/model-mlp.json")
+    export_xgb(models["xgb"], f"{outdir}/model-xgb.json", Xt[:100])
+    # the cross-check vectors for rust/aipbot (`mlrank_python_scores_agree`): 100 pairs of CI-build hoods, features and the framework's
+    # own logit of the exported model
     import xgboost as xgb
     from feat import pair_features
     ci = [h for h in hoods if h.tag == "ci" and h.n >= 2]
@@ -237,20 +257,13 @@ def main():
     with open(f"{outdir}/agree.txt", "w") as fh:
         for _ in range(100):
             h = ci[rs.integers(len(ci))]
-            a = int(rs.integers(h.n)); b = int((a + 1 + rs.integers(h.n - 1)) % h.n)
-            f = pair_features(h, [a], [b])
-            lg = float(mlp.logit(f)[0]) if best == "mlp" else float(models["xgb"].get_booster().predict(xgb.DMatrix(f), output_margin=True)[0])
-            fh.write(json.dumps({"c": list(h.c), "a": a, "b": b, "f": f[0].tolist(), "logit": lg}) + "\n")
-    export_mlp(mlp, f"{outdir}/model-mlp.json")
-    export_xgb(models["xgb"], f"{outdir}/model-xgb.json", Xt[:100])
-    # model values for the cross-check with Rust
-    res["exported"] = best
+            a = int(rs.integers(h.n))
+            b = int((a + 1 + rs.integers(h.n - 1)) % h.n)
+            fv = pair_features(h, [a], [b])
+            lg = float(mlp.logit(fv)[0]) if best == "mlp" else float(models["xgb"].get_booster().predict(xgb.DMatrix(fv), output_margin=True)[0])
+            fh.write(json.dumps({"c": list(h.c), "a": a, "b": b, "f": fv[0].tolist(), "logit": lg}) + "\n")
     json.dump(res, open(f"{outdir}/result.json", "w"), indent=1)
-    pickle.dump({"test": [(h.tag, h.c, h.id) for h in test], "solvable": [h.solvable for h in test], "contested": [h.contested for h in test]},
-                open(f"{outdir}/test-hoods.pkl", "wb"))
-    with open(f"{outdir}/models.pkl", "wb") as fh:
-        pickle.dump({"xgb": models["xgb"], "mlp_logit": None}, fh)
-    # holdout hood lists for mlrank-eval (per blueprint tag)
+    # holdout hoods (fold 0) for mlrank-eval, per blueprint
     for tag in sorted({h.tag for h in test}):
         with open(f"{outdir}/holdout-{tag}.jsonl", "w") as fh:
             for h in test:
