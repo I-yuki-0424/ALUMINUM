@@ -16,6 +16,9 @@
 //! pattern <kind> ground <dy|-> cells <n> checks <c> ctx <0|1>   the canonical frame: hard cell at 0 0 0; ground = the relative y of the
 //!                                                               stone under blueprint y 0 when it is next to the box, '-' none
 //! c <dx> <dy> <dz> <state>                                      n target cells
+//! a <dx> <dy> <dz> <state>                                      anchors: blueprint cells outside the box it stands or hangs on
+//!                                                               (standing before it, judged to stay)
+//! x <dx> <dy> <dz> <state>                                      a context variant only: the cells standing first it is for
 //! s <K> <dx> <dy> <dz> <face>                                   the steps: K = P place, B bucket, T/U temporary block on/off,
 //!                                                               R/Q temporary rail on/off, X break; face = FACES index toward the
 //!                                                               clicked block, '-' none
@@ -37,6 +40,8 @@ pub const RADIUS: i32 = 1;
 pub const CTX: i32 = 2;
 /// At most this many target cells per pattern (the nearest; plain blocks off the hard cell's faces go first).
 pub const MAX_CELLS: usize = 12;
+/// Different contexts a pattern is checked in per blueprint run.
+pub const CTX_SAMPLES: usize = 8;
 /// Default micro-simulations per pattern.
 pub const BUDGET: usize = 1500;
 pub const VERSION: u32 = 1;
@@ -154,6 +159,9 @@ pub struct Pattern {
     pub cells: Vec<(Cell, String)>,
     /// relative y of the ground (the stone under blueprint y 0) when it touches the box
     pub ground: Option<i32>,
+    /// blueprint cells outside the box the pattern stands or hangs on (under its bottom layer, what an attached cell hangs on, the side
+    /// and top neighbours of a cell with nothing under it): standing before it, never placed by it, judged to stay
+    pub anchors: Vec<(Cell, String)>,
 }
 
 impl Pattern {
@@ -166,6 +174,12 @@ impl Pattern {
         for (c, st) in &self.cells {
             let _ = write!(s, "{},{},{}={};", c[0], c[1], c[2], st);
         }
+        if !self.anchors.is_empty() {
+            s.push_str(" on ");
+            for (c, st) in &self.anchors {
+                let _ = write!(s, "{},{},{}={};", c[0], c[1], c[2], st);
+            }
+        }
         s
     }
     /// The same pattern seen through `tf`.
@@ -176,10 +190,17 @@ impl Pattern {
             .map(|(c, s)| (tf.pos(*c), tf.spec(s)))
             .collect();
         cells.sort();
+        let mut anchors: Vec<(Cell, String)> = self
+            .anchors
+            .iter()
+            .map(|(c, s)| (tf.pos(*c), tf.spec(s)))
+            .collect();
+        anchors.sort();
         Pattern {
             kind: self.kind.clone(),
             cells,
             ground: self.ground,
+            anchors,
         }
     }
     /// The canonical form and the transform from this frame to it (the least key of the eight symmetries).
@@ -299,9 +320,49 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
     cells.truncate(MAX_CELLS);
     let mut cells: Vec<(Cell, String)> = cells.into_iter().map(|(_, _, c, s)| (c, s)).collect();
     cells.sort();
+    let mut anchors: Vec<(Cell, String)> = Vec::new();
+    let inside = |r: Cell| r.iter().all(|x| x.abs() <= radius);
+    for (r, spec) in &cells {
+        if spec == FREE {
+            continue;
+        }
+        let q = add(o, *r);
+        let below = add(q, [0, -1, 0]);
+        let mut on: Vec<Cell> = vec![below];
+        if let Some(a) = m.at(q).and_then(|j| edges::attached_to(m, j)) {
+            on.push(a);
+        }
+        // a cell with nothing under it is clicked on a side (or the cell above): those outside the box stand first
+        if m.at(below).is_none() {
+            on.extend(FACES.iter().skip(1).map(|f| add(q, *f)));
+        }
+        // a cell clicked only on certain faces (a hopper on its output, a log on its axis) with none of them in the box: those
+        if let Some(j) = m.at(q) {
+            let mask = edges::click_mask(m, j);
+            let faces: Vec<Cell> = (0..6)
+                .filter(|f| mask & (1 << f) != 0)
+                .map(|f| add(q, FACES[f]))
+                .collect();
+            let rel = |a: Cell| [a[0] - o[0], a[1] - o[1], a[2] - o[2]];
+            if !faces.iter().any(|a| inside(rel(*a)) && m.at(*a).is_some()) {
+                on.extend(faces);
+            }
+        }
+        for a in on {
+            let ra = [a[0] - o[0], a[1] - o[1], a[2] - o[2]];
+            if inside(ra) || anchors.iter().any(|t| t.0 == ra) {
+                continue;
+            }
+            if let Some(j) = m.at(a) {
+                anchors.push((ra, m.want[j as usize].spec.clone()));
+            }
+        }
+    }
+    anchors.sort();
     Pattern {
         kind: kind.to_string(),
         cells,
+        anchors,
         ground: if o[1] <= radius {
             Some(-o[1] - 1)
         } else {
@@ -356,6 +417,11 @@ impl Case {
         let (free, cells): (Vec<_>, Vec<_>) = p.cells.iter().cloned().partition(|t| t.1 == FREE);
         c.free = free.into_iter().map(|t| t.0).collect();
         c.add_targets(&cells);
+        c.context = p
+            .anchors
+            .iter()
+            .map(|(r, st)| (*r, st.clone(), want_of(st)))
+            .collect();
         c
     }
 
@@ -452,6 +518,10 @@ pub struct Micro {
     pub checks: u64,
     pub nanos: u128,
     pub fresh: bool,
+    /// worlds made, slots wiped (counters for the report)
+    pub worlds: u64,
+    pub wiped: u64,
+    pub killed: u64,
     world: Option<Dry>,
     slot: usize,
     norm: HashMap<String, Want>,
@@ -479,6 +549,9 @@ impl Micro {
             checks: 0,
             nanos: 0,
             fresh: false,
+            worlds: 0,
+            wiped: 0,
+            killed: 0,
             world: None,
             slot: SLOTS,
             norm: HashMap::new(),
@@ -550,6 +623,7 @@ impl Micro {
                 Default::default(),
             ));
             self.slot = 0;
+            self.worlds += 1;
         }
         let c = Self::corner(self.slot);
         self.slot += 1;
@@ -730,14 +804,35 @@ impl Micro {
         } else {
             out.wrong = usize::MAX;
         }
-        // a slot still changing (a clock, running water, an entity) makes the next check start a new world: its steps must see
-        // quiet ticks
-        let a = dry.srv.handle(&forgeaip_sim::json::J::o(vec![(
-            "op",
-            forgeaip_sim::json::J::st("tick"),
-        )]));
-        if !a.get("changes").arr().is_empty() {
-            self.slot = SLOTS;
+        // items popped and TNT lit by this check: gone (they would pile up and slow every later tick of the world)
+        if !dry.srv.ent_items.is_empty() || !dry.srv.ents.tnt.is_empty() {
+            dry.srv.command("kill @e[type=!player]");
+            self.killed += 1;
+        }
+        // every slot is wiped to air without updates after its check: a machine that keeps running (a slow clock passes the quiet
+        // test) would make every later step of the world tick to its limit; its pending block ticks find air (a scheduled tick acts
+        // only on the block it was scheduled for)
+        {
+            self.wiped += 1;
+            let lo = Dry::world(base);
+            let cells: Vec<(i32, i32, i32)> = dry
+                .srv
+                .s
+                .edits
+                .keys()
+                .filter(|k| {
+                    (lo[0]..lo[0] + PITCH).contains(&k.0)
+                        && (lo[1]..lo[1] + PITCH - 1).contains(&k.1)
+                        && (lo[2]..lo[2] + PITCH).contains(&k.2)
+                })
+                .copied()
+                .collect();
+            let air = self.d.air;
+            Self::raw(dry, |s| {
+                for (x, y, z) in cells {
+                    s.s.set(x, y, z, air);
+                }
+            });
         }
         out
     }
@@ -1019,6 +1114,140 @@ fn with_temp(case: &Case, base: &Cand, rails: bool) -> Vec<Cand> {
     v
 }
 
+fn clickable_name(n: &str) -> bool {
+    !(n == "water"
+        || n == "lava"
+        || n == "redstone_wire"
+        || n == "tripwire"
+        || n == "light"
+        || dry::is_air(n))
+}
+
+/// The click-greedy order (deterministic): place, in the base order, the first cell that has something to click on an allowed face
+/// (the ground, an anchor, a cell placed); when none has, the first one gets a temporary block on an allowed face that is free in the
+/// pattern. Two candidates: temporaries taken away at the end, and right after the cell they serve.
+fn click_seeds(case: &Case) -> Vec<Cand> {
+    let n = case.cells.len();
+    let pl: Vec<bool> = case
+        .cells
+        .iter()
+        .map(|t| plain(&t.1.name, &t.1.spec))
+        .collect();
+    let mut rest: Vec<usize> = (0..n).collect();
+    rest.sort_by_key(|&i| {
+        (
+            case.cells[i].0[1],
+            !pl[i],
+            case.cells[i].0 == [0, 0, 0],
+            case.cells[i].0,
+        )
+    });
+    let mut solid: HashSet<Cell> = case
+        .context
+        .iter()
+        .filter(|t| clickable_name(&t.2.name))
+        .map(|t| t.0)
+        .collect();
+    let targets: HashSet<Cell> = case.cells.iter().map(|t| t.0).collect();
+    let taken: HashSet<Cell> = targets
+        .iter()
+        .copied()
+        .chain(case.occupied_at_start())
+        .chain(case.free.iter().copied())
+        .collect();
+    let ground = case.ground;
+    let can = |c: Cell, mask: u8, solid: &HashSet<Cell>| -> bool {
+        (0..6).any(|f| {
+            mask & (1 << f) != 0 && {
+                let q = add(c, FACES[f]);
+                solid.contains(&q) || ground.is_some_and(|g| q[1] <= g)
+            }
+        })
+    };
+    let mut steps: Vec<PStep> = Vec::new();
+    let mut temps: Vec<(Cell, usize)> = Vec::new();
+    let mut ok = true;
+    while !rest.is_empty() {
+        let mask_of = |i: usize| {
+            let t = &case.cells[i];
+            if t.1.name == "water" || t.1.name == "lava" {
+                0b11_1111
+            } else {
+                t.3
+            }
+        };
+        let pick = rest
+            .iter()
+            .position(|&i| can(case.cells[i].0, mask_of(i), &solid));
+        let k = match pick {
+            Some(k) => k,
+            None => {
+                // a temporary on the first allowed face that is free in the pattern (and itself has something to click on)
+                let i = rest[0];
+                let c = case.cells[i].0;
+                let m = mask_of(i);
+                let spot = (0..6)
+                    .filter(|f| m & (1 << f) != 0)
+                    .map(|f| add(c, FACES[f]))
+                    .filter(|q| !taken.contains(q) && !temps.iter().any(|t| t.0 == *q))
+                    .min_by_key(|q| !can(*q, 0b11_1111, &solid));
+                match spot {
+                    Some(q) => {
+                        steps.push(PStep::new('T', q));
+                        temps.push((q, steps.len()));
+                        solid.insert(q);
+                        0
+                    }
+                    None => {
+                        ok = false;
+                        0
+                    }
+                }
+            }
+        };
+        let i = rest.remove(k);
+        let (c, w, _, _, logged) = &case.cells[i];
+        let src = w.name == "water" || w.name == "lava";
+        steps.push(PStep::new(if src { 'B' } else { 'P' }, *c));
+        if *logged {
+            steps.push(PStep::new('B', *c));
+        }
+        if clickable_name(&w.name) && !src {
+            solid.insert(*c);
+        }
+        if let Some(t) = temps.last_mut() {
+            if t.1 == steps.len() - 1 - usize::from(*logged) {
+                t.1 = steps.len();
+            }
+        }
+    }
+    if !ok && temps.is_empty() {
+        // nothing to add: the plain click order is still worth one check
+    }
+    let mut at_end = steps.clone();
+    for (q, _) in temps.iter().rev() {
+        at_end.push(PStep::new('U', *q));
+    }
+    let mut v = vec![Cand {
+        steps: at_end,
+        feats: vec!["o:click".into(), format!("t:auto{}", temps.len().min(3))],
+        level: 0,
+    }];
+    if !temps.is_empty() {
+        // each temporary taken away right after the cell it was put for
+        let mut s2 = steps.clone();
+        for (q, after) in temps.iter().rev() {
+            s2.insert((*after).min(s2.len()), PStep::new('U', *q));
+        }
+        v.push(Cand {
+            steps: s2,
+            feats: vec!["o:click".into(), "t:auto_after".into()],
+            level: 0,
+        });
+    }
+    v
+}
+
 pub struct Found {
     pub steps: Vec<PStep>,
     pub checks: usize,
@@ -1037,7 +1266,7 @@ pub fn search(
 ) -> Option<Found> {
     let rails = case.cells.iter().any(|t| t.1.name.ends_with("rail"));
     let mut checks = 0usize;
-    let mut level: Vec<Cand> = Vec::new();
+    let mut level: Vec<Cand> = click_seeds(case);
     for (o, f) in orders(case) {
         for bl in [false, true] {
             if bl && !case.cells.iter().any(|t| t.4) {
@@ -1061,7 +1290,7 @@ pub fn search(
                 .partial_cmp(&stats.score(&case.kind, &a.feats))
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        let mut tried: Vec<(usize, Cand)> = Vec::new();
+        let mut tried: Vec<((usize, std::cmp::Reverse<usize>), Cand)> = Vec::new();
         for c in level {
             if checks >= budget {
                 return None;
@@ -1085,7 +1314,8 @@ pub fn search(
                     level: lv,
                 });
             }
-            tried.push((out.wrong, c));
+            // a candidate that fails later is nearer: a click missing at step 9 beats one missing at step 0
+            tried.push(((out.wrong, std::cmp::Reverse(out.noclick.unwrap_or(0))), c));
         }
         if lv == 2 {
             break;
@@ -1157,6 +1387,7 @@ impl Registry {
                             kind: f[1].to_string(),
                             cells: vec![],
                             ground: if f[3] == "-" { None } else { Some(int(f[3])?) },
+                            anchors: vec![],
                         },
                         steps: vec![],
                         checks: f[7].parse().unwrap_or(0),
@@ -1168,6 +1399,12 @@ impl Registry {
                     let p = cur.as_mut().ok_or("c outside a pattern")?;
                     p.pat
                         .cells
+                        .push(([int(f[1])?, int(f[2])?, int(f[3])?], f[4].to_string()));
+                }
+                Some("a") if f.len() == 5 => {
+                    let p = cur.as_mut().ok_or("a outside a pattern")?;
+                    p.pat
+                        .anchors
                         .push(([int(f[1])?, int(f[2])?, int(f[3])?], f[4].to_string()));
                 }
                 Some("x") if f.len() == 5 => {
@@ -1191,6 +1428,7 @@ impl Registry {
                 Some("end") => {
                     let mut p = cur.take().ok_or("end outside a pattern")?;
                     p.pat.cells.sort();
+                    p.pat.anchors.sort();
                     p.context.sort();
                     r.procs.insert(p.key(), p);
                 }
@@ -1216,6 +1454,9 @@ impl Registry {
             );
             for (c, st) in &p.pat.cells {
                 let _ = writeln!(s, "c {} {} {} {}", c[0], c[1], c[2], st);
+            }
+            for (c, st) in &p.pat.anchors {
+                let _ = writeln!(s, "a {} {} {} {}", c[0], c[1], c[2], st);
             }
             for (c, st) in &p.context {
                 let _ = writeln!(s, "x {} {} {} {}", c[0], c[1], c[2], st);
@@ -1323,7 +1564,7 @@ pub fn context_case(m: &Model, i: u32, p: &Pattern, before: &dyn Fn(Cell) -> boo
             for dz in -CTX..=CTX {
                 let r = [dx, dy, dz];
                 let q = add(o, r);
-                if inside.contains(&r) || !before(q) {
+                if inside.contains(&r) || case.context.iter().any(|t| t.0 == r) || !before(q) {
                     continue;
                 }
                 if let Some(j) = m.at(q) {
@@ -1346,6 +1587,11 @@ pub struct RunReport {
     pub kinds: BTreeMap<String, [usize; 9]>,
     pub checks: u64,
     pub secs: f64,
+    /// time spent inside checks, summed over threads: checks / busy = one thread's rate
+    pub busy: f64,
+    /// micro worlds made, slots wiped
+    pub worlds: u64,
+    pub wiped: u64,
 }
 
 impl RunReport {
@@ -1364,13 +1610,19 @@ impl RunReport {
         }
         let _ = writeln!(
             s,
-            "PROCS instances={} patterns={} solved={} hits={} unsolved={} ctx_fail={} corrected={} variants={} ctx_left={} checks={} secs={:.1} checks_per_sec={:.0}",
+            "PROCS instances={} patterns={} solved={} hits={} unsolved={} ctx_fail={} corrected={} variants={} ctx_left={} checks={} secs={:.1} checks_per_sec={:.0} per_thread={:.0} worlds={} wiped={}",
             tot[0], tot[1], tot[2], tot[3], tot[4], tot[5], tot[6], tot[7], tot[8], self.checks, self.secs,
-            self.checks as f64 / self.secs.max(1e-9)
+            self.checks as f64 / self.secs.max(1e-9), self.checks as f64 / self.busy.max(1e-9), self.worlds, self.wiped
         );
         s
     }
 }
+
+/// A context check: the item, the outcome, the pattern's registry entries after it, the candidate log.
+type Checked = (usize, Ctx, Registry, Vec<String>);
+
+/// A pattern's search: its key, what was found, the candidate log.
+type Searched = (String, Option<Found>, Vec<String>);
 
 #[allow(clippy::too_many_arguments)]
 /// Every hard cell of a model: its pattern solved (registry first, search on a miss), then, with `pos` (the plan position of each cell),
@@ -1412,8 +1664,11 @@ pub fn run_model(
     }
     // search the misses in parallel
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let results: std::sync::Mutex<Vec<(String, Option<Found>, Vec<String>)>> = Default::default();
+    let results: std::sync::Mutex<Vec<Searched>> = Default::default();
     let checks = std::sync::atomic::AtomicU64::new(0);
+    let busy = std::sync::atomic::AtomicU64::new(0);
+    let worlds = std::sync::atomic::AtomicU64::new(0);
+    let wiped = std::sync::atomic::AtomicU64::new(0);
     std::thread::scope(|sc| {
         for _ in 0..threads.max(1) {
             sc.spawn(|| {
@@ -1432,6 +1687,9 @@ pub fn run_model(
                     }
                 }
                 checks.fetch_add(micro.checks, std::sync::atomic::Ordering::Relaxed);
+                busy.fetch_add(micro.nanos as u64, std::sync::atomic::Ordering::Relaxed);
+                worlds.fetch_add(micro.worlds, std::sync::atomic::Ordering::Relaxed);
+                wiped.fetch_add(micro.wiped, std::sync::atomic::Ordering::Relaxed);
             });
         }
     });
@@ -1458,11 +1716,12 @@ pub fn run_model(
             None => e[4] += 1,
         }
     }
-    // the larger context: each instance with the cells the plan places before it
+    // the larger context: each instance with the cells the plan places before it, at most CTX_SAMPLES different contexts per pattern;
+    // checked in parallel against the registry as it stands, the results applied in instance order
     if let Some(pos) = pos {
-        let d = Rc::new(Data::from_file(data_path)?);
-        let mut micro = Micro::new(d);
-        let mut done: HashSet<String> = HashSet::new();
+        let mut items: Vec<(&'static str, Pattern, Case)> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut per: HashMap<String, usize> = HashMap::new();
         for (i, k, p) in &inst {
             if reg.lookup(p).is_none() {
                 continue;
@@ -1476,28 +1735,97 @@ pub fn run_model(
                 .unwrap_or(0);
             let before = |q: Cell| pos.get(&q).is_some_and(|&x| x < first);
             let case = context_case(m, *i, p, &before);
-            if case.context.is_empty() {
+            if case.context.len() <= p.anchors.len() {
                 continue;
             }
-            // one context check per (pattern, context) shape
             let mut sig = p.key();
             for (r, s, _) in &case.context {
                 let _ = write!(sig, "|{},{},{}={}", r[0], r[1], r[2], s);
             }
-            if !done.insert(sig) {
+            let n = per.entry(p.canonical().0.key()).or_default();
+            if *n >= CTX_SAMPLES || !seen.insert(sig) {
                 continue;
             }
-            let r = check_context(&mut micro, reg, p, &case, stats, budget / 2, log);
+            *n += 1;
+            items.push((k, p.clone(), case));
+        }
+        let snapshot = reg.clone();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: std::sync::Mutex<Vec<Checked>> = Default::default();
+        std::thread::scope(|sc| {
+            for _ in 0..threads.max(1) {
+                sc.spawn(|| {
+                    let Ok(d) = Data::from_file(data_path) else {
+                        return;
+                    };
+                    let mut micro = Micro::new(Rc::new(d));
+                    micro.temp_block = format!("minecraft:{}", reg_temp());
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((_, p, case)) = items.get(i) else {
+                            break;
+                        };
+                        // only this pattern's entries: the change to apply
+                        let mut r = Registry::default();
+                        if let Some(pr) = snapshot.procs.get(&p.canonical().0.key()) {
+                            r.procs.insert(pr.key(), pr.clone());
+                        }
+                        let mut l = Vec::new();
+                        let c =
+                            check_context(&mut micro, &mut r, p, case, stats, budget / 2, &mut l);
+                        if let Ok(mut res) = results.lock() {
+                            res.push((i, c, r, l));
+                        }
+                    }
+                    checks.fetch_add(micro.checks, std::sync::atomic::Ordering::Relaxed);
+                    busy.fetch_add(micro.nanos as u64, std::sync::atomic::Ordering::Relaxed);
+                    worlds.fetch_add(micro.worlds, std::sync::atomic::Ordering::Relaxed);
+                    wiped.fetch_add(micro.wiped, std::sync::atomic::Ordering::Relaxed);
+                });
+            }
+        });
+        let mut res = results.into_inner().map_err(|e| e.to_string())?;
+        res.sort_by_key(|t| t.0);
+        let mut replaced: HashSet<String> = HashSet::new();
+        for (i, c, r, l) in res {
+            log.extend(l);
+            let (k, p, _) = &items[i];
             let e = rep.kinds.entry(k.to_string()).or_default();
-            match r {
+            let key = p.canonical().0.key();
+            match c {
                 Ctx::Held => {}
-                Ctx::Corrected => {
+                // the first correction of a pattern replaces it; a later one (found against the old entry) is kept as a variant
+                Ctx::Corrected if replaced.insert(key.clone()) => {
                     e[5] += 1;
                     e[6] += 1;
+                    if let Some(pr) = r.procs.get(&key) {
+                        reg.procs.insert(key, pr.clone());
+                    }
                 }
-                Ctx::Variant => {
+                Ctx::Corrected | Ctx::Variant => {
                     e[5] += 1;
                     e[7] += 1;
+                    for (kk, pr) in r.procs {
+                        if kk != key {
+                            reg.procs.insert(kk, pr);
+                        } else if c == Ctx::Corrected {
+                            let ctx: Vec<(Cell, String)> = items[i]
+                                .2
+                                .context
+                                .iter()
+                                .map(|t| (t.0, t.1.clone()))
+                                .collect();
+                            reg.insert_ctx(
+                                p,
+                                &ctx,
+                                &pr.steps
+                                    .iter()
+                                    .map(|s| p.canonical().1.step_inv(s))
+                                    .collect::<Vec<_>>(),
+                                pr.checks,
+                            );
+                        }
+                    }
                 }
                 Ctx::Kept => {
                     e[5] += 1;
@@ -1505,10 +1833,12 @@ pub fn run_model(
                 }
             }
         }
-        rep.checks += micro.checks;
     }
     rep.checks += checks.load(std::sync::atomic::Ordering::Relaxed);
     rep.secs = t0.elapsed().as_secs_f64();
+    rep.busy = busy.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9;
+    rep.worlds = worlds.load(std::sync::atomic::Ordering::Relaxed);
+    rep.wiped = wiped.load(std::sync::atomic::Ordering::Relaxed);
     Ok(rep)
 }
 
@@ -1661,6 +1991,7 @@ pub(crate) mod tests {
             kind: kind.into(),
             cells: c,
             ground,
+            anchors: vec![],
         }
     }
 
@@ -1963,6 +2294,30 @@ pub(crate) mod tests {
         );
         let (steps, ..) = solve_and_report(&p);
         assert_eq!(steps.iter().filter(|s| s.k == 'P').count(), 4);
+    }
+
+    #[test]
+    fn order_procs_builtin_registry_entries_check_out() {
+        // every procedure kept in rust/aipbot/data/procs.txt makes its pattern (a context variant: with its context standing)
+        let reg = builtin().expect("the built-in registry reads");
+        let mut micro = Micro::new(data());
+        let mut bad = Vec::new();
+        for (k, pr) in &reg.procs {
+            let mut case = Case::of(&pr.pat);
+            for (c, st) in &pr.context {
+                case.context.push((*c, st.clone(), want_of(st)));
+            }
+            let out = micro.check(&case, &pr.steps);
+            if !out.ok {
+                bad.push(format!("{k}: {}", out.label()));
+            }
+        }
+        eprintln!(
+            "builtin: {} procedures, {} checks/s",
+            reg.procs.len(),
+            micro.per_sec() as u64
+        );
+        assert!(bad.is_empty(), "{bad:?}");
     }
 
     #[test]
