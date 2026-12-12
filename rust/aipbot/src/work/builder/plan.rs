@@ -119,8 +119,19 @@ fn floor_or(v: f64, d: f64) -> f64 {
     }
 }
 
-/// `planBuild(cells, origin, opts)`. `cells`: the blueprint's cells relative to `origin`.
-pub fn plan_build(cells: &[Abs], origin: P3, o: &Opts) -> Result<Plan, String> {
+/// What `planBuild` knows before it orders the cells: the cells it will place and what it skips.
+struct Pre {
+    unsupported: Vec<String>,
+    real: Vec<Abs>,
+    never: Vec<(P3, String)>,
+    skipped: Skipped,
+    /// the placeable cells, then the water of the waterlogged ones
+    all: Vec<Cell>,
+    materials: Counts,
+}
+
+/// The part of `planBuild` before the order (everything the count, the materials and the skipped numbers come from).
+fn prepare(cells: &[Abs], origin: P3, o: &Opts) -> Result<Pre, String> {
     if cells.is_empty() {
         return Err("blueprint is empty".into());
     }
@@ -182,6 +193,48 @@ pub fn plan_build(cells: &[Abs], origin: P3, o: &Opts) -> Result<Plan, String> {
     let materials = cells::materials_of(&placeable);
     let mut all: Vec<Cell> = placeable;
     all.extend(waterlog);
+    Ok(Pre {
+        unsupported,
+        real,
+        never,
+        skipped,
+        all,
+        materials,
+    })
+}
+
+/// What a preview needs of the plan: the same numbers as [`plan_build`]'s, without the placement order (which is quadratic in the
+/// number of cells and takes minutes on a 300,000-block schematic).
+pub struct Summary {
+    pub count: usize,
+    pub unsupported: Vec<String>,
+    pub skipped: Skipped,
+    pub materials: Counts,
+}
+
+/// `plan_build`'s `count`, `unsupported`, `skipped` and `materials` (same errors) without ordering the cells. The count is the number of
+/// distinct cell keys: the order places each key once.
+pub fn summarize(cells: &[Abs], origin: P3, o: &Opts) -> Result<Summary, String> {
+    let pre = prepare(cells, origin, o)?;
+    let keys: HashSet<(P3, bool)> = pre.all.iter().map(|c| (c.p, c.waterlog)).collect();
+    Ok(Summary {
+        count: keys.len(),
+        unsupported: pre.unsupported,
+        skipped: pre.skipped,
+        materials: pre.materials,
+    })
+}
+
+/// `planBuild(cells, origin, opts)`. `cells`: the blueprint's cells relative to `origin`.
+pub fn plan_build(cells: &[Abs], origin: P3, o: &Opts) -> Result<Plan, String> {
+    let Pre {
+        unsupported,
+        real,
+        never,
+        skipped,
+        mut all,
+        materials,
+    } = prepare(cells, origin, o)?;
     let min_y = all.iter().map(|c| c.p[1]).min().unwrap_or(0);
     let max_y = all.iter().map(|c| c.p[1]).max().unwrap_or(0);
     let gt = o.ground_top.unwrap_or(origin[1] - 1);

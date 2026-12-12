@@ -338,35 +338,63 @@ pub fn file_for(hash: &str) -> Option<String> {
 }
 
 /// The preview of a placed file: { size, origin, count, materials, unsupported, skipped, ignoredSubRegions } (litematic.js
-/// `litematicPreview` without its name and dim, which the caller has from the placement list).
+/// `litematicPreview` without its name and dim, which the caller has from the placement list). Only the numbers of the plan are
+/// computed, not the placement order (`plan::summarize`): a 300,000-block file takes about a second, not minutes.
 pub fn preview(buf: &[u8], pl: &litematic::Placement, at: Option<[i32; 3]>) -> Result<Json, Error> {
     let parsed = litematic::parse(buf)
         .map_err(|e| Error::invalid(format!("not a usable litematic: {e}")))?;
     let (bp, placed, ignored) = litematic::place(&parsed, pl, false)
         .map_err(|e| Error::invalid(format!("not a usable litematic: {e}")))?;
     let origin = at.unwrap_or(placed);
-    let cells: Vec<Abs> = blueprint::cells(&bp)
+    let cells = abs_cells(&bp);
+    let s = plan::summarize(&cells, origin, &preview_opts()).map_err(Error::invalid)?;
+    Ok(preview_json(
+        bp.size,
+        origin,
+        s.count,
+        &s.materials,
+        &s.unsupported,
+        &s.skipped,
+        ignored,
+    ))
+}
+
+fn abs_cells(bp: &blueprint::Blueprint) -> Vec<Abs> {
+    blueprint::cells(bp)
         .into_iter()
         .map(|c| Abs {
             p: [c.x, c.y, c.z],
             block: c.block,
             props: c.props,
         })
-        .collect();
-    let po = plan::Opts {
+        .collect()
+}
+
+fn preview_opts() -> plan::Opts<'static> {
+    plan::Opts {
         zones: 1.0,
         weights: crate::work::builder::policy::from_env(std::path::Path::new(".")),
         ..plan::Opts::default()
-    };
-    let p = plan::plan_build(&cells, origin, &po).map_err(Error::invalid)?;
-    Ok(j::o(vec![
-        ("size", j::arr3(bp.size)),
+    }
+}
+
+fn preview_json(
+    size: [i32; 3],
+    origin: [i32; 3],
+    count: usize,
+    materials: &[(String, f64)],
+    unsupported: &[String],
+    skipped: &plan::Skipped,
+    ignored: usize,
+) -> Json {
+    j::o(vec![
+        ("size", j::arr3(size)),
         ("origin", j::cell(origin)),
-        ("count", j::i(p.count as i64)),
+        ("count", j::i(count as i64)),
         (
             "materials",
             Json::Obj(
-                p.materials
+                materials
                     .iter()
                     .map(|(k, v)| (k.clone(), j::n(*v)))
                     .collect(),
@@ -374,18 +402,95 @@ pub fn preview(buf: &[u8], pl: &litematic::Placement, at: Option<[i32; 3]>) -> R
         ),
         (
             "unsupported",
-            j::a(p.unsupported.iter().map(|s| j::s(s)).collect()),
+            j::a(unsupported.iter().map(|s| j::s(s)).collect()),
         ),
         (
             "skipped",
             j::o(vec![
-                ("flow", j::i(p.skipped.flow as i64)),
-                ("derived", j::i(p.skipped.derived as i64)),
-                ("unbuildable", j::i(p.skipped.unbuildable as i64)),
+                ("flow", j::i(skipped.flow as i64)),
+                ("derived", j::i(skipped.derived as i64)),
+                ("unbuildable", j::i(skipped.unbuildable as i64)),
             ]),
         ),
         ("ignoredSubRegions", j::i(ignored as i64)),
-    ]))
+    ])
+}
+
+/// The first implementation (the full `plan_build`, order included): the reference the fast [`preview`] is compared with.
+#[cfg(test)]
+pub fn preview_slow(
+    buf: &[u8],
+    pl: &litematic::Placement,
+    at: Option<[i32; 3]>,
+) -> Result<Json, Error> {
+    let parsed = litematic::parse(buf)
+        .map_err(|e| Error::invalid(format!("not a usable litematic: {e}")))?;
+    let (bp, placed, ignored) = litematic::place(&parsed, pl, false)
+        .map_err(|e| Error::invalid(format!("not a usable litematic: {e}")))?;
+    let origin = at.unwrap_or(placed);
+    let p = plan::plan_build(&abs_cells(&bp), origin, &preview_opts()).map_err(Error::invalid)?;
+    Ok(preview_json(
+        bp.size,
+        origin,
+        p.count,
+        &p.materials,
+        &p.unsupported,
+        &p.skipped,
+        ignored,
+    ))
+}
+
+/// Test hook: milliseconds every preview request through the service waits before it computes (the connection test needs a slow one).
+#[cfg(test)]
+pub static PREVIEW_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The last previews by (file bytes, transform, origin): a repeated click is answered from here. Four entries, the oldest dropped.
+type PreviewKey = (
+    u64,
+    usize,
+    [i32; 3],
+    String,
+    String,
+    usize,
+    Option<[i32; 3]>,
+);
+static PREVIEWS: Mutex<Vec<(PreviewKey, Json)>> = Mutex::new(Vec::new());
+const PREVIEW_CACHE: usize = 4;
+
+fn preview_key(buf: &[u8], pl: &litematic::Placement, at: Option<[i32; 3]>) -> PreviewKey {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    buf.hash(&mut h);
+    (
+        h.finish(),
+        buf.len(),
+        pl.pos,
+        pl.rotation.clone(),
+        pl.mirror.clone(),
+        pl.sub_regions,
+        at,
+    )
+}
+
+/// [`preview`] through the cache (only answers that succeeded are kept).
+pub fn preview_cached(
+    buf: &[u8],
+    pl: &litematic::Placement,
+    at: Option<[i32; 3]>,
+) -> Result<Json, Error> {
+    let key = preview_key(buf, pl, at);
+    if let Some((_, v)) = lock(&PREVIEWS).iter().find(|(k, _)| *k == key) {
+        return Ok(v.clone());
+    }
+    let v = preview(buf, pl, at)?;
+    let mut c = lock(&PREVIEWS);
+    if !c.iter().any(|(k, _)| *k == key) {
+        if c.len() >= PREVIEW_CACHE {
+            c.remove(0);
+        }
+        c.push((key, v.clone()));
+    }
+    Ok(v)
 }
 
 const NO_LIST: &str = "no Syncmatica list on that bot (Fabric mode and a server with the Syncmatica mod; the list arrives when the bot joins)";
@@ -444,7 +549,11 @@ impl Service {
                     mirror,
                     sub_regions,
                 };
-                preview(&buf, &pl, origin)
+                #[cfg(test)]
+                std::thread::sleep(std::time::Duration::from_millis(
+                    PREVIEW_PAUSE_MS.load(std::sync::atomic::Ordering::SeqCst),
+                ));
+                preview_cached(&buf, &pl, origin)
             }
         }
     }
@@ -750,5 +859,114 @@ mod tests {
         let e = preview(b"garbage", &pl, None).unwrap_err();
         assert_eq!(e.status, 400);
         assert!(e.msg.starts_with("not a usable litematic"), "{}", e.msg);
+    }
+
+    /// The fast preview and the first implementation (full `plan_build`) give the same JSON, byte for byte.
+    #[test]
+    fn a3a_preview_fast_equals_the_first_implementation() {
+        let files: [(&str, &[u8]); 3] = [
+            (
+                "CI-build",
+                include_bytes!("../../../../../tests/fixtures/CI-build.litematic"),
+            ),
+            (
+                "iron-farm-34",
+                include_bytes!("../../../../../tests/fixtures/iron-farm-34.litematic"),
+            ),
+            (
+                "sorter-cell",
+                include_bytes!("../../../tests/fixtures/litematic/sorter-cell.litematic"),
+            ),
+        ];
+        for (name, buf) in files {
+            for (rot, mir, sub, at) in [
+                ("NONE", "NONE", 0, None),
+                ("CLOCKWISE_90", "LEFT_RIGHT", 1, Some([3, 70, -9])),
+                ("CLOCKWISE_180", "FRONT_BACK", 2, None),
+            ] {
+                let pl = litematic::Placement {
+                    pos: [100, 64, -20],
+                    rotation: rot.into(),
+                    mirror: mir.into(),
+                    sub_regions: sub,
+                };
+                let a = preview(buf, &pl, at).unwrap().to_string();
+                let b = preview_slow(buf, &pl, at).unwrap().to_string();
+                assert_eq!(a, b, "{name} {rot} {mir}");
+                assert_eq!(preview_cached(buf, &pl, at).unwrap().to_string(), a);
+            }
+        }
+        // the same errors
+        let pl = litematic::Placement {
+            pos: [0, 0, 0],
+            rotation: "NONE".into(),
+            mirror: "NONE".into(),
+            sub_regions: 0,
+        };
+        assert_eq!(
+            preview(b"garbage", &pl, None).unwrap_err().msg,
+            preview_slow(b"garbage", &pl, None).unwrap_err().msg
+        );
+    }
+
+    /// The cache keeps the last four previews and answers a repeat with the same JSON.
+    #[test]
+    fn a3a_preview_cache_is_bounded() {
+        let buf = include_bytes!("../../../tests/fixtures/litematic/sorter-cell.litematic");
+        let pl = |x: i32| litematic::Placement {
+            pos: [x, 64, 0],
+            rotation: "NONE".into(),
+            mirror: "NONE".into(),
+            sub_regions: 1,
+        };
+        let first = preview_cached(buf, &pl(1), None).unwrap().to_string();
+        for x in 2..12 {
+            preview_cached(buf, &pl(x), None).unwrap();
+        }
+        assert!(lock(&PREVIEWS).len() <= PREVIEW_CACHE);
+        assert_eq!(
+            preview_cached(buf, &pl(1), None).unwrap().to_string(),
+            first
+        );
+    }
+
+    /// Owner's file (LITEMATIC_BENCH): seconds per phase of the fast preview, and with LITEMATIC_SLOW=1 the first implementation's answer too.
+    /// Run: `LITEMATIC_BENCH=f.litematic cargo test --release a3a_bench -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn a3a_bench_phases() {
+        let Ok(f) = std::env::var("LITEMATIC_BENCH") else {
+            return;
+        };
+        let buf = std::fs::read(f).unwrap();
+        let mut t = std::time::Instant::now();
+        let mut lap = |what: &str| {
+            eprintln!("PHASE {what}: {:.3} s", t.elapsed().as_secs_f64());
+            t = std::time::Instant::now();
+        };
+        let parsed = litematic::parse(&buf).unwrap();
+        lap("parse");
+        let pl = litematic::Placement {
+            pos: [0, 64, 0],
+            rotation: "NONE".into(),
+            mirror: "NONE".into(),
+            sub_regions: 0,
+        };
+        let (bp, placed, _) = litematic::place(&parsed, &pl, false).unwrap();
+        lap("place");
+        let cells = abs_cells(&bp);
+        lap("cells");
+        eprintln!("cells {}", cells.len());
+        let s = plan::summarize(&cells, placed, &preview_opts()).unwrap();
+        lap("summarize (unsupported, skipped, materials, count)");
+        eprintln!("count {}", s.count);
+        let fast = preview(&buf, &pl, None).unwrap().to_string();
+        lap("preview total");
+        if std::env::var("LITEMATIC_SLOW").is_ok() {
+            let slow = preview_slow(&buf, &pl, None).unwrap().to_string();
+            lap("preview_slow total");
+            eprintln!("IDENTICAL {}", fast == slow);
+            assert_eq!(fast, slow);
+        }
     }
 }
