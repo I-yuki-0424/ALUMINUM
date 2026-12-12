@@ -426,6 +426,11 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
     let seq = rails::plan_all(&list, &free);
     st.rail_groups += seq.steps.iter().filter(|s| !s.temps.is_empty()).count();
     st.rail_failed += seq.failed.len();
+    if std::env::var("SEQ_RAILDBG").is_ok() {
+        for f in &seq.failed {
+            eprintln!("RAILFAIL {f:?}");
+        }
+    }
     // every rail event (a temporary rail in, a target, a temporary rail out) after the last event on each cell within REACH of it: steps
     // that can see each other keep the plan's order, the rest are free (rails::Seq)
     let r = rails::REACH;

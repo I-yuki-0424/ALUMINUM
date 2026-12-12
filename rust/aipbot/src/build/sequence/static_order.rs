@@ -333,9 +333,12 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
             }
             let ss = std::mem::take(&mut succ[n as usize]);
             for &s in &ss {
-                unmet[s as usize] -= 1;
-                if unmet[s as usize] == 0 {
-                    newly.push(s);
+                // a step whose cycle was broken (unmet set to 0) still has these predecessors: it stays at 0 (no u32 underflow)
+                if unmet[s as usize] > 0 {
+                    unmet[s as usize] -= 1;
+                    if unmet[s as usize] == 0 {
+                        newly.push(s);
+                    }
                 }
             }
             succ[n as usize] = ss;

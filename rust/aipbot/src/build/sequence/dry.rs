@@ -22,6 +22,9 @@ pub const MARGIN: i32 = 16;
 const SETTLE: usize = 24;
 const FINAL: usize = 60;
 
+/// Server ticks run by all dry builds of this process (profiling: the verifier's per-area line).
+pub static TICKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 #[derive(Clone, Debug)]
 pub struct Want {
     /// the full state as `setblock` takes it
@@ -296,15 +299,31 @@ impl Dry {
         ok
     }
 
-    /// Tick until two quiet ticks (at most `max`), judging every change.
+    /// Nothing can change by ticking (no block or fluid tick waits, no block event, no moving piston, no item or falling entity; no
+    /// mobs: spawning is off). Hoppers tick but move nothing without items (contents are not modelled).
+    fn idle(&self) -> bool {
+        let s = &self.srv.s;
+        s.rs.ticks.count() == 0
+            && s.rs.events_len() == 0
+            && s.rs.movers.is_empty()
+            && s.fl.scheduled() == 0
+            && s.fl.items.is_empty()
+            && s.rt.falling.is_empty()
+            && s.falling.is_empty()
+            && s.lifting.is_empty()
+            && s.rt.tnt_lit.is_empty()
+    }
+
+    /// Tick until two quiet ticks (at most `max`), judging every change; a world with nothing waiting is not ticked at all.
     fn run(&mut self, max: usize, just: Option<[i32; 3]>) {
         let mut ch = self.take_changes();
         let mut quiet = 0;
         for t in 0..max {
-            if quiet >= 2 && t >= self.min_ticks {
+            if (quiet >= 2 && t >= self.min_ticks) || self.idle() {
                 break;
             }
             // the answer carries the tick's changes (handle drains the journal into it)
+            TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let a = self.srv.handle(&J::o(vec![("op", J::st("tick"))]));
             let more = Self::changes_of(a.get("changes"));
             quiet = if more.is_empty() { quiet + 1 } else { 0 };

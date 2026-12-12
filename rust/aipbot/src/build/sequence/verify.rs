@@ -360,6 +360,57 @@ pub fn replay(
     rep
 }
 
+/// Cells a fluid of this area can flow through before the blueprint stops it (no step up, 8 sideways after each drop, 32 down).
+const FLUID_SIDE: u8 = 8;
+const FLUID_DOWN: i32 = 32;
+
+/// Can water flow into this blueprint cell (or wash its block away)? Generous: a cell wrongly called passable only widens the world.
+fn passable(m: &Model, c: Cell) -> bool {
+    let Some(i) = m.at(c) else { return true };
+    let n = m.name(i);
+    m.source(i)
+        || matches!(n, "redstone_wire" | "tripwire" | "string" | "repeater" | "comparator" | "lever" | "scaffolding" | "ladder")
+        || n.ends_with("rail")
+        || n.ends_with("torch")
+        || n.ends_with("_button")
+        || n.ends_with("carpet")
+        || n.ends_with("pressure_plate")
+}
+
+/// Per-area worlds hold the cells a fluid of the area can reach and the blocks that stop it, so water is held by the neighbouring
+/// areas' walls as in the whole build (built or not at that point of the interleaving), instead of leaving a world cut at `HALO`.
+fn fluid_reach(m: &Model, p: &PlanFile, a: usize, keep: &mut HashSet<Cell>) {
+    let mut seen: HashMap<Cell, u8> = HashMap::new();
+    let mut q: std::collections::VecDeque<(Cell, u8, i32)> = std::collections::VecDeque::new();
+    for s in &p.areas[a] {
+        if s.kind == 'B' {
+            q.push_back((s.c, FLUID_SIDE, 0));
+            seen.insert(s.c, FLUID_SIDE);
+        }
+    }
+    while let Some((c, side, down)) = q.pop_front() {
+        keep.insert(c);
+        let mut go = |n: Cell, side: u8, down: i32, q: &mut std::collections::VecDeque<(Cell, u8, i32)>| {
+            keep.insert(n);
+            if n[1] < 0 || !passable(m, n) || seen.get(&n).is_some_and(|&s| s >= side) {
+                return;
+            }
+            seen.insert(n, side);
+            q.push_back((n, side, down));
+        };
+        if down < FLUID_DOWN {
+            go(add(c, [0, -1, 0]), FLUID_SIDE, down + 1, &mut q);
+        }
+        if side > 0 {
+            for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
+                go(add(c, d), side - 1, down, &mut q);
+            }
+        }
+        // the block above can be washed off only from its own cell; it is kept so a wall on top stands as in the whole build
+        keep.insert(add(c, [0, 1, 0]));
+    }
+}
+
 /// Per-area worlds: each area's steps plus every step within `HALO` of its cells, in the global interleaving `seq`; only the area's own
 /// faults count. Runs on `threads` threads, each with its own server data (`data_path`).
 pub fn per_area(
@@ -403,6 +454,7 @@ pub fn per_area(
                             }
                         }
                     }
+                    fluid_reach(m, p, a, &mut keep);
                     let sub: Vec<(u16, u32)> = seq
                         .iter()
                         .copied()
@@ -410,13 +462,17 @@ pub fn per_area(
                         .collect();
                     let r = replay(d.clone(), m, p, &sub, Some(&keep), Some(a as u16));
                     eprintln!(
-                        "AREA {a} steps={} replayed={} faults={} {:?} secs={:.0}",
+                        "AREA {a} steps={} replayed={} faults={} {:?} ticks_all={} secs={:.0}",
                         p.areas[a].len(),
                         sub.len(),
                         r.total(),
                         r.faults,
+                        super::dry::TICKS.load(std::sync::atomic::Ordering::Relaxed),
                         t.elapsed().as_secs_f64()
                     );
+                    if forgeaip_sim::tprof::on() {
+                        eprintln!("  PROF {}", forgeaip_sim::tprof::report());
+                    }
                     out.lock().unwrap_or_else(|e| e.into_inner()).absorb(&r);
                 }
             });
