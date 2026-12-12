@@ -378,6 +378,33 @@ pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
     st
 }
 
+/// A block next to which a temporary solid block could carry power or change a circuit (rails are not: the support's own rail is
+/// above it, and a powered rail is powered only through a block that a source powers).
+fn conducts_near(n: &str) -> bool {
+    n.contains("redstone")
+        || n.contains("repeater")
+        || n.contains("comparator")
+        || n.contains("observer")
+        || n.contains("piston")
+        || n.contains("lever")
+        || n.contains("button")
+        || n.contains("pressure_plate")
+        || n.contains("torch")
+        || n.contains("hopper")
+        || n.contains("dropper")
+        || n.contains("dispenser")
+        || n.contains("note_block")
+        || n.contains("daylight")
+        || n.contains("target")
+        || n.contains("lamp")
+        || n.contains("door")
+        || n.contains("trapdoor")
+        || n.contains("tripwire")
+        || n.contains("sculk")
+        || n.contains("bell")
+        || n.contains("tnt")
+}
+
 /// Rail groups: their step chains and temporary rails (`rails::plan`).
 pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
     let list: Vec<(rails::P, String, String)> = (0..m.cells.len() as u32)
@@ -415,13 +442,27 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
                 })
         })
     };
+    // an air cell under a temporary rail may hold a temporary block (the rail's support) when nothing there can be powered through it
+    // or hangs from it: main storage's grids of short powered tracks need a rail in the gap between their ends (rails.rs test
+    // plan_all_grid_of_short_powered_tracks)
+    let support_ok = |b: rails::P| {
+        b[1] >= 0
+            && !m.idx.contains_key(&b)
+            && !m.derived.contains_key(&b)
+            && !m.free.contains(&b)
+            && !watched.contains(&b)
+            && super::edges::FACES.iter().all(|d| {
+                let n = add(b, *d);
+                *d == [0, 1, 0] || m.at(n).is_none_or(|j| !conducts_near(m.name(j)))
+            })
+    };
     let free = |p: rails::P| {
         p[1] >= 0
             && (!m.idx.contains_key(&p) || later(p))
             && !m.derived.contains_key(&p)
             && !m.free.contains(&p)
             && !watched.contains(&p)
-            && (p[1] == 0 || m.idx.contains_key(&add(p, [0, -1, 0])))
+            && (p[1] == 0 || m.idx.contains_key(&add(p, [0, -1, 0])) || support_ok(add(p, [0, -1, 0])))
     };
     let seq = rails::plan_all(&list, &free);
     st.rail_groups += seq.steps.iter().filter(|s| !s.temps.is_empty()).count();
@@ -461,8 +502,20 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
             let un = g.add(Step::Untemp(t, true));
             g.serves.insert(tn, i);
             g.serves.insert(un, i);
-            if let Some(f) = m.at(add(t, [0, -1, 0])) {
+            let below = add(t, [0, -1, 0]);
+            if let Some(f) = m.at(below) {
                 g.edge(g.place[f as usize], tn, why::SUPPORT);
+            } else if below[1] >= 0 {
+                // the temporary support: in before the rail, out after it
+                let sn = g.add(Step::Temp(below, false));
+                let su = g.add(Step::Untemp(below, false));
+                g.serves.insert(sn, i);
+                g.serves.insert(su, i);
+                g.edge(sn, tn, why::RAIL_TEMP);
+                g.edge(un, su, why::RAIL_TEMP);
+                g.edge(sn, su, why::RAIL_TEMP);
+                g.no_temp.insert(below);
+                st.rail_temps += 1;
             }
             event(g, t, tn, why::RAIL_TEMP);
             g.edge(tn, pn, why::RAIL_TEMP);
