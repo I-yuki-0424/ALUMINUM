@@ -693,19 +693,20 @@ impl<L: PitCrew + 'static> PitJob<L> {
         // TASK-20261213-097 (unit mineb-water): the terrain pass walks to the ring's blocks, and its walk bridges over the box (T26 mine_b s008:
         // a `bridge` block at the box corner 143,10,16 broken by every end round's temps pass and placed again by its terrain pass, so every
         // round ended with one dirty layer); the movement blocks it left in the box go as after the leftover pass
-        let movement3: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
-        let after_terrain = clean_temps(
-            env,
-            &CleanOpts {
-                box_: Some(b),
-                reach: true,
-                max: 60,
-                max_ms: 300000.0,
-                kinds: movement3,
-            },
-        )
-        .await;
-        if after_terrain.get("tried").num().unwrap_or(0.0) > 0.0 {
+        // (only after a walk: a terrain pass that walked nowhere placed nothing, and a clean there changed s016's end, sweep mbw-fix3)
+        if terrain.get("walks").num().unwrap_or(0.0) > 0.0 {
+            let movement3: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
+            let after_terrain = clean_temps(
+                env,
+                &CleanOpts {
+                    box_: Some(b),
+                    reach: true,
+                    max: 60,
+                    max_ms: 300000.0,
+                    kinds: movement3,
+                },
+            )
+            .await;
             terrain = j::merge(terrain, j::o(vec![("afterTerrain", after_terrain)]));
         }
         end_trace(&self.plan, env, "terrain");
@@ -1329,6 +1330,7 @@ pub async fn to_terrain(env: &mut BotEnv, b: &PitBox, max_ms: f64) -> Json {
         ]) > 4.4
         {
             let dl = env.now() + 60000f64.min(max_ms);
+            out.add("walks", 1.0);
             let _ = PitEnv::nav(
                 env,
                 j::cell(c),
