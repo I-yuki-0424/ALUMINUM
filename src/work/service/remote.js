@@ -253,6 +253,7 @@ class RemoteWorkService extends EventEmitter {
         } else if (ev === 'note') {
             this.log.push(d); if (this.log.length > 400) this.log.shift();
             this.emit('event', d);
+            this._stuck(d);              // the host's own log lines (stall, no way to the stance, died ...) are the stuck events
         } else if (ev === 'settings') {
             for (const k of Object.keys(this._settings)) if (!(k in d)) delete this._settings[k];
             Object.assign(this._settings, d);
@@ -282,8 +283,10 @@ class RemoteWorkService extends EventEmitter {
         this.log.push(e); if (this.log.length > 400) this.log.shift();
         this.emit('event', e);
         if (level !== 'debug') console.log(`[work] ${level} ${e.msg}`);
-        try { require('../../debug/stuck').observe(this, e); } catch (_) { /* a snapshot never breaks the service */ }          // stuck snapshots (src/debug/stuck.js), as service/index.js note
+        this._stuck(e);
     }
+    /** Stuck snapshots (src/debug/stuck.js), as service/index.js note: a stuck line schedules three pictures around its bot, off this call. Never throws. */
+    _stuck(e) { try { require('../../debug/stuck').observe(this, e); } catch (_) { /* a snapshot never breaks the service */ } }
 
     _localView(rec) {
         return rec.view || { name: rec.name, state: rec.state, dim: null, job: rec.job, working: false, retired: null, error: rec.error, cmd: null, pos: null, health: null, food: null, pickaxes: 0, free: null, tools: [], script: null, routine: null, phase: null, act: null, problem: null, inPit: false, reflex: null, moved: null };
