@@ -117,6 +117,66 @@ is temporary work. `blocked share` = blocked / busy over all bots (can exceed 10
 Plan files for 8, 12, 16 and 24 bots: `/mnt/data/forgeaip-play/msbuild/plans/ms-b<N>.aiporder` (outside the repo); the first P step of
 every 12-bot queue is within its first 210 steps. What the plan does not guarantee: `/mnt/data/forgeaip-play/msbuild/design/planner-open.md`.
 
+## Seam check (2026-12-13, branch seam-check): why the dependency split waited, what changed
+
+All figures are the planner's MODEL (as above), not bots. `PLAN2_DEBUG=1` now also prints per round the cross-area edges by kind and
+origin (`areas_deep::seam_table`), the phase times, and after mitigation the top waits with the awaited step's queue position before and
+after the stance pass.
+
+**What the seams are.** Cross-area edges per round, CI-build 4 bots: 621-965, of which `source` (a power source after every part of its
+machine within 5 blocks) 556-906, observer/watched/watch_around 30-90, click on another area's block although an own face is allowed
+4-18, click with no own face 4-8, temporaries 2-6. Main storage 8 bots: 261,719 cross-area edges, 250,561 `source`, 7,075 observer,
+1,498 watched, 1,009 click own-face, 488 click forced, 350 temporaries (reclick fixed 3,359). So the seams are real machine edges (the
+storage hall's machines all touch; the 15 % cluster cap cuts 13-38 % of the deep edges), not artefacts of reclick or of the rebalance.
+
+**Why the bots waited (three causes, measured).**
+1. The round kept was the one with the lowest difficulty spread. On CI-build that was round 2 (blocked 9,251 s), when round 1
+   had 2,577 s. Now each round is judged by its mitigated finish (cheap list-schedule estimate).
+2. The old mitigation looked only 256 steps ahead, and its node durations left out the stance plan's pillar blocks. `schedule::list_sched`
+   now runs over whole queues with heaps, O((N+E) log N). Keys are the queue order or the deadlines (`schedule::deadlines`: a step another
+   area waits for, and what it needs in its own area, moves up). Pillar time is charged to the next node.
+3. **The stance pass undoes the schedule.** `stance.rs` pulls steps with no seam ahead of the queue head whenever a standable stance
+   covers them. A head that needs a pillar (high machine parts, the flying machine at y 42-53) is starved until nothing else is left.
+   On CI-build, steps other areas wait for moved from queue position ~584 to 2,741 of 2,832. On main storage at 8 bots, the
+   estimate gave 2,133 s blocked and the strict schedule after the stance pass gave 487,488 s.
+   Mitigation therefore re-runs the stance pass per candidate and keeps the best strict finish (`MITIGATE` = 3 passes):
+   - pass 1: list+deadlines on the static order;
+   - pass 2: the same, fed back from the order the stance plan actually runs (`stance_seq`);
+   - pass 3: the old global deadline sort (`schedule::prioritise`).
+   A fence that keeps pulls within W of an awaited step (`PLAN2_FENCE=W`, off) helped at no W consistently.
+
+| blueprint, bots | seam | blocked s total / worst | blocked share | finish_s | spread | CPU s |
+|---|---|---|---|---|---|---|
+| CI-build 4, deep, before | 104 | 6,864 / 2,066 | 60.5 % | 5,197 | 40 % | 16 |
+| CI-build 4, deep, after | 79 | 790 / 435 | 7.7 % | 2,958 | 32 % | 12 |
+| CI-build 4, equal, before | 78 | 512 / 463 | 4.4 % | 3,865 | 83 % | 8 |
+| CI-build 4, equal, after | 78 | 515 / 499 | 4.4 % | 3,929 | 87 % | 5 |
+| main storage 8, before / after | 16,690 / 16,690 | 309,049 / 43,105 -> 308,754 / 42,733 | 27.4 -> 28.0 % | 186,211 -> 186,381 | 14.3 -> 20.1 % | 783 -> 417 |
+| main storage 12 | 23,805 / 22,996 | 1,187,654 / 116,108 -> 541,998 / 52,389 | 102.8 -> 48.8 % | 206,994 -> 159,173 | 23.5 -> 42.3 % | 770 -> 401 |
+| main storage 16 | 28,049 / 27,096 | 440,716 / 33,280 -> 254,213 / 19,664 | 39.1 -> 22.9 % | 103,811 -> 91,814 | 34.1 -> 26.4 % | 812 -> 594 |
+| main storage 24 | 25,526 / 25,512 | 547,364 / 28,633 -> 517,817 / 26,056 | 48.7 -> 45.9 % | 75,067 -> 73,635 | 24.0 -> 26.0 % | 613 -> 400 |
+| main storage 32 | 27,577 / 27,569 | 483,040 / 19,069 -> 600,020 / 22,561 | 42.6 -> 55.1 % (worse) | 53,465 -> 56,629 (worse) | 26.6 -> 23.7 % | 621 -> 431 |
+| main storage 50 | 28,727 / 28,728 | 946,299 / 22,070 -> 581,098 / 14,157 | 86.5 -> 53.0 % | 43,393 -> 38,313 | 44.9 -> 38.8 % | 688 -> 380 |
+
+Main storage runs: the owner's PC, `--threads 4`, nice 10; CPU = user+sys of the process. The "before" CPU was measured at `--threads 6`.
+Finish is now monotonic in crew size: 8 > 12 > 16 > 24 > 32 > 50.
+`--rebalance 2` (3 rounds, 280-390 CPU s) was tried and rejected: it saves a quarter of the CPU, but blocked rose at 12 bots (89 %), at 24 and
+32 bots, and on CI-build (10.6 %). The default stays 4.
+
+**Targets.**
+- Blocked under 5 %: NOT met. CI-build 7.7 % (test `order_plan2_ci_build_blocked_share` holds it at 10 % or less and no later than the
+  equal split); main storage 23-55 % (8 bots unchanged at 28 %; 32 bots worse than before).
+- Finish monotonic in crew size: met.
+- Difficulty spread under 10 %: NOT met (20-42 %). The round is now chosen for waits, not spread, as the owner's priority says.
+- Planning CPU under 5 min: NOT met on main storage (380-594 s, was 613-812 s). Met on CI-build (12 s).
+
+**What remains.**
+1. `stance.rs` needs a seam-urgency input: a step another area waits for must not be overtaken by pulled steps for long. Its rewrite is
+   another unit. Until then every order handed to it loses most of its seam priority.
+2. The cut itself: 95 % of the cross-area edges are `source` edges of touching machines. Fewer, larger areas around whole machine
+   groups, or areas shared by two bots, were not tried.
+3. CPU: the stance pass is about 65 CPU s per run on main storage, 8 runs per plan (5 rounds + 3 mitigation passes).
+
 ## Numbers (2026-12-12)
 
 | | CI-build (8 areas) | main storage (64 areas) |
