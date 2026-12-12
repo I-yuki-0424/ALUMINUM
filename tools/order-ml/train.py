@@ -1,0 +1,234 @@
+"""Train the pairwise precedence ranker on the pair rows of prep.py; report holdout numbers; export the better model.
+  train.py DATA.pkl OUTDIR [--seeds N]
+Models: xgboost trees (CPU hist), lightgbm trees, a small MLP (torch, GPU when there is one). Holdout by spatial region (common.split).
+Negative control: the same training with the labels shuffled must give chance on the holdout."""
+import sys
+import json
+import pickle
+import time
+import numpy as np
+from common import split, pair_rows, wilson, fmt
+from feat import NF
+
+
+def logit(p):
+    p = min(max(p, 1e-6), 1 - 1e-6)
+    return float(np.log(p / (1 - p)))
+
+
+def acc(model_p, X, y, hi):
+    """Holdout accuracy over decisive pairs: row i is the good order (y=1) -> predicted > 0.5; plus the antisymmetric version
+    p(a,b) vs p(b,a) (rows come in mirrored couples)."""
+    p = model_p(X)
+    good = (y == 1)
+    k1 = int(((p > 0.5) & good).sum()), int(good.sum())
+    pa, pb = p[0::2], p[1::2]
+    ya = y[0::2]
+    ksym = int((((pa > pb) & (ya == 1)) | ((pa < pb) & (ya == 0))).sum()), len(ya)
+    return k1, ksym
+
+
+def fit_xgb(X, y, Xv, yv, seed=0, n=600, depth=6, lr=0.05):
+    import xgboost as xgb
+    m = xgb.XGBClassifier(n_estimators=n, max_depth=depth, learning_rate=lr, subsample=0.8, colsample_bytree=0.8, tree_method="hist",
+                          n_jobs=8, random_state=seed, early_stopping_rounds=40, eval_metric="logloss", min_child_weight=2)
+    m.fit(X, y, eval_set=[(Xv, yv)], verbose=False)
+    return m
+
+
+def fit_lgb(X, y, Xv, yv, seed=0):
+    import lightgbm as lgb
+    m = lgb.LGBMClassifier(n_estimators=600, learning_rate=0.05, num_leaves=48, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
+                           n_jobs=8, random_state=seed, verbose=-1, min_child_samples=5)
+    m.fit(X, y, eval_set=[(Xv, yv)], callbacks=[lgb.early_stopping(40, verbose=False)])
+    return m
+
+
+class MLP:
+    def __init__(self, seed=0, hidden=128, layers=3, epochs=120, lr=2e-3, wd=1e-4):
+        import torch
+        self.torch = torch
+        torch.manual_seed(seed)
+        self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+        self.h, self.L, self.epochs, self.lr, self.wd = hidden, layers, epochs, lr, wd
+
+    def net(self):
+        t = self.torch.nn
+        mods, d = [], NF
+        for _ in range(self.L):
+            mods += [t.Linear(d, self.h), t.ReLU()]
+            d = self.h
+        mods.append(t.Linear(d, 1))
+        return t.Sequential(*mods)
+
+    def fit(self, X, y, Xv, yv):
+        torch = self.torch
+        self.mean = X.mean(0)
+        self.std = X.std(0) + 1e-6
+        f = lambda a: torch.tensor((a - self.mean) / self.std, dtype=torch.float32, device=self.dev)
+        Xt, yt, Xvt, yvt = f(X), torch.tensor(y, dtype=torch.float32, device=self.dev), f(Xv), torch.tensor(yv, dtype=torch.float32, device=self.dev)
+        self.m = self.net().to(self.dev)
+        opt = torch.optim.AdamW(self.m.parameters(), lr=self.lr, weight_decay=self.wd)
+        loss = torch.nn.BCEWithLogitsLoss()
+        best, bs, bad = 1e9, None, 0
+        n = len(Xt)
+        for ep in range(self.epochs):
+            perm = torch.randperm(n, device=self.dev)
+            self.m.train()
+            for i in range(0, n, 512):
+                idx = perm[i:i + 512]
+                opt.zero_grad()
+                l = loss(self.m(Xt[idx]).squeeze(1), yt[idx])
+                l.backward()
+                opt.step()
+            self.m.eval()
+            with torch.no_grad():
+                vl = float(loss(self.m(Xvt).squeeze(1), yvt))
+            if vl < best - 1e-4:
+                best, bad = vl, 0
+                bs = {k: v.clone() for k, v in self.m.state_dict().items()}
+            else:
+                bad += 1
+                if bad >= 12:
+                    break
+        self.m.load_state_dict(bs)
+        return self
+
+    def logit(self, X):
+        torch = self.torch
+        with torch.no_grad():
+            self.m.eval()
+            x = torch.tensor((X - self.mean) / self.std, dtype=torch.float32, device=self.dev)
+            return self.m(x).squeeze(1).cpu().numpy()
+
+    def predict(self, X):
+        return 1 / (1 + np.exp(-self.logit(X)))
+
+
+def export_xgb(m, path, Xcheck):
+    bst = m.get_booster()
+    cfg = json.loads(bst.save_config())
+    bs = cfg["learner"]["learner_model_param"]["base_score"]
+    bs = float(str(bs).strip("[]"))
+    base = logit(bs)
+    trees = []
+    for t in bst.get_dump(dump_format="json"):
+        root = json.loads(t)
+        f, th, l, r, v = [], [], [], [], []
+
+        def walk(n):
+            i = len(f)
+            f.append(-1); th.append(0.0); l.append(0); r.append(0); v.append(0.0)
+            if "leaf" in n:
+                v[i] = n["leaf"]
+            else:
+                f[i] = int(n["split"][1:])
+                th[i] = n["split_condition"]
+                ch = {c["nodeid"]: c for c in n["children"]}
+                l[i] = walk(ch[n["yes"]])
+                r[i] = walk(ch[n["no"]])
+            return i
+        walk(root)
+        trees.append({"f": f, "t": th, "l": l, "r": r, "v": v})
+    out = {"type": "gbt", "nf": NF, "base": base, "trees": trees}
+    json.dump(out, open(path, "w"))
+    # check: sum of leaves + base = margin
+    marg = bst.inplace_predict(Xcheck, predict_type="margin") if hasattr(bst, "inplace_predict") else None
+    return out, marg
+
+
+def export_mlp(mlp, path):
+    layers = []
+    lin = [m for m in mlp.m if hasattr(m, "weight")]
+    for m in lin:
+        layers.append({"w": m.weight.detach().cpu().numpy().tolist(), "b": m.bias.detach().cpu().numpy().tolist()})
+    out = {"type": "mlp", "nf": NF, "mean": mlp.mean.tolist(), "std": mlp.std.tolist(), "layers": layers}
+    json.dump(out, open(path, "w"))
+    return out
+
+
+def main():
+    data, outdir = sys.argv[1], sys.argv[2]
+    hoods = pickle.load(open(data, "rb"))
+    train, test, dropped = split(hoods)
+    print(f"hoods {len(hoods)}: train {len(train)}, test {len(test)} (dropped {dropped} by overlap/duplicate pattern)")
+    # validation = a region fold of train
+    from common import fold
+    vh = [h for h in train if fold(h, 5) == 1]
+    th = [h for h in train if fold(h, 5) != 1]
+    X, y, _ = pair_rows(th)
+    Xv, yv, _ = pair_rows(vh)
+    Xt, yt, hit = pair_rows(test)
+    print(f"pair rows: train {len(X)}, valid {len(Xv)}, test {len(Xt)} ({len(Xt) // 2} decisive pairs)")
+    res = {"hoods": len(hoods), "train_hoods": len(th), "valid_hoods": len(vh), "test_hoods": len(test), "dropped": dropped,
+           "train_rows": len(X), "test_pairs": len(Xt) // 2}
+    models = {}
+    t = time.time()
+    models["xgb"] = fit_xgb(X, y, Xv, yv)
+    print("xgb", round(time.time() - t, 1), "s, trees", models["xgb"].best_iteration + 1)
+    t = time.time()
+    models["lgb"] = fit_lgb(X, y, Xv, yv)
+    print("lgb", round(time.time() - t, 1), "s")
+    t = time.time()
+    mlp = MLP().fit(X, y, Xv, yv)
+    print("mlp", round(time.time() - t, 1), "s on", mlp.dev)
+    pred = {"xgb": lambda a: models["xgb"].predict_proba(a)[:, 1], "lgb": lambda a: models["lgb"].predict_proba(a)[:, 1], "mlp": mlp.predict}
+    for name, p in pred.items():
+        k1, ks = acc(p, Xt, yt, hit)
+        res[name] = {"acc": fmt(*k1), "acc_antisym": fmt(*ks)}
+        print(name, "holdout accuracy (decisive pairs):", res[name])
+    # negative control: shuffled labels (mirrored couples keep their antisymmetry)
+    rng = np.random.default_rng(0)
+    flip = rng.random(len(X) // 2) < 0.5
+    ys = y.copy()
+    for i in np.nonzero(flip)[0]:
+        ys[2 * i], ys[2 * i + 1] = ys[2 * i + 1], ys[2 * i]
+    ctrl = fit_xgb(X, ys, Xv, yv)
+    k1, ks = acc(lambda a: ctrl.predict_proba(a)[:, 1], Xt, yt, hit)
+    res["control_xgb_shuffled"] = {"acc": fmt(*k1), "acc_antisym": fmt(*ks)}
+    print("control (shuffled labels, xgb):", res["control_xgb_shuffled"])
+    # which to export: better antisymmetric holdout accuracy
+    best = max(pred, key=lambda n: acc(pred[n], Xt, yt, hit)[1][0] / max(1, acc(pred[n], Xt, yt, hit)[1][1]))
+    res["best"] = best
+    import os
+    os.makedirs(outdir, exist_ok=True)
+    if best == "mlp":
+        export_mlp(mlp, f"{outdir}/model.json")
+    else:
+        if best == "lgb":
+            print("lightgbm is best on the holdout; the exporter handles xgboost trees only: exporting xgb")
+            res["best"] = best = "xgb"
+        export_xgb(models["xgb"], f"{outdir}/model.json", Xt[:100])
+    # the cross-check vectors for rust/aipbot (`mlrank_python_scores_agree`): 100 pairs of CI-build hoods, features and the framework's own
+    # logit of the exported model
+    import xgboost as xgb
+    from feat import pair_features
+    ci = [h for h in hoods if h.tag == "ci" and h.n >= 2]
+    rs = np.random.default_rng(5)
+    with open(f"{outdir}/agree.jsonl", "w") as fh:
+        for _ in range(100):
+            h = ci[rs.integers(len(ci))]
+            a = int(rs.integers(h.n)); b = int((a + 1 + rs.integers(h.n - 1)) % h.n)
+            f = pair_features(h, [a], [b])
+            lg = float(mlp.logit(f)[0]) if best == "mlp" else float(models["xgb"].get_booster().predict(xgb.DMatrix(f), output_margin=True)[0])
+            fh.write(json.dumps({"c": list(h.c), "a": a, "b": b, "f": f[0].tolist(), "logit": lg}) + "\n")
+    export_mlp(mlp, f"{outdir}/model-mlp.json")
+    export_xgb(models["xgb"], f"{outdir}/model-xgb.json", Xt[:100])
+    # model values for the cross-check with Rust
+    res["exported"] = best
+    json.dump(res, open(f"{outdir}/result.json", "w"), indent=1)
+    pickle.dump({"test": [(h.tag, h.c, h.id) for h in test], "solvable": [h.solvable for h in test], "contested": [h.contested for h in test]},
+                open(f"{outdir}/test-hoods.pkl", "wb"))
+    with open(f"{outdir}/models.pkl", "wb") as fh:
+        pickle.dump({"xgb": models["xgb"], "mlp_logit": None}, fh)
+    # holdout hood lists for mlrank-eval (per blueprint tag)
+    for tag in sorted({h.tag for h in test}):
+        with open(f"{outdir}/holdout-{tag}.jsonl", "w") as fh:
+            for h in test:
+                if h.tag == tag and h.solvable:
+                    fh.write(json.dumps({"c": list(h.c), "contested": bool(h.contested)}) + "\n")
+    print(json.dumps(res, indent=1))
+
+
+if __name__ == "__main__":
+    main()

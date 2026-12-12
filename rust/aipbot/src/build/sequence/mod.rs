@@ -20,6 +20,7 @@ pub mod dry;
 pub mod edges;
 pub mod graph;
 pub mod machine_edges;
+pub mod mlrank;
 pub mod plan;
 pub mod planfile;
 pub mod procs;
@@ -80,6 +81,7 @@ pub fn main(args: &[String]) -> i32 {
         Some("verify") => run_verify(&args[1..]),
         Some("procs") => procs::main(&args[1..]),
         Some("repair") => repair::main(&args[1..]),
+        Some(c @ ("mlrank-gen" | "mlrank-eval" | "mlrank-dump")) => mlrank::main(c, &args[1..]),
         _ => Err(
             "usage: aipbot sequence plan|eval|static|verify ... (rust/aipbot/src/build/sequence/mod.rs)"
                 .into(),
