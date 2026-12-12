@@ -1,18 +1,21 @@
 //! Areas by dependency depth (the owner's design of 2026-12-12 evening; it replaces the straight-line equal split `areas::equal`).
 //!
-//! 1. Contract: every hard edge of the step graph gets a depth (`depth`): 3 = deep (a machine's parts and sources, pushed blocks,
+//! 1. Depth: every hard edge of the step graph gets a depth (`depth`): 3 = deep (a machine's parts and sources, pushed blocks,
 //!    observers and what they watch, a rail group's chain, a basin's walls and its water, a waterlogged block), 2 = medium (an attached
-//!    block and what it hangs on, a container and its contents), 1 = shallow (support, click, temporaries). Bucket and fill steps belong
-//!    to their cell. The deep edges, then the medium ones, are contracted by union-find (Kruskal order), a union only while the
-//!    cluster's difficulty stays under `CAP_SHARE` of one area's: a machine is one cluster unless it is larger than that (the hall of a
-//!    storage system, whose machines all touch, would else be one cluster); `Deep::cut_deep` counts the deep edges the areas cut.
-//! 2. Partition: the clusters (weight = the sum of their cells' `difficulty::cell_secs`, place = their mean column) are cut into N by
-//!    recursive bisection on x or z; each cut is the plane, among those whose sides are within `SLACK` of one area's difficulty of the
-//!    balanced share, that crosses the least edge weight (deep 8, medium 3, shallow 1, and 0.25 per face-adjacent cell pair, so a cut
-//!    is also short: areas stay compact). Then boundary clusters move from the heaviest area to a lighter neighbour while the spread
-//!    falls (`balance`).
-//! 3. Columns: a column (x, z) belongs to the area holding most of its cells; a column outside the blueprint to the nearest owned one
-//!    (`Split::cols`): where an area may raise a pillar of temporary blocks.
+//!    block and what it hangs on, a container and its contents), 1 = shallow (support, click, temporaries).
+//! 2. Contract: areas are made of whole columns (x, z): a bot works from the ground and from its own blocks, never from another area's,
+//!    so an area must be a region (cell-level clusters interleaved and left a quarter of the steps without a legal stance). The columns
+//!    joined by deep edges, then medium ones, are united (Kruskal order: deeper first, edges between two circuit blocks first, short
+//!    before long, so clusters grow as compact blobs) while the cluster's difficulty stays under `CAP_SHARE` of one area's: a machine
+//!    is one cluster unless it is larger than that (a storage hall's machines all touch); `Deep::cut_deep` counts the deep edges cut.
+//! 3. Partition: the clusters (weight = their cells' difficulty, place = their weighted mean column) are cut into N by recursive
+//!    bisection on x or z, each plane the one, among those within `SLACK` of one area's difficulty of the balanced share, that crosses
+//!    the least edge weight (deep 8, medium 3, shallow 1, 0.25 per face-adjacent cell pair: cuts are short, areas compact). Then
+//!    `connect` (a piece of an area cut off from its largest piece joins the neighbour it shares most with) and `balance` (diffusion:
+//!    a boundary cluster moves to its lightest neighbouring area when that narrows the pair's difference) alternate.
+//!    `deep_from` with the last round's areas skips the bisection: `make2` refines its areas on measured costs.
+//! 4. Columns: `Split::from_cells`, the area holding most of a column's cells owns it (where the area may raise a pillar).
+//! 5. `reclick`: a cell clicked on another area's block takes, where it can, an own-area face that stands earlier (a seam removed).
 
 use super::areas::Split;
 use super::edges::{add, click_mask, why, Graph, Model, Step, FACES};

@@ -30,7 +30,43 @@ the fewest crossing cell edges within 12 % of balance. Each area's queue is the 
 dependencies are, per other area, the last queue index it waits for (through gates). Any interleaving that honours them is a linear
 extension: it cannot deadlock (`verify::interleave` checks it).
 
-## File format (`AIPORDER 1`, `planfile.rs` holds the full spec)
+## The owner's pipeline: `aipbot sequence plan --bots N` (plan file version 2, 2026-12-12 evening)
+
+The owner's design replaces the straight-line equal split: blueprint -> dependency analyser -> order -> areas cut where dependencies are
+shallow, balanced on difficulty -> seams scheduled so no bot waits long -> per area the placement procedure. Code (`sequence/`):
+`areas_deep.rs`, `difficulty.rs`, `stance.rs`, `schedule.rs`, `planfile.rs`, `make2` in `mod.rs`. `--split equal` keeps the old split
+as a baseline; `PLAN2_DEBUG=1` prints each round, the largest waits, the waits by edge kind and the critical path.
+
+1. **Areas by dependency depth** (`areas_deep`): hard edges get a depth (deep: machine parts/sources, pushes, observers, rails, basins,
+   waterlogging; medium: attachments, contents; shallow: support, click, temporaries). Areas are made of whole columns (a cell-level
+   partition interleaved areas and left a quarter of the steps without a legal stance: forced 97k vs 28k). Columns joined by deep, then
+   medium edges are united deepest / circuit-to-circuit / shortest first, up to 15 % of an area's difficulty per cluster; the clusters are
+   cut by recursive x/z bisection at the least crossing edge weight within 5 % of balance; then connectivity repair and a diffusion
+   balancer. A machine smaller than the cap is never cut (`order_plan2_deep_never_cuts_a_machine`); the storage hall's machines all
+   touch, so on main storage the cap cuts about a third of the deep edges (`cut_deep`).
+2. **Difficulty** (`difficulty.rs`, seconds): place 0.75 (+ circuit 0.5, + orientation 0.35), bucket 1.5, fill 4.0, temporary block or
+   rail = place + dig 0.75, walking 0.25 per block. Place and walk are the owner's figures; the rest are estimates, not measured.
+   Round 1 balances on this prior. Each later round charges every cell what it cost in the round before (its steps plus the
+   temporaries, pillar blocks and walking before it), averages over rounds, and moves boundary clusters of the previous areas
+   (`deep_from`): 5 rounds, the one with the lowest spread is kept. Spread = (max - min) / mean of the areas' `stats difficulty`.
+3. **Stances** (`stance.rs`): per step the feet cell, greedy cover (most upcoming steps from one stance, nearest, ending toward the
+   middle), standable at that point of the area's order; temporaries of the order count as the area's own blocks (pillar-jump: a
+   temporary on the block under it is placed by jumping; dig-down from on top). `forced` = steps with no legal stance found.
+4. **Seams** (`schedule.rs`): the N queues are simulated with the step durations (a step starts when its bot is free and every `b:i`
+   it waits for is done). `reclick` first removes seams made by choice (a cell clicked on another area's block gets an own-area face
+   that stands earlier). Mitigation rounds: `list_order` (a blocked bot takes the next step within 256 of its queue whose predecessors
+   are done; the new global order = simulated starts) and `prioritise` (every node's deadline = its bot's unblocked time, lowered
+   through successors; topological order by deadline); a round is kept when the finish time falls. Both give linear extensions
+   (`consistent`), so the seams cannot deadlock. The graph's critical path is 600-1000 s on main storage: the waits come from the
+   queue order and the imbalance, not from the dependencies.
+5. **Crew size**: `--bots 1,8,12,16,24,32,50` plans each size and prints one PLAN2 line each.
+
+PLAN2 line: `cells bots steps stances blocks_per_stance walk_per_block difficulty_min difficulty_max seam blocked_s_total
+blocked_s_worst finish_s secs`, then `split spread blocked_share wait_max busy_s cut_deep forced pillars unordered stuck`.
+`walk_per_block` = blocks walked per placed block (P, B); `blocked_s_worst` = the largest total wait of one bot; `blocked_share` =
+blocked / busy over all bots; `secs` = wall time (12 threads).
+
+## File format (`AIPORDER 1` and `2`, `planfile.rs` holds the full spec)
 
 ```
 AIPORDER 1 / size sx sy sz / summary ... / temp_block NAME
@@ -40,6 +76,11 @@ area <a> <n> <x0> <z0> <x1> <z1>         then n lines, in order:
                                         b:i = wait until area b has done its steps 0..=i
 end
 ```
+
+Version 2 (`aipbot sequence plan --bots N --out`): a `bots N` line after `size`; step lines `<K> <x> <y> <z> <face> <sx> <sy> <sz>
+[<b>:<i>,...]` (sx sy sz = the stance feet cell; T with the stance on its own cell = pillar-jump, U with the stance on the cell above =
+dig down from on top; the stance plan's own pillar blocks are T/U steps too); after each area's steps `stats steps=S stances=T walk=W
+difficulty=D`. The reader takes both versions.
 
 ## Numbers (2026-12-12)
 
