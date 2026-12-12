@@ -74,6 +74,8 @@ const members = {
         const view = await this._call('create_construct', { file: f.file, placement: { pos, rotation: p.rotation || 'NONE', mirror: p.mirror || 'NONE' }, bots, name, dim: dimOf(p) });
         view.syncmatica = { id: p.id, hash: p.hash, ignoredSubRegions: p.subRegions || 0 };
         this.jobs.set(view.id, view);
+        // the host starts a construct job at creation: "Create" without start pauses it at once (2026-12-13: start:false still ran)
+        if (spec.start === false) { try { return await this.pauseJob(view.id); } catch (e) { this.note('warn', `job ${view.id}: created, but not paused (${e.message})`); } }
         return view;
     },
 

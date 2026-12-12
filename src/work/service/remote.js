@@ -184,6 +184,7 @@ class RemoteWorkService extends EventEmitter {
                 await this._connect(this._sockPath); this.note('info', 'bot host connection back');
                 // a restarted host starts empty: give it the roster of its state.json again (a host that kept running answers conflict: attached)
                 if (this._restored) await this.restore().catch((e) => this.note('warn', `bot host restore after the reconnect: ${e.message}`));
+                this._refreshJobs().catch(() => {});
             } catch (_) { if (this._sock) { try { this._sock.destroy(); } catch (_) { /* gone */ } this._sock = null; } this._retry(); }
         }, 2000);
         this._retrying.unref?.();
@@ -487,6 +488,15 @@ class RemoteWorkService extends EventEmitter {
             if (this.shared && e.code === 'conflict') { this.note('info', 'attached to the running bot host: its bots and jobs are kept'); return { attached: true }; }
             throw e;
         }
+    }
+    /** After a reconnect the mirror of the jobs may be stale (2026-12-13: a job shown as cancelled was running in the restarted host, so it could be neither deleted nor
+     *  replaced): every mirrored job is asked for again; one the host no longer has is dropped. */
+    async _refreshJobs() {
+        for (const id of [...this.jobs.keys()]) {
+            try { const v = await this._call('job_detail', { id: String(id) }); if (v && v.id) this.jobs.set(v.id, { ...this.jobs.get(id), ...v }); }
+            catch (e) { if (e && e.status === 404) this.jobs.delete(id); }
+        }
+        this.emit('change');
     }
     save() { return this._call('save', {}); }
 
