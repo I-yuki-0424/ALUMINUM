@@ -1,0 +1,12 @@
+{
+ "tags": [
+  "ci"
+ ],
+ "hoods": 695,
+ "train_rows": 334,
+ "valid_rows": 50,
+ "trees": 600,
+ "device": "cuda",
+ "fit_seconds": 4.1,
+ "valid_acc": "100.0% [86.7, 100.0] (n=25)"
+}
