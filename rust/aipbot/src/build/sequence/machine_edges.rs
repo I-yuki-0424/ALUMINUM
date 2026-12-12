@@ -453,7 +453,15 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
             && !watched.contains(&b)
             && super::edges::FACES.iter().all(|d| {
                 let n = add(b, *d);
-                *d == [0, 1, 0] || m.at(n).is_none_or(|j| !conducts_near(m.name(j)))
+                *d == [0, 1, 0]
+                    || m.at(n).is_none_or(|j| {
+                        if m.name(j) == "observer" {
+                            // an observer beside it neither watches it (`watched`) nor outputs into it
+                            m.prop(j, "facing").and_then(dir).is_none_or(|f| add(n, [-f[0], -f[1], -f[2]]) != b)
+                        } else {
+                            !conducts_near(m.name(j))
+                        }
+                    })
             })
     };
     let free = |p: rails::P| {
@@ -468,8 +476,24 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
     st.rail_groups += seq.steps.iter().filter(|s| !s.temps.is_empty()).count();
     st.rail_failed += seq.failed.len();
     if std::env::var("SEQ_RAILDBG").is_ok() {
-        for f in &seq.failed {
+        for (k, f) in seq.failed.iter().enumerate() {
             eprintln!("RAILFAIL {f:?}");
+            if k < 8 || (f[1] == 53 && f[0] <= 6) {
+                // why no temporary rail: each side cell, what stands there and under it
+                for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
+                    let q = add(*f, d);
+                    let b = add(q, [0, -1, 0]);
+                    let nm = |c: Cell| m.at(c).map_or("air", |i| m.name(i));
+                    let around: Vec<&str> = super::edges::FACES.iter().map(|e| nm(add(b, *e))).collect();
+                    eprintln!(
+                        "  side {q:?} {} free={} below {} support_ok={} around_below={around:?}",
+                        nm(q),
+                        free(q),
+                        nm(b),
+                        support_ok(b)
+                    );
+                }
+            }
         }
     }
     // every rail event (a temporary rail in, a target, a temporary rail out) after the last event on each cell within REACH of it: steps
