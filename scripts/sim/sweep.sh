@@ -34,9 +34,7 @@ JOBS=$(( JOBS / LCPU )); [ "$JOBS" -ge 1 ] || JOBS=1; PC_JOBS=$(( PC_JOBS / LCPU
 OUTROOT=$AIP_DATA/t26/out; OUT=$OUTROOT/sweep-$LABEL
 SIMCI=$AIP_DATA/simci; SRC=${CI_SRC:-$SIMCI/repo}; CI_HOME=${CI_HOME:-$OUTROOT/simci}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
 CAPTURE=$OUTROOT/simrec/capture-1.21.1.jsonl
-HOST=${FORGEAIP_PC:-sigure@100.120.92.113}; KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/vps-to-pc}; PCROOT=/root/aip/sweep
-SSH=(ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -i "$KEY" "$HOST")
-PCSH=("${SSH[@]}" 'wsl.exe -d Ubuntu-24.04 -- bash -s')   # a script on stdin, run as root in WSL
+. "$HERE/scripts/sim/pc-lib.sh"; PCROOT=/root/aip/sweep   # HOST, KEY, SSH, PCSH, pc_ship (shared with scripts/sim/msbench-pc.sh)
 NM=${NODE_MODULES:-$HERE/node_modules}
 [ -n "${NODE_MODULES:-}" ] || [ -d "$NM/mineflayer" ] || NM=$(git -C "$HERE" worktree list --porcelain | awk 'NR==1{print $2}')/node_modules
 [ -d "$NM/mineflayer" ] || { echo "no usable node_modules at $NM" >&2; exit 2; }
@@ -114,16 +112,11 @@ pc_setup() {
   if ! echo 'docker info >/dev/null && echo pc-ok' | timeout 60 "${PCSH[@]}" 2>/dev/null | tr -d '\r' | grep -q pc-ok; then echo "down: no ssh or no docker" > "$OUT/pc.state"; return; fi
   printf '%s\n' "docker image inspect $NODE_IMG >/dev/null 2>&1 || docker pull -q $NODE_IMG >/dev/null" "mkdir -p $PCROOT/runs" \
     "find $PCROOT -mindepth 1 -maxdepth 1 -type d -mtime +3 ! -name runs ! -name $SHA ! -name nm-$nmh -exec rm -rf {} + ; true" | timeout 900 "${PCSH[@]}" >/dev/null 2>&1
-  ship() {   # ship <remote dir> <local dir> [tar args]: unless <remote dir>/.ok exists
-    local r=$1 d=$2; shift 2
-    echo "test -f $r/.ok && echo have" | timeout 60 "${PCSH[@]}" 2>/dev/null | tr -d '\r' | grep -q have && return 0
-    tar -C "$d" -cf - "$@" | gzip -1 | timeout 1800 "${SSH[@]}" "wsl.exe -d Ubuntu-24.04 -- bash -c \"rm -rf $r && mkdir -p $r && tar xzf - -C $r && touch $r/.ok\"" >/dev/null 2>&1
-  }
-  ship "$P" "$B" tree || { echo "down: shipping the tree failed" > "$OUT/pc.state"; return; }
+  pc_ship "$P" "$B" tree || { echo "down: shipping the tree failed" > "$OUT/pc.state"; return; }
   # env.list and sweep_line.sh come from THIS checkout: sent on every sweep (a cached tree keeps no stale copy)
   tar -C "$B" -cf - env.list sweep_line.sh | timeout 120 "${SSH[@]}" "wsl.exe -d Ubuntu-24.04 -- bash -c \"tar xf - -C $P\"" >/dev/null 2>&1 || { echo "down: shipping sweep_line.sh failed" > "$OUT/pc.state"; return; }
-  ship "$PCROOT/nm-$nmh" "$(dirname "$NM")" node_modules || { echo "down: shipping node_modules failed" > "$OUT/pc.state"; return; }
-  ship "$PCROOT/cap" "$(dirname "$CAPTURE")" "$(basename "$CAPTURE")" || { echo "down: shipping the capture failed" > "$OUT/pc.state"; return; }
+  pc_ship "$PCROOT/nm-$nmh" "$(dirname "$NM")" node_modules || { echo "down: shipping node_modules failed" > "$OUT/pc.state"; return; }
+  pc_ship "$PCROOT/cap" "$(dirname "$CAPTURE")" "$(basename "$CAPTURE")" || { echo "down: shipping the capture failed" > "$OUT/pc.state"; return; }
   # the PC's base: nm and capture linked in; the check: the aipbot binary's hash on both sides
   local want; want=$(sha256sum "$B/tree/rust/aipbot/bin/aipbot" | cut -c1-64)
   local got; got=$(printf '%s\n' "cd $P && ln -sfn $PCROOT/nm-$nmh/node_modules nm && ln -sfn $PCROOT/cap/$(basename "$CAPTURE") capture.jsonl && touch . && sha256sum tree/rust/aipbot/bin/aipbot | cut -c1-64" | timeout 120 "${PCSH[@]}" 2>/dev/null | tr -d '\r' | tail -1)

@@ -104,3 +104,52 @@ Blockers found and what was done:
    above 1 game minute per wall minute is the host (cpu 1 126 s in 1 888 s wall). A faster bench needs host speed (the survey of 7.7 M cells and the 50-bot planning), not the server.
 
 Never started: any `scripts/t26/*` world, any other container (`docker ps` is untouched; the containers are named `sim-ci-<id>-msb...-msbench`).
+
+## Running the bench on the owner's PC (2026-12-12)
+
+The VPS (12 cores) carries 18-35 load from parallel agents, so `speed` and every wall-time number of a bench there is distorted. The owner allows the PC (WSL Ubuntu 24.04, 16 threads; "if there's no
+instruction not to, you may use it"; nice 10, at most 14 threads of ours):
+
+```bash
+export MS_LITEMATIC=/mnt/data/forgeaip-play/schematics/main-storage/mainstorage-Original-ver1.litematic    # the VPS path; the script copies the file to the PC (once per content)
+MSBENCH_ON=pc BOTS=12 GAME_MIN=30 CAP=40 scripts/sim/msbench.sh      # or scripts/sim/msbench-pc.sh directly; same env, same ONE output line (+ host_rss_mb host_cpu_s pc_load on=pc)
+```
+
+`scripts/sim/msbench-pc.sh` (1) snapshots the working tree as `msbench.sh` does, (2) ships to the PC with the helpers of `sweep.sh` (now in `scripts/sim/pc-lib.sh`: `SSH`, `PCSH`, `pc_ship`) the tree
+(`/root/aip/data/msb/trees/<tree hash>`), the blueprint (`msb/bp-<hash>`, outside any repository), the flat world's `level.dat`, and sweep's `node_modules` and capture copies (`/root/aip/sweep`), each once per content,
+(3) starts `msbench.sh` there, detached, `AIP_DATA=/root/aip/data AIP_NATIVE=0 nice -n 10`, (4) polls, then fetches the line (stdout, same exit codes) and the logs to `$AIP_DATA/t26/out/msbench-pc/<job>/`
+(`msbench-fixed.log` = the test, `err` = msbench.sh's stderr, `load` = the PC's 1-minute load every 30 s, `env`, `tests.txt`, `run.env`). `msbench.sh` itself now takes its paths from `scripts/env.sh` (`AIP_DATA`) instead of `/mnt/data/forgeaip-play`.
+- **Build:** aipbot and forgeaip-sim are built on the PC in the `rust:1-bookworm` container (`AIP_NATIVE=0`, as on the VPS), not with the WSL cargo: the binaries run in the bookworm node image (glibc 2.36) and WSL's glibc 2.39 would not load there.
+  The first run pulls that image; the first bench of a tree builds (one at a time, `msbench.sh`'s `src.lock`; about 8 minutes on a loaded PC), the next ones of the same tree find the binaries current.
+- **Several at once:** a bench holds one of `MSBENCH_PC_THREADS / CI_CPUS` flock files (`/root/aip/data/msb/slots/N`; default 14 / 2 = 7) and waits for a free one (`N min: waiting-for-a-slot` every 5 minutes on stderr).
+  The wall cap `CAP` counts from the slot, not from the call. Ctrl-C / SIGTERM kills the job's process group and its container on the PC.
+- **Not in the repository:** the blueprint exists on the PC only under `/root/aip/data/msb/bp-<hash>/` (the owner's own machine, where the file came from).
+- **Politeness:** the bench and the build wrapper run at nice 10; containers are capped by `--cpus` (CI_CPUS=2). Docker containers do not inherit nice: the PC's own foreground work still wins only through the cpu cap.
+  Other agents use the PC too (the b2 sweeps, 12-27 containers at times): the PC's load was 22-41 during the runs below, so read `speed` with the `pc_load` column.
+
+### Proof: the same run on the VPS and on the PC
+
+`BOTS=4 GAME_MIN=10 REGION=138,0,138,233,56,233` (the same tree contents, VPS run of `a7331c20`, PC run of its successor that only differs in `scripts/sim/msbench-pc.sh`): the MSBENCH lines are identical in every game-time number
+(`placed=131 right=460605 rate=3.27 trip_s=194 idle_s=0 walk_s=621 climb_s=141 place_s=185 steady=7.14 startup_s=352 temps_per_block=4.58`) and so are both `[det]` lines of the log
+(`[det] t=12000 ea1aee38cb45535d` and `[det] 3251ec3dd226f0f4 (ticks 12686, the hash of every client's packets both ways)`); only `wall_s` differs (VPS 378 s at load 32, PC 269 s). The PC is a faithful second host for game-time results.
+
+### Load vs speed: the whole blueprint, current main, on the PC (2026-12-12 19:18-20:30)
+
+Whole blueprint, `GAME_MIN=30`, `CAP=40`, `CI_CPUS=2` each, all seven side by side on a PC with load 27-35 (mean per run in the table; the PC has 16 threads, other agents' sweeps ran meanwhile). Tree `c2ba97c02f89` (main `9a6f6b7d` + the PC wrapper). `rate` = placed per bot-minute over the run;
+`@15 min` = placed at 15 game minutes from the progress lines (equal game time for every crew size, since the capped runs stop at different minutes); `speed` = game minutes per wall minute.
+
+| bots | game min | placed | rate | steady | placed @15 min | per bot-min @15 | startup_s | speed | host rss MB | host cpu s | PC load | state |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 30.0 | 628 | 20.93 | 29.02 | 404 | 26.9 | 512 | 2.30 | 1019 | 470 | 35.0 | done |
+| 8 | 30.0 | 1386 | 5.78 | 7.86 | 840 | 7.0 | 480 | 1.24 | 1079 | 1081 | 31.3 | done |
+| 12 | 30.0 | 1442 | 4.01 | 5.44 | 738 | 4.1 | 480 | 0.98 | 1087 | 1271 | 33.3 | done |
+| 16 | 22.4 | 2359 | 6.58 | 10.23 | 1088 | 4.5 | 480 | 0.61 | 1102 | 1541 | 33.2 | capped |
+| 24 | 17.6 | 2059 | 4.87 | 8.92 | 1530 | 4.3 | 480 | 0.48 | 994 | 1666 | 32.1 | capped |
+| 32 | not finished (the agent hit its time limit before this row was filled in) |
+| 50 | 16.5 | 1926 | 2.33 | 4.51 | 1428 | 1.9 | 480 | 0.45 | 1194 | 1517 | 33.0 | capped |
+
+(`startup_s` is the first progress sample with a placement; the samples are 30 s of wall time apart, so 480 is "the first sample after 8 game minutes".)
+
+Reading it: the crew's total output per game minute rises to about 16-24 bots (1 530 blocks in 15 game minutes at 24 bots, 1 428 at 50) and then stops rising, while the per-bot rate falls from 27 (1 bot) to 7 (8) to 4 (12-24) to 1.9 (50) and the speed
+falls from 2.3 to 1.0 (12 bots) to 0.45 (50): every bot beyond about 12-16 adds host load and no output. Where load and speed balance at this PC load: 8-12 bots (speed 1.0-1.2, a 30-game-minute run in 25-30 wall minutes); 24 and 50 bots need 2x the wall time per game minute for no more blocks.
+Host rss is about 1 GB at every crew size (the world and the blueprint dominate, not the bots); the host's cpu seconds grow with the crew (470 s for 30 game minutes of 1 bot, 1 666 s for 17.6 min of 24). The speed column is at PC load 27-35 on 16 threads: on an idle PC every speed is higher (the VPS-measured 1.38 at 12 bots and 4.0 at 1 bot, load 33, are the same order).
