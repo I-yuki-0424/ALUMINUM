@@ -104,3 +104,35 @@ Blockers found and what was done:
    above 1 game minute per wall minute is the host (cpu 1 126 s in 1 888 s wall). A faster bench needs host speed (the survey of 7.7 M cells and the 50-bot planning), not the server.
 
 Never started: any `scripts/t26/*` world, any other container (`docker ps` is untouched; the containers are named `sim-ci-<id>-msb...-msbench`).
+
+## Comparison targets: six fixed regions x crew sizes (`scripts/sim/msbench-set.sh`, 2026-12-12)
+
+The whole-blueprint run measures the start-up, and one number hides which kind of cell a builder change helps. So six boxes of the blueprint are fixed in advance, each 3 100-4 100 blocks, each chosen for
+its content, and `scripts/sim/msbench-set.sh` runs `msbench.sh` over regions x crew sizes (default 1, 4, 12 bots; 30 game minutes) into one TSV; `--compare A B` prints the A/B table with ratios, so the new
+builder path (planner `build/sequence`, executor `build/line`, `BUILD_PLAN`) can be judged the minute it lands. The runs go to the owner's PC (`MSBENCH_ON=pc`, `scripts/sim/msbench-pc.sh`, branch msbench-pc: it
+ships the tree and the blueprint, builds and runs there at nice 10, up to `PAR` = 6 runs at once with 2 cpus each); the VPS starts none. The blueprint is copied to the PC and never into the repository (public).
+
+Found offline with `scripts/sim/msb_regions.py BLUEPRINT BOX...` (what a box holds: kinds, rails by kind/shape/side by side/corners, containers, water, cells with nothing under them, cells with 29-40 open cells under them)
+and a prefix-sum scan of the 369 x 57 x 369 blueprint for boxes of 3 000-8 000 blocks that maximise one kind of content. Boxes are in blueprint cells (`REGION`, inclusive, from the enclosing box's minimum corner; the lowest
+layer that holds a block is y = 1). The structure is symmetric (sorter rows, rail arms repeat), so each region is the first copy. **There is no plain area in this blueprint**: no box has more than 24 % plain blocks that stand
+on a block (the glass, concrete and slab floors hang in the air); R1 is the box with the most plain blocks (79 % of its cells are not redstone parts, containers, rails or water) and the fewest hard kinds.
+
+| region | box (x0,y0,z0,x1,y1,z1) | blocks | what it is for | hard kinds in it |
+| --- | --- | --- | --- | --- |
+| R1 plain | 168,0,176,191,56,199 | 3 118 | glass 611, quartz slab 553, soul soil 398, concrete 185, packed ice 167, quartz stairs 165 | 1 568 cells with nothing under them, 435 of them 29-40 up; observers 62, hoppers 61, water 112 (the central pool) |
+| R2 high | 180,30,156,227,40,187 | 3 434 | cells high over open air | 999 cells with 29-40 open cells under them (1 443 with nothing under them); chests 222, hoppers 200, observers 213, sticky pistons 159 |
+| R3 rails | 156,12,192,203,30,235 | 4 038 | powered + activator rails, parallel tracks, ascending rails, curves and corners | rails 291 (207 powered, 36 activator, 48 curves), 160 side by side, 82 ascending, 48 curves; hoppers 229, observers 271, repeaters 172, chests 131, pistons 220; 1 205 cells with nothing under them, 228 of them 29-40 up |
+| R4 sorter | 48,1,156,71,21,167 | 3 560 | a sorter row | hoppers 840, chests 552, barrels 384, repeaters 336, comparators 72, droppers 72; 24 containers with items (the filters) |
+| R5 machine | 124,1,192,163,56,211 | 3 326 | piston / observer / slime-honey machine | sticky pistons 332, pistons 100, piston heads 60, observers 517, slime 20, honey 12, hoppers 210, repeaters 151, comparators 110, note blocks 160 |
+| R6 water | 164,47,164,207,56,207 | 3 641 | water cells with their walls | water 236, bubble columns 32, slime 31, honey 8, rails 180 (powered, side by side), observers 324, redstone wire 280; glass 775, concrete 541, packed ice 345 |
+
+Run (the PC does the work; `LABEL` names the folder `t26/out/msbench-set/LABEL/`: `summary.tsv`, `runs/<region>-b<bots>.{line,err,log}`):
+
+```bash
+scripts/sim/msbench-set.sh old-9a6f6b7d                                    # 6 regions x 1, 4, 12 bots, 30 game minutes, 6 runs at once on the PC (runs that have a line are skipped; FORCE=1)
+BUILD_PLAN=line scripts/sim/msbench-set.sh new-<sha>                       # extra env goes to the builder: BUILD_PLAN, BENCH_ENV="SIM_FAST=1 ..."; REGIONS="R3 R4" BOTS_LIST="12" JUDGE=1 narrow it
+scripts/sim/msbench-set.sh --compare old-9a6f6b7d new-<sha>                # rate / steady / startup / temps per block of both, B/A ratios, geometric means per crew size
+```
+
+TSV columns: region, bots, rate (placed per bot-minute of game time), steady (after the first placement), startup_s (game seconds to the first placement), temps_per_block, placed, right / wrong / judged
+(only with `JUDGE=1`: build_t's cell-by-cell judge, columns empty otherwise), trip_s, idle_s, walk_s, climb_s, place_s (bot-seconds), wall_s, speed, game_min, state, exit.

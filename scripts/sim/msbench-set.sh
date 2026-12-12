@@ -5,6 +5,7 @@
 #   scripts/sim/msbench-set.sh LABEL                  run the set (runs that already have a line in the label's folder are skipped; FORCE=1 runs them again)
 #   scripts/sim/msbench-set.sh --compare A B          the A/B table of two labels: per (region, bots) rate, steady, startup, temps per block, B/A ratios, geometric means
 #   scripts/sim/msbench-set.sh --regions              the regions and their boxes
+#   scripts/sim/msbench-set.sh --summary LABEL        rebuild the TSV from the runs that have a line (a set still running or stopped), as a table
 #   scripts/sim/msbench-set.sh --table LABEL          the TSV of a label, as a table
 # Regions (box = x0,y0,z0,x1,y1,z1 in blueprint cells, msbench.sh's REGION; found offline by scripts/sim/msb_regions.py, content in the unit page):
 #   R1 plain blocks (glass, quartz slabs and stairs, soul soil, concrete)   R2 high cells over open air (29-40 up)   R3 powered/activator rails, parallel and ascending
@@ -20,7 +21,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 declare -A BOX=(
   [R1]=168,0,176,191,56,199      # plain: glass, quartz slabs and stairs, soul soil, concrete (3 118 blocks; half of them have nothing under them)
   [R2]=180,30,156,227,40,187     # high cells: 999 cells with 29-40 open cells under them (3 434 blocks)
-  [R3]=40,1,96,95,21,147         # rails: 671 powered + 279 activator, 850 side by side, 56 ascending (3 601 blocks)
+  [R3]=156,12,192,203,30,235     # rails: 207 powered + 36 activator, 160 side by side, 82 ascending, 48 curves + 81 corners (4 038 blocks)
   [R4]=48,1,156,71,21,167        # sorter row: 840 hoppers, 336 repeaters, 72 comparators, 552 chests, 384 barrels (3 560 blocks)
   [R5]=124,1,192,163,56,211      # machine: 332 sticky pistons, 100 pistons, 517 observers, 20 slime, 12 honey (3 326 blocks)
   [R6]=164,47,164,207,56,207     # water: 236 water, 32 bubble columns, 31 slime, with glass, concrete and ice walls (3 641 blocks)
@@ -55,7 +56,7 @@ for k in keys:
           f'{fm(g(ra, "startup_s"), 9, 0)} {fm(g(rb, "startup_s"), 9, 0)} | {fm(g(ra, "temps_per_block"), 11)} {fm(g(rb, "temps_per_block"), 6)} | {fm(g(ra, "wall_s"), 6, 0)} {fm(g(rb, "wall_s"), 6, 0)}')
     for c in ('rate', 'steady'):
         x, y = g(ra, c), g(rb, c)
-        if x and y: gm.setdefault((c, k[1]), []).append(y / x)
+        if x and y and not star(ra).strip() and not star(rb).strip(): gm.setdefault((c, k[1]), []).append(y / x)
 for (c, bots), v in sorted(gm.items(), key=lambda t: (t[0][1], t[0][0])):
     print(f'geometric mean of B/A {c:6} bots={bots:>2}: {math.exp(sum(math.log(x) for x in v) / len(v)):.2f}x over {len(v)} regions')
 PY
@@ -93,7 +94,7 @@ for r in regions:
         lp = f'{d}/runs/{tag}.log'
         if os.path.exists(lp):
             m = re.findall(r'\[judge\] (\d+) cells checked; WRONG (\d+)', open(lp, errors='replace').read())
-            if m: checked, wrong = int(m[-1][0]), int(m[-1][1])
+            if m and int(m[-1][0]) > 0: checked, wrong = int(m[-1][0]), int(m[-1][1])      # JUDGE=0 prints `0 cells checked`
         g = lambda k: kv.get(k, '')
         right = '' if checked is None else str(checked - wrong)
         rows.append('\t'.join([r, b, g('rate'), g('steady'), g('startup_s'), g('temps_per_block'), g('placed'), right, '' if wrong is None else str(wrong), '' if checked is None else str(checked),
@@ -105,6 +106,7 @@ PY
 case ${1:-} in
   --regions) for r in $ALL; do echo "$r ${BOX[$r]}"; done; exit 0 ;;
   --compare) [ $# = 3 ] || { sed -n 2,6p "$0"; exit 2; }; compare "$2" "$3"; exit $? ;;
+  --summary) summarize "${2:?label}"; column -t -s $'\t' "$OUTBASE/$2/summary.tsv"; exit $? ;;   # (re)build the TSV from the runs that have a line: a set that is still running or was stopped
   --table) column -t -s $'\t' "$OUTBASE/${2:?label}/summary.tsv"; exit $? ;;
   ''|-h|--help) sed -n 2,28p "$0"; exit 2 ;;
 esac
