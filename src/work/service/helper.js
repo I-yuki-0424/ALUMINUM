@@ -12,7 +12,12 @@ const KITS = require('../operator/kits');
 const KINDS = Object.freeze(['materials', 'mining', 'travel']);
 const BODY_KEYS = new Set(['kind', 'placement', 'bot', 'x', 'y', 'z', 'bots']);
 const DIM = 'minecraft:overworld';
-const MAX_CHESTS = 150, RADIUS = 32, STEP = 4, MAX_SPOTS = 60;
+const MAX_CHESTS = 150, RADIUS = 32, STEP = 4, MAX_SPOTS = 60, MAX_PLACED = 20;
+const CONTAINERS = ['minecraft:chest', 'minecraft:trapped_chest', 'minecraft:barrel', '#minecraft:shulker_boxes'];
+const isInt = Number.isInteger;
+/** An entry of helper.json's `placed` list: only integers may later go into a command. */
+const goodEntry = (e) => !!e && typeof e === 'object' && typeof e.key === 'string' && typeof e.kind === 'string' && Array.isArray(e.sites) && e.sites.every((n) => typeof n === 'string')
+    && Array.isArray(e.chests) && e.chests.every((c) => c && isInt(c.x) && isInt(c.y) && isInt(c.z)) && !!e.rect && ['x0', 'x1', 'z0', 'z1'].every((k) => isInt(e.rect[k])) && isInt(e.y);
 const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); });
 const clean = (r) => String(r).replace(/\x1b\[[0-9;]*m/g, '');
 const passed = (r) => /Test passed/i.test(clean(r));
@@ -31,9 +36,15 @@ class HelperPart {
     _helperCfg() {
         if (!this._hcfg) {
             let d = {}; try { d = JSON.parse(fs.readFileSync(path.join(this.o.dataDir, 'helper.json'), 'utf8')); } catch (_) { /* none yet: both off */ }
-            this._hcfg = { cheats: d.cheats === true, enabled: d.cheats === true && d.enabled === true };
+            this._hcfg = { cheats: d.cheats === true, enabled: d.cheats === true && d.enabled === true, placed: (Array.isArray(d.placed) ? d.placed : []).filter(goodEntry).slice(-MAX_PLACED) };
         }
         return this._hcfg;
+    }
+
+    /** helper.json: the two switches and the memory of what the helper placed (`placed`, newest last). */
+    _helperSave() {
+        const c = this._helperCfg();
+        fs.writeFileSync(path.join(this.o.dataDir, 'helper.json'), JSON.stringify({ cheats: c.cheats, enabled: c.enabled, placed: c.placed }), { mode: 0o600 });
     }
 
     /** { cheats, enabled, active, busy, last, kinds, rcon }: what the Helper page shows. */
@@ -47,11 +58,11 @@ class HelperPart {
         need(b && typeof b === 'object' && !Array.isArray(b), 'a JSON object: { cheats, enabled }');
         for (const k of Object.keys(b)) need(k === 'cheats' || k === 'enabled', `unknown field ${String(k).slice(0, 20)}`);
         for (const k of ['cheats', 'enabled']) need(b[k] === undefined || typeof b[k] === 'boolean', `${k}: true or false`);
-        const c = this._helperCfg(), next = { cheats: b.cheats === undefined ? c.cheats : b.cheats, enabled: b.enabled === undefined ? c.enabled : b.enabled };
+        const c = this._helperCfg(), next = { cheats: b.cheats === undefined ? c.cheats : b.cheats, enabled: b.enabled === undefined ? c.enabled : b.enabled, placed: c.placed };
         if (!next.cheats) next.enabled = false;
         need(!(b.enabled === true && !next.cheats), 'turn on "Debug cheats" for this world first', 409);
         this._hcfg = next;
-        fs.writeFileSync(path.join(this.o.dataDir, 'helper.json'), JSON.stringify(next), { mode: 0o600 });
+        this._helperSave();
         this.note('info', `helper: debug cheats ${next.cheats ? 'ON' : 'off'}, helper chests ${next.enabled ? 'ON' : 'off'}`);
         return this.helperState();
     }
@@ -87,7 +98,7 @@ class HelperPart {
     _helperEnd(plan, r) {
         this._helperBusy = false;
         this._helperLast = { at: Date.now(), kind: plan.kind, state: r.ok ? 'done' : 'failed', label: plan.title, ...r };
-        this.note(r.ok ? 'info' : 'warn', r.ok ? `helper: ${plan.title} placed: ${r.sites.join(', ')} at ${r.pos.x} ${r.pos.y} ${r.pos.z}${r.untagged ? ` (${r.untagged} not tagged: ${r.why})` : ''}` : `helper: ${plan.title} failed: ${r.error}`);
+        this.note(r.ok ? 'info' : 'warn', r.ok ? `helper: ${plan.title} placed: ${r.sites.join(', ')} at ${r.pos.x} ${r.pos.y} ${r.pos.z}${r.untagged ? ` (${r.untagged} not tagged: ${r.why})` : ''}${r.replaced ? ` (replaced: ${r.replaced})` : ''}` : `helper: ${plan.title} failed: ${r.error}`);
     }
 
     /** Everything decided before the first command: the items, the packing, the anchor, the box to keep clear of. */
@@ -142,7 +153,7 @@ class HelperPart {
         }
         need(anchor, 'give x and z (or choose a bot that is online)');
         int(anchor.x, 'x'); int(anchor.z, 'z');
-        return { kind: b.kind, title, items, chestSlots, nCh, stacks, boxes: packed.boxes.length, anchor, y0, yHint, avoid, skipped, packed };
+        return { kind: b.kind, key: b.kind === 'materials' ? b.placement : b.kind, title, items, chestSlots, nCh, stacks, boxes: packed.boxes.length, anchor, y0, yHint, avoid, skipped, packed };
     }
 
     // ---- placing ---------------------------------------------------------------------------------------------------------------------
@@ -156,14 +167,19 @@ class HelperPart {
         const R = (c) => this._hrcon(c), test = async (x, y, z, what) => passed(await R(`execute if block ${x} ${y} ${z} ${what}`));
         const lay0 = SK.layout(plan.nCh, { x: 0, y: 0, z: 0 }, 's'), fw = lay0.rect.x1 - lay0.rect.x0 + 1, fd = lay0.rect.z1 - lay0.rect.z0 + 1;
         // the chunks of the search area: those not loaded and not force-loaded by anyone are force-loaded for the time of the work and released after
-        const added = [], cx0 = Math.floor((plan.anchor.x - RADIUS - 2) / 16), cx1 = Math.floor((plan.anchor.x + RADIUS + fw + 2) / 16), cz0 = Math.floor((plan.anchor.z - RADIUS - 2) / 16), cz1 = Math.floor((plan.anchor.z + RADIUS + fd + 2) / 16);
-        try {
-            for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) {
-                if (passed(await R(`execute if loaded ${cx * 16 + 8} 64 ${cz * 16 + 8}`))) continue;
+        const added = [];
+        const load = async (xa, xb, za, zb) => {                             // force-load the chunks of a box that are not loaded (released in the finally below)
+            const n0 = added.length;
+            for (let cx = Math.floor(xa / 16); cx <= Math.floor(xb / 16); cx++) for (let cz = Math.floor(za / 16); cz <= Math.floor(zb / 16); cz++) {
+                if (added.some((a) => a[0] === cx * 16 + 8 && a[1] === cz * 16 + 8) || passed(await R(`execute if loaded ${cx * 16 + 8} 64 ${cz * 16 + 8}`))) continue;
                 await R(`forceload add ${cx * 16 + 8} ${cz * 16 + 8}`); added.push([cx * 16 + 8, cz * 16 + 8]);
             }
-            for (let i = 0; i < 20 && added.length && !passed(await R(`execute if loaded ${added[added.length - 1][0]} 64 ${added[added.length - 1][1]}`)); i++) await sleep(500);
-            if (added.length) await sleep(1500);
+            for (let i = 0; i < 20 && added.length > n0 && !passed(await R(`execute if loaded ${added[added.length - 1][0]} 64 ${added[added.length - 1][1]}`)); i++) await sleep(500);
+            if (added.length > n0) await sleep(1500);
+        };
+        try {
+            await load(plan.anchor.x - RADIUS - 2, plan.anchor.x + RADIUS + fw + 2, plan.anchor.z - RADIUS - 2, plan.anchor.z + RADIUS + fd + 2);
+            const replaced = await this._helperReplace(plan, R, test, load);
             let spot = await this._helperFind(plan, lay0, fw, fd, R, test);
             if (!spot) spot = await this._helperFlatten(plan, lay0, fw, fd, R, test);              // debug cheats are on (the helper runs only then): make the ground instead of giving up
             need(spot, `no free flat ground for ${plan.nCh} chest${plan.nCh > 1 ? 's' : ''} within ${RADIUS} blocks of ${plan.anchor.x} ${plan.anchor.z} (give x, y, z of a clear spot)`);
@@ -183,10 +199,66 @@ class HelperPart {
                 let ok = false; for (let t = 0; t < 3 && !ok; t++) { try { this.addSite(rec); ok = true; } catch (e) { why = why || e.message; await sleep(1500); } }
                 if (ok) sites.push(name); else untagged++;
             }
-            this._helperEnd(plan, { ok: true, sites, untagged, ...(why ? { why } : {}), pos: { x: spot.x, y: spot.y, z: spot.z }, chests: plan.nCh, stacks: plan.stacks, skipped: plan.skipped });
+            const c = this._helperCfg();                                     // remember what was placed: the next run for the same key replaces it
+            c.placed = c.placed.filter((e) => e.key !== plan.key);
+            c.placed.push({ kind: plan.kind, key: plan.key, sites: [...sites], chests: lay.chests.map((ch) => ({ x: ch.x, y: ch.y, z: ch.z, double: mats })), rect: { x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 }, y: spot.y, at: Date.now() });
+            c.placed = c.placed.slice(-MAX_PLACED);
+            try { this._helperSave(); } catch (e) { this.note('warn', `helper: the memory of the placed chests was not saved: ${e.message}`); }
+            this._helperEnd(plan, { ok: true, sites, untagged, ...(why ? { why } : {}), ...(replaced ? { replaced } : {}), pos: { x: spot.x, y: spot.y, z: spot.z }, chests: plan.nCh, stacks: plan.stacks, skipped: plan.skipped });
         } finally {
             for (const [x, z] of added) { try { await R(`forceload remove ${x} ${z}`); } catch (_) { /* released at the next restart */ } }
         }
+    }
+
+    /** The earlier chests of the same key are removed (sites, chests, spilled items); a first materials run after this memory existed has none: the stale sites of earlier runs with this run's label go instead. Returns the number removed. */
+    async _helperReplace(plan, R, test, load) {
+        const c = this._helperCfg(), old = c.placed.find((e) => e.key === plan.key);
+        const dropSite = (name) => { try { this.removeSite(name); return true; } catch (_) { return false; } };
+        if (old) {
+            const r = old.rect;
+            await load(r.x0 - 1, r.x1 + 1, r.z0 - 1, r.z1 + 1);
+            let nSites = 0, nCh = 0;
+            for (const name of old.sites) if (dropSite(name)) nSites++;
+            for (const ch of old.chests) {
+                for (const x of ch.double ? [ch.x, ch.x + 1] : [ch.x]) await R(`setblock ${x} ${ch.y} ${ch.z} minecraft:air replace`);
+                nCh++;
+            }
+            await R(`kill @e[type=minecraft:item,x=${r.x0 - 1},y=${old.y - 2},z=${r.z0 - 1},dx=${r.x1 - r.x0 + 2},dy=6,dz=${r.z1 - r.z0 + 2}]`);
+            c.placed = c.placed.filter((e) => e !== old);
+            try { this._helperSave(); } catch (_) { /* kept in memory */ }
+            this.note('info', `helper: removed the earlier chests of ${plan.title} (${nCh} chests, ${nSites} sites)`);
+            return nCh;
+        }
+        if (plan.kind !== 'materials') return 0;
+        const heads = new Set(), strip = (l) => l.replace(/ \(\d+\/\d+\)$/, '');
+        for (let n = 1; n <= MAX_CHESTS; n++) for (let i = 0; i < n; i++) heads.add(strip(this._helperLabel({ kind: plan.kind, title: plan.title, nCh: n }, i)));
+        const stale = this.sites.list().filter((s) => /^h[mkt]\d+$/.test(s.name) && s.purpose === 'materials' && typeof s.label === 'string' && s.label.startsWith('Materials: ') && heads.has(strip(s.label)));
+        let gone = 0;
+        for (const s of stale) {
+            if (![s.x, s.y, s.z].every(isInt)) continue;
+            if (!dropSite(s.name)) continue;
+            gone++;
+            await load(s.x, s.x + 1, s.z, s.z);
+            for (const x of [s.x, s.x + 1]) { if (await test(x, s.y, s.z, 'minecraft:chest')) await R(`setblock ${x} ${s.y} ${s.z} minecraft:air replace`); }
+        }
+        if (gone) this.note('info', `helper: removed ${gone} stale chest site${gone > 1 ? 's' : ''} of an earlier run of ${plan.title}`);
+        return gone;
+    }
+
+    /** True when the footprint (a rect, grown by `margin`) touches the rect of a remembered helper placement (another key: the same key was removed first). */
+    _helperClash(r, margin) {
+        return this._helperCfg().placed.some((e) => r.x0 - margin <= e.rect.x1 && r.x1 + margin >= e.rect.x0 && r.z0 - margin <= e.rect.z1 && r.z1 + margin >= e.rect.z0);
+    }
+
+    /** The ground height as _helperSurface gives it, but never a container: while the block under it is a chest, barrel or shulker box the ground is read one lower. */
+    async _helperGround(R, test, x, z, y0) {
+        let y = await this._helperSurface(R, test, x, z, y0);
+        for (let i = 0; y !== null && i < 8; i++) {
+            let box = false; for (const w of CONTAINERS) if (await test(x, y - 1, z, w)) { box = true; break; }
+            if (!box) break;
+            y--;
+        }
+        return y;
     }
 
     /** The label of chest i: "Materials: <blueprint> (1/3)", "Mining kit", "Travel kit"; the name cut down to a safe alphabet and the whole to 40 characters. */
@@ -220,9 +292,14 @@ class HelperPart {
     async _helperFlatten(plan, lay0, fw, fd, R, test) {
         let x = plan.anchor.x, z = plan.anchor.z; const a = plan.avoid;
         if (a && x + lay0.rect.x1 + 1 >= a.x0 && x + lay0.rect.x0 - 1 <= a.x1 && z + lay0.rect.z1 + 1 >= a.z0 && z + lay0.rect.z0 - 1 <= a.z1) x = a.x0 - 2 - lay0.rect.x1;
-        let y = await this._helperSurface(R, test, x, z, plan.y0); if (y === null) y = plan.y0; if (y === null) y = plan.yHint;     // unknown ground: the given y, else the blueprint's own lowest layer
+        const rectAt = (px, pz) => ({ x0: px + lay0.rect.x0 - 1, x1: px + lay0.rect.x1 + 1, z0: pz + lay0.rect.z0 - 1, z1: pz + lay0.rect.z1 + 1 });
+        const inAvoid = (q) => !!a && q.x1 >= a.x0 && q.x0 <= a.x1 && q.z1 >= a.z0 && q.z0 <= a.z1;
+        let tries = 0; while (tries < 6 && (this._helperClash(rectAt(x, z), 0) || (tries > 0 && inAvoid(rectAt(x, z))))) { x -= fw + 2; tries++; }     // never over another helper block: shift west, up to 6 times
+        if (this._helperClash(rectAt(x, z), 0)) return null;
+        // the ground is read at the footprint's corner (never a container: a chest's top is not ground)
+        let y = await this._helperGround(R, test, x + lay0.rect.x0, z + lay0.rect.z0, plan.y0); if (y === null) y = plan.y0; if (y === null) y = plan.yHint;     // unknown ground: the given y, else the blueprint's own lowest layer
         if (y === null || y <= MIN_Y + 2 || y >= MAX_Y - 6) return null;
-        const r = { x0: x + lay0.rect.x0 - 1, x1: x + lay0.rect.x1 + 1, z0: z + lay0.rect.z0 - 1, z1: z + lay0.rect.z1 + 1 };
+        const r = rectAt(x, z);
         for (let xa = r.x0; xa <= r.x1; xa += 32) {                          // slabs of at most 32 x 4 x fd cells: under the fill limit of 32768
             const xb = Math.min(r.x1, xa + 31);
             await R(`fill ${xa} ${y - 1} ${r.z0} ${xb} ${y - 1} ${r.z1} minecraft:smooth_stone`);
@@ -239,8 +316,9 @@ class HelperPart {
         for (const [dx, dz] of spots) {
             const x0 = plan.anchor.x + dx, z0 = plan.anchor.z + dz;
             if (hit(x0, z0)) continue;
-            if (++tried > MAX_SPOTS) break;
             const lay = SK.layout(plan.nCh, { x: x0, y: 0, z: z0 }, 's'), r = lay.rect;
+            if (this._helperClash(r, 1)) continue;                                      // never on or over another helper block
+            if (++tried > MAX_SPOTS) break;
             const pts = [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1], [Math.floor((r.x0 + r.x1) / 2), Math.floor((r.z0 + r.z1) / 2)]];
             let y = null, ok = true;
             for (const [px, pz] of pts) { const h = await this._helperSurface(R, test, px, pz, plan.y0); if (h === null || (y !== null && h !== y)) { ok = false; break; } y = h; }
