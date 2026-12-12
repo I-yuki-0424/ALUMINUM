@@ -462,6 +462,73 @@ pub fn holds_nothing_back(kind_at: &dyn Fn(i32, i32, i32) -> String, c: (i32, i3
     true
 }
 
+/// Unit mineb-timeouts: the open cells beside a block (four sides and above, outside the box) through which fluid would reach it once it is
+/// broken: the cell itself holds fluid (or is not loaded), or fluid (or an unloaded cell) is reached from it through air outside the box within
+/// `reach` steps. [`holds_nothing_back`] sees only the direct neighbours; water a few cells away behind air flows in only when a hole opens
+/// (vanilla's flow goes toward the nearest drop): the end's seal pass broke such blocks and flooded finished boxes (mine_b s011, s015, s016).
+pub fn leak_paths(
+    kind_at: &dyn Fn(i32, i32, i32) -> String,
+    in_box: &dyn Fn(i32, i32, i32) -> bool,
+    c: (i32, i32, i32),
+    reach: usize,
+) -> Vec<(i32, i32, i32)> {
+    const SIDES: [(i32, i32, i32); 5] = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)];
+    const DIRS: [(i32, i32, i32); 6] = [
+        (1, 0, 0),
+        (-1, 0, 0),
+        (0, 0, 1),
+        (0, 0, -1),
+        (0, 1, 0),
+        (0, -1, 0),
+    ];
+    let wet = |k: &str| k == "unknown" || fluid_kind(k);
+    let mut out = Vec::new();
+    for (dx, dy, dz) in SIDES {
+        let n = (c.0 + dx, c.1 + dy, c.2 + dz);
+        if in_box(n.0, n.1, n.2) {
+            continue;
+        }
+        let k = kind_at(n.0, n.1, n.2);
+        if wet(&k) {
+            out.push(n);
+            continue;
+        }
+        if k != "air" {
+            continue;
+        }
+        let mut seen: std::collections::HashSet<(i32, i32, i32)> = [c, n].into_iter().collect();
+        let mut front = vec![n];
+        let mut found = false;
+        'bfs: for _ in 0..reach {
+            let mut next = Vec::new();
+            for p in front {
+                for (ex, ey, ez) in DIRS {
+                    let q = (p.0 + ex, p.1 + ey, p.2 + ez);
+                    if seen.len() >= 4096 || !seen.insert(q) || in_box(q.0, q.1, q.2) {
+                        continue;
+                    }
+                    let kq = kind_at(q.0, q.1, q.2);
+                    if wet(&kq) {
+                        found = true;
+                        break 'bfs;
+                    }
+                    if kq == "air" {
+                        next.push(q);
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            front = next;
+        }
+        if found {
+            out.push(n);
+        }
+    }
+    out
+}
+
 /// `cleanTemps`'s list (before any block is tried): the registered blocks of `dim` of the given kinds inside the pit's box (two cells
 /// around, three up and down; with `reach` the bot's own movement blocks anywhere), or without a box within `radius` of the bot, nearest
 /// first. `f0`: the bot's feet cell.
@@ -508,4 +575,57 @@ pub fn clean_candidates<'a>(
             .total_cmp(&hypot(b.x as f64 - f0.0 as f64, b.z as f64 - f0.2 as f64))
     });
     todo
+}
+
+#[cfg(test)]
+mod leak_tests {
+    use super::{holds_nothing_back, leak_paths};
+
+    /// A seal at the origin on the wall of a box (x < 0), solid all round except an air corridor x = 1..water_at-1 at y 0 and the
+    /// water at x = water_at; water in the box at x = -2.
+    fn world(water_at: i32) -> impl Fn(i32, i32, i32) -> String {
+        move |x, y, z| {
+            if y == 0 && z == 0 && x == -2 {
+                return "water".into();
+            }
+            if y == 0 && z == 0 && x == -1 {
+                return "air".into();
+            }
+            if y == 0 && z == 0 && x >= 1 && x < water_at {
+                return "air".into();
+            }
+            if y == 0 && z == 0 && x == water_at {
+                return "water".into();
+            }
+            "solid".into()
+        }
+    }
+
+    #[test]
+    fn water_behind_air_is_a_leak_the_neighbours_miss() {
+        let k = world(4);
+        let in_box = |x: i32, _: i32, _: i32| x < 0;
+        assert!(
+            holds_nothing_back(&k, (0, 0, 0)),
+            "no fluid beside the seal"
+        );
+        assert_eq!(leak_paths(&k, &in_box, (0, 0, 0), 8), vec![(1, 0, 0)]);
+    }
+
+    #[test]
+    fn far_water_and_the_box_own_water_are_no_leak() {
+        let in_box = |x: i32, _: i32, _: i32| x < 0;
+        assert!(leak_paths(&world(30), &in_box, (0, 0, 0), 8).is_empty());
+        let unloaded = |x: i32, y: i32, z: i32| {
+            if y == 0 && z == 0 && x == 1 {
+                "unknown".to_string()
+            } else {
+                "solid".to_string()
+            }
+        };
+        assert_eq!(
+            leak_paths(&unloaded, &in_box, (0, 0, 0), 8),
+            vec![(1, 0, 0)]
+        );
+    }
 }

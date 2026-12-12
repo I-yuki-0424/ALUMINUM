@@ -9,7 +9,7 @@ use super::pit::{
     LAYER_HOLD_MS, SEAL_ITEMS, STUCK,
 };
 use super::pit_env::{ok_of, reason_of, ExecOpt, PitEnv};
-use super::pit_lake::{fill_lake, placed_of, LakeOpts, MoveTo};
+use super::pit_lake::{fill_lake, in_pit_box, placed_of, LakeOpts, MoveTo};
 use super::pit_trees::{self, clear_trees, scan, Look, Tgt, TreeOpts, Trees};
 use super::pit_unit::{lk, run_unit, Shared};
 use crate::nav::env::Step;
@@ -19,7 +19,7 @@ use crate::skills::world::K;
 use crate::work::bot::env::BotEnv;
 use crate::work::bot::worker::{Check, Job, Ledger, Unit};
 use crate::work::shared::{read, write};
-use crate::work::temps::{clean_near, holds_back, holds_nothing_back, KINDS};
+use crate::work::temps::{clean_near, holds_back, holds_nothing_back, leak_paths, KINDS};
 use aipcore::jsmath::hypot;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -864,6 +864,78 @@ fn hnb(env: &BotEnv, c: C3) -> bool {
     )
 }
 
+/// How far through air outside the box [`leaks`] looks for fluid (vanilla water runs 7 cells from a source).
+const LEAK_REACH: usize = 8;
+
+/// Unit mineb-timeouts: the open cells outside the box through which fluid reaches the block at `c` once it is broken ([`leak_paths`]).
+fn leaks(env: &BotEnv, b: Option<PitBox>, c: C3) -> Vec<C3> {
+    let kind_at = |x, y, z| super::pit_env::kind_name(env.kind([x, y, z]));
+    let in_box = |x, y, z| b.is_some_and(|b| in_pit_box(&b, [x, y, z]));
+    leak_paths(&kind_at, &in_box, (c[0], c[1], c[2]), LEAK_REACH)
+        .into_iter()
+        .map(|n| [n.0, n.1, n.2])
+        .collect()
+}
+
+/// Unit mineb-timeouts: a dug block (no temporary block: it stays as terrain) placed into each open cell of `cells` (outside the box, beside
+/// the block at `c`) before that block is broken; false when one could not be placed.
+async fn seal_leaks(env: &mut BotEnv, c: C3, cells: &[C3]) -> bool {
+    let only: Vec<String> = env.pack.temp_blocks.only();
+    for &f in cells {
+        if env.kind(f) == K::Solid {
+            continue;
+        }
+        let Some(item) = SEAL_ITEMS
+            .iter()
+            .find(|n| !only.iter().any(|o| o == *n) && env.have_n(n) > 0.0)
+        else {
+            return false;
+        };
+        let h = env.feet();
+        if hypot([
+            f64::from(h[0]) + 0.5 - (f64::from(f[0]) + 0.5),
+            f64::from(h[1]) + 1.62 - (f64::from(f[1]) + 0.5),
+            f64::from(h[2]) + 0.5 - (f64::from(f[2]) + 0.5),
+        ]) > 4.4
+        {
+            let dl = env.now() + 60000.0;
+            let _ = PitEnv::nav(
+                env,
+                j::cell(c),
+                j::o(vec![
+                    ("near", j::i(2)),
+                    ("nearY", j::i(2)),
+                    ("why", j::s("end: seal the way water would take")),
+                    ("deadline", j::n(dl)),
+                ]),
+            )
+            .await;
+        }
+        let args = |blind: bool| {
+            let mut v = vec![
+                ("x", j::i(f[0].into())),
+                ("y", j::i(f[1].into())),
+                ("z", j::i(f[2].into())),
+                ("item", j::s(item)),
+                ("fluid", j::b(true)),
+                ("temp", j::s("seal")),
+            ];
+            if blind {
+                v.push(("blind", j::b(true)));
+            }
+            j::o(v)
+        };
+        let p = PitEnv::exec(env, "place", args(false), ExecOpt::default()).await;
+        if !ok_of(&p) && env.kind(f) != K::Solid {
+            let _ = PitEnv::exec(env, "place", args(true), ExecOpt::default()).await;
+        }
+        if env.kind(f) != K::Solid {
+            return false;
+        }
+    }
+    true
+}
+
 /// temps.js `cleanTemps`'s options.
 pub struct CleanOpts {
     pub box_: Option<PitBox>,
@@ -976,6 +1048,20 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
             out.add("kept", 1.0);
             continue;
         }
+        // unit mineb-timeouts: water behind air beyond the direct neighbours floods the finished box once the block goes. Outside the box the
+        // block stays (to_terrain turns it into terrain); inside it the open cells toward the water are sealed with dug blocks first.
+        if holds_back(&kind) {
+            let lk = leaks(env, o.box_, c);
+            if !lk.is_empty() {
+                let inside = o.box_.is_some_and(|b| in_pit_box(&b, c));
+                if !inside || !seal_leaks(env, c, &lk).await || !leaks(env, o.box_, c).is_empty() {
+                    out.add("kept", 1.0);
+                    out.add("leakKept", 1.0);
+                    continue;
+                }
+                out.add("leakSealed", lk.len() as f64);
+            }
+        }
         if !write(&ws.temps).claim(&dim, (c[0], c[1], c[2]), &me, 30000.0) {
             continue;
         }
@@ -1050,7 +1136,8 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                                 f64::from(qc[2]) + 0.5 - eye[2],
                             ]) <= 4.4
                             && !(qc[0] == h[0] && qc[2] == h[2] && qc[1] == h[1] - 1)
-                            && (!holds_back(&q.1) || hnb(env, qc))
+                            && (!holds_back(&q.1)
+                                || (hnb(env, qc) && leaks(env, o.box_, qc).is_empty()))
                             && (holds_back(&q.1) || {
                                 let t = read(&ws.temps);
                                 t.get(&dim, (qc[0], qc[1], qc[2]))
