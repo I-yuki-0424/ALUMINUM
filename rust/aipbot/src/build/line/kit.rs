@@ -93,6 +93,51 @@ pub fn split(
     k
 }
 
+/// The pack's kit: the items of the longest run of the next steps (`items`, one per step) whose extra stacks fit `slots` free slots, in
+/// first-use order, each as the TOTAL the pack should hold (what it holds now, `have`, plus whole stacks: a slot taken is filled). Also the
+/// number of steps it covers. The steps after it are the unsecured rest (fetched by the next trip).
+pub fn horizon<'a>(
+    items: impl IntoIterator<Item = Option<&'a str>>,
+    have: &dyn Fn(&str) -> f64,
+    stack: &dyn Fn(&str) -> f64,
+    slots: usize,
+) -> (List, usize) {
+    let mut uses: List = Vec::new();
+    let mut used = 0usize;
+    let mut steps = 0usize;
+    let extra = |it: &str, u: f64| -> usize {
+        let s = stack(it).max(1.0);
+        let room = (have(it) / s).ceil() * s;
+        ((u - room).max(0.0) / s).ceil() as usize
+    };
+    for it in items {
+        if let Some(it) = it {
+            let k = uses.iter().position(|e| e.0 == it);
+            let u0 = k.map_or(0.0, |k| uses[k].1);
+            let d = extra(it, u0 + 1.0) - extra(it, u0);
+            if used + d > slots {
+                break;
+            }
+            used += d;
+            match k {
+                Some(k) => uses[k].1 += 1.0,
+                None => uses.push((it.to_string(), 1.0)),
+            }
+        }
+        steps += 1;
+    }
+    let out = uses
+        .into_iter()
+        .filter_map(|(it, u)| {
+            let s = stack(&it).max(1.0);
+            let h = have(&it);
+            let n = extra(&it, u);
+            (u > h).then(|| (it, ((h / s).ceil() + n as f64) * s))
+        })
+        .collect();
+    (out, steps)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +173,31 @@ mod tests {
                 ("glass".into(), 1.0)
             ]
         );
+    }
+
+    #[test]
+    fn build_line_kit_horizon_fits_the_pack() {
+        // 2 free slots: iron (2 uses, 1 slot), then dirt (70 uses: 2 slots) does not fit: the kit covers the first 2 steps... until dirt overflows
+        let steps = [
+            Some("iron_block"),
+            Some("iron_block"),
+            Some("dirt"),
+            Some("glass"),
+        ];
+        let none = |_: &str| 0.0;
+        let (k, n) = horizon(steps.iter().copied(), &none, &st, 2);
+        assert_eq!(k, vec![("iron_block".into(), 64.0), ("dirt".into(), 64.0)]);
+        assert_eq!(n, 3, "glass needs a third slot");
+        // what the pack holds counts: 10 iron carried, its stack has room, no slot needed for it
+        let have = |it: &str| if it == "iron_block" { 10.0 } else { 0.0 };
+        let (k, n) = horizon(steps.iter().copied(), &have, &st, 1);
+        assert_eq!(k, vec![("dirt".into(), 64.0)]);
+        assert_eq!(n, 3);
+        // enough carried: nothing to fetch, every step covered
+        let lots = |_: &str| 64.0;
+        let (k, n) = horizon(steps.iter().copied(), &lots, &st, 0);
+        assert!(k.is_empty());
+        assert_eq!(n, 4);
     }
 
     #[test]

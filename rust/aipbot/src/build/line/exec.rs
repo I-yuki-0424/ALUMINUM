@@ -615,33 +615,34 @@ async fn kit_trip(
         .take(KIT_SPAN)
         .map(|s| want_of(dx, line, s).map(|w| w.1))
         .collect();
-    let mut list = kit::first_use(names.iter().map(Option::as_deref));
     let pack = dx.hands.carried();
-    let mut left = pack.clone();
-    for e in &mut list {
-        let have = supply::get(&left, &e.0);
-        let used = have.min(e.1);
-        e.1 -= used;
-        crate::build::drive::pure::set_count(&mut left, &e.0, have - used);
-    }
-    list.retain(|e| e.1 > 0.0);
     let reg = dx.io.bot().kit.reg.clone();
     let stack = |it: &str| supply::stack_of(reg.item_by_name(it).map(|d| d.stack_size));
-    // a few slots stay free: the pickaxe, the temporary blocks the mover's pillars take, what a box unpacking drops
-    let free = (dx.hands.free_slots() as usize).saturating_sub(3);
-    let k = kit::split(&list, &stack, free, 0);
-    // the pack's own stock of each counts toward the bill (supply's needsFor subtracts it)
+    let have = |it: &str| supply::get(&pack, it);
+    // a few slots stay free: the pickaxe, the temporary blocks supply adds for the mover's pillars, what a box unpacking drops
+    let free = (dx.hands.free_slots() as usize).saturating_sub(6);
+    let (fetch, covered) = kit::horizon(names.iter().map(Option::as_deref), &have, &stack, free);
+    // the rest (unsecured): fetched by a later trip, in first-use order
+    let rest = kit::first_use(
+        names[covered.min(names.len())..]
+            .iter()
+            .map(Option::as_deref),
+    );
+    let k = kit::Kit {
+        pack: fetch,
+        boxes: Vec::new(),
+        unsecured: rest,
+    };
     let mut need = Counts::new();
     for (it, n) in k.fetched() {
-        let have = supply::get(&pack, &it);
-        crate::build::drive::pure::set_count(&mut need, &it, n + have);
+        crate::build::drive::pure::set_count(&mut need, &it, n);
     }
     if need.is_empty() {
         return;
     }
     let un: f64 = k.unsecured.iter().map(|e| e.1).sum();
     dx.say(&format!(
-        "line: {} kit from area {a} step {i}: {} item kinds, {} unsecured ({} kinds; first {})",
+        "line: {} kit from area {a} step {i}: {} item kinds for {covered} steps, {} unsecured ({} kinds; first {})",
         dx.name,
         need.len(),
         un,
