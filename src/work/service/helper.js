@@ -87,7 +87,7 @@ class HelperPart {
     _helperEnd(plan, r) {
         this._helperBusy = false;
         this._helperLast = { at: Date.now(), kind: plan.kind, state: r.ok ? 'done' : 'failed', label: plan.title, ...r };
-        this.note(r.ok ? 'info' : 'warn', r.ok ? `helper: ${plan.title} placed: ${r.sites.join(', ')} at ${r.at.x} ${r.at.y} ${r.at.z}${r.untagged ? ` (${r.untagged} not tagged: ${r.why})` : ''}` : `helper: ${plan.title} failed: ${r.error}`);
+        this.note(r.ok ? 'info' : 'warn', r.ok ? `helper: ${plan.title} placed: ${r.sites.join(', ')} at ${r.pos.x} ${r.pos.y} ${r.pos.z}${r.untagged ? ` (${r.untagged} not tagged: ${r.why})` : ''}` : `helper: ${plan.title} failed: ${r.error}`);
     }
 
     /** Everything decided before the first command: the items, the packing, the anchor, the box to keep clear of. */
@@ -101,6 +101,7 @@ class HelperPart {
             need(p, 'no such placement in the list of the Litematica page', 404);
             const pv = await this.litematicPreview({ placement: p.id });
             need(pv && pv.materials && Object.keys(pv.materials).length, 'the placement has no materials', 409);
+            need(!pv.dim || pv.dim === 'overworld', `the placement is in the ${String(pv.dim).slice(0, 20)}: the helper places chests in the Overworld only`, 409);
             for (const [k, n] of Object.entries(pv.materials)) {
                 const it = bare(k), t = itemTable();
                 if (!(/^[a-z0-9_]{1,64}$/.test(it) && t && t.itemsByName[it] && Number.isFinite(n) && n > 0)) { skipped.push(String(k).slice(0, 40)); continue; }       // not in the vanilla registry: never into a command
@@ -108,7 +109,8 @@ class HelperPart {
             }
             need(items.size, 'none of the placement\'s materials is in the item registry', 409);
             // the temporary block (the first the operator's list / the defaults offer that the blueprint does not use), tools by the work, beds: as the harness stocks a build (build_t.js)
-            const SUP = require('../../build/supply'), only = require('../bot/tempblocks').only(), tmp = (only.length ? only : SUP.TEMPS).find((n) => !items.has(n)) || 'dirt';
+            const SUP = require('../../build/supply'), own = String(this.settings.tempBlock || '').split(',').map((x) => x.trim().replace(/^minecraft:/, '')).filter((x) => /^[a-z0-9_]{1,40}$/.test(x)), only = own.length ? own : require('../bot/tempblocks').only();
+            const tmp = (only.length ? only : SUP.TEMPS).find((n) => !items.has(n) && itemTable() && itemTable().itemsByName[n]) || 'dirt';
             const rest = [...items]; items = new Map([[tmp, 64 * 96], ...rest]);
             const crew = b.bots || Math.max(1, Math.min(64, [...this.bots.values()].filter((r) => r.state === 'online').length || 4)), sz = pv.size || [16, 16, 16], vol = sz[0] * sz[1] * sz[2];
             for (const [tool, n] of [['diamond_pickaxe', crew * 3 + Math.ceil(vol / 1500)], ['diamond_shovel', crew * 2 + Math.ceil(vol / 8000)], ['diamond_axe', crew * 3]]) items.set(tool, n);
@@ -165,11 +167,10 @@ class HelperPart {
             const spot = await this._helperFind(plan, lay0, fw, fd, R, test);
             need(spot, `no free flat ground for ${plan.nCh} chest${plan.nCh > 1 ? 's' : ''} within ${RADIUS} blocks of ${plan.anchor.x} ${plan.anchor.z} (give x, y, z of a clear spot)`);
             const lay = SK.layout(plan.nCh, { x: spot.x, y: spot.y, z: spot.z }, 's'), r = lay.rect;
-            // the room: plants and leaves in the chests' two cells and the aisles go; nothing solid is touched (the spot was checked)
-            for (const what of ['#minecraft:replaceable', '#minecraft:leaves']) await this._helperFill(R, r.x0 - 1, spot.y, r.z0 - 1, r.x1 + 1, spot.y + 2, r.z1 + 1, `minecraft:air replace ${what}`);
+            // nothing is cleared: the spot was checked (solid floor, the chests' cells free: a plant or a leaf is replaced by the chest itself), the aisles are the terrain as it is
             const mats = plan.kind === 'materials';                           // a kit is ONE single chest, the materials double chests
             for (const c of mats ? SK.chestCommands(lay.chests) : lay.chests.map((ch) => `setblock ${ch.x} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=single] replace`)) await R(c);
-            for (const c of SK.slotCommands(lay.chests, plan.chestSlots, { x: spot.x, y: spot.y + 2, z: spot.z })) await R(c);
+            for (const c of SK.slotCommands(lay.chests, plan.chestSlots, { x: spot.x, y: spot.y + 1, z: spot.z })) await R(c);
             // the label the game shows: the chest's custom name, both halves (not fatal: the tag below carries the label too)
             const sites = [], names = new Set(this.sites.list().map((s) => s.name)); let untagged = 0, why = '', n = 0;
             for (const [i, ch] of lay.chests.entries()) {
@@ -181,16 +182,10 @@ class HelperPart {
                 let ok = false; for (let t = 0; t < 3 && !ok; t++) { try { this.addSite(rec); ok = true; } catch (e) { why = why || e.message; await sleep(1500); } }
                 if (ok) sites.push(name); else untagged++;
             }
-            this._helperEnd(plan, { ok: true, sites, untagged, ...(why ? { why } : {}), at: { x: spot.x, y: spot.y, z: spot.z }, chests: plan.nCh, stacks: plan.stacks, skipped: plan.skipped });
+            this._helperEnd(plan, { ok: true, sites, untagged, ...(why ? { why } : {}), pos: { x: spot.x, y: spot.y, z: spot.z }, chests: plan.nCh, stacks: plan.stacks, skipped: plan.skipped });
         } finally {
             for (const [x, z] of added) { try { await R(`forceload remove ${x} ${z}`); } catch (_) { /* released at the next restart */ } }
         }
-    }
-
-    /** `fill` in parts of at most 30000 cells. */
-    async _helperFill(R, x0, y0, z0, x1, y1, z1, what) {
-        const per = Math.max(1, Math.floor(30000 / ((x1 - x0 + 1) * (y1 - y0 + 1))));
-        for (let z = z0; z <= z1; z += per) await R(`fill ${x0} ${y0} ${z} ${x1} ${y1} ${Math.min(z1, z + per - 1)} ${what}`);
     }
 
     /** The label of chest i: "Materials: <blueprint> (1/3)", "Mining kit", "Travel kit"; the name cut down to a safe alphabet and the whole to 40 characters. */
@@ -201,8 +196,12 @@ class HelperPart {
         return `${head}${nm}${tail}`.replace(/ +/g, ' ');
     }
 
-    /** The ground height at x z: the world's own heightmap through a marker, else a scan down from y0 (cells, `#minecraft:replaceable` above a solid one). null: unknown. */
+    /** The ground height at x z: a scan down from y0 when the level is known (the bot's, or the given y: a pit's floor, not the surface above it), else the world's own heightmap through a marker. null: unknown. */
     async _helperSurface(R, test, x, z, y0) {
+        if (y0 !== null) {
+            for (let y = y0 + 3; y > Math.max(MIN_Y + 1, y0 - 40); y--) if (await test(x, y, z, '#minecraft:replaceable') && !(await test(x, y - 1, z, '#minecraft:replaceable'))) return y;
+            return null;
+        }
         const tag = 'aipbot_helper';
         try {
             const o = clean(await R(`execute positioned ${x} ${MAX_Y} ${z} positioned over motion_blocking_no_leaves run summon minecraft:marker ~ ~ ~ {Tags:["${tag}"]}`));
@@ -210,9 +209,7 @@ class HelperPart {
                 const m = /\[(-?[\d.]+)d, (-?[\d.]+)d, (-?[\d.]+)d\]/.exec(clean(await R(`data get entity @e[type=minecraft:marker,tag=${tag},limit=1] Pos`)));
                 if (m) return Math.floor(Number(m[2]));
             }
-        } catch (_) { /* no marker: scan */ } finally { try { await R(`kill @e[type=minecraft:marker,tag=${tag}]`); } catch (_) { /* none */ } }
-        if (y0 === null) return null;
-        for (let y = y0 + 3; y > Math.max(MIN_Y + 1, y0 - 40); y--) if (await test(x, y, z, '#minecraft:replaceable') && !(await test(x, y - 1, z, '#minecraft:replaceable'))) return y;
+        } catch (_) { /* no marker */ } finally { try { await R(`kill @e[type=minecraft:marker,tag=${tag}]`); } catch (_) { /* none */ } }
         return null;
     }
 
@@ -233,7 +230,7 @@ class HelperPart {
             for (const ch of lay.chests) {                                               // both halves: solid ground that is no tree and no water, two free cells over it
                 for (const x of [ch.x, ch.x + 1]) {
                     if (await test(x, y - 1, ch.z, '#minecraft:replaceable') || await test(x, y - 1, ch.z, '#minecraft:logs') || await test(x, y - 1, ch.z, '#minecraft:leaves')) { ok = false; break; }
-                    for (const dy of [0, 1]) if (!(await test(x, y + dy, ch.z, '#minecraft:replaceable') || await test(x, y + dy, ch.z, '#minecraft:leaves'))) { ok = false; break; }
+                    for (const dy of [0, 1]) if (!(passed(await R(`execute if block ${x} ${y + dy} ${ch.z} #minecraft:replaceable unless block ${x} ${y + dy} ${ch.z} minecraft:water unless block ${x} ${y + dy} ${ch.z} minecraft:lava`)) || await test(x, y + dy, ch.z, '#minecraft:leaves'))) { ok = false; break; }
                     if (!ok) break;
                 }
                 if (!ok) break;

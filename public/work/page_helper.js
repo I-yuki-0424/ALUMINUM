@@ -41,7 +41,7 @@ function helperPage() {
         const l = st.last;
         last.replaceChildren(l ? h('div', { class: 'stack' }, h('div', { class: 'row' }, h('span', { class: `pill ${l.state === 'done' ? 'ok' : l.state === 'failed' ? 'error' : 'warn'}`, text: l.state }),
             h('strong', { text: l.label || l.kind }), h('span', { class: 'muted small', text: new Date(l.at).toLocaleTimeString() })),
-            l.state === 'done' ? h('div', { class: 'small', text: `${l.chests} chest${l.chests > 1 ? 's' : ''} at ${l.at.x} ${l.at.y} ${l.at.z}, tagged ${l.sites.join(', ')}${l.untagged ? ` (${l.untagged} not tagged: ${l.why || 'see the Tags page'})` : ''}${l.skipped && l.skipped.length ? `; left out (not in the item registry): ${l.skipped.join(', ')}` : ''}` }) : null,
+            l.state === 'done' ? h('div', { class: 'small', text: `${l.chests} chest${l.chests > 1 ? 's' : ''} at ${l.pos.x} ${l.pos.y} ${l.pos.z}, tagged ${l.sites.join(', ')}${l.untagged ? ` (${l.untagged} not tagged: ${l.why || 'see the Tags page'})` : ''}${l.skipped && l.skipped.length ? `; left out (not in the item registry): ${l.skipped.join(', ')}` : ''}` }) : null,
             l.state === 'failed' ? h('div', { class: 'warn small', text: l.error }) : null) : h('span', { class: 'muted small', text: 'nothing placed yet' }));
     }
     async function load() {
