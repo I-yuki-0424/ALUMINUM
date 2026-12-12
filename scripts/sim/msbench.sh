@@ -5,6 +5,7 @@
 # or disturbs the regression CI): the working tree of THIS checkout (committed or not: a snapshot commit of it, nothing is pushed and no branch is made) is fetched into the bench's own clone,
 # built there, and run in a container. No real server, no world of scripts/t26 is touched.
 # Env:
+#   MSBENCH_ON=pc runs the bench on the owner's PC instead (scripts/sim/msbench-pc.sh: ships the tree, builds and runs there, brings the line and the logs back; MS_LITEMATIC is the VPS path, copied to the PC)
 #   MS_LITEMATIC  REQUIRED  host path of the blueprint (a file of the owner's; NOT in the repository: the repository is public). It is copied to $OUTROOT/msbench/bp/main.litematic.
 #   BOTS=12       crew size (1..64; the real run: 12)
 #   GAME_MIN=30   game minutes the build runs (LIMIT_MIN; the survey and the first trips are part of it)
@@ -26,6 +27,8 @@ set -uo pipefail
 # the whole script is one function, called last: bash reads a script while it runs, so an edit of this file during a run (a second checkout, a new snapshot) cannot break a run that is going
 main() {
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+[ "${MSBENCH_ON:-}" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
+. "$HERE/scripts/env.sh"    # AIP_DATA: the VPS's /mnt/data/forgeaip-play, the PC's /root/aip/data
 [ -n "${MS_LITEMATIC:-}" ] || { echo "msbench: MS_LITEMATIC is not set: it must be the host path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
 [ -f "$MS_LITEMATIC" ] || { echo "msbench: MS_LITEMATIC=$MS_LITEMATIC is not a file" >&2; exit 2; }
 BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; BENCH_ENV=${BENCH_ENV:-}
@@ -33,7 +36,7 @@ BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; 
 [[ $GAME_MIN =~ ^[0-9]{1,4}$ && $GAME_MIN -ge 1 && $CAP =~ ^[0-9]{1,4}$ && $CAP -ge 1 ]] || { echo "msbench: bad GAME_MIN or CAP" >&2; exit 2; }
 [[ $REGION =~ ^([0-9]+(,[0-9]+){5})?$ ]] || { echo "msbench: REGION must be x0,y0,z0,x1,y1,z1" >&2; exit 2; }
 for a in $BENCH_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{0,100}$ ]] || { echo "msbench: bad BENCH_ENV entry $a" >&2; exit 2; }; done
-OUTROOT=/mnt/data/forgeaip-play/t26/out; BENCH=$OUTROOT/msbench; SEED=88088; FLATW=/mnt/data/forgeaip-play/sim/worlds/$SEED
+OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=88088; FLATW=$AIP_DATA/sim/worlds/$SEED
 [ -f "$FLATW/level.dat" ] || { echo "msbench: no superflat level.dat at $FLATW (the build_ci world of scripts/ci/plan.txt)" >&2; exit 2; }
   KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}          # one run per (BOTS, REGION) at a time
   mkdir -p "$BENCH/bp" "$BENCH/worlds/$SEED/region" "$BENCH/ci-$KEY"
@@ -51,7 +54,7 @@ GIT_INDEX_FILE=$TMPIDX git -C "$HERE" read-tree HEAD && GIT_INDEX_FILE=$TMPIDX g
 rm -f "$TMPIDX"
 if [ "$TREE" = "$(git -C "$HERE" rev-parse 'HEAD^{tree}')" ]; then SNAP=$(git -C "$HERE" rev-parse HEAD); else SNAP=$(git -C "$HERE" commit-tree "$TREE" -p HEAD -m "msbench snapshot of the working tree") || exit 2; fi
 git -C "$HERE" update-ref "refs/msbench/$TAG" "$SNAP" || exit 2
-export GIT_LFS_SKIP_SMUDGE=1; SRC=${MS_SRC:-/mnt/data/forgeaip-play/simci/repo-msbench}
+export GIT_LFS_SKIP_SMUDGE=1; SRC=${MS_SRC:-$AIP_DATA/simci/repo-msbench}
 # the bench's clone is shared by runs with different BOTS: one run at a time prepares it (ci.sh fetches, checks out and builds in it, up to its "simulated CI run" line), then the next one may
 exec 6>"$BENCH/src.lock"; flock 6
 [ -d "$SRC/.git" ] || git clone -q --no-checkout "$COMMON" "$SRC" || exit 2
