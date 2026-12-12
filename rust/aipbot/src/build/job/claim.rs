@@ -279,6 +279,58 @@ impl BuildJob {
         }
     }
 
+    /// (TASK-097, scale unit #7) Why `way` found no click for `tk` from the stance `f`: a coarse reason for the `noClick:<reason>` stats
+    /// (diagnosis only; it reads the same `over` world and never changes a claim). `dig`: a dig or fix with nothing clickable;
+    /// `no-recipe` / `no-item`: the cell has no item; `room`: a cell the item needs around it is blocked; `no-neighbour`: no solid
+    /// neighbour to click (air and fluid on all six sides, the support is not placed yet); `reach`: the cell centre is beyond the
+    /// eye's reach; `face-or-ray`: a neighbour stands but no face gives the state within the ray (turned away, another cell in the way,
+    /// the predicted state wrong).
+    fn why_no_way<B: JobBot>(&self, bot: &mut B, over: &Over, tk: &Task, f: Stance) -> &'static str {
+        if !matches!(tk.kind, Kind::Place | Kind::Scaffold | Kind::Seal | Kind::Fill) {
+            return "dig";
+        }
+        if tk.kind == Kind::Place {
+            let Some(r) = self.recipe(tk) else {
+                return "no-recipe";
+            };
+            if r.item.is_none() {
+                return "no-item";
+            }
+            if let Some(room) = &r.room {
+                let blocked = room.iter().any(|d| match d {
+                    None => true,
+                    Some(d) => match bot.block(over, tk.x + d[0], tk.y + d[1], tk.z + d[2]) {
+                        None => true,
+                        Some(b) => {
+                            let n = S::bare(&b.name);
+                            !(S::is_air(n) || replaceable(n))
+                        }
+                    },
+                });
+                if blocked {
+                    return "room";
+                }
+            }
+        }
+        let solid = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+            .iter()
+            .any(|d| match bot.block(over, tk.x + d.0, tk.y + d.1, tk.z + d.2) {
+                None => false,
+                Some(b) => {
+                    let n = S::bare(&b.name);
+                    !(S::is_air(n) || n.contains("water") || n.contains("lava"))
+                }
+            });
+        if !solid {
+            return "no-neighbour";
+        }
+        let eye = eye_of([f.x as f64 + 0.5, f.y as f64, f.z as f64 + 0.5], false);
+        if box_dist(eye, tk_c(tk)) > 4.5 {
+            return "reach";
+        }
+        "face-or-ray"
+    }
+
     /// `_widen(bot, world, f, batch, has, now)`: every block in reach whose supports stand or are in the claim before it.
     pub fn widen<B: JobBot>(
         &mut self,
@@ -1347,6 +1399,9 @@ impl BuildJob {
                         let tk = tr.snap();
                         if let Some(w) = self.way(bot, &over, &tk, Stance::at(c.f), false) {
                             batch.push(Claimed { tk, way: w });
+                        } else {
+                            let why = self.why_no_way(bot, &over, &tk, Stance::at(c.f));
+                            self.inc(&format!("noClick:{why}"));
                         }
                     }
                     if seed.kind == Kind::Place {
