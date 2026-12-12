@@ -510,10 +510,13 @@ impl Syncmatica {
                 if !(0..=10000).contains(&n) {
                     return Err(format!("bad placement count {n}"));
                 }
+                // the server's full list REPLACES what was held (a placement removed in between is gone), never merged into it
+                let mut list = crate::work::ordmap::OrdMap::default();
                 for _ in 0..n {
                     let p = read_metadata(r, f)?;
-                    self.placements.set(p.id.clone(), p);
+                    list.set(p.id.clone(), p);
                 }
+                self.placements = list;
                 self.ready = true;
                 self.events
                     .push(Event::Ready(self.placements.values().cloned().collect()));

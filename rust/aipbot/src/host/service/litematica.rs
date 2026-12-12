@@ -44,6 +44,8 @@ pub struct SyncBox {
     pub client: Arc<Mutex<Syncmatica>>,
     outbox: Mutex<Vec<Vec<u8>>>,
     fetches: Mutex<HashMap<String, Fetch>>,
+    /// the order of joining ([`Syncs::fresh`]): the box of the bot that joined last holds the freshest list
+    joined: u64,
 }
 
 impl SyncBox {
@@ -84,6 +86,10 @@ impl SyncBox {
                 Event::DownloadFailed { id, why } => {
                     f.insert(id, Fetch::Failed(why));
                 }
+                // a removed placement leaves no download behind (the list itself was updated by the client)
+                Event::Removed(id) => {
+                    f.remove(&id);
+                }
                 _ => {}
             }
         }
@@ -121,15 +127,29 @@ impl SyncBox {
 
 /// The served bots' Syncmatica boxes by bot name (a fresh one per connection).
 #[derive(Default)]
-pub struct Syncs(Mutex<HashMap<String, Arc<SyncBox>>>);
+pub struct Syncs(
+    Mutex<HashMap<String, Arc<SyncBox>>>,
+    std::sync::atomic::AtomicU64,
+);
 impl Syncs {
     pub fn fresh(&self, name: &str) -> Arc<SyncBox> {
-        let b = Arc::new(SyncBox::default());
+        let joined = self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let b = Arc::new(SyncBox {
+            joined,
+            ..SyncBox::default()
+        });
         lock(&self.0).insert(name.to_string(), b.clone());
         b
     }
     pub fn get(&self, name: &str) -> Option<Arc<SyncBox>> {
         lock(&self.0).get(name).cloned()
+    }
+    /// Of the `names` (the online bots), the one whose box joined last among those with their list there.
+    pub fn newest_ready(&self, names: &[String]) -> Option<(String, Arc<SyncBox>)> {
+        names
+            .iter()
+            .filter_map(|n| self.get(n).filter(|b| b.ready()).map(|b| (n.clone(), b)))
+            .max_by_key(|(_, b)| b.joined)
     }
 }
 
@@ -496,7 +516,8 @@ pub fn preview_cached(
 const NO_LIST: &str = "no Syncmatica list on that bot (Fabric mode and a server with the Syncmatica mod; the list arrives when the bot joins)";
 
 impl Service {
-    /// jobs.js `_syncClient(name)`: the named bot's box, or the first online bot's (by name) whose list is there.
+    /// jobs.js `_syncClient(name)`: the named bot's box, or (no name) the box of the online bot that joined last and whose list is there:
+    /// every join brings the server's full list, so the newest box is the freshest, and a bot that left serves nothing.
     fn sync_box(&self, bot: Option<&str>) -> Result<(String, Arc<SyncBox>), Error> {
         let names: Vec<String> = {
             let g = lock(&self.inner);
@@ -512,7 +533,7 @@ impl Service {
         let pick = |n: &str| self.syncs.get(n).filter(|b| b.ready());
         let found = match bot {
             Some(n) => pick(n).map(|b| (n.to_string(), b)),
-            None => names.iter().find_map(|n| pick(n).map(|b| (n.clone(), b))),
+            None => self.syncs.newest_ready(&names),
         };
         found.ok_or_else(|| Error::new("not_found", NO_LIST))
     }
@@ -828,6 +849,90 @@ mod tests {
             404
         );
         let _ = write_metadata(&placement(id, &hash), &FEATURES);
+    }
+
+    const H1: &str = "11111111-1111-3111-8111-111111111111";
+    const H2: &str = "22222222-2222-3222-8222-222222222222";
+
+    /// The server's `confirm_user` payload with these placements.
+    fn confirm(list: &[Placement]) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.int(list.len() as i32);
+        for p in list {
+            w.bytes(&write_metadata(p, &FEATURES));
+        }
+        encode("confirm_user", &w.done()).unwrap()
+    }
+
+    fn ids(sb: &SyncBox) -> Vec<String> {
+        lock(&sb.client).placements.keys().cloned().collect()
+    }
+
+    /// A placement the owner deleted is gone from the list at once (`remove_syncmatic`), and a new join's full list replaces an old one
+    /// (a removal that happened while the bot was away, or an entry the list held before, never survives).
+    #[test]
+    fn a3a_removed_placement_leaves_the_list_and_a_join_replaces_it() {
+        let (a, b) = (
+            "8452b188-941f-487a-a5db-c4c2a9cbf322",
+            "9452b188-941f-487a-a5db-c4c2a9cbf322",
+        );
+        let sb = SyncBox::default();
+        let mut sent = |_: &[u8]| {};
+        lock(&sb.client).receive(&confirm(&[placement(a, H1), placement(b, H2)]), &mut sent);
+        assert_eq!(ids(&sb), [a, b]);
+        let rm = encode("remove_syncmatic", &Writer::default().uuid(Some(a)).done()).unwrap();
+        lock(&sb.client).receive(&rm, &mut sent);
+        sb.pump(&mut |_| {});
+        assert_eq!(ids(&sb), [b]);
+        // the same client gets a full list [B] while it holds [A, B] (re-sent list): replaced, not merged
+        let sb = SyncBox::default();
+        lock(&sb.client).receive(&confirm(&[placement(a, H1), placement(b, H2)]), &mut sent);
+        lock(&sb.client).receive(&confirm(&[placement(b, H2)]), &mut sent);
+        assert_eq!(ids(&sb), [b]);
+        // an empty list empties it
+        lock(&sb.client).receive(&confirm(&[]), &mut sent);
+        assert!(ids(&sb).is_empty() && sb.ready());
+    }
+
+    /// A removed placement cannot be fetched again, and its finished download is dropped.
+    #[test]
+    fn a3a_removed_placement_is_not_fetched_again() {
+        let id = "8452b188-941f-487a-a5db-c4c2a9cbf322";
+        let sb = SyncBox::default();
+        let mut sent = |_: &[u8]| {};
+        lock(&sb.client).receive(&confirm(&[placement(id, H1)]), &mut sent);
+        lock(&sb.fetches).insert(id.into(), Fetch::Done(vec![1]));
+        let rm = encode("remove_syncmatic", &Writer::default().uuid(Some(id)).done()).unwrap();
+        lock(&sb.client).receive(&rm, &mut sent);
+        sb.pump(&mut |_| {});
+        assert!(lock(&sb.fetches).is_empty());
+        assert_eq!(sb.fetch(id).unwrap_err().status, 404);
+    }
+
+    /// With several bots online the list of the one that joined last answers (the older box may hold a stale list); a box without its
+    /// list yet, or of a bot that is not online, is never picked.
+    #[test]
+    fn a3a_newest_joined_box_answers_when_no_bot_is_named() {
+        let syncs = Syncs::default();
+        let mut sent = |_: &[u8]| {};
+        let id = "8452b188-941f-487a-a5db-c4c2a9cbf322";
+        let old = syncs.fresh("Aa1");
+        lock(&old.client).receive(&confirm(&[placement(id, H1)]), &mut sent);
+        let new = syncs.fresh("Zz9");
+        lock(&new.client).receive(&confirm(&[]), &mut sent);
+        let names = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // by name order Aa1 comes first; the newest join wins
+        let (who, b) = syncs.newest_ready(&names(&["Aa1", "Zz9"])).unwrap();
+        assert_eq!(who, "Zz9");
+        assert!(ids(&b).is_empty());
+        // Zz9 offline: Aa1; Aa1 reconnects (a fresh box, no list yet): Zz9 again
+        assert_eq!(syncs.newest_ready(&names(&["Aa1"])).unwrap().0, "Aa1");
+        let _again = syncs.fresh("Aa1");
+        assert_eq!(
+            syncs.newest_ready(&names(&["Aa1", "Zz9"])).unwrap().0,
+            "Zz9"
+        );
+        assert!(syncs.newest_ready(&names(&["Aa1"])).is_none());
     }
 
     #[test]
