@@ -143,7 +143,7 @@ pub async fn goto_near(
 }
 
 /// The most chests one supply trip visits.
-const MAX_LEGS: usize = 12;
+const MAX_LEGS: usize = 3;
 
 /// `supplyTrip(job, name, bot, mv, need, cancel)`: one trip to the materials containers. True when it brought something. The stock is
 /// spread over the chests (the temporary block and the tools in one, the items in others): after a leg that brought something, the next
