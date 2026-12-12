@@ -951,25 +951,11 @@ pub async fn work(
                     crate::work::ordmap::bump(&mut dx.crew.ds().ledger_shapes_late, kk, n as f64);
                 }
             }
-            // (TASK-097) the block update is awaited only for a cell whose state a further click sets (`clicks_for` reads only these
-            // properties and gives None without one of them): the other cells go on to the next click at once (120 ms of 730 per block)
-            let click_set = S::decided_props(S::bare(&want.name), &want.props)
-                .iter()
-                .any(|(k, _)| {
-                    matches!(
-                        k.as_str(),
-                        "note" | "delay" | "mode" | "open" | "powered" | "inverted"
-                    )
-                });
-            if click_set {
-                dx.sleep(120.0, "server: block update after a click").await;
-            }
-            let fx = if click_set {
+            dx.sleep(120.0, "server: block update after a click").await;
+            let fx = {
                 let bot = dx.io.bot();
                 B::seen(&bot, (tk.x, tk.y, tk.z))
                     .and_then(|now| crate::build::survey::clicks_for(&want, &now))
-            } else {
-                None
             };
             if let Some(fx) = fx {
                 let c = {
