@@ -17,6 +17,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 if [ "${1:-}" = --on-pc ]; then
   # ---- the PC side (WSL, root): msbench-pc.sh --on-pc <job dir>; the job dir holds `env` (NAME=value lines written by the VPS side, already validated)
   J=$2; set -a; . "$J/env"; set +a
+  # the files come from the VPS's uid, this side is root: git's ownership check would refuse them (command-line scope config, nothing is written to the PC's gitconfig)
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
   T_DIR=$PCDATA/msb/trees/$T; cd "$T_DIR" || exit 2
   exec 4>"$PCDATA/msb/prep.lock"; flock 4        # one prepares at a time: images, clone, git
   docker image inspect rust:1-bookworm >/dev/null 2>&1 || docker pull -q rust:1-bookworm >/dev/null 2>&1 || { echo "pc: no rust:1-bookworm image and no pull" >&2; echo 2 > "$J/rc"; exit 2; }
