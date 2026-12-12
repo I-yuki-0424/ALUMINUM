@@ -212,7 +212,13 @@ impl Pattern {
         }
     }
     /// The canonical form and the transform from this frame to it (the least key of the eight symmetries).
+    /// A rail pattern keeps its frame: vanilla updates the neighbours of a placed rail in a fixed direction order (west, east, north,
+    /// south), so a track that comes out right in one frame comes out differently turned or mirrored (a corner next to the open end of
+    /// a parallel track bends one of them in one frame only).
     pub fn canonical(&self) -> (Pattern, Tf) {
+        if self.kind == "rail" {
+            return (self.clone(), Tf::default());
+        }
         let mut best: Option<(String, Pattern, Tf)> = None;
         for tf in Tf::all() {
             let p = self.map(tf);
@@ -2911,14 +2917,16 @@ pub(crate) mod tests {
     #[test]
     fn order_procs_canonical_form_is_the_same_under_rotation_and_mirror() {
         let p = pat(
-            "rail",
+            "observer",
             Some(-1),
             &[
-                ([0, 0, 0], "rail[shape=south_east]"),
-                ([1, 0, 0], "rail[shape=east_west]"),
-                ([0, 0, 1], "rail[shape=north_south]"),
+                ([0, 0, 0], "observer[facing=north,powered=false]"),
+                ([0, 0, -1], "stone"),
+                ([1, 0, 1], "tnt"),
             ],
         );
+        let rail = pat("rail", Some(-1), &[([0, 0, 0], "rail[shape=south_east]")]);
+        assert_eq!(rail.map(Tf { q: 1, mx: true }).canonical().1, Tf::default());
         let (c0, _) = p.canonical();
         for tf in Tf::all() {
             let (c1, tf1) = p.map(tf).canonical();
