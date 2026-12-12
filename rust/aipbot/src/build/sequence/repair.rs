@@ -28,6 +28,8 @@ pub const NEAR: i32 = 2;
 /// Break sets above this size or span are not simulated (the micro slot is 24 cells; the search grows with the cells).
 pub const MAX_SET: usize = 24;
 pub const MAX_SPAN: i32 = 8;
+/// How far below a cell the support column is followed.
+pub const CHAIN: usize = 8;
 
 #[derive(Default, Debug, Clone)]
 pub struct Dump {
@@ -286,6 +288,28 @@ pub fn analyse(
                 }
             }
         }
+        // the support column: what each cell stands on, down to CHAIN cells; a column cut there ends on stone (the micro world must
+        // not lose the cells that hold a structure up at its edge: scaffolding, sand, a rail on a floor)
+        let mut caps: Vec<Cell> = Vec::new();
+        let ring: Vec<Cell> = world.iter().chain(set.iter()).copied().collect();
+        for c in ring {
+            let mut q = c;
+            for k in 0..CHAIN {
+                let b = add(q, [0, -1, 0]);
+                if m.at(b).is_none() || !standing(b) {
+                    break;
+                }
+                if k + 1 == CHAIN {
+                    caps.push(b);
+                    break;
+                }
+                world.insert(b);
+                q = b;
+            }
+        }
+        caps.retain(|c| !world.contains(c) && !set.contains(c));
+        caps.sort();
+        caps.dedup();
         let targets: Vec<(Cell, String)> = set
             .iter()
             .filter_map(|c| m.at(*c).map(|i| (rel(*c), m.want[i as usize].spec.clone())))
@@ -302,8 +326,26 @@ pub fn analyse(
                 None
             },
             kind: "repair".into(),
+            lift: procs::LIFT,
+            loose: Vec::new(),
         };
         case.add_targets(&targets);
+        // the slot is PITCH high: a column that does not fit above and below the origin is cut at the neighbourhood after all
+        let lo = world.iter().chain(caps.iter()).map(|c| c[1]).min().unwrap_or(o[1]);
+        let hi = world.iter().chain(set.iter()).map(|c| c[1]).max().unwrap_or(o[1]);
+        if case.ground.is_none() {
+            let lift = procs::LIFT.max(o[1] - lo + 1);
+            if hi - o[1] + lift < procs::PITCH - 3 {
+                case.lift = lift;
+            } else {
+                caps.clear();
+                world.retain(|c| c[1] >= o[1] - procs::LIFT + 1);
+            }
+        }
+        for c in &caps {
+            case.context
+                .push((rel(*c), "minecraft:stone".into(), want_of("minecraft:stone")));
+        }
         for c in &world {
             let Some(st) = state_of(*c) else { continue };
             if set.contains(c) {
@@ -322,7 +364,7 @@ pub fn analyse(
         let mut log = Vec::new();
         let left = budget.saturating_sub(r.checks);
         let per = left.min(400);
-        let found = procs::search(micro, &case, &key, stats, per.max(1), &mut log);
+        let (found, best) = procs::search_full(micro, &case, &key, stats, per.max(1), &mut log);
         r.checks += log.len();
         match found {
             Some(f) => {
@@ -340,9 +382,22 @@ pub fn analyse(
                 r.verified = true;
                 return r;
             }
-            None => r
-                .tried
-                .push((label, set.len(), format!("no redo in {} checks", log.len()))),
+            None => {
+                // what the nearest candidate got wrong (the first cells), to see whether the world or the procedure is at fault
+                let bad: Vec<String> = best
+                    .map(|b| b.out.bad.into_iter().take(3).collect())
+                    .unwrap_or_default();
+                let why = if bad.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (nearest: {})", bad.join(" ; "))
+                };
+                r.tried.push((
+                    label,
+                    set.len(),
+                    format!("no redo in {} checks{why}", log.len()),
+                ))
+            }
         }
         if r.checks >= budget {
             break;
@@ -417,6 +472,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::procs::is_place;
     use crate::build::sequence::edges::tests::bp;
 
     type C<'a> = ([i32; 3], &'a str, &'a [(&'a str, &'a str)]);
@@ -462,7 +518,7 @@ mod tests {
         );
         assert!(r.verified, "{}", r.text());
         assert!(r.breaks.contains(&[2, 0, 2]));
-        assert!(r.redo.iter().any(|s| s.c == [2, 0, 2] && s.k == 'P'));
+        assert!(r.redo.iter().any(|s| s.c == [2, 0, 2] && is_place(s.k)));
     }
 
     #[test]
@@ -487,7 +543,7 @@ mod tests {
         let at = |c: Cell| {
             r.redo
                 .iter()
-                .position(|s| s.c == c && s.k == 'P')
+                .position(|s| s.c == c && is_place(s.k))
                 .expect("redone")
         };
         assert!(at([2, 0, 2]) < at([2, 1, 2]) && at([2, 1, 2]) < at([2, 2, 2]));
@@ -496,6 +552,19 @@ mod tests {
             "the log alone fails: {}",
             r.text()
         );
+    }
+
+    #[test]
+    fn order_repair_a_tall_support_column_is_followed_down() {
+        // the top of a 10-high sand column is missing: the micro world holds the two cells under it, and those would fall at its cut
+        // edge unless the column below them is followed (CHAIN cells, then stone)
+        let mut cells: Vec<C> = vec![([2, 0, 2], "stone", &[])];
+        for y in 1..=10 {
+            cells.push(([2, y, 2], "sand", &[]));
+        }
+        let r = run(&cells, &[([2, 10, 2], "air")]);
+        assert!(r.verified, "{}", r.text());
+        assert!(r.redo.iter().any(|s| s.c == [2, 10, 2] && is_place(s.k)));
     }
 
     #[test]
@@ -510,7 +579,7 @@ mod tests {
         );
         assert!(r.verified, "{}", r.text());
         assert!(
-            r.redo.iter().any(|s| s.c == [2, 1, 2] && s.k == 'P'),
+            r.redo.iter().any(|s| s.c == [2, 1, 2] && is_place(s.k)),
             "{}",
             r.text()
         );
