@@ -155,7 +155,7 @@ pub async fn supply_trip(dx: &Dx, mv: &mut Mover<DriveHooks>, need: &Counts, can
     let mut got = false;
     for leg in 0..MAX_LEGS {
         if leg > 0 {
-            let w = needs_for(dx, &trip_bill(dx, need));
+            let w = needs_for(dx, need);
             if w.is_empty() || dx.hands.free_slots() <= 2.0 || !holds_wanted_at(dx, &w, &seen) {
                 break;
             }
@@ -179,7 +179,7 @@ async fn supply_leg(
     skip: &[Cell],
 ) -> (bool, Option<Cell>) {
     let name = dx.name.clone();
-    let wants0 = needs_for(dx, &trip_bill(dx, need));
+    let wants0 = needs_for(dx, need);
     let Some(mut sc) = pick_site(dx, &wants0, skip) else {
         return (false, None);
     };
@@ -233,7 +233,7 @@ async fn supply_leg(
         }
         // the wait for the turn can be long: the bots ahead of it may have emptied this chest. The index (their reads) is asked again
         // with the turn in hand; a chest that holds nothing wanted any more gives the turn back and the trip goes to the one that does.
-        let w = needs_for(dx, &trip_bill(dx, need));
+        let w = needs_for(dx, need);
         if turns >= 3 || chest_may_hold(dx, sc, &w) {
             break;
         }
@@ -432,7 +432,7 @@ async fn supply_trip_in(
         let mut kr = keep_rubble(dx);
         supply::drop_rubble(&dx.hands, &mut |n, c| kr.keep(n, c), 12.0).await;
     }
-    let wants = needs_for(dx, &trip_bill(dx, need));
+    let wants = needs_for(dx, need);
     {
         let found: Vec<DepotBox> = {
             let bot = dx.io.bot();
