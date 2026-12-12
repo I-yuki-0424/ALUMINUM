@@ -351,6 +351,9 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
         if let Some(a) = m.at(q).and_then(|j| edges::attached_to(m, j)) {
             on.push(a);
         }
+        if let Some(a) = m.at(q).and_then(|j| uphill_of(m, j)) {
+            on.push(a);
+        }
         // a cell with nothing under it is clicked on a side (or the cell above): those outside the box stand first
         if m.at(below).is_none() {
             on.extend(FACES.iter().skip(1).map(|f| add(q, *f)));
@@ -414,6 +417,22 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
     }
 }
 
+/// The block an ascending rail leans on: the cell on its uphill side, which must be solid or the rail pops at the first update.
+pub fn uphill_of(m: &Model, i: u32) -> Option<Cell> {
+    let n = m.name(i);
+    if !super::super::rails::is_rail(n) {
+        return None;
+    }
+    let d = match m.prop(i, "shape")? {
+        "ascending_east" => [1, 0, 0],
+        "ascending_west" => [-1, 0, 0],
+        "ascending_north" => [0, 0, -1],
+        "ascending_south" => [0, 0, 1],
+        _ => return None,
+    };
+    Some(add(m.cells[i as usize], d))
+}
+
 /// The `shape` of a rail's state.
 pub fn shape_of(spec: &str) -> Option<String> {
     let (_, p) = dry::parse_spec(spec);
@@ -443,6 +462,7 @@ pub fn add_supports(
             on.push(add(a, [0, -1, 0]));
         }
         on.extend(edges::attached_to(m, j));
+        on.extend(uphill_of(m, j));
         for b in on {
             let r = [b[0] - o[0], b[1] - o[1], b[2] - o[2]];
             if known(r) || list.iter().any(|t| t.0 == r) {
@@ -478,8 +498,8 @@ pub struct Case {
     /// the height of the origin above the slot floor when the pattern does not stand on the ground (`LIFT`; a case with cells far
     /// below the origin, a support column, takes more)
     pub lift: i32,
-    /// context rails that only have to stay the same kind of rail: the rails outside the box that a target rail's shape links to (their
-    /// own links lie beyond the micro world, so a neighbour update may bend them there)
+    /// context rails that only have to stay the same kind of rail: the anchor rails outside the box (their own links lie beyond the
+    /// micro world, so a neighbour update may bend them there)
     pub loose: Vec<Cell>,
 }
 
@@ -514,16 +534,12 @@ impl Case {
             .iter()
             .map(|(r, st)| (*r, st.clone(), want_of(st)))
             .collect();
-        let linked: HashSet<Cell> = p
-            .cells
-            .iter()
-            .filter(|t| is_rail_spec(&t.1))
-            .flat_map(|t| super::super::rails::links(t.0, &shape_of(&t.1).unwrap_or_default()))
-            .collect();
+        // an anchor rail outside the box has its own neighbours beyond the micro world: a neighbour update may bend it there, so it is
+        // judged by its kind only
         c.loose = p
             .anchors
             .iter()
-            .filter(|t| is_rail_spec(&t.1) && linked.contains(&t.0))
+            .filter(|t| is_rail_spec(&t.1))
             .map(|t| t.0)
             .collect();
         c
@@ -896,7 +912,11 @@ impl Micro {
             let fluids = case
                 .cells
                 .iter()
-                .any(|t| t.4 || t.1.name == "water" || t.1.name == "lava");
+                .any(|t| t.4 || t.1.name == "water" || t.1.name == "lava")
+                || case
+                    .context
+                    .iter()
+                    .any(|t| t.2.name == "water" || t.2.name == "lava");
             let lo = Dry::world(base);
             let known: HashSet<Cell> = case
                 .cells
