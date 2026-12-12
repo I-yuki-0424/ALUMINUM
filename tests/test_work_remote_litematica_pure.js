@@ -89,7 +89,8 @@ function fakeHost(sock, dataDir) {
 
     // the build from a placement: the crew is needed, legacy is 501, `origin` moves the placement so the box corner is there
     await assert.rejects(svc.createBuildFromPlacement({ placement: PID, builder: 'legacy', bots: ['Lit_1'] }), (e) => e.status === 501 && /legacy/.test(e.message));
-    await assert.rejects(svc.createBuildFromPlacement({ placement: PID }), (e) => e.status === 400 && /crew/.test(e.message));
+    // no crew named: every free online bot is taken (owner 2026-12-13); with none free the refusal says so
+    await assert.rejects(svc.createBuildFromPlacement({ placement: PID }), (e) => e.status === 409 && /no bot is online and free/.test(e.message));
     await assert.rejects(svc.createBuildFromPlacement({ placement: PID, bots: ['Lit_1'], tile: 3 }), (e) => e.status === 400);
     const v = await svc.createBuildFromPlacement({ placement: PID, bots: ['Lit_1'], origin: { x: 0, y: 70, z: 0 }, name: 'my farm!' });
     assert.strictEqual(v.id, 'j3'); assert.strictEqual(svc.jobs.get('j3'), v);
