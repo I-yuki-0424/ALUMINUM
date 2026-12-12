@@ -54,10 +54,10 @@ as a baseline; `PLAN2_DEBUG=1` prints each round, the largest waits, the waits b
    temporary on the block under it is placed by jumping; dig-down from on top). `forced` = steps with no legal stance found.
 4. **Seams** (`schedule.rs`): the N queues are simulated with the step durations (a step starts when its bot is free and every `b:i`
    it waits for is done). `reclick` first removes seams made by choice (a cell clicked on another area's block gets an own-area face
-   that stands earlier). Mitigation rounds: `list_order` (a blocked bot takes the next step within 256 of its queue whose predecessors
-   are done; the new global order = simulated starts) and `prioritise` (every node's deadline = its bot's unblocked time, lowered
-   through successors; topological order by deadline); a round is kept when the finish time falls. Both give linear extensions
-   (`consistent`), so the seams cannot deadlock. The graph's critical path is 600-1000 s on main storage: the waits come from the
+   that stands earlier). Mitigation (2026-12-13, see "Seam check"): `list_sched` (whole queues: a bot takes the ready step of its area with
+   the lowest key, by queue order or by `deadlines`), fed back from the order the stance plan actually runs, and `prioritise`
+   (every node's deadline = its bot's unblocked time, lowered through successors; topological order by deadline). Each candidate gets
+   its own stance pass, and the best strict finish is kept. All are linear extensions (`consistent`), so the seams cannot deadlock. The graph's critical path is 600-1000 s on main storage: the waits come from the
    queue order and the imbalance, not from the dependencies.
 5. **Crew size**: `--bots 1,8,12,16,24,32,50` plans each size and prints one PLAN2 line each.
 
