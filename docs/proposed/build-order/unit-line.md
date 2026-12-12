@@ -108,6 +108,16 @@ per-bot skip reasons, `lineFreeDug/lineFreePlaced/lineTravelDug/lineTravelPlaced
 **Skip-reason table** (the last run's `line: reasons`, counts every try incl. retries): walk failed: no plan (nodes) 3,908; P nothing around the cell (floating) 2,863; T nothing around the cell (floating) 1,588;
 walk failed: no plan (no more cells) 262; no stock: redstone 68, white_concrete 49, redstone_torch 43, comparator 41, repeater 41 ...; P no click after the walks 24; R floating 24; F steps not done 24; P/R rail no way ~15.
 
+## Regions (msbench-set, PC, BUILD_PLAN=auto, 30 game minutes, judge off; rate = placed per bot-minute, 1 / 4 bots; label `line-s10` at 8b1d6d97+)
+
+| region | line 1 bot | line 4 bots | old builder (old-9a6f6b7d) 1 / 4 |
+|---|---|---|---|
+| R3 rails | 13.47 | 4.13 | 29.93 / 13.95 |
+| R4 sorter | 23.75 (queue finished at 17.1 min, 407 placed) | 3.47 | 14.27 / 12.12 |
+| R6 water | 2.57 | 2.94 | 22.87 / 17.76 |
+
+R4 with one bot is above the old builder; R6 (F/B steps: `not done`, water cells) and every 4-bot line are far below it. Counts are the builder's own `placed`, not judged.
+
 ## Not done
 
 - **The mover digs plan temporaries (fix first).** Register them under an owner that is not the bot (or as kept) so the mover's rules
