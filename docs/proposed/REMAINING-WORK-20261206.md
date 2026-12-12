@@ -146,6 +146,8 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 
 ### A1 Per-area tours with access columns in the claim loop
 
+**Superseded 2026-12-12 by `PLAN-20261212.md`** (decision C: dependency-depth areas, procedures and a per-bot line executor replace the per-area tours; the old text below is history).
+
 - **Overview:** the measured bottleneck is travel, not order: walking is 62 % of bot time, climbing and descending about half of all
   bot time, waiting negligible. Access columns (scaffolding raised once per area) exist, but the claim loop never chooses a stance on
   them (0 of 82 climbs) because the final choice is "the largest batch". The remedy agreed between the sessions: replace the per-claim
@@ -164,6 +166,8 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
   (1 037 of 1 076 idle bot-seconds), and the access columns are still not used as the way down.
 
 ### A2 Temporary blocks left, broken cells not repaired, no clean finish
+
+**Superseded 2026-12-12 by `PLAN-20261212.md`** (decision C: temporaries come from the plan's procedures, and a wrong or unplaceable block is handled by destroy-and-redo; the old text below is history).
 
 - **Overview:** faults 2, 4 and 5 of `CONSTRUCT-FAULTS-v1.md` and the handover of `BUILD-v2.md`: temporary blocks without an age limit
   stay (31 to 88 pumpkins per run), a wrong cell is noticed only by a rare survey, parked "no stance" cells, pistons extended before
@@ -220,6 +224,8 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 
 ### A5 Main storage (TASK-20261126-083)
 
+**Superseded 2026-12-12 by `PLAN-20261212.md`** (decision B: 300,650 blocks, 369 x 57 x 369, 50 bots, 4 hours, 25 blocks per bot-minute replace the 196,716 blocks, about 20 bots and 6 hours below).
+
 - **Overview:** the owner's 196 716-block water-base storage with about 20 bots in about 6 hours (`MAIN-STORAGE-v1.md`); first step one
   region (east block, 67x29x29).
 - **Scope and time:** weeks; needs a pace of 27 blocks per bot per minute against about 8 measured.
@@ -260,6 +266,8 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
   four Rust builds of other units; the servers stayed at 6-40 % CPU.
 
 ### B2 Bring the rates to the required values
+
+**Superseded 2026-12-12 by `PLAN-20261212.md` section 6** (decision A: each test at about 80 % and a run that gets through to the end; the required values below no longer apply and mine_b is not chased).
 
 - **Overview:** required: move_a 100 %, move_b 80 %, mine_a 90 %, mine_b 100 %, place_a 100 %, place_b 100 %. Known open causes:
   mine_b leaves a dirty bottom layer in a box with water (Rust 5 of 7 runs fail on one seed), deep caves in move_b, the fight reflex
