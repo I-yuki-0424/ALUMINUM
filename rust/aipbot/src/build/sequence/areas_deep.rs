@@ -116,7 +116,10 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
         col[i] = k;
     }
     let ncol = cols.len();
-    let mut uf = Uf { p: (0..ncol as u32).collect(), w: vec![0.0; ncol] };
+    let mut uf = Uf {
+        p: (0..ncol as u32).collect(),
+        w: vec![0.0; ncol],
+    };
     for i in 0..nc {
         uf.w[col[i] as usize] += cw[i];
     }
@@ -129,7 +132,10 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
     }
     for (k, s) in g.nodes.iter().enumerate() {
         if *s == Step::Gate {
-            if let Some(&(a, _)) = g.preds[k].iter().find(|(a, _)| cell_of_node[*a as usize] != u32::MAX) {
+            if let Some(&(a, _)) = g.preds[k]
+                .iter()
+                .find(|(a, _)| cell_of_node[*a as usize] != u32::MAX)
+            {
                 cell_of_node[k] = cell_of_node[a as usize];
             }
         }
@@ -144,14 +150,22 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
     }
     // Kruskal order: deep before medium; then edges between two circuit blocks (a machine's own parts join before the floor around
     // it fills the cluster up to the cap); then short before long (clusters grow as compact blobs, not stars that interleave)
-    let circ: Vec<bool> = (0..nc as u32).map(|i| super::difficulty::circuit(m.name(i))).collect();
+    let circ: Vec<bool> = (0..nc as u32)
+        .map(|i| super::difficulty::circuit(m.name(i)))
+        .collect();
     let mut order: Vec<(u8, u8, i32, u32, u32)> = cedges
         .iter()
         .filter(|e| e.2 >= 2 && col[e.0 as usize] != col[e.1 as usize])
         .map(|&(a, b, d)| {
             let (pa, pb) = (m.cells[a as usize], m.cells[b as usize]);
             let dist = (pa[0] - pb[0]).abs().max((pa[2] - pb[2]).abs());
-            (3 - d, 2 - circ[a as usize] as u8 - circ[b as usize] as u8, dist, col[a as usize], col[b as usize])
+            (
+                3 - d,
+                2 - circ[a as usize] as u8 - circ[b as usize] as u8,
+                dist,
+                col[a as usize],
+                col[b as usize],
+            )
         })
         .collect();
     order.sort_unstable();
@@ -161,7 +175,11 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
         if ra == rb || uf.w[ra as usize] + uf.w[rb as usize] > cap {
             continue;
         }
-        let (big, small) = if uf.w[ra as usize] >= uf.w[rb as usize] { (ra, rb) } else { (rb, ra) };
+        let (big, small) = if uf.w[ra as usize] >= uf.w[rb as usize] {
+            (ra, rb)
+        } else {
+            (rb, ra)
+        };
         uf.p[small as usize] = big;
         uf.w[big as usize] += uf.w[small as usize];
     }
@@ -185,7 +203,10 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
         cx[k].1 += m.cells[i][2] as f64 * w;
         cx[k].2 += w;
     }
-    let pos: Vec<[f64; 2]> = cx.iter().map(|&(x, z, w)| [x / w.max(1e-9), z / w.max(1e-9)]).collect();
+    let pos: Vec<[f64; 2]> = cx
+        .iter()
+        .map(|&(x, z, w)| [x / w.max(1e-9), z / w.max(1e-9)])
+        .collect();
     // cluster graph: hard edges by depth, face-adjacent cell pairs, and side-adjacent columns (so a cluster graph is connected where
     // the ground connects it)
     let mut cg: HashMap<(u32, u32), f64> = HashMap::new();
@@ -248,7 +269,16 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
                 *p = bestv[k].1;
             }
         }
-        _ => bisect(&pos, &cw_cl, &adj, (0..ncl as u32).collect(), n, mean, &mut part, &mut next),
+        _ => bisect(
+            &pos,
+            &cw_cl,
+            &adj,
+            (0..ncl as u32).collect(),
+            n,
+            mean,
+            &mut part,
+            &mut next,
+        ),
     }
     let dbg = std::env::var_os("PLAN2_DEBUG").is_some();
     let spread_of = |part: &[u16]| {
@@ -262,7 +292,11 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
     };
     if dbg {
         let big = cw_cl.iter().cloned().fold(0.0, f64::max);
-        eprintln!("plan2 deep: {ncl} clusters (largest {:.2} of an area), bisect spread {:.3}", big / mean, spread_of(&part));
+        eprintln!(
+            "plan2 deep: {ncl} clusters (largest {:.2} of an area), bisect spread {:.3}",
+            big / mean,
+            spread_of(&part)
+        );
     }
     for _ in 0..4 {
         connect(&cw_cl, &adj, &mut part, n);
@@ -277,9 +311,20 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
         weight[area[i] as usize] += cw[i];
     }
     let deep_edges = deep_cell_edges.len();
-    let cut_deep = deep_cell_edges.iter().filter(|(a, b)| area[*a as usize] != area[*b as usize]).count();
+    let cut_deep = deep_cell_edges
+        .iter()
+        .filter(|(a, b)| area[*a as usize] != area[*b as usize])
+        .count();
     let split = Split::from_cells(m, &area);
-    Deep { area, split, cluster, clusters: ncl, cut_deep, deep_edges, weight }
+    Deep {
+        area,
+        split,
+        cluster,
+        clusters: ncl,
+        cut_deep,
+        deep_edges,
+        weight,
+    }
 }
 
 /// Every area one connected region: a piece of an area cut off from its largest piece (connected through the cluster graph) goes to
@@ -330,7 +375,10 @@ fn connect(w: &[f64], adj: &[Vec<(u32, f64)>], part: &mut [u16], n: usize) -> bo
                 }
             }
         }
-        if let Some((&b, _)) = to.iter().max_by(|x, y| x.1.total_cmp(y.1).then(y.0.cmp(x.0))) {
+        if let Some((&b, _)) = to
+            .iter()
+            .max_by(|x, y| x.1.total_cmp(y.1).then(y.0.cmp(x.0)))
+        {
             for &m in &c.2 {
                 part[m as usize] = b;
             }
@@ -351,14 +399,23 @@ pub fn reclick(m: &Model, g: &mut Graph, o: &mut Order, area: &[u16]) -> usize {
     let mut n_re = 0;
     for i in 0..m.cells.len() as u32 {
         let n = g.place[i as usize];
-        let Some(Click::Face(f)) = o.click.get(n as usize).copied() else { continue };
+        let Some(Click::Face(f)) = o.click.get(n as usize).copied() else {
+            continue;
+        };
         let c = m.cells[i as usize];
-        let Some(j) = m.at(add(c, FACES[f as usize])) else { continue };
+        let Some(j) = m.at(add(c, FACES[f as usize])) else {
+            continue;
+        };
         if area[j as usize] == area[i as usize] {
             continue;
         }
         let pj = g.place[j as usize];
-        let Some(e) = g.preds[n as usize].iter().position(|&(a, w)| a == pj && w == why::CLICK) else { continue };
+        let Some(e) = g.preds[n as usize]
+            .iter()
+            .position(|&(a, w)| a == pj && w == why::CLICK)
+        else {
+            continue;
+        };
         let mask = click_mask(m, i);
         let mut pick: Option<(u8, Option<u32>)> = None;
         for f2 in 0..6u8 {
@@ -422,7 +479,11 @@ fn bisect(
     let mut sorted: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
     for (ax, srt) in sorted.iter_mut().enumerate() {
         let mut s = cl.clone();
-        s.sort_by(|a, b| pos[*a as usize][ax].total_cmp(&pos[*b as usize][ax]).then(a.cmp(b)));
+        s.sort_by(|a, b| {
+            pos[*a as usize][ax]
+                .total_cmp(&pos[*b as usize][ax])
+                .then(a.cmp(b))
+        });
         let mut at: HashMap<u32, usize> = HashMap::with_capacity(s.len());
         for (p, &c) in s.iter().enumerate() {
             at.insert(c, p);
@@ -454,7 +515,9 @@ fn bisect(
         let pick = if within.is_empty() {
             cands.iter().min_by(|a, b| a.1.total_cmp(&b.1))
         } else {
-            within.into_iter().min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+            within
+                .into_iter()
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
         };
         if let Some(&(cr, im, p)) = pick {
             // a cut outside the slack competes on balance first
@@ -494,7 +557,12 @@ fn balance(w: &[f64], adj: &[Vec<(u32, f64)>], part: &mut [u16], n: usize, mean:
     for _ in 0..60 {
         // per cluster: (its edge weight to other areas - inside)
         let key: Vec<f64> = (0..part.len())
-            .map(|c| adj[c].iter().map(|&(d, ew)| if part[d as usize] == part[c] { -ew } else { ew }).sum())
+            .map(|c| {
+                adj[c]
+                    .iter()
+                    .map(|&(d, ew)| if part[d as usize] == part[c] { -ew } else { ew })
+                    .sum()
+            })
             .collect();
         idx.sort_by(|x, y| key[*y].total_cmp(&key[*x]));
         let mut moved = 0;
@@ -506,7 +574,8 @@ fn balance(w: &[f64], adj: &[Vec<(u32, f64)>], part: &mut [u16], n: usize, mean:
             let mut to: Option<usize> = None;
             for &(d, _) in &adj[c] {
                 let b = part[d as usize] as usize;
-                if b != a && aw[a] - aw[b] > w[c] + 0.01 * mean && to.is_none_or(|t| aw[b] < aw[t]) {
+                if b != a && aw[a] - aw[b] > w[c] + 0.01 * mean && to.is_none_or(|t| aw[b] < aw[t])
+                {
                     to = Some(b);
                 }
             }
@@ -550,22 +619,46 @@ mod tests {
                 cells.push(([x, 0, z], "stone", &[]));
             }
         }
-        cells.push(([10, 1, 4], "lever", &[("face", "floor"), ("facing", "east"), ("powered", "true")]));
+        cells.push((
+            [10, 1, 4],
+            "lever",
+            &[("face", "floor"), ("facing", "east"), ("powered", "true")],
+        ));
         cells.push(([11, 1, 4], "redstone_wire", &[]));
         cells.push(([12, 1, 4], "redstone_wire", &[]));
-        cells.push(([13, 1, 4], "sticky_piston", &[("facing", "east"), ("extended", "false")]));
+        cells.push((
+            [13, 1, 4],
+            "sticky_piston",
+            &[("facing", "east"), ("extended", "false")],
+        ));
         cells.push(([14, 1, 4], "slime_block", &[]));
         let m = Model::new(&bp(&cells));
         let g = graph(&m);
-        let cw: Vec<f64> = (0..m.cells.len() as u32).map(|i| super::super::difficulty::cell_secs(&m, i)).collect();
+        let cw: Vec<f64> = (0..m.cells.len() as u32)
+            .map(|i| super::super::difficulty::cell_secs(&m, i))
+            .collect();
         let d = deep(&m, &g, &cw, 2);
         let a = |c: [i32; 3]| d.area[m.at(c).unwrap_or(0) as usize];
         let mach = [[10, 1, 4], [11, 1, 4], [12, 1, 4], [13, 1, 4], [14, 1, 4]];
         let cl = |c: [i32; 3]| d.cluster[m.at(c).unwrap_or(0) as usize];
-        eprintln!("clusters {} machine {:?} areas {:?} deep {}/{}", d.clusters, mach.map(cl), mach.map(a), d.cut_deep, d.deep_edges);
+        eprintln!(
+            "clusters {} machine {:?} areas {:?} deep {}/{}",
+            d.clusters,
+            mach.map(cl),
+            mach.map(a),
+            d.cut_deep,
+            d.deep_edges
+        );
         assert!(mach.iter().all(|c| a(*c) == a(mach[0])), "machine cut");
-        assert!(d.deep_edges > 0 && d.cut_deep == 0, "cut_deep {}", d.cut_deep);
-        let (lo, hi) = (d.weight.iter().cloned().fold(f64::MAX, f64::min), d.weight.iter().cloned().fold(0.0, f64::max));
+        assert!(
+            d.deep_edges > 0 && d.cut_deep == 0,
+            "cut_deep {}",
+            d.cut_deep
+        );
+        let (lo, hi) = (
+            d.weight.iter().cloned().fold(f64::MAX, f64::min),
+            d.weight.iter().cloned().fold(0.0, f64::max),
+        );
         assert!((hi - lo) / (hi + lo) * 2.0 < 0.10, "weights {:?}", d.weight);
         // columns: every column the blueprint has is owned by the area of its cells' majority
         assert_eq!(d.split.at(0, 0), a([0, 0, 0]));
@@ -584,10 +677,22 @@ mod tests {
         let m = Model::new(&bp(&cells));
         let g = graph(&m);
         // cells with x < 10 cost 5x
-        let cw: Vec<f64> = m.cells.iter().map(|c| if c[0] < 10 { 3.75 } else { 0.75 }).collect();
+        let cw: Vec<f64> = m
+            .cells
+            .iter()
+            .map(|c| if c[0] < 10 { 3.75 } else { 0.75 })
+            .collect();
         let d = deep(&m, &g, &cw, 2);
-        let n0 = d.area.iter().filter(|&&a| a == d.area[m.at([0, 0, 0]).unwrap_or(0) as usize]).count();
-        assert!(n0 < m.cells.len() / 2, "the heavy side has {n0} of {} cells", m.cells.len());
+        let n0 = d
+            .area
+            .iter()
+            .filter(|&&a| a == d.area[m.at([0, 0, 0]).unwrap_or(0) as usize])
+            .count();
+        assert!(
+            n0 < m.cells.len() / 2,
+            "the heavy side has {n0} of {} cells",
+            m.cells.len()
+        );
         let (lo, hi) = (d.weight[0].min(d.weight[1]), d.weight[0].max(d.weight[1]));
         assert!(hi / lo < 1.1, "weights {:?}", d.weight);
     }

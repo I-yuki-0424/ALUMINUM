@@ -275,7 +275,8 @@ impl Split {
         }
         let (x0, z0) = (x0 - COL_MARGIN, z0 - COL_MARGIN);
         let (w, d) = (x1 + COL_MARGIN + 1 - x0, z1 + COL_MARGIN + 1 - z0);
-        let mut votes: std::collections::HashMap<(usize, u16), u32> = std::collections::HashMap::new();
+        let mut votes: std::collections::HashMap<(usize, u16), u32> =
+            std::collections::HashMap::new();
         for (i, c) in m.cells.iter().enumerate() {
             let k = ((c[0] - x0) * d + (c[2] - z0)) as usize;
             *votes.entry((k, area[i])).or_default() += 1;
@@ -290,7 +291,8 @@ impl Split {
                 own[k] = a;
             }
         }
-        let mut q: std::collections::VecDeque<usize> = (0..own.len()).filter(|&k| own[k] != u16::MAX).collect();
+        let mut q: std::collections::VecDeque<usize> =
+            (0..own.len()).filter(|&k| own[k] != u16::MAX).collect();
         while let Some(k) = q.pop_front() {
             let (i, j) = (k as i32 / d, k as i32 % d);
             for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -304,7 +306,10 @@ impl Split {
                 }
             }
         }
-        Split { nodes: Vec::new(), cols: Some((x0, z0, w, d, own)) }
+        Split {
+            nodes: Vec::new(),
+            cols: Some((x0, z0, w, d, own)),
+        }
     }
 }
 
@@ -345,8 +350,16 @@ fn eq_split(
     // (error, k off the middle, -extent, axis, plane, k)
     let mut best: Option<(f64, usize, i32, usize, i32, usize)> = None;
     for ax in [0usize, 2] {
-        let lo = cells.iter().map(|&c| m.cells[c as usize][ax]).min().unwrap_or(0);
-        let hi = cells.iter().map(|&c| m.cells[c as usize][ax]).max().unwrap_or(0);
+        let lo = cells
+            .iter()
+            .map(|&c| m.cells[c as usize][ax])
+            .min()
+            .unwrap_or(0);
+        let hi = cells
+            .iter()
+            .map(|&c| m.cells[c as usize][ax])
+            .max()
+            .unwrap_or(0);
         let mut count = vec![0usize; (hi - lo + 1) as usize];
         for &c in &cells {
             count[(m.cells[c as usize][ax] - lo) as usize] += 1;
@@ -390,7 +403,9 @@ fn eq_split(
         return me;
     };
     sp.nodes.push(SNode::Leaf(0));
-    let (a, b): (Vec<u32>, Vec<u32>) = cells.into_iter().partition(|&c| m.cells[c as usize][ax] < v);
+    let (a, b): (Vec<u32>, Vec<u32>) = cells
+        .into_iter()
+        .partition(|&c| m.cells[c as usize][ax] < v);
     let l = eq_split(m, a, k, mean, area, sp, next);
     let r = eq_split(m, b, n - k, mean, area, sp, next);
     sp.nodes[me] = SNode::Cut(ax, v, l, r);

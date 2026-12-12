@@ -58,9 +58,12 @@ pub fn circuit(n: &str) -> bool {
 
 /// The placed state depends on the click (face, look, hit height).
 pub fn oriented(props: &[(String, String)]) -> bool {
-    props
-        .iter()
-        .any(|(k, _)| matches!(k.as_str(), "facing" | "axis" | "half" | "rotation" | "type" | "face" | "hinge" | "attachment"))
+    props.iter().any(|(k, _)| {
+        matches!(
+            k.as_str(),
+            "facing" | "axis" | "half" | "rotation" | "type" | "face" | "hinge" | "attachment"
+        )
+    })
 }
 
 /// The place step of cell i (P).
@@ -117,6 +120,9 @@ mod tests {
         assert!((s([0, 0, 0]) - PLACE).abs() < 1e-9);
         assert!((s([1, 0, 0]) - (PLACE + CIRCUIT + ORIENT)).abs() < 1e-9);
         assert!((s([2, 0, 0]) - (PLACE + ORIENT)).abs() < 1e-9);
-        assert!((step_secs(&m, 'T', [5, 5, 5]) + step_secs(&m, 'U', [5, 5, 5]) - (PLACE + DIG)).abs() < 1e-9);
+        assert!(
+            (step_secs(&m, 'T', [5, 5, 5]) + step_secs(&m, 'U', [5, 5, 5]) - (PLACE + DIG)).abs()
+                < 1e-9
+        );
     }
 }

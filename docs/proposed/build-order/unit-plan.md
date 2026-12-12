@@ -79,8 +79,8 @@ end
 
 Version 2 (`aipbot sequence plan --bots N --out`): a `bots N` line after `size`; step lines `<K> <x> <y> <z> <face> <sx> <sy> <sz>
 [<b>:<i>,...]` (sx sy sz = the stance feet cell; T with the stance on its own cell = pillar-jump, U with the stance on the cell above =
-dig down from on top; the stance plan's own pillar blocks are T/U steps too); after each area's steps `stats steps=S stances=T walk=W
-difficulty=D`. The reader takes both versions.
+dig down from on top; the stance plan's own pillar blocks are T/U steps too); after each area's steps a comment `# stats steps=S stances=T walk=W
+difficulty=D` (a comment since 2026-12-12 so the executor's reader `build/line/plan.rs`, which rejects unknown lines, skips it; the planner's reader still parses it). The reader takes both versions.
 
 ## Numbers (2026-12-12)
 

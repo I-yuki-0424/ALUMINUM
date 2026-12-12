@@ -103,7 +103,9 @@ pub fn see_through(n: &str) -> bool {
 }
 
 fn class(n: &str) -> u8 {
-    (if floor(n) { FLOOR } else { 0 }) | (if passable(n) { PASS } else { 0 }) | (if see_through(n) { SEE } else { 0 })
+    (if floor(n) { FLOOR } else { 0 })
+        | (if passable(n) { PASS } else { 0 })
+        | (if see_through(n) { SEE } else { 0 })
 }
 
 fn eye(f: Cell) -> [f64; 3] {
@@ -145,7 +147,11 @@ pub fn sight(f: Cell, c: Cell, face: Option<u8>, blocked: &dyn Fn(Cell) -> bool)
         }
     }
     // voxel walk (Amanatides-Woo) from the eye's cell to the point: the line enters `c` before the face, or ends in it
-    let mut v = [e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32];
+    let mut v = [
+        e[0].floor() as i32,
+        e[1].floor() as i32,
+        e[2].floor() as i32,
+    ];
     let dvec = [p[0] - e[0], p[1] - e[1], p[2] - e[2]];
     let mut step = [0i32; 3];
     let mut tmax = [f64::INFINITY; 3];
@@ -217,7 +223,11 @@ impl World {
             (lo, hi) = ([0; 3], [0; 3]);
         }
         let lo = [lo[0] - MARGIN, 0, lo[2] - MARGIN];
-        let dim = [hi[0] + MARGIN + 1 - lo[0], hi[1] + MARGIN + 1, hi[2] + MARGIN + 1 - lo[2]];
+        let dim = [
+            hi[0] + MARGIN + 1 - lo[0],
+            hi[1] + MARGIN + 1,
+            hi[2] + MARGIN + 1 - lo[2],
+        ];
         let mut w = World {
             lo,
             dim,
@@ -262,7 +272,11 @@ impl World {
                         let id = w.grid[s];
                         if id != u32::MAX && w.occ[id as usize].temp {
                             let oc = &mut w.occ[id as usize];
-                            oc.off = if oc.off == u32::MAX { rank[n as usize] } else { oc.off.max(rank[n as usize]) };
+                            oc.off = if oc.off == u32::MAX {
+                                rank[n as usize]
+                            } else {
+                                oc.off.max(rank[n as usize])
+                            };
                         }
                     }
                 }
@@ -281,7 +295,9 @@ impl World {
     }
 
     fn at(&self, c: Cell) -> Option<u32> {
-        self.slot(c).map(|s| self.grid[s]).filter(|&v| v != u32::MAX)
+        self.slot(c)
+            .map(|s| self.grid[s])
+            .filter(|&v| v != u32::MAX)
     }
 }
 
@@ -415,12 +431,17 @@ impl Run<'_, '_> {
             return false;
         }
         // a block placed beside the body must leave a way out
-        if t.places() && (t.c[1] == f[1] || t.c[1] == f[1] + 1) && (t.c[0] - f[0]).abs() + (t.c[2] - f[2]).abs() == 1 {
-            let out = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].iter().any(|d| {
-                let n = add(f, *d);
-                let nh = add(n, [0, 1, 0]);
-                n != t.c && nh != t.c && self.free(n, r) && self.free(nh, r)
-            });
+        if t.places()
+            && (t.c[1] == f[1] || t.c[1] == f[1] + 1)
+            && (t.c[0] - f[0]).abs() + (t.c[2] - f[2]).abs() == 1
+        {
+            let out = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+                .iter()
+                .any(|d| {
+                    let n = add(f, *d);
+                    let nh = add(n, [0, 1, 0]);
+                    n != t.c && nh != t.c && self.free(n, r) && self.free(nh, r)
+                });
             if !out {
                 return false;
             }
@@ -502,7 +523,15 @@ struct AreaOut {
 }
 
 /// Plan the stances of every area (`threads` areas at a time).
-pub fn sequence(m: &Model, g: &Graph, o: &Order, area: &[u16], ar: &Areas, split: &Split, threads: usize) -> Stances {
+pub fn sequence(
+    m: &Model,
+    g: &Graph,
+    o: &Order,
+    area: &[u16],
+    ar: &Areas,
+    split: &Split,
+    threads: usize,
+) -> Stances {
     let nn = g.nodes.len();
     let mut rank = vec![u32::MAX; nn];
     for (k, &s) in o.seq.iter().enumerate() {
@@ -555,7 +584,13 @@ pub fn sequence(m: &Model, g: &Graph, o: &Order, area: &[u16], ar: &Areas, split
         .into_inner()
         .unwrap_or_default()
         .into_iter()
-        .map(|o| o.unwrap_or(AreaOut { items: Vec::new(), forced: 0, pillars: 0 }))
+        .map(|o| {
+            o.unwrap_or(AreaOut {
+                items: Vec::new(),
+                forced: 0,
+                pillars: 0,
+            })
+        })
         .collect();
     // the seams of the new positions
     let mut pos = vec![(u16::MAX, 0u32); nn];
@@ -575,14 +610,31 @@ pub fn sequence(m: &Model, g: &Graph, o: &Order, area: &[u16], ar: &Areas, split
     let (mut forced, mut pillars) = (0, 0);
     for out in &outs {
         let mut v = Vec::with_capacity(out.items.len());
-        nodes.push(out.items.iter().map(|(it, _)| if let Item::Node(nd) = it { Some(*nd) } else { None }).collect::<Vec<_>>());
+        nodes.push(
+            out.items
+                .iter()
+                .map(|(it, _)| {
+                    if let Item::Node(nd) = it {
+                        Some(*nd)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>(),
+        );
         let (mut walk, mut stances) = (0.0, 0);
         let mut last: Option<Cell> = None;
         for (it, f) in &out.items {
             let st = match it {
                 Item::Node(nd) => {
                     let t = task_of(m, g, o, *nd);
-                    FStep { kind: t.kind, c: t.c, face: t.face, deps: areas.deps[*nd as usize].clone(), stance: Some(*f) }
+                    FStep {
+                        kind: t.kind,
+                        c: t.c,
+                        face: t.face,
+                        deps: areas.deps[*nd as usize].clone(),
+                        stance: Some(*f),
+                    }
                 }
                 Item::Pillar(k, c) => FStep {
                     kind: *k,
@@ -602,12 +654,24 @@ pub fn sequence(m: &Model, g: &Graph, o: &Order, area: &[u16], ar: &Areas, split
             v.push(st);
         }
         let difficulty = super::schedule::durations(m, &v).iter().sum();
-        stats.push(AreaStats { steps: v.len(), stances, walk, difficulty });
+        stats.push(AreaStats {
+            steps: v.len(),
+            stances,
+            walk,
+            difficulty,
+        });
         steps.push(v);
         forced += out.forced;
         pillars += out.pillars;
     }
-    Stances { areas, steps, stats, nodes, forced, pillars }
+    Stances {
+        areas,
+        steps,
+        stats,
+        nodes,
+        forced,
+        pillars,
+    }
 }
 
 fn bucket(c: Cell) -> (i32, i32, i32) {
@@ -617,11 +681,21 @@ fn bucket(c: Cell) -> (i32, i32, i32) {
 fn plan_area(x: &Ctx, a: u16) -> AreaOut {
     let q = &x.ar.queues[a as usize];
     let tasks: Vec<Task> = q.iter().map(|&n| task_of(x.m, x.g, x.o, n)).collect();
-    let mut out = AreaOut { items: Vec::with_capacity(q.len() + 16), forced: 0, pillars: 0 };
+    let mut out = AreaOut {
+        items: Vec::with_capacity(q.len() + 16),
+        forced: 0,
+        pillars: 0,
+    };
     if q.is_empty() {
         return out;
     }
-    let mut run = Run { x, a, st: vec![0; x.w.occ.len()], pillar: Vec::new(), pillar_set: HashSet::new() };
+    let mut run = Run {
+        x,
+        a,
+        st: vec![0; x.w.occ.len()],
+        pillar: Vec::new(),
+        pillar_set: HashSet::new(),
+    };
     let mut local: HashMap<u32, u32> = HashMap::with_capacity(q.len());
     for (k, &n) in q.iter().enumerate() {
         local.insert(n, k as u32);
@@ -633,7 +707,9 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
         sz += t.c[2] as f64;
     }
     let mid = [sx / tasks.len() as f64, sz / tasks.len() as f64];
-    let dmid = |f: Cell| ((f[0] as f64 + 0.5 - mid[0]).powi(2) + (f[2] as f64 + 0.5 - mid[1]).powi(2)).sqrt();
+    let dmid = |f: Cell| {
+        ((f[0] as f64 + 0.5 - mid[0]).powi(2) + (f[2] as f64 + 0.5 - mid[1]).powi(2)).sqrt()
+    };
     let start = tasks
         .iter()
         .map(|t| [t.c[0], 0, t.c[2]])
@@ -660,7 +736,17 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
     while left > 0 {
         if first {
             first = false;
-            drain(x, &mut gate_stack, &mut unmet, &local, &done, &mut ready, &mut grid, &tasks, &pullable);
+            drain(
+                x,
+                &mut gate_stack,
+                &mut unmet,
+                &local,
+                &done,
+                &mut ready,
+                &mut grid,
+                &tasks,
+                &pullable,
+            );
         }
         while head < q.len() && done[head] {
             head += 1;
@@ -669,7 +755,9 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
         let r_head = x.rank[q[head] as usize];
         let mut pick: Option<usize> = None;
         if let Some(f) = cur {
-            if run.standable(f, r_head) || run.pillar.last().is_some_and(|t| add(*t, [0, 1, 0]) == f) {
+            if run.standable(f, r_head)
+                || run.pillar.last().is_some_and(|t| add(*t, [0, 1, 0]) == f)
+            {
                 let mut best = usize::MAX;
                 let consider = |k: usize, best: &mut usize| {
                     if k < *best && !done[k] && run.reaches(f, &tasks[k], x.rank[q[k] as usize]) {
@@ -720,7 +808,10 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
         let k = match pick {
             Some(k) => k,
             None => {
-                let k = move_to(&mut run, &mut out, &tasks, q, head, &ready, &grid, &done, &mut cur, start, &dmid);
+                let k = move_to(
+                    &mut run, &mut out, &tasks, q, head, &ready, &grid, &done, &mut cur, start,
+                    &dmid,
+                );
                 match k {
                     Some(k) => k,
                     None => {
@@ -753,7 +844,17 @@ fn plan_area(x: &Ctx, a: u16) -> AreaOut {
         }
         // successors
         gate_stack.push(q[k]);
-        drain(x, &mut gate_stack, &mut unmet, &local, &done, &mut ready, &mut grid, &tasks, &pullable);
+        drain(
+            x,
+            &mut gate_stack,
+            &mut unmet,
+            &local,
+            &done,
+            &mut ready,
+            &mut grid,
+            &tasks,
+            &pullable,
+        );
     }
     if let Some(f) = cur {
         leave_pillar(&mut run, &mut out, [f[0] + 1000, f[1], f[2]]);
@@ -799,7 +900,11 @@ fn forced_stance(t: &Task, from: Cell) -> Cell {
     for dx in -4..=4 {
         for dy in -6..=3 {
             for dz in -4..=4 {
-                let f = [p[0].floor() as i32 + dx, (p[1] - EYE).floor() as i32 + dy, p[2].floor() as i32 + dz];
+                let f = [
+                    p[0].floor() as i32 + dx,
+                    (p[1] - EYE).floor() as i32 + dy,
+                    p[2].floor() as i32 + dz,
+                ];
                 if f[1] < 0 || f == t.c || add(f, [0, 1, 0]) == t.c || dist(eye(f), p) > REACH {
                     continue;
                 }
@@ -815,13 +920,16 @@ fn forced_stance(t: &Task, from: Cell) -> Cell {
 
 /// Before the bot stands at `to`: dig down its pillar (from the top) unless `to` is on the same column above its base.
 fn leave_pillar(run: &mut Run, out: &mut AreaOut, to: Cell) {
-    let Some(&base) = run.pillar.first() else { return };
+    let Some(&base) = run.pillar.first() else {
+        return;
+    };
     let same = to[0] == base[0] && to[2] == base[2] && to[1] > base[1];
     while let Some(&top) = run.pillar.last() {
         if same && top[1] < to[1] {
             break;
         }
-        out.items.push((Item::Pillar('U', top), add(top, [0, 1, 0])));
+        out.items
+            .push((Item::Pillar('U', top), add(top, [0, 1, 0])));
         run.pillar.pop();
         run.pillar_set.remove(&top);
     }
@@ -866,7 +974,12 @@ fn move_to(
     near.truncate(256);
     let mut scored: Vec<usize> = vec![head];
     scored.extend(near.iter().map(|p| p.1));
-    let low: Vec<usize> = ready.iter().filter(|&&k| k as usize != head).take(16).map(|&k| k as usize).collect();
+    let low: Vec<usize> = ready
+        .iter()
+        .filter(|&&k| k as usize != head)
+        .take(16)
+        .map(|&k| k as usize)
+        .collect();
     for &k in &low {
         if !scored.contains(&k) {
             scored.push(k);
@@ -881,7 +994,10 @@ fn move_to(
     for &k in &targets {
         let t = &tasks[k];
         let p = point(t.c, t.face);
-        let (y0, y1) = ((p[1] - EYE - REACH).floor() as i32, (p[1] - EYE + REACH).ceil() as i32);
+        let (y0, y1) = (
+            (p[1] - EYE - REACH).floor() as i32,
+            (p[1] - EYE + REACH).ceil() as i32,
+        );
         for dx in -5..=5 {
             for dz in -5..=5 {
                 for y in y0.max(0)..=y1 {
@@ -939,13 +1055,18 @@ fn move_to(
             continue;
         }
         // the bot's own pillar column: extend from its top
-        let Some(cells) = run.pillar_to(f, r) else { continue };
+        let Some(cells) = run.pillar_to(f, r) else {
+            continue;
+        };
         if cells.is_empty() {
             continue;
         }
         let (n, first) = cover(run, f);
         let Some(k) = first else { continue };
-        let s = n as f64 - W_PILLAR * cells.len() as f64 - W_DIST * cdist(cells[0], from) - W_MID * dmid(f);
+        let s = n as f64
+            - W_PILLAR * cells.len() as f64
+            - W_DIST * cdist(cells[0], from)
+            - W_MID * dmid(f);
         if bestp.as_ref().is_none_or(|b| s > b.0) {
             bestp = Some((s, f, k, cells));
         }
@@ -953,7 +1074,10 @@ fn move_to(
     let (_, f, k, cells) = bestp?;
     leave_pillar(run, out, f);
     // the base may have changed when the old pillar came down: recompute
-    let cells = run.pillar_to(f, r).filter(|c| !c.is_empty()).unwrap_or(cells);
+    let cells = run
+        .pillar_to(f, r)
+        .filter(|c| !c.is_empty())
+        .unwrap_or(cells);
     for c in cells {
         out.items.push((Item::Pillar('T', c), c));
         run.pillar.push(c);
@@ -969,7 +1093,11 @@ fn move_to(
 pub fn check(m: &Model, areas: &[Vec<FStep>]) -> Vec<String> {
     let mut bad = Vec::new();
     for (a, q) in areas.iter().enumerate() {
-        let own: HashSet<Cell> = q.iter().filter(|s| matches!(s.kind, 'P' | 'B')).map(|s| s.c).collect();
+        let own: HashSet<Cell> = q
+            .iter()
+            .filter(|s| matches!(s.kind, 'P' | 'B'))
+            .map(|s| s.c)
+            .collect();
         // standing: cell -> class
         let mut st: HashMap<Cell, u8> = HashMap::new();
         for (k, s) in q.iter().enumerate() {
@@ -998,7 +1126,9 @@ pub fn check(m: &Model, areas: &[Vec<FStep>]) -> Vec<String> {
             }
             if !pillar_jump && !dig_down {
                 let face = if places { s.face } else { None };
-                if !sight(f, s.c, face, &|v| v[1] < 0 || st.get(&v).is_some_and(|c| c & SEE == 0)) {
+                if !sight(f, s.c, face, &|v| {
+                    v[1] < 0 || st.get(&v).is_some_and(|c| c & SEE == 0)
+                }) {
                     why.push("out of reach or sight");
                 }
                 if let Some(fc) = face {
@@ -1009,7 +1139,12 @@ pub fn check(m: &Model, areas: &[Vec<FStep>]) -> Vec<String> {
                 }
             }
             if !why.is_empty() {
-                bad.push(format!("area {a} step {k} {} {:?} stance {f:?}: {}", s.kind, s.c, why.join(", ")));
+                bad.push(format!(
+                    "area {a} step {k} {} {:?} stance {f:?}: {}",
+                    s.kind,
+                    s.c,
+                    why.join(", ")
+                ));
             }
             match s.kind {
                 'P' | 'B' => {
@@ -1017,7 +1152,14 @@ pub fn check(m: &Model, areas: &[Vec<FStep>]) -> Vec<String> {
                     st.entry(s.c).or_insert(cl);
                 }
                 'T' | 'R' => {
-                    st.insert(s.c, if s.kind == 'R' { class("rail") } else { class("stone") });
+                    st.insert(
+                        s.c,
+                        if s.kind == 'R' {
+                            class("rail")
+                        } else {
+                            class("stone")
+                        },
+                    );
                 }
                 'U' | 'Q' => {
                     st.remove(&s.c);
@@ -1054,7 +1196,9 @@ mod tests {
     #[test]
     fn order_plan2_name_classes() {
         assert!(floor("stone") && !passable("stone") && !see_through("stone"));
-        assert!(passable("redstone_wire") && !floor("redstone_wire") && see_through("redstone_wire"));
+        assert!(
+            passable("redstone_wire") && !floor("redstone_wire") && see_through("redstone_wire")
+        );
         assert!(passable("wall_torch") && !floor("oak_fence") && !floor("water"));
         assert!(floor("hopper") && floor("oak_slab"));
     }
@@ -1071,7 +1215,11 @@ mod tests {
     fn ok_plan_forced(mk: &super::super::Made2, forced: f64) {
         let bad = check(&mk.model, &mk.file.areas);
         let steps: usize = mk.file.areas.iter().map(Vec::len).sum();
-        assert!(mk.stances.forced as f64 <= forced * steps as f64, "{}", mk.line);
+        assert!(
+            mk.stances.forced as f64 <= forced * steps as f64,
+            "{}",
+            mk.line
+        );
         assert!(
             bad.len() <= mk.stances.forced * 11 / 10 + mk.stances.forced.min(1) * 10,
             "{} illegal stances, {} forced: {:?}",
@@ -1083,12 +1231,35 @@ mod tests {
         let p = planfile::read(&text).unwrap();
         assert_eq!(p.version, 2);
         assert_eq!(p.areas, mk.file.areas, "the file reads back as written");
+        // the executor's own reader (build/line/plan.rs) takes the file: bots, steps, stances
+        let e = crate::build::line::plan::read(&text).unwrap();
+        assert_eq!(
+            (e.version, e.bots, e.areas.len()),
+            (2, mk.file.bots, mk.file.areas.len())
+        );
+        for (ea, q) in e.areas.iter().zip(&mk.file.areas) {
+            assert_eq!(ea.steps.len(), q.len());
+            for (es, s) in ea.steps.iter().zip(q) {
+                assert_eq!(
+                    (es.c, es.stance, &es.deps),
+                    (s.c, Some(s.stance.unwrap_or(s.c)), &s.deps)
+                );
+            }
+        }
         assert_eq!(p.stats.len(), mk.file.stats.len());
         for (a, b) in p.stats.iter().zip(&mk.file.stats) {
-            assert!(a.steps == b.steps && a.stances == b.stances && (a.walk - b.walk).abs() <= 0.051, "{a:?} {b:?}");
+            assert!(
+                a.steps == b.steps && a.stances == b.stances && (a.walk - b.walk).abs() <= 0.051,
+                "{a:?} {b:?}"
+            );
         }
         for seed in 0..4 {
-            super::super::verify::interleave(&p, seed, (seed > 0).then_some((seed % p.areas.len() as u64) as u16)).unwrap();
+            super::super::verify::interleave(
+                &p,
+                seed,
+                (seed > 0).then_some((seed % p.areas.len() as u64) as u16),
+            )
+            .unwrap();
         }
     }
 
@@ -1114,7 +1285,11 @@ mod tests {
             let mut per = vec![0usize; n];
             for (i, a) in area.iter().enumerate() {
                 per[*a as usize] += 1;
-                assert_eq!(sp.at(m.cells[i][0], m.cells[i][2]), *a, "a column is in one area");
+                assert_eq!(
+                    sp.at(m.cells[i][0], m.cells[i][2]),
+                    *a,
+                    "a column is in one area"
+                );
             }
             let mean = m.cells.len() as f64 / n as f64;
             for p in &per {
@@ -1130,8 +1305,20 @@ mod tests {
         assert_eq!((p.version, p.areas[0][0].stance), (1, None));
         let t2 = "AIPORDER 2\nsize 1 1 1\nbots 1\nsummary x\ntemp_block dirt\narea 0 1 0 0 0 0\nP 0 0 0 0 1 0 0 0:3\nstats steps=1 stances=1 walk=0.0 difficulty=0.0\nend\n";
         let p = planfile::read(t2).unwrap();
-        assert_eq!((p.version, p.bots, p.areas[0][0].stance, p.areas[0][0].deps.clone()), (2, 1, Some([1, 0, 0]), vec![(0, 3)]));
-        assert_eq!(planfile::write(&p), t2);
+        assert_eq!(
+            (
+                p.version,
+                p.bots,
+                p.areas[0][0].stance,
+                p.areas[0][0].deps.clone()
+            ),
+            (2, 1, Some([1, 0, 0]), vec![(0, 3)])
+        );
+        // written back with the trailer as a comment (the executor's reader skips it); the bare old form above still reads
+        let t3 = t2.replace("\nstats ", "\n# stats ");
+        assert_eq!(planfile::write(&p), t3);
+        assert_eq!(planfile::read(&t3).unwrap().stats.len(), 1);
+        assert!(crate::build::line::plan::read(&t3).is_ok());
         assert!(planfile::read("AIPORDER 3\n").is_err());
     }
 
@@ -1151,18 +1338,29 @@ mod tests {
         }
         let mk = make2(&bp(&cells), 2, "dirt", 2);
         ok_plan(&mk);
-        assert!(mk.stances.stats.iter().all(|s| s.stances * 2 <= s.steps), "{}", mk.line);
+        assert!(
+            mk.stances.stats.iter().all(|s| s.stances * 2 <= s.steps),
+            "{}",
+            mk.line
+        );
     }
 
     #[test]
     fn order_plan2_a_high_block_gets_a_pillar_taken_down_after() {
         // a block at y 7 on a stone column: the bot cannot reach its top from the ground
-        let cells: Vec<([i32; 3], &str, &[(&str, &str)])> = (0..8).map(|y| ([5, y, 5], "stone", &[][..])).collect();
+        let cells: Vec<([i32; 3], &str, &[(&str, &str)])> =
+            (0..8).map(|y| ([5, y, 5], "stone", &[][..])).collect();
         let mk = make2(&bp(&cells), 1, "dirt", 1);
         ok_plan(&mk);
         let q = &mk.file.areas[0];
-        let t = q.iter().filter(|s| s.kind == 'T' && s.stance == Some(s.c)).count();
-        let u = q.iter().filter(|s| s.kind == 'U' && s.stance == Some(add(s.c, [0, 1, 0]))).count();
+        let t = q
+            .iter()
+            .filter(|s| s.kind == 'T' && s.stance == Some(s.c))
+            .count();
+        let u = q
+            .iter()
+            .filter(|s| s.kind == 'U' && s.stance == Some(add(s.c, [0, 1, 0])))
+            .count();
         assert!(t > 0 && t == u, "pillar up {t}, down {u}");
     }
 
@@ -1171,7 +1369,11 @@ mod tests {
     /// (spread 10 %, blocked 2 %) are measured in docs/proposed/build-order/unit-plan.md, not asserted here: CI-build is one tall machine.
     #[test]
     fn order_plan2_ci_build() {
-        let buf = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/CI-build.litematic")).unwrap();
+        let buf = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/CI-build.litematic"
+        ))
+        .unwrap();
         let b = crate::work::jobs::litematic::read(&buf, false).unwrap();
         let mk = make2(&b, 4, "dirt", 4);
         eprintln!("PLAN2 {}", mk.line);
@@ -1180,11 +1382,24 @@ mod tests {
         assert!(super::super::static_order::honours(&mk.graph, &mk.order).is_empty());
         assert_eq!(mk.sched.stuck, 0, "{}", mk.line);
         assert!(mk.sched.finish_s.is_finite() && mk.sched.finish_s > 0.0);
-        assert!(mk.difficulty.iter().all(|d| *d > 0.0), "{:?}", mk.difficulty);
+        assert!(
+            mk.difficulty.iter().all(|d| *d > 0.0),
+            "{:?}",
+            mk.difficulty
+        );
         // CI-build's flying machine hangs 40 blocks up on temporaries: a few steps get no legal stance (forced, reported)
         ok_plan_forced(&mk, 0.03);
         // the equal split stays available as the baseline
-        let eq = super::super::make2_with(&b, 4, "dirt", 4, super::super::Opts2 { equal: true, ..Default::default() });
+        let eq = super::super::make2_with(
+            &b,
+            4,
+            "dirt",
+            4,
+            super::super::Opts2 {
+                equal: true,
+                ..Default::default()
+            },
+        );
         eprintln!("PLAN2 {}", eq.line);
         ok_plan_forced(&eq, 0.03);
     }

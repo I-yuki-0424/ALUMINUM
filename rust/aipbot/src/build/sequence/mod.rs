@@ -449,7 +449,11 @@ pub struct Opts2 {
 
 impl Default for Opts2 {
     fn default() -> Self {
-        Opts2 { equal: false, rebalance: 4, prioritise: 3 }
+        Opts2 {
+            equal: false,
+            rebalance: 4,
+            prioritise: 3,
+        }
     }
 }
 
@@ -483,7 +487,12 @@ fn spread(d: &[f64]) -> f64 {
 }
 
 /// Per node: when its area wanted to start it (start less wait) and its duration, from a schedule of the stance plan.
-fn wants(g: &edges::Graph, st: &stance::Stances, sc: &schedule::Sched, m: &edges::Model) -> (Vec<f64>, Vec<f64>) {
+fn wants(
+    g: &edges::Graph,
+    st: &stance::Stances,
+    sc: &schedule::Sched,
+    m: &edges::Model,
+) -> (Vec<f64>, Vec<f64>) {
     let mut want = vec![f64::INFINITY; g.nodes.len()];
     let mut dur = vec![0.0; g.nodes.len()];
     for (a, q) in st.nodes.iter().enumerate() {
@@ -511,7 +520,15 @@ fn round2(
     prev: Option<&[u16]>,
     o: Opts2,
     threads: usize,
-) -> (edges::Graph, static_order::Order, Vec<u16>, areas::Split, stance::Stances, schedule::Sched, (usize, usize)) {
+) -> (
+    edges::Graph,
+    static_order::Order,
+    Vec<u16>,
+    areas::Split,
+    stance::Stances,
+    schedule::Sched,
+    (usize, usize),
+) {
     let mut graph = graph2(model);
     let (area, split, cut) = if o.equal {
         let (a, s) = areas::equal(model, bots);
@@ -537,10 +554,26 @@ fn round2(
 fn mitigate(
     model: &edges::Model,
     bots: usize,
-    r: (edges::Graph, static_order::Order, Vec<u16>, areas::Split, stance::Stances, schedule::Sched, (usize, usize)),
+    r: (
+        edges::Graph,
+        static_order::Order,
+        Vec<u16>,
+        areas::Split,
+        stance::Stances,
+        schedule::Sched,
+        (usize, usize),
+    ),
     rounds: usize,
     threads: usize,
-) -> (edges::Graph, static_order::Order, Vec<u16>, areas::Split, stance::Stances, schedule::Sched, (usize, usize)) {
+) -> (
+    edges::Graph,
+    static_order::Order,
+    Vec<u16>,
+    areas::Split,
+    stance::Stances,
+    schedule::Sched,
+    (usize, usize),
+) {
     let (graph, mut order, area, split, mut st, mut sc, cut) = r;
     let dbg = std::env::var_os("PLAN2_DEBUG").is_some();
     for round in 0..rounds {
@@ -573,7 +606,10 @@ fn mitigate(
                     sc.blocked_s_total, sc2.blocked_s_total, sc.finish_s, sc2.finish_s, st.forced, st2.forced, sc2.stuck
                 );
             }
-            if sc2.stuck == 0 && st2.forced <= st.forced + st.forced / 10 + 5 && sc2.finish_s < sc.finish_s {
+            if sc2.stuck == 0
+                && st2.forced <= st.forced + st.forced / 10 + 5
+                && sc2.finish_s < sc.finish_s
+            {
                 st = st2;
                 sc = sc2;
                 improved = true;
@@ -630,11 +666,19 @@ pub fn make2_with(
     make2_model(model, bots, temp_block, threads, o)
 }
 
-pub fn make2_model(model: edges::Model, bots: usize, temp_block: &str, threads: usize, o: Opts2) -> Made2 {
+pub fn make2_model(
+    model: edges::Model,
+    bots: usize,
+    temp_block: &str,
+    threads: usize,
+    o: Opts2,
+) -> Made2 {
     // wall: profiling only (the secs= of the PLAN2 line)
     let t = std::time::Instant::now();
     let bots = bots.max(1);
-    let mut cw: Vec<f64> = (0..model.cells.len() as u32).map(|i| difficulty::cell_secs(&model, i)).collect();
+    let mut cw: Vec<f64> = (0..model.cells.len() as u32)
+        .map(|i| difficulty::cell_secs(&model, i))
+        .collect();
     let mut best: Option<(f64, _)> = None;
     let rounds = if o.equal { 1 } else { 1 + o.rebalance };
     let mut prev: Option<Vec<u16>> = None;
@@ -649,23 +693,33 @@ pub fn make2_model(model: edges::Model, bots: usize, temp_block: &str, threads: 
                 eprintln!("plan2 {l}");
             }
             // the edges behind the waits: per why name, the waits' sum over the steps that wait
-            let mut by: std::collections::BTreeMap<String, (usize, f64)> = std::collections::BTreeMap::new();
+            let mut by: std::collections::BTreeMap<String, (usize, f64)> =
+                std::collections::BTreeMap::new();
             for (a, v) in r.5.wait.iter().enumerate() {
                 for (k, &w) in v.iter().enumerate() {
                     if w <= 0.0 {
                         continue;
                     }
-                    let Some(Some(nd)) = r.4.nodes[a].get(k) else { continue };
+                    let Some(Some(nd)) = r.4.nodes[a].get(k) else {
+                        continue;
+                    };
                     let mut key = String::from("?");
                     for &(p, why) in &r.0.preds[*nd as usize] {
                         let pa = r.4.areas.pos.get(p as usize).map_or(u16::MAX, |x| x.0);
                         if pa != u16::MAX && pa as usize != a {
                             let nm = r.0.cell_of(p).map_or("-", |i| model.name(i));
-                            key = format!("{} {}", edges::why::NAMES.get(why as usize).unwrap_or(&"?"), nm);
+                            key = format!(
+                                "{} {}",
+                                edges::why::NAMES.get(why as usize).unwrap_or(&"?"),
+                                nm
+                            );
                             break;
                         }
                         if pa == u16::MAX {
-                            key = format!("{} gate", edges::why::NAMES.get(why as usize).unwrap_or(&"?"));
+                            key = format!(
+                                "{} gate",
+                                edges::why::NAMES.get(why as usize).unwrap_or(&"?")
+                            );
                         }
                     }
                     let e = by.entry(key).or_default();
@@ -691,8 +745,14 @@ pub fn make2_model(model: edges::Model, bots: usize, temp_block: &str, threads: 
                 cp = cp.max(lp[nd as usize]);
             }
             eprintln!("plan2 critical path {cp:.0}s");
-            eprintln!("plan2 difficulty per area {:?}", d.iter().map(|x| *x as i64).collect::<Vec<_>>());
-            eprintln!("plan2 blocked per area {:?}", r.5.blocked_s.iter().map(|x| *x as i64).collect::<Vec<_>>());
+            eprintln!(
+                "plan2 difficulty per area {:?}",
+                d.iter().map(|x| *x as i64).collect::<Vec<_>>()
+            );
+            eprintln!(
+                "plan2 blocked per area {:?}",
+                r.5.blocked_s.iter().map(|x| *x as i64).collect::<Vec<_>>()
+            );
             eprintln!(
                 "plan2 bots={bots} round: spread {sp:.3} blocked {:.0} finish {:.0} forced {} secs {:.1}",
                 r.5.blocked_s_total,
@@ -729,7 +789,12 @@ pub fn make2_model(model: edges::Model, bots: usize, temp_block: &str, threads: 
     let steps: usize = st.stats.iter().map(|s| s.steps).sum();
     let stances: usize = st.stats.iter().map(|s| s.stances).sum();
     let walk: f64 = st.stats.iter().map(|s| s.walk).sum();
-    let places = st.steps.iter().flatten().filter(|s| matches!(s.kind, 'P' | 'B')).count();
+    let places = st
+        .steps
+        .iter()
+        .flatten()
+        .filter(|s| matches!(s.kind, 'P' | 'B'))
+        .count();
     let difficulty: Vec<f64> = st.stats.iter().map(|s| s.difficulty).collect();
     let busy: f64 = sc.busy_s.iter().sum();
     let line = format!(
@@ -763,7 +828,19 @@ pub fn make2_model(model: edges::Model, bots: usize, temp_block: &str, threads: 
         summary: line.clone(),
         areas: st.steps.clone(),
     };
-    Made2 { model, graph, order, area, split, stances: st, sched: sc, file, line, difficulty, cut_deep: cut }
+    Made2 {
+        model,
+        graph,
+        order,
+        area,
+        split,
+        stances: st,
+        sched: sc,
+        file,
+        line,
+        difficulty,
+        cut_deep: cut,
+    }
 }
 
 /// `plan <bp> --bots N[,N...] [--split equal] [--out FILE]`: one PLAN2 line per crew size (with several sizes, FILE.<N>).
@@ -782,10 +859,20 @@ fn run_plan2(args: &[String]) -> Result<(), String> {
         prioritise: num(args, "--prioritise", 3),
     };
     for &n in &ns {
-        let mk = make2_model(edges::Model::new(&bp), n, opt(args, "--temp-block").unwrap_or("dirt"), threads(args), o);
+        let mk = make2_model(
+            edges::Model::new(&bp),
+            n,
+            opt(args, "--temp-block").unwrap_or("dirt"),
+            threads(args),
+            o,
+        );
         println!("PLAN2 {}", mk.line);
         if let Some(out) = opt(args, "--out") {
-            let out = if ns.len() > 1 { format!("{out}.{n}") } else { out.to_string() };
+            let out = if ns.len() > 1 {
+                format!("{out}.{n}")
+            } else {
+                out.to_string()
+            };
             std::fs::write(&out, planfile::write(&mk.file)).map_err(|e| format!("{out}: {e}"))?;
         }
     }

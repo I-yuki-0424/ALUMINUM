@@ -155,7 +155,14 @@ pub fn prioritise(g: &Graph, seq: &[u32], want: &[f64], dur: &[f64]) -> Vec<u32>
     // keys: deadline in milliseconds (total order), then the old rank
     let key = |n: u32| -> (i64, u32) {
         let d = dl[n as usize];
-        (if d.is_finite() { (d * 1000.0) as i64 } else { i64::MAX }, rank[n as usize])
+        (
+            if d.is_finite() {
+                (d * 1000.0) as i64
+            } else {
+                i64::MAX
+            },
+            rank[n as usize],
+        )
     };
     let mut heap: BinaryHeap<Reverse<((i64, u32), u32)>> = BinaryHeap::new();
     for &n in seq {
@@ -181,7 +188,14 @@ pub fn prioritise(g: &Graph, seq: &[u32], want: &[f64], dur: &[f64]) -> Vec<u32>
 /// predecessors are all done (the partial order allows it), and only waits when none is. The new order = the steps by simulated
 /// start (ties: the old rank); gates complete with their last predecessor. Every step starts after its predecessors end, so the order is
 /// a linear extension of the graph (as far as `seq` honours it).
-pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64], window: usize) -> Vec<u32> {
+pub fn list_order(
+    g: &Graph,
+    seq: &[u32],
+    area_of: &[u16],
+    n: usize,
+    dur: &[f64],
+    window: usize,
+) -> Vec<u32> {
     let nn = g.nodes.len();
     let mut rank = vec![u32::MAX; nn];
     for (k, &s) in seq.iter().enumerate() {
@@ -248,7 +262,18 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
         if (a as usize) >= n && unmet[s as usize] == 0 && !done[s as usize] {
             done[s as usize] = true;
             start[s as usize] = 0.0;
-            settle(s, 0.0, &succ, &mut unmet, &mut ready_t, &mut start, &mut done, area_of, n, &mut woke);
+            settle(
+                s,
+                0.0,
+                &succ,
+                &mut unmet,
+                &mut ready_t,
+                &mut start,
+                &mut done,
+                area_of,
+                n,
+                &mut woke,
+            );
         }
     }
     let mut head = vec![0usize; n];
@@ -268,14 +293,27 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
                 parked[a] = false;
                 let t = free[a];
                 let q = &queues[a];
-                if let Some(k) = (head[a]..q.len()).find(|&k| !done[q[k] as usize] && unmet[q[k] as usize] == 0) {
+                if let Some(k) =
+                    (head[a]..q.len()).find(|&k| !done[q[k] as usize] && unmet[q[k] as usize] == 0)
+                {
                     let x = q[k];
                     let s0 = t.max(ready_t[x as usize]);
                     done[x as usize] = true;
                     start[x as usize] = s0;
                     let e = s0 + dur.get(x as usize).copied().unwrap_or(0.0);
                     free[a] = e;
-                    settle(x, e, &succ, &mut unmet, &mut ready_t, &mut start, &mut done, area_of, n, &mut woke);
+                    settle(
+                        x,
+                        e,
+                        &succ,
+                        &mut unmet,
+                        &mut ready_t,
+                        &mut start,
+                        &mut done,
+                        area_of,
+                        n,
+                        &mut woke,
+                    );
                     heap.push(Reverse((ms(e), a)));
                     moved = true;
                 } else if head[a] < q.len() {
@@ -325,7 +363,18 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
                 start[x as usize] = t;
                 let e = t + dur.get(x as usize).copied().unwrap_or(0.0);
                 free[a] = e;
-                settle(x, e, &succ, &mut unmet, &mut ready_t, &mut start, &mut done, area_of, n, &mut woke);
+                settle(
+                    x,
+                    e,
+                    &succ,
+                    &mut unmet,
+                    &mut ready_t,
+                    &mut start,
+                    &mut done,
+                    area_of,
+                    n,
+                    &mut woke,
+                );
                 heap.push(Reverse((ms(e), a)));
             }
             None if next_t.is_finite() => {
@@ -349,7 +398,11 @@ pub fn list_order(g: &Graph, seq: &[u32], area_of: &[u16], n: usize, dur: &[f64]
         }
     }
     let mut out: Vec<u32> = seq.to_vec();
-    out.sort_by(|x, y| start[*x as usize].total_cmp(&start[*y as usize]).then(rank[*x as usize].cmp(&rank[*y as usize])));
+    out.sort_by(|x, y| {
+        start[*x as usize]
+            .total_cmp(&start[*y as usize])
+            .then(rank[*x as usize].cmp(&rank[*y as usize]))
+    });
     out
 }
 
@@ -403,10 +456,21 @@ pub fn top_waits(areas: &[Vec<FStep>], s: &Sched, k: usize) -> Vec<String> {
                 .map(|(b, j)| {
                     let (b, j) = (*b as usize, *j as usize);
                     let o = areas.get(b).and_then(|q| q.get(j));
-                    format!("{b}:{j}/{} {:?} {:?}", areas.get(b).map_or(0, Vec::len), o.map(|o| o.kind), o.map(|o| o.c))
+                    format!(
+                        "{b}:{j}/{} {:?} {:?}",
+                        areas.get(b).map_or(0, Vec::len),
+                        o.map(|o| o.kind),
+                        o.map(|o| o.c)
+                    )
                 })
                 .collect();
-            format!("wait {x:.0}s area {a} step {i}/{} {} {:?} for {}", areas[a].len(), st.kind, st.c, d.join(" "))
+            format!(
+                "wait {x:.0}s area {a} step {i}/{} {} {:?} for {}",
+                areas[a].len(),
+                st.kind,
+                st.c,
+                d.join(" ")
+            )
         })
         .collect()
 }
@@ -416,7 +480,13 @@ mod tests {
     use super::*;
 
     fn st(c: [i32; 3], deps: Vec<(u16, u32)>) -> FStep {
-        FStep { kind: 'P', c, face: Some(0), deps, stance: Some([c[0], 0, c[2] - 2]) }
+        FStep {
+            kind: 'P',
+            c,
+            face: Some(0),
+            deps,
+            stance: Some([c[0], 0, c[2] - 2]),
+        }
     }
 
     /// Area 1's first step waits for area 0's last: the schedule finds the blocking seam, its length and who waits.
@@ -428,12 +498,20 @@ mod tests {
         let d: Vec<Vec<f64>> = vec![vec![1.0; 10], vec![1.0; 10]];
         let s = simulate_d(&[a0.clone(), a1.clone()], &d);
         assert_eq!(s.stuck, 0);
-        assert!((s.blocked_s[1] - 10.0).abs() < 1e-9 && s.blocked_s[0] == 0.0, "{:?}", s.blocked_s);
+        assert!(
+            (s.blocked_s[1] - 10.0).abs() < 1e-9 && s.blocked_s[0] == 0.0,
+            "{:?}",
+            s.blocked_s
+        );
         assert_eq!(s.wait_at, (1, 0));
         assert!((s.finish_s - 20.0).abs() < 1e-9);
         // the same dependency on area 0's first step costs one second
         a1[0].deps = vec![(0, 0)];
         let s = simulate_d(&[a0, a1], &d);
-        assert!((s.blocked_s_total - 1.0).abs() < 1e-9, "{}", s.blocked_s_total);
+        assert!(
+            (s.blocked_s_total - 1.0).abs() < 1e-9,
+            "{}",
+            s.blocked_s_total
+        );
     }
 }

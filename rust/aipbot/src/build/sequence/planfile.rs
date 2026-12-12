@@ -149,7 +149,7 @@ pub fn write(p: &PlanFile) -> String {
             let a = p.stats.get(k).cloned().unwrap_or_default();
             let _ = writeln!(
                 s,
-                "stats steps={} stances={} walk={:.1} difficulty={:.1}",
+                "# stats steps={} stances={} walk={:.1} difficulty={:.1}",
                 a.steps, a.stances, a.walk, a.difficulty
             );
         }
@@ -160,7 +160,14 @@ pub fn write(p: &PlanFile) -> String {
 
 pub fn read(text: &str) -> Result<PlanFile, String> {
     let mut p = PlanFile::default();
-    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+    // `# stats ...` (the per-area trailer, a comment so the executor's reader `build/line/plan.rs` skips it) is read; other comments are not
+    let mut lines = text
+        .lines()
+        .map(|l| {
+            l.strip_prefix("# stats ")
+                .map_or(l, |r| &l[l.len() - r.len() - 6..])
+        })
+        .filter(|l| !l.starts_with('#'));
     p.version = match lines.next() {
         Some("AIPORDER 1") => 1,
         Some("AIPORDER 2") => 2,
@@ -181,7 +188,9 @@ pub fn read(text: &str) -> Result<PlanFile, String> {
             Some("stats") if v2 => {
                 let mut a = AreaStats::default();
                 for kv in &w[1..] {
-                    let (k, v) = kv.split_once('=').ok_or_else(|| format!("bad stats: {l}"))?;
+                    let (k, v) = kv
+                        .split_once('=')
+                        .ok_or_else(|| format!("bad stats: {l}"))?;
                     let bad = || format!("bad stats: {l}");
                     match k {
                         "steps" => a.steps = v.parse().map_err(|_| bad())?,
