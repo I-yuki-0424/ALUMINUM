@@ -153,3 +153,76 @@ Whole blueprint, `GAME_MIN=30`, `CAP=40`, `CI_CPUS=2` each, all seven side by si
 Reading it: the crew's total output per game minute rises to about 16-24 bots (1 530 blocks in 15 game minutes at 24 bots, 1 428 at 50) and then stops rising, while the per-bot rate falls from 27 (1 bot) to 7 (8) to 4 (12-24) to 1.9 (50) and the speed
 falls from 2.3 to 1.0 (12 bots) to 0.45 (50): every bot beyond about 12-16 adds host load and no output. Where load and speed balance at this PC load: 8-12 bots (speed 1.0-1.2, a 30-game-minute run in 25-30 wall minutes); 24 and 50 bots need 2x the wall time per game minute for no more blocks.
 Host rss is about 1 GB at every crew size (the world and the blueprint dominate, not the bots); the host's cpu seconds grow with the crew (470 s for 30 game minutes of 1 bot, 1 666 s for 17.6 min of 24). The speed column is at PC load 27-35 on 16 threads: on an idle PC every speed is higher (the VPS-measured 1.38 at 12 bots and 4.0 at 1 bot, load 33, are the same order).
+
+## Comparison targets: six fixed regions x crew sizes (`scripts/sim/msbench-set.sh`, 2026-12-12)
+
+The whole-blueprint run measures the start-up, and one number hides which kind of cell a builder change helps. So six boxes of the blueprint are fixed in advance, each 3 100-4 100 blocks, each chosen for
+its content, and `scripts/sim/msbench-set.sh` runs `msbench.sh` over regions x crew sizes (default 1, 4, 12 bots; 30 game minutes) into one TSV; `--compare A B` prints the A/B table with ratios, so the new
+builder path (planner `build/sequence`, executor `build/line`, `BUILD_PLAN`) can be judged the minute it lands. The runs go to the owner's PC (`MSBENCH_ON=pc`, `scripts/sim/msbench-pc.sh`, branch msbench-pc: it
+ships the tree and the blueprint, builds and runs there at nice 10, up to `PAR` = 6 runs at once with 2 cpus each); the VPS starts none. The blueprint is copied to the PC and never into the repository (public).
+
+Found offline with `scripts/sim/msb_regions.py BLUEPRINT BOX...` (what a box holds: kinds, rails by kind/shape/side by side/corners, containers, water, cells with nothing under them, cells with 29-40 open cells under them)
+and a prefix-sum scan of the 369 x 57 x 369 blueprint for boxes of 3 000-8 000 blocks that maximise one kind of content. Boxes are in blueprint cells (`REGION`, inclusive, from the enclosing box's minimum corner; the lowest
+layer that holds a block is y = 1). The structure is symmetric (sorter rows, rail arms repeat), so each region is the first copy. **There is no plain area in this blueprint**: no box has more than 24 % plain blocks that stand
+on a block (the glass, concrete and slab floors hang in the air); R1 is the box with the most plain blocks (79 % of its cells are not redstone parts, containers, rails or water) and the fewest hard kinds.
+
+| region | box (x0,y0,z0,x1,y1,z1) | blocks | what it is for | hard kinds in it |
+| --- | --- | --- | --- | --- |
+| R1 plain | 168,0,176,191,56,199 | 3 118 | glass 611, quartz slab 553, soul soil 398, concrete 185, packed ice 167, quartz stairs 165 | 1 568 cells with nothing under them, 435 of them 29-40 up; observers 62, hoppers 61, water 112 (the central pool) |
+| R2 high | 180,30,156,227,40,187 | 3 434 | cells high over open air | 999 cells with 29-40 open cells under them (1 443 with nothing under them); chests 222, hoppers 200, observers 213, sticky pistons 159 |
+| R3 rails | 156,12,192,203,30,235 | 4 038 | powered + activator rails, parallel tracks, ascending rails, curves and corners | rails 291 (207 powered, 36 activator, 48 curves), 160 side by side, 82 ascending, 48 curves; hoppers 229, observers 271, repeaters 172, chests 131, pistons 220; 1 205 cells with nothing under them, 228 of them 29-40 up |
+| R4 sorter | 48,1,156,71,21,167 | 3 560 | a sorter row | hoppers 840, chests 552, barrels 384, repeaters 336, comparators 72, droppers 72; 24 containers with items (the filters) |
+| R5 machine | 124,1,192,163,56,211 | 3 326 | piston / observer / slime-honey machine | sticky pistons 332, pistons 100, piston heads 60, observers 517, slime 20, honey 12, hoppers 210, repeaters 151, comparators 110, note blocks 160 |
+| R6 water | 164,47,164,207,56,207 | 3 641 | water cells with their walls | water 236, bubble columns 32, slime 31, honey 8, rails 180 (powered, side by side), observers 324, redstone wire 280; glass 775, concrete 541, packed ice 345 |
+
+Run (the PC does the work; `LABEL` names the folder `t26/out/msbench-set/LABEL/`: `summary.tsv`, `runs/<region>-b<bots>.{line,err,log}`):
+
+```bash
+scripts/sim/msbench-set.sh old-9a6f6b7d                                    # 6 regions x 1, 4, 12 bots, 30 game minutes, 6 runs at once on the PC (runs that have a line are skipped; FORCE=1)
+BUILD_PLAN=line scripts/sim/msbench-set.sh new-<sha>                       # extra env goes to the builder: BUILD_PLAN, BENCH_ENV="SIM_FAST=1 ..."; REGIONS="R3 R4" BOTS_LIST="12" JUDGE=1 narrow it
+scripts/sim/msbench-set.sh --compare old-9a6f6b7d new-<sha>                # rate / steady / startup / temps per block of both, B/A ratios, geometric means per crew size
+```
+
+TSV columns: region, bots, rate (placed per bot-minute of game time), steady (after the first placement), startup_s (game seconds to the first placement), temps_per_block, placed, right / wrong / judged
+(only with `JUDGE=1`: build_t's cell-by-cell judge, columns empty otherwise), trip_s, idle_s, walk_s, climb_s, place_s (bot-seconds), wall_s, speed, game_min, state, exit.
+
+The rail-dense alternative `40,1,96,95,21,147` (950 rails: 671 powered, 279 activator, 850 side by side, 56 ascending, no curve or corner; 3 601 blocks) is not in the set: R3 is the box that has activators, ascending rails,
+the 48 curves and parallel tracks together (axis changes elsewhere sit in the power-only top network at y = 51). The scan that found the boxes was a coarse prefix-sum search (4-cell tiles, about ten fixed y bands), not an exhaustive one.
+
+`JUDGE=1` works on a region: `REGIONS=R4 BOTS_LIST=1 JUDGE=1 GAME_MIN=8` judged 6 048 cells (the box volume, air included) in about a minute: right 2 929, wrong 3 119 (the rest was not built yet). The columns are empty without it.
+
+### Baseline: the builder as of main 9a6f6b7d (`old-9a6f6b7d`, 2026-12-12 19:05-20:20 JST)
+
+6 regions x 1, 4, 12 bots, `GAME_MIN=30`, 6 runs at once on the owner's PC (2 cpus each, nice 10). Tree: main 9a6f6b7d plus `msbench-set.sh` and the two commits of branch msbench-pc (`msbench-pc.sh`, `pc-lib.sh`; on main since the merge of msbench-pc,
+so `msbench-set.sh` exits 2 on a tree without them); R3's three runs come from a tree that differs only in the set script's R3 box (label `old-9a6f6b7d-r3`; the first R3 box, `40,1,96,95,21,147`, was replaced for its missing curves).
+`rate` = placed per bot-minute of game time, `steady` = the same after the first placement, `startup_s` = game seconds to the first placement. The PC was NOT idle (load average 25-31 from another sweep and other benches),
+so `wall_s` and `speed` mean nothing here; the game-time columns are exact (lockstep, repeatable).
+
+| region | bots | rate | steady | startup_s | temps/block | placed | trip / idle / walk / climb / place (bot-s) | game min | state |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| R1 | 1 | 9.67 | 10.83 | 160 | 3.94 | 232 | 73 / 0 / 747 / 288 / 162 | 24.0 | capped (HUNG) |
+| R1 | 4 | 6.79 | 7.16 | 128 | 5.43 | 815 | 606 / 2 / 3126 / 1845 / 438 | 30.0 | done |
+| R1 | 12 | 4.02 | 4.24 | 96 | 7.51 | 1448 | 2832 / 1445 / 5934 / 5684 / 773 | 30.0 | done |
+| R2 | 1 | 3.87 | 4.02 | 128 | 8.25 | 116 | 56 / 0 / 1108 / 339 / 74 | 30.0 | done |
+| R2 | 4 | 13.32 | 14.65 | 192 | 2.09 | 1598 | 510 / 0 / 4063 / 780 / 782 | 30.0 | done |
+| R2 | 12 | 9.66 | 13.20 | 96 | 0.75 | 680 | 2453 / 0 / 500 / 300 / 384 | 5.9 | capped (HUNG) |
+| R3 | 1 | 29.93 | 32.49 | 160 | 0.34 | 898 | 130 / 0 / 662 / 172 / 483 | 30.0 | done |
+| R3 | 4 | 13.95 | 14.99 | 128 | 1.41 | 1674 | 563 / 0 / 3226 / 1323 / 917 | 30.0 | done |
+| R3 | 12 | 6.04 | 6.43 | 128 | 2.43 | 2174 | 2505 / 1 / 4572 / 4933 / 1221 | 30.0 | done |
+| R4 | 1 | 14.27 | 13.63 | 96 | 1.75 | 428 | 43 / 0 / 1090 / 270 / 145 | 30.0 | done |
+| R4 | 4 | 12.12 | 13.30 | 160 | 1.56 | 1455 | 525 / 1 / 2772 / 1748 / 853 | 30.0 | done |
+| R4 | 12 | 5.95 | 6.19 | 96 | 2.36 | 2141 | 2149 / 430 / 4123 / 4368 / 1347 | 30.0 | done |
+| R5 | 1 | 14.37 | 15.11 | 96 | 2.15 | 431 | 134 / 0 / 844 / 401 / 246 | 30.0 | done |
+| R5 | 4 | 9.46 | 9.97 | 96 | 3.70 | 1135 | 545 / 0 / 3889 / 1250 / 761 | 30.0 | done |
+| R5 | 12 | 3.48 | 3.73 | 128 | 7.70 | 1252 | 2063 / 940 / 5908 / 4927 / 851 | 30.0 | done |
+| R6 | 1 | 22.87 | 23.64 | 64 | 0.79 | 686 | 75 / 0 / 864 / 107 / 543 | 30.0 | done |
+| R6 | 4 | 17.76 | 19.46 | 160 | 0.96 | 2131 | 707 / 0 / 3048 / 713 / 1308 | 30.0 | done |
+| R6 | 12 | 8.63 | 9.11 | 96 | 1.19 | 3108 | 2618 / 0 / 5079 / 3504 / 1617 | 30.0 | done |
+
+Reading it: the target is 25 per bot-minute. One bot reaches it only on R3 (29.9) and R6 (22.9); 4 bots 9-18; 12 bots 3.5-9: the per-bot rate falls with the crew on every region (R4 14.3 -> 12.1 -> 6.0,
+R5 14.4 -> 9.5 -> 3.5), as in the whole-blueprint runs. `temps_per_block` is high on R1 (7.5 at 12 bots), R5 (7.7) and R2 (8.3 at one bot): scaffolding for hanging cells, not placing, is what they measure.
+
+**The old builder hangs, twice.** Two runs froze with every thread asleep (cpu 0.2 %, no log line for 40 minutes): R2 with 12 bots at game tick 7 200 (5.9 game minutes; the same last log line and the same
+`[det] t=7200 c1e67ff9ad4bdc01` in two runs, so it is repeatable: the last line is `pool: Bd0k <- Bd0b {...}: done`, a materials hand-over) and R1 with 1 bot at 24.0 game minutes (once, not rerun). Both were killed by hand
+(the table's `capped` rows, their numbers cover only the game minutes before the freeze: `msbench-set.sh --compare` leaves them out of the geometric means). A new builder path that does not hang on R2 x 12 and R1 x 1 is a result in itself.
+The runs are in `$AIP_DATA/t26/out/msbench-set/old-9a6f6b7d/` (`summary.tsv`, `runs/`; `runs-old-r3box/` = the replaced R3 box).
