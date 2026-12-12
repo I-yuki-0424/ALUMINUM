@@ -2043,10 +2043,7 @@ fn workers_env(a: &[String]) -> Option<usize> {
 }
 
 fn parse_workers(v: Option<&str>) -> Option<usize> {
-    v?.trim()
-        .parse::<usize>()
-        .ok()
-        .filter(|n| (1..=16).contains(n))
+    v?.trim().parse::<usize>().ok().filter(|n| (1..=16).contains(n))
 }
 
 /// `aipbot serve ...`: runs until a `stop` request (or the socket cannot be bound). Exit code 0 after a clean stop.

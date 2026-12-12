@@ -383,6 +383,8 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
     // BUILD_LINE_LAZY=1: the plan's temporary blocks only where a place step needs them (unit-line.md)
     let lazy = std::env::var("BUILD_LINE_LAZY").ok().as_deref() == Some("1");
     let mut pending: Vec<usize> = Vec::new();
+    // BUILD_LINE_TRACE=1: one log line per step (kind, cell, outcome, the bot's feet)
+    let trace = std::env::var("BUILD_LINE_TRACE").ok().as_deref() == Some("1");
     while i < steps.len() {
         if dx.is(&dx.cancel) {
             return false;
@@ -415,6 +417,13 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
         let sw = dx.now() - t0;
         tm.seam += sw;
         let (st0, nm0) = (t0, tm.named() - sw);
+        let snap = [
+            line.stats.placed.load(Ordering::Relaxed),
+            line.stats.no_way.load(Ordering::Relaxed),
+            line.stats.no_stock.load(Ordering::Relaxed),
+            line.stats.already.load(Ordering::Relaxed),
+            line.stats.temps.load(Ordering::Relaxed),
+        ];
         tm.failed_now = false;
         match s.kind {
             // lazy temporaries: set aside until a place step finds no way without them
@@ -471,6 +480,40 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
             tm.other += rest;
         }
         tm.in_steps += el;
+        if trace {
+            let st = &line.stats;
+            let now = [
+                st.placed.load(Ordering::Relaxed),
+                st.no_way.load(Ordering::Relaxed),
+                st.no_stock.load(Ordering::Relaxed),
+                st.already.load(Ordering::Relaxed),
+                st.temps.load(Ordering::Relaxed),
+            ];
+            let res = if now[1] > snap[1] {
+                "NOWAY"
+            } else if now[2] > snap[2] {
+                "NOSTOCK"
+            } else if now[0] > snap[0] {
+                "placed"
+            } else if now[3] > snap[3] {
+                "already"
+            } else if now[4] > snap[4] {
+                "temp"
+            } else {
+                "-"
+            };
+            let f = feet(dx);
+            dx.say(&format!(
+                "line-trace {} a{a} #{i} {} {:?} {:.0}s {res} feet {},{},{}",
+                dx.name,
+                s.kind as char,
+                s.c,
+                el / 1000.0,
+                f[0],
+                f[1],
+                f[2]
+            ));
+        }
         report(dx, line, tm, false);
         line.done[a].store(i as u32 + 1, Ordering::SeqCst);
         i += 1;

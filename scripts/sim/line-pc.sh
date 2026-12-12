@@ -21,7 +21,7 @@ ship)
     "${SSH[@]}" "wsl.exe -d Ubuntu-24.04 -- bash -c \"rm -rf $R/tree-$TAG && mkdir -p $R/tree-$TAG && tar xzf - -C $R/tree-$TAG\"" || exit 1
   stamp=$(cd "$HERE" && git ls-files -z -co --exclude-standard -- rust tools/sim | xargs -0 sha256sum | sha256sum | cut -c1-12)
   printf '%s\n' "set -e; cd $R/tree-$TAG; mkdir -p node_modules rust/aipbot/bin $R/target" \
-    "docker run --rm --network none --cpus 6 -e CARGO_TARGET_DIR=/t -v $R/tree-$TAG/rust:/w/rust:ro -v $R/tree-$TAG/tools/sim:/w/tools/sim:ro -v $R/target:/t -w /w/rust/aipbot rust:1-bookworm nice -n 10 cargo build --release --offline -q 2>&1 | tail -30" \
+    "docker run --rm --network none --cpus 4 -e CARGO_TARGET_DIR=/t -v $R/tree-$TAG/rust:/w/rust:ro -v $R/tree-$TAG/tools/sim:/w/tools/sim:ro -v $R/target:/t -w /w/rust/aipbot rust:1-bookworm nice -n 10 cargo build --release -j4 --offline -q 2>&1 | tail -30" \
     "install -m 755 $R/target/release/aipbot $R/tree-$TAG/rust/aipbot/bin/aipbot; echo built $stamp" | pcsh ;;
 bp)
   : "${MS_LITEMATIC:?MS_LITEMATIC}"
