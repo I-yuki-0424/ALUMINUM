@@ -678,6 +678,27 @@ pub fn with_depot(
     out
 }
 
+/// (TASK-097, scale unit #4) The next chests one bot reads when the crew reads the stock together: a nearest-neighbour chain from
+/// `from` out of `todo` (they leave it), as many as the bot's fair share (`todo / bots`, at most 6, at least 1).
+pub fn supply_batch(todo: &mut Vec<[i32; 3]>, from: [f64; 3], bots: usize) -> Vec<[i32; 3]> {
+    let k = todo.len().div_ceil(bots.max(1)).clamp(1, 6).min(todo.len());
+    let mut at = from;
+    let mut out = Vec::with_capacity(k);
+    for _ in 0..k {
+        let d = |c: &[i32; 3]| {
+            let (x, y, z) = (f64::from(c[0]) - at[0], f64::from(c[1]) - at[1], f64::from(c[2]) - at[2]);
+            x * x + y * y + z * z
+        };
+        let Some(i) = (0..todo.len()).min_by(|a, b| d(&todo[*a]).total_cmp(&d(&todo[*b]))) else {
+            break;
+        };
+        let c = todo.remove(i);
+        at = [f64::from(c[0]), f64::from(c[1]), f64::from(c[2])];
+        out.push(c);
+    }
+    out
+}
+
 /// The chest a supply trip goes to (the stock index): the nearest one that holds a wanted item. Chests holding an item other than the
 /// temporary block and the tools come first (those two are in one chest at the head of the row), then any chest holding a wanted item,
 /// then chests not read yet, then the nearest. `sites`: each chest's cell and what the index says it holds (None: not read).

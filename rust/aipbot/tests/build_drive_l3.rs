@@ -528,3 +528,37 @@ fn build_drive_index_fetches_what_another_chest_holds() {
         c(&[("observer", 900.0)])
     );
 }
+
+#[test]
+fn build_drive_supply_read_is_shared_by_the_crew() {
+    // 150 chests in a row at z = 2i; 12 bots: each takes a nearest-neighbour chain of its fair share (at most 6), no chest twice
+    let all: Vec<[i32; 3]> = (0..150).map(|i| [29, -60, 2 * i]).collect();
+    let mut todo = all.clone();
+    let a = pure::supply_batch(&mut todo, [29.0, -60.0, 100.0], 12);
+    assert_eq!(a.len(), 6, "13 chests a bot, capped at 6");
+    assert_eq!(a[0], [29, -60, 100]);
+    assert!(
+        a.windows(2).all(|w| (w[0][2] - w[1][2]).abs() == 2),
+        "a chain of neighbours: {a:?}"
+    );
+    let b = pure::supply_batch(&mut todo, [29.0, -60.0, 100.0], 12);
+    assert!(b.iter().all(|c| !a.contains(c)));
+    assert_eq!(todo.len(), 138);
+    // the last chests: one bot, one chest; empty list: nothing
+    let mut few = vec![[0, 0, 0], [0, 0, 5]];
+    assert_eq!(pure::supply_batch(&mut few, [0.0, 0.0, 4.0], 50), vec![[0, 0, 5]]);
+    assert_eq!(pure::supply_batch(&mut few, [0.0, 0.0, 4.0], 50), vec![[0, 0, 0]]);
+    assert!(pure::supply_batch(&mut few, [0.0, 0.0, 4.0], 50).is_empty());
+    // every chest is read exactly once however the bots take them
+    let mut todo = all.clone();
+    let mut seen = Vec::new();
+    for i in 0.. {
+        let b = pure::supply_batch(&mut todo, [0.0, 0.0, f64::from(i * 37 % 300)], 7);
+        if b.is_empty() {
+            break;
+        }
+        seen.extend(b);
+    }
+    seen.sort();
+    assert_eq!(seen, all);
+}

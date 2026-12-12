@@ -301,35 +301,77 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             }
         }
         if dx.crew.job().available.is_none() {
-            let (reading, tried_me, untried) = {
-                let job = dx.crew.job();
-                let ds = dx.crew.ds();
-                let tried_me = ds.supply_tried.contains(&name);
-                let untried = job.bots.keys().any(|n| !ds.supply_tried.contains(n));
-                (ds.supply_reading.clone(), tried_me, untried)
-            };
-            if reading.is_none() && tried_me && untried {
-                dx.sleep(500.0, "wait: another bot reads the supply").await;
-                continue;
-            }
-            if reading.is_none() {
-                settle(dx, mv, None, "supply read").await;
-                {
-                    let mut ds = dx.crew.ds();
-                    if !ds.supply_tried.contains(&name) {
-                        ds.supply_tried.push(name.clone());
-                    }
-                    ds.supply_reading = Some(name.clone());
+            // (TASK-097, scale unit #4) the crew reads the stock together: each bot takes the next few chests nearest to it from the shared
+            // list, reads them, and adds them to the shared result; the bot that reads the last one publishes the totals
+            let (batch, first) = {
+                let n_bots = dx.crew.job().bots.len().max(1);
+                let from = B::pos(&dx.io.bot());
+                let mut ds = dx.crew.ds();
+                let first = ds.supply_todo.is_none();
+                if first {
+                    ds.supply_todo = Some(o.supply_sites.iter().map(|s| [s.x, s.y, s.z]).collect());
+                    ds.supply_acc = Some(supply::SupplyRead {
+                        totals: Default::default(),
+                        holds: Vec::new(),
+                        read: Vec::new(),
+                        failed: Vec::new(),
+                    });
                 }
-                let sites: Vec<[i32; 3]> = o.supply_sites.iter().map(|s| [s.x, s.y, s.z]).collect();
+                let todo = ds.supply_todo.get_or_insert_with(Vec::new);
+                let batch = pure::supply_batch(todo, [from[0], from[1], from[2]], n_bots);
+                if !batch.is_empty() {
+                    ds.supply_active += 1;
+                }
+                (batch, first)
+            };
+            if first {
+                dx.say(&format!(
+                    "supply: {} chests to read, shared by the crew",
+                    o.supply_sites.len()
+                ));
+            }
+            if !batch.is_empty() {
+                settle(dx, mv, None, "supply read").await;
                 let log = dx.crew.log.clone();
                 let s = {
                     let mut rm = ReachMv {
                         mv,
                         cancel: dx.cancel.clone(),
                     };
-                    supply::read_supply(&dx.hands, &sites, &mut rm, &*log).await
+                    supply::read_supply(&dx.hands, &batch, &mut rm, &*log).await
                 };
+                // the stock index: what each chest holds, kept up to date by every trip's read after it took or put
+                {
+                    let now = dx.now();
+                    let mut ds = dx.crew.ds();
+                    for (c, h) in &s.holds {
+                        if let Some(x) = ds.sites.iter_mut().find(|x| x.cell() == *c) {
+                            x.holds_all = Some(h.clone());
+                            x.holds_at = now;
+                        }
+                    }
+                    ds.supply_active = ds.supply_active.saturating_sub(1);
+                    if let Some(acc) = ds.supply_acc.as_mut() {
+                        for (k, v) in &s.totals {
+                            crate::work::ordmap::bump(&mut acc.totals, k, *v);
+                        }
+                        acc.holds.extend(s.holds.iter().cloned());
+                        acc.read.extend(s.read.iter().copied());
+                        acc.failed.extend(s.failed.iter().cloned());
+                    }
+                }
+            }
+            // the last bot out publishes (a bot whose chests were all read by others waits for it)
+            let done = {
+                let mut ds = dx.crew.ds();
+                if ds.supply_todo.as_ref().is_some_and(|t| t.is_empty()) && ds.supply_active == 0 {
+                    ds.supply_todo = None;
+                    ds.supply_acc.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(s) = done {
                 if s.read.is_empty() {
                     let failed: Vec<Json> = s
                         .failed
@@ -345,24 +387,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                         "supply: {name} could not read any container ({})",
                         super::work::head(&Json::Arr(failed).to_string(), 300)
                     ));
-                    let job = dx.crew.job();
-                    let mut ds = dx.crew.ds();
-                    if job.bots.keys().all(|n| ds.supply_tried.contains(n)) {
-                        ds.supply_tried.clear();
-                    }
-                    ds.supply_reading = None;
                 } else {
-                    // the stock index: what each chest holds, kept up to date by every trip's read after it took or put
-                    {
-                        let now = dx.now();
-                        let mut ds = dx.crew.ds();
-                        for (c, h) in &s.holds {
-                            if let Some(x) = ds.sites.iter_mut().find(|x| x.cell() == *c) {
-                                x.holds_all = Some(h.clone());
-                                x.holds_at = now;
-                            }
-                        }
-                    }
                     let mut job = dx.crew.job();
                     let mut totals = crate::work::ordmap::OrdMap::new();
                     for (k, v) in &s.totals {
@@ -379,15 +404,14 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     job.temp_item = supply::temp_from(&dx.crew.temp_only, &s.totals, &used);
                     job.supply = Some(crate::build::job::SupplyTotals { totals });
                     let line = format!(
-                        "supply read by {name}: {} item types; temporary block {}",
+                        "supply read by the crew ({name} last): {} item types in {} chests; temporary block {}",
                         s.totals.len(),
+                        s.read.len(),
                         job.temp_item
                             .clone()
                             .unwrap_or_else(|| "NONE (pillars and bridges impossible)".into())
                     );
                     job.say(&line);
-                    drop(job);
-                    dx.crew.ds().supply_reading = None;
                 }
             }
             dx.sleep(200.0, "wait: the supply read").await;

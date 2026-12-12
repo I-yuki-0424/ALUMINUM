@@ -206,10 +206,12 @@ pub struct DriveShared {
     pub recharge_at: f64,
     pub surf_at: OrdMap<String, f64>,
     pub dims: OrdMap<String, String>,
-    /// `job.supplyTried` (a Set: insertion order)
-    pub supply_tried: Vec<String>,
-    /// `job.supplyReading`: a bot reads the supply now
-    pub supply_reading: Option<String>,
+    /// (TASK-097) the chests nobody has taken to read yet (None: the read has not begun); the crew reads them together
+    pub supply_todo: Option<Vec<[i32; 3]>>,
+    /// what the bots have read so far (published when the list is empty and no bot is reading)
+    pub supply_acc: Option<crate::build::supply::SupplyRead>,
+    /// bots reading a batch now
+    pub supply_active: usize,
     pub no_fetch_at: f64,
     pub edge_at: f64,
     pub last_trip: OrdMap<String, f64>,
