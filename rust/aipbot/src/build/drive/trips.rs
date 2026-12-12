@@ -342,6 +342,10 @@ fn site_back(dx: &Dx, s: &supply::Site) {
 /// The pack slots a trip leaves free beside its bill: `fetch` stops at one free slot for loose stacks and opens a box only with three
 /// (it takes the box out of the chest first).
 const FETCH_SLACK: f64 = 3.0;
+/// (TASK-097) Slots a trip's bill leaves free beside [`FETCH_SLACK`]: the next trips (a kind missing for one claim, a box to open) need room,
+/// and a pack full of every kind of the next tasks (one-bot and 12-bot runs: 36 slots, a later trip for 4 pistons with 1 free slot came
+/// back empty 316 times) lets the bot do nothing.
+const KEEP_FREE: f64 = 7.0;
 
 /// (TASK-097, U3a) What this trip asks for: the claim's `need`, then the bot's own upcoming place tasks in claim order
 /// ([`BuildJob::kit_bill`]), as much as the pack can hold: the free slots less the slots of the temporary block and the tools (their
@@ -355,7 +359,10 @@ fn trip_bill(dx: &Dx, need: &Counts) -> Counts {
         .iter()
         .map(|(it, n)| (n / stack(it)).ceil())
         .sum();
-    let slots = aipcore::jsmath::max(dx.hands.free_slots() - reserve - FETCH_SLACK, 1.0);
+    let slots = aipcore::jsmath::max(
+        dx.hands.free_slots() - reserve - FETCH_SLACK - KEEP_FREE,
+        1.0,
+    );
     let held = super::ground::stocked(dx);
     let skip = |it: &str| held.as_ref().is_some_and(|h| !h.contains(it));
     let from = {
