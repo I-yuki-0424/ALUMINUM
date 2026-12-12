@@ -449,13 +449,15 @@ pub struct Opts2 {
 
 impl Default for Opts2 {
     fn default() -> Self {
-        Opts2 { equal: false, rebalance: 2, prioritise: 2 }
+        Opts2 { equal: false, rebalance: 4, prioritise: 3 }
     }
 }
 
 /// The targets the rounds aim for: difficulty spread (max - min) / mean, blocked share of the bots' busy time.
 pub const SPREAD: f64 = 0.10;
 pub const BLOCKED: f64 = 0.01;
+/// How far ahead in its queue a blocked bot looks for a step it may do (`schedule::list_order`).
+pub const LIST_WINDOW: usize = 256;
 
 fn graph2(model: &edges::Model) -> edges::Graph {
     let mut graph = edges::base(model);
@@ -486,12 +488,16 @@ fn wants(g: &edges::Graph, st: &stance::Stances, sc: &schedule::Sched, m: &edges
     let mut dur = vec![0.0; g.nodes.len()];
     for (a, q) in st.nodes.iter().enumerate() {
         let d = schedule::durations(m, &st.steps[a]);
+        // the area's own timeline without waits: when the bot would reach the step if no other area held it up
+        let mut t = 0.0;
         for (k, nd) in q.iter().enumerate() {
             if let Some(nd) = nd {
-                want[*nd as usize] = sc.start[a][k] - sc.wait[a][k];
+                want[*nd as usize] = t;
                 dur[*nd as usize] = d[k];
             }
+            t += d[k];
         }
+        let _ = sc;
     }
     (want, dur)
 }
@@ -502,6 +508,7 @@ fn round2(
     model: &edges::Model,
     bots: usize,
     cw: &[f64],
+    prev: Option<&[u16]>,
     o: Opts2,
     threads: usize,
 ) -> (edges::Graph, static_order::Order, Vec<u16>, areas::Split, stance::Stances, schedule::Sched, (usize, usize)) {
@@ -510,35 +517,95 @@ fn round2(
         let (a, s) = areas::equal(model, bots);
         (a, s, (0, 0))
     } else {
-        let d = areas_deep::deep(model, &graph, cw, bots);
+        let d = areas_deep::deep_from(model, &graph, cw, bots, prev);
         (d.area, d.split, (d.cut_deep, d.deep_edges))
     };
     let mut order = static_order::order(model, &mut graph, &area);
+    let reclicked = areas_deep::reclick(model, &mut graph, &mut order, &area);
+    if std::env::var_os("PLAN2_DEBUG").is_some() {
+        eprintln!("plan2 bots={bots} reclicked {reclicked}");
+    }
     let ar = areas::queues(&graph, &order, &area, bots);
-    let mut st = stance::sequence(model, &graph, &order, &area, &ar, &split, threads);
-    let mut sc = schedule::simulate(model, &st.steps);
-    for _ in 0..o.prioritise {
+    let st = stance::sequence(model, &graph, &order, &area, &ar, &split, threads);
+    let sc = schedule::simulate(model, &st.steps);
+    let _ = o;
+    (graph, order, area, split, st, sc, cut)
+}
+
+/// Seam mitigation (`schedule::prioritise`) on a planned round, up to `rounds` times while the bots wait more than `BLOCKED`.
+#[allow(clippy::type_complexity)]
+fn mitigate(
+    model: &edges::Model,
+    bots: usize,
+    r: (edges::Graph, static_order::Order, Vec<u16>, areas::Split, stance::Stances, schedule::Sched, (usize, usize)),
+    rounds: usize,
+    threads: usize,
+) -> (edges::Graph, static_order::Order, Vec<u16>, areas::Split, stance::Stances, schedule::Sched, (usize, usize)) {
+    let (graph, mut order, area, split, mut st, mut sc, cut) = r;
+    let dbg = std::env::var_os("PLAN2_DEBUG").is_some();
+    for round in 0..rounds {
         if sc.blocked_share() <= BLOCKED {
             break;
         }
-        let (want, dur) = wants(&graph, &st, &sc, model);
-        let seq = schedule::prioritise(&graph, &order.seq, &want, &dur);
-        if seq.len() != order.seq.len() {
-            break;
-        }
-        let old = std::mem::replace(&mut order.seq, seq);
-        let ar2 = areas::queues(&graph, &order, &area, bots);
-        let st2 = stance::sequence(model, &graph, &order, &area, &ar2, &split, threads);
-        let sc2 = schedule::simulate(model, &st2.steps);
-        if sc2.stuck == 0 && sc2.finish_s < sc.finish_s && sc2.blocked_s_total < sc.blocked_s_total {
-            st = st2;
-            sc = sc2;
-        } else {
+        let mut improved = false;
+        // first the list schedule (a blocked bot takes the next ready step), then the deadlines
+        for how in ["list", "deadline"] {
+            let (want, dur) = wants(&graph, &st, &sc, model);
+            let seq = if how == "list" {
+                let area_of: Vec<u16> = st.areas.pos.iter().map(|p| p.0).collect();
+                schedule::list_order(&graph, &order.seq, &area_of, bots, &dur, LIST_WINDOW)
+            } else {
+                schedule::prioritise(&graph, &order.seq, &want, &dur)
+            };
+            if !schedule::consistent(&graph, &order.seq, &seq) {
+                if dbg {
+                    eprintln!("plan2 bots={bots} {how}: not a linear extension, dropped");
+                }
+                continue;
+            }
+            let old = std::mem::replace(&mut order.seq, seq);
+            let ar2 = areas::queues(&graph, &order, &area, bots);
+            let st2 = stance::sequence(model, &graph, &order, &area, &ar2, &split, threads);
+            let sc2 = schedule::simulate(model, &st2.steps);
+            if dbg {
+                eprintln!(
+                    "plan2 bots={bots} {how} {round}: blocked {:.0} -> {:.0} finish {:.0} -> {:.0} forced {} -> {} stuck {}",
+                    sc.blocked_s_total, sc2.blocked_s_total, sc.finish_s, sc2.finish_s, st.forced, st2.forced, sc2.stuck
+                );
+            }
+            if sc2.stuck == 0 && st2.forced <= st.forced + st.forced / 10 + 5 && sc2.finish_s < sc.finish_s {
+                st = st2;
+                sc = sc2;
+                improved = true;
+                break;
+            }
             order.seq = old;
+        }
+        if !improved {
             break;
         }
     }
     (graph, order, area, split, st, sc, cut)
+}
+
+/// Per cell what it cost in a planned round: its own steps plus, charged to the next placed cell of the same area, the temporaries,
+/// pillar blocks and walking before it.
+fn attributed(model: &edges::Model, st: &stance::Stances) -> Vec<f64> {
+    let mut cw = vec![0.0f64; model.cells.len()];
+    for q in &st.steps {
+        let d = schedule::durations(model, q);
+        let mut carry = 0.0;
+        for (k, s) in q.iter().enumerate() {
+            carry += d[k];
+            if matches!(s.kind, 'P' | 'B' | 'F') {
+                if let Some(i) = model.at(s.c) {
+                    cw[i as usize] += carry;
+                    carry = 0.0;
+                }
+            }
+        }
+    }
+    cw
 }
 
 /// Plan a blueprint for `bots` bots: areas by dependency depth balanced on difficulty, the order, the stances, the schedule (seams
@@ -570,35 +637,94 @@ pub fn make2_model(model: edges::Model, bots: usize, temp_block: &str, threads: 
     let mut cw: Vec<f64> = (0..model.cells.len() as u32).map(|i| difficulty::cell_secs(&model, i)).collect();
     let mut best: Option<(f64, _)> = None;
     let rounds = if o.equal { 1 } else { 1 + o.rebalance };
+    let mut prev: Option<Vec<u16>> = None;
+    let (mut acc, mut cnt) = (vec![0.0f64; cw.len()], vec![0.0f64; cw.len()]);
     for _ in 0..rounds {
-        let r = round2(&model, bots, &cw, o, threads);
+        let r = round2(&model, bots, &cw, prev.as_deref(), o, threads);
+        prev = Some(r.2.clone());
         let d: Vec<f64> = r.4.stats.iter().map(|s| s.difficulty).collect();
         let sp = spread(&d);
-        // the next round's weights: each cell scaled by its area's measured / predicted difficulty
-        let mut pred = vec![0.0f64; bots];
-        for (i, a) in r.2.iter().enumerate() {
-            pred[*a as usize] += cw[i];
+        if std::env::var_os("PLAN2_DEBUG").is_some() {
+            for l in schedule::top_waits(&r.4.steps, &r.5, 12) {
+                eprintln!("plan2 {l}");
+            }
+            // the edges behind the waits: per why name, the waits' sum over the steps that wait
+            let mut by: std::collections::BTreeMap<String, (usize, f64)> = std::collections::BTreeMap::new();
+            for (a, v) in r.5.wait.iter().enumerate() {
+                for (k, &w) in v.iter().enumerate() {
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    let Some(Some(nd)) = r.4.nodes[a].get(k) else { continue };
+                    let mut key = String::from("?");
+                    for &(p, why) in &r.0.preds[*nd as usize] {
+                        let pa = r.4.areas.pos.get(p as usize).map_or(u16::MAX, |x| x.0);
+                        if pa != u16::MAX && pa as usize != a {
+                            let nm = r.0.cell_of(p).map_or("-", |i| model.name(i));
+                            key = format!("{} {}", edges::why::NAMES.get(why as usize).unwrap_or(&"?"), nm);
+                            break;
+                        }
+                        if pa == u16::MAX {
+                            key = format!("{} gate", edges::why::NAMES.get(why as usize).unwrap_or(&"?"));
+                        }
+                    }
+                    let e = by.entry(key).or_default();
+                    e.0 += 1;
+                    e.1 += w;
+                }
+            }
+            let mut byv: Vec<_> = by.into_iter().collect();
+            byv.sort_by(|x, y| y.1 .1.total_cmp(&x.1 .1));
+            for (k, (c, w)) in byv.iter().take(15) {
+                eprintln!("plan2 waits by edge: {k}: {c} steps {w:.0}s");
+            }
+            // the critical path: the longest chain of steps through the graph (a lower bound of finish_s for any crew)
+            let (_, dur) = wants(&r.0, &r.4, &r.5, &model);
+            let mut lp = vec![0.0f64; r.0.nodes.len()];
+            let mut cp = 0.0f64;
+            for &nd in &r.1.seq {
+                let mut b = 0.0f64;
+                for &(p, _) in &r.0.preds[nd as usize] {
+                    b = b.max(lp[p as usize]);
+                }
+                lp[nd as usize] = b + dur[nd as usize];
+                cp = cp.max(lp[nd as usize]);
+            }
+            eprintln!("plan2 critical path {cp:.0}s");
+            eprintln!("plan2 difficulty per area {:?}", d.iter().map(|x| *x as i64).collect::<Vec<_>>());
+            eprintln!("plan2 blocked per area {:?}", r.5.blocked_s.iter().map(|x| *x as i64).collect::<Vec<_>>());
+            eprintln!(
+                "plan2 bots={bots} round: spread {sp:.3} blocked {:.0} finish {:.0} forced {} secs {:.1}",
+                r.5.blocked_s_total,
+                r.5.finish_s,
+                r.4.forced,
+                t.elapsed().as_secs_f64()
+            );
         }
+        // the next round's weights: what each cell cost in this round (cells that cost nothing keep their prior)
+        let next = attributed(&model, &r.4);
         let better = best.as_ref().is_none_or(|(b, _)| sp < *b);
         let done = sp <= SPREAD;
-        let area = r.2.clone();
         if better {
             best = Some((sp, r));
         }
         if done {
             break;
         }
-        for (i, a) in area.iter().enumerate() {
-            let a = *a as usize;
-            if pred[a] > 0.0 && d[a] > 0.0 {
-                cw[i] *= d[a] / pred[a];
+        // averaged over the rounds: a cell's cost moves with its neighbourhood, the mean of what it cost settles
+        for (i, w) in next.iter().enumerate() {
+            if *w > 0.0 {
+                acc[i] += *w;
+                cnt[i] += 1.0;
+                cw[i] = acc[i] / cnt[i];
             }
         }
     }
-    let (graph, order, area, split, st, sc, cut) = match best {
+    let r = match best {
         Some((_, r)) => r,
-        None => round2(&model, bots, &cw, o, threads),
+        None => round2(&model, bots, &cw, None, o, threads),
     };
+    let (graph, order, area, split, st, sc, cut) = mitigate(&model, bots, r, o.prioritise, threads);
     let secs = t.elapsed().as_secs_f64();
     let steps: usize = st.stats.iter().map(|s| s.steps).sum();
     let stances: usize = st.stats.iter().map(|s| s.stances).sum();
@@ -652,8 +778,8 @@ fn run_plan2(args: &[String]) -> Result<(), String> {
         .collect::<Result<_, _>>()?;
     let o = Opts2 {
         equal: opt(args, "--split") == Some("equal"),
-        rebalance: num(args, "--rebalance", 2),
-        prioritise: num(args, "--prioritise", 2),
+        rebalance: num(args, "--rebalance", 4),
+        prioritise: num(args, "--prioritise", 3),
     };
     for &n in &ns {
         let mk = make2_model(edges::Model::new(&bp), n, opt(args, "--temp-block").unwrap_or("dirt"), threads(args), o);
