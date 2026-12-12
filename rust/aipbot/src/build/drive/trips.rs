@@ -142,20 +142,15 @@ pub async fn goto_near(
     .await
 }
 
-/// The most chests one supply trip visits.
-const MAX_LEGS: usize = 12;
-
 /// `supplyTrip(job, name, bot, mv, need, cancel)`: one trip to the materials containers. True when it brought something. The stock is
 /// spread over the chests (the temporary block and the tools in one, the items in others): after a leg that brought something, the next
-/// leg goes to the nearest chest not visited yet that holds something still wanted of the trip's bill (the claim's need and the bot's
-/// upcoming tasks in build order that the pack holds: [`trip_bill`]), while the pack has room (TASK-097: up to [`MAX_LEGS`] legs; the
-/// stock is one kind per box, so a bill of ten kinds takes ten chests).
+/// leg goes to the nearest chest not visited yet that holds something still wanted (at most 3 legs, while the pack has room).
 pub async fn supply_trip(dx: &Dx, mv: &mut Mover<DriveHooks>, need: &Counts, cancel: &Tok) -> bool {
     let mut seen: Vec<Cell> = Vec::new();
     let mut got = false;
-    for leg in 0..MAX_LEGS {
+    for leg in 0..3 {
         if leg > 0 {
-            let w = needs_for(dx, &trip_bill(dx, need));
+            let w = needs_for(dx, need);
             if w.is_empty() || dx.hands.free_slots() <= 2.0 || !holds_wanted_at(dx, &w, &seen) {
                 break;
             }
@@ -179,7 +174,7 @@ async fn supply_leg(
     skip: &[Cell],
 ) -> (bool, Option<Cell>) {
     let name = dx.name.clone();
-    let wants0 = needs_for(dx, &trip_bill(dx, need));
+    let wants0 = needs_for(dx, need);
     let Some(mut sc) = pick_site(dx, &wants0, skip) else {
         return (false, None);
     };
@@ -342,10 +337,6 @@ fn site_back(dx: &Dx, s: &supply::Site) {
 /// The pack slots a trip leaves free beside its bill: `fetch` stops at one free slot for loose stacks and opens a box only with three
 /// (it takes the box out of the chest first).
 const FETCH_SLACK: f64 = 3.0;
-/// (TASK-097) Slots a trip's bill leaves free beside [`FETCH_SLACK`]: the next trips (a kind missing for one claim, a box to open) need room,
-/// and a pack full of every kind of the next tasks (one-bot and 12-bot runs: 36 slots, a later trip for 4 pistons with 1 free slot came
-/// back empty 316 times) lets the bot do nothing.
-const KEEP_FREE: f64 = 7.0;
 
 /// (TASK-097, U3a) What this trip asks for: the claim's `need`, then the bot's own upcoming place tasks in claim order
 /// ([`BuildJob::kit_bill`]), as much as the pack can hold: the free slots less the slots of the temporary block and the tools (their
@@ -359,10 +350,7 @@ fn trip_bill(dx: &Dx, need: &Counts) -> Counts {
         .iter()
         .map(|(it, n)| (n / stack(it)).ceil())
         .sum();
-    let slots = aipcore::jsmath::max(
-        dx.hands.free_slots() - reserve - FETCH_SLACK - KEEP_FREE,
-        1.0,
-    );
+    let slots = aipcore::jsmath::max(dx.hands.free_slots() - reserve - FETCH_SLACK, 1.0);
     let held = super::ground::stocked(dx);
     let skip = |it: &str| held.as_ref().is_some_and(|h| !h.contains(it));
     let from = {
