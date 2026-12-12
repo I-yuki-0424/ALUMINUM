@@ -117,5 +117,11 @@ printf '%s\n' "rm -rf $J" | timeout 60 "${PCSH[@]}" >/dev/null 2>&1
 [ -s "$OUT/err" ] && sed 's/^/pc: /' "$OUT/err" >&2
 log "result in $OUT (exit $RC)"
 [ -s "$OUT/load" ] && log "PC load average during the run (1 min, every 30 s): mean $(awk '{ t += $1 } END { printf "%.1f", t / NR }' "$OUT/load"), max $(sort -n "$OUT/load" | tail -n 1)"
-[ -s "$OUT/line" ] && cat "$OUT/line"
+# the line, with what the run on the PC adds: the host's rss and cpu seconds (its last [host] line) and the PC's mean load average (speed= is only comparable at equal load)
+if [ -s "$OUT/line" ]; then
+  HL=$(grep -a '\[host\] simulated: stopped' "$OUT/msbench-fixed.log" 2>/dev/null | tail -n 1); [ -n "$HL" ] || HL=$(grep -a '\[host\] sim t=' "$OUT/msbench-fixed.log" 2>/dev/null | tail -n 1)
+  RSS=$(sed -n 's/.*rss[= ]\([0-9]*\) kB.*/\1/p' <<< "$HL"); CPU=$(sed -n 's/.*cpu[= ]\([0-9.]*\) s.*/\1/p' <<< "$HL")
+  LD=$([ -s "$OUT/load" ] && awk '{ t += $1 } END { printf "%.1f", t / NR }' "$OUT/load")
+  echo "$(cat "$OUT/line") host_rss_mb=$(( ${RSS:-0} / 1024 )) host_cpu_s=${CPU:-0} pc_load=${LD:-?} on=pc"
+fi
 exit "$RC"
