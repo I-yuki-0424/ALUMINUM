@@ -16,6 +16,7 @@ for dev in cuda cpu; do
   if [ $dev = cuda ]; then kill $SP; fi
 done
 echo "== GPU samples during the cuda run (utilization, memory; max over the run)"
-grep gpu-sample $O/smi.log | sort -t, -k1 -n | tail -3
+grep gpu-sample $O/smi.log | awk '{u=$2+0; m=$4+0; if(u>mu)mu=u; if(m>mm)mm=m; s+=u; n++} END{printf "samples %d, mean utilization %.1f %%, peak utilization %d %%, peak memory %d MiB\n", n, s/n, mu, mm}'
+echo "-- the same samples while no training ran (the other GPU users: the owner's desktop, WSL), first 5:"; head -5 $O/smi.log
 echo "-- processes seen on the GPU:"; grep gpu-proc $O/smi.log | sort | uniq -c | sort -rn | head -5
 } 2>&1 | tee $O/gpu-bench.txt
