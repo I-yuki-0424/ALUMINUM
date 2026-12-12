@@ -177,6 +177,35 @@ def main():
         k1, ks = acc(p, Xt, yt, hit)
         res[name] = {"acc": fmt(*k1), "acc_antisym": fmt(*ks)}
         print(name, "holdout accuracy (decisive pairs):", res[name])
+    # baselines at pair level: the hand rules' own order (the 'h' candidate), and a lookup of the majority order per (kind A, kind B)
+    def decisive(hs):
+        for h in hs:
+            seen = set()
+            for p in h.plines:
+                if p["g"] == 1 and (p["x"], p["y"]) not in seen and (p["y"], p["x"]) not in seen:
+                    seen.add((p["x"], p["y"]))
+                    yield h, p["x"], p["y"]
+    k = n = 0
+    for h, x, y in decisive(test):
+        hc = next((c for c in h.cands if c["k"] == "h"), None)
+        if hc is None:
+            continue
+        pos = {v: i for i, v in enumerate(hc["o"]) if isinstance(v, int) and v < 1000}
+        if x in pos and y in pos:
+            n += 1
+            k += pos[x] < pos[y]
+    res["baseline_hand_rules"] = {"acc": fmt(k, n)}
+    cnt = {}
+    for h, x, y in decisive(th):
+        key = (int(h.kind[x]), int(h.kind[y]))
+        cnt[key] = cnt.get(key, 0) + 1
+    k = n = 0
+    for h, x, y in decisive(test):
+        a, b = cnt.get((int(h.kind[x]), int(h.kind[y])), 0), cnt.get((int(h.kind[y]), int(h.kind[x])), 0)
+        n += 1
+        k += 1.0 if a > b else (0.5 if a == b else 0.0)
+    res["baseline_kind_lookup"] = {"acc": fmt(k, n)}
+    print("baselines:", res["baseline_hand_rules"], res["baseline_kind_lookup"])
     # negative control: shuffled labels (mirrored couples keep their antisymmetry)
     rng = np.random.default_rng(0)
     flip = rng.random(len(X) // 2) < 0.5
@@ -205,7 +234,7 @@ def main():
     from feat import pair_features
     ci = [h for h in hoods if h.tag == "ci" and h.n >= 2]
     rs = np.random.default_rng(5)
-    with open(f"{outdir}/agree.jsonl", "w") as fh:
+    with open(f"{outdir}/agree.txt", "w") as fh:
         for _ in range(100):
             h = ci[rs.integers(len(ci))]
             a = int(rs.integers(h.n)); b = int((a + 1 + rs.integers(h.n - 1)) % h.n)

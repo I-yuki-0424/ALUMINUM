@@ -32,8 +32,10 @@ pub const SIDE: i32 = 2 * R + 1;
 pub const NK: usize = 20;
 /// Pair features: two one-hot kinds, 35 relative / facing / mask / centre features, the kind counts of the hood.
 pub const NF: usize = 2 * NK + 35 + NK;
-/// Pairs further apart than this (Chebyshev) are not scored: their order is not what a neighbourhood decides.
-pub const NEAR: i32 = 2;
+/// Pairs further apart than this (Chebyshev) are not scored; 4 = every pair of the 5x5x5 box.
+pub const NEAR: i32 = 4;
+/// The generator's random swap experiments prefer pairs this close (half of them).
+const SWAP_NEAR: i32 = 2;
 
 /// The kind of a block (a coarse class of how it behaves when placed): index into `KIND_NAMES`.
 pub fn kind_of(name: &str) -> u8 {
@@ -634,39 +636,73 @@ impl Ranker {
     /// come (largest mean of P(a first) over the open cells within NEAR; ties by index). Buckets go as soon as they are ready.
     /// This is the call the search of sequence/procs.rs would make: `ranker.order(&hood, &problem)`.
     pub fn order(&self, h: &Hood, pr: &Problem) -> Vec<usize> {
+        self.order_by(h, pr, |sc| {
+            let mut best = 0;
+            for (i, s) in sc.iter().enumerate() {
+                if s.1 > sc[best].1 || (s.1 == sc[best].1 && s.0 < sc[best].0) {
+                    best = i;
+                }
+            }
+            best
+        })
+    }
+
+    /// The same, sampled: among the ready cells one with probability proportional to exp(score / `temp`) (a lower `temp` is closer to
+    /// `order`): K different proposals for the simulator to verify (the owner's design: the model proposes, the dry build decides).
+    pub fn order_sample(&self, h: &Hood, pr: &Problem, rng: &mut Rng, temp: f32) -> Vec<usize> {
+        self.order_by(h, pr, |sc| {
+            if let Some(i) = sc.iter().position(|s| s.1 == f32::MAX) {
+                return i;
+            }
+            let mx = sc.iter().map(|s| s.1).fold(f32::MIN, f32::max);
+            let w: Vec<f32> = sc.iter().map(|s| ((s.1 - mx) / temp).exp()).collect();
+            let mut r = (rng.next() >> 40) as f32 / (1u64 << 24) as f32 * w.iter().sum::<f32>();
+            for (i, x) in w.iter().enumerate() {
+                if r < *x {
+                    return i;
+                }
+                r -= x;
+            }
+            w.len() - 1
+        })
+    }
+
+    /// `choose` gets the ready (node, score) list and returns the index to take.
+    fn order_by(&self, h: &Hood, pr: &Problem, mut choose: impl FnMut(&[(usize, f32)]) -> usize) -> Vec<usize> {
         let m = self.matrix(h);
         let n = pr.n;
         let mut open = vec![true; n];
         let nodes = &pr.nodes;
         pr.topo(|ready| {
-            let mut best = (f32::MIN, usize::MAX, 0usize);
-            for (ri, &node) in ready.iter().enumerate() {
-                let sc = match nodes[node] {
-                    Stp::Bucket(_) => f32::MAX,
-                    Stp::Place(a) => {
-                        let (mut s, mut c) = (0.0f32, 0usize);
-                        for b in 0..n {
-                            if b != a && open[b] && h.cheb(a, b) <= NEAR {
-                                s += m[a][b];
-                                c += 1;
+            let sc: Vec<(usize, f32)> = ready
+                .iter()
+                .map(|&node| {
+                    let s = match nodes[node] {
+                        Stp::Bucket(_) => f32::MAX,
+                        Stp::Place(a) => {
+                            let (mut s, mut c) = (0.0f32, 0usize);
+                            for b in 0..n {
+                                if b != a && open[b] && h.cheb(a, b) <= NEAR {
+                                    s += m[a][b];
+                                    c += 1;
+                                }
+                            }
+                            if c == 0 {
+                                0.5
+                            } else {
+                                s / c as f32
                             }
                         }
-                        if c == 0 {
-                            0.5
-                        } else {
-                            s / c as f32
-                        }
-                    }
-                    _ => 0.5,
-                };
-                if sc > best.0 || (sc == best.0 && node < best.1) {
-                    best = (sc, node, ri);
-                }
-            }
-            if let Stp::Place(a) = nodes[best.1] {
+                        _ => 0.5,
+                    };
+                    (node, s)
+                })
+                .collect();
+            let i = choose(&sc).min(sc.len() - 1);
+            if let Stp::Place(a) = nodes[sc[i].0] {
                 open[a] = false;
             }
-            best.2
+            i
         })
     }
 }
@@ -870,7 +906,7 @@ fn make_hood(d: &Rc<Data>, m: &Model, c: Cell, id: usize, tag: &str, cfg: &Cfg, 
             let cands: Vec<usize> = (0..ord.len().saturating_sub(1))
                 .filter(|j| {
                     let (x, y) = (ord[*j], ord[*j + 1]);
-                    !pr.preds[y].contains(&x) && matches!((&pr.nodes[x], &pr.nodes[y]), (Stp::Place(a), Stp::Place(b)) if h.cheb(*a, *b) <= NEAR)
+                    !pr.preds[y].contains(&x) && matches!((&pr.nodes[x], &pr.nodes[y]), (Stp::Place(a), Stp::Place(b)) if h.cheb(*a, *b) <= SWAP_NEAR)
                 })
                 .collect();
             for _ in 0..cfg.swaps {
@@ -1013,7 +1049,8 @@ fn run_eval(args: &[String]) -> Result<(), String> {
     let hf = opt(args, "--hoods").ok_or("mlrank-eval: --hoods FILE")?;
     let ranker = Ranker::load(opt(args, "--model").ok_or("mlrank-eval: --model FILE")?)?;
     let out_path = opt(args, "--out").ok_or("mlrank-eval: --out FILE")?;
-    let nrand: usize = num(args, "--random", 4);
+    let nrand: usize = num(args, "--random", 8);
+    let temp: f32 = num(args, "--temp", 0.05);
     let threads: usize = num(args, "--threads", 4);
     let bp = read_bp(f)?;
     let m = Model::new(&bp);
@@ -1038,11 +1075,14 @@ fn run_eval(args: &[String]) -> Result<(), String> {
                     let steps = |o: &[usize]| -> Vec<Stp> { o.iter().map(|n| pr.nodes[*n].clone()).collect() };
                     let model_ok = ok(&replay(&d, &sm, &steps(&ranker.order(&h, &pr))));
                     let mut rng = Rng(0x5eed ^ (k as u64).wrapping_mul(0x9E37_79B9));
+                    // K sampled proposals of the model (temperature `--temp`), each verified by the dry build
+                    let model_k: Vec<bool> = (0..nrand).map(|_| ok(&replay(&d, &sm, &steps(&ranker.order_sample(&h, &pr, &mut rng, temp))))).collect();
                     let rand_ok: Vec<bool> = (0..nrand).map(|_| ok(&replay(&d, &sm, &steps(&pr.topo(|r| rng.below(r.len())))))).collect();
                     let hand_ok = ok(&replay(&d, &sm, &hand_steps(&bp, &sm)));
                     let line = format!(
-                        "{{\"c\":[{},{},{}],\"model\":{model_ok},\"rand\":[{}],\"hand\":{hand_ok}}}\n",
+                        "{{\"c\":[{},{},{}],\"model\":{model_ok},\"model_k\":[{}],\"rand\":[{}],\"hand\":{hand_ok}}}\n",
                         c[0], c[1], c[2],
+                        model_k.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(","),
                         rand_ok.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(",")
                     );
                     res.lock().unwrap_or_else(|e| e.into_inner()).push((k, line));
@@ -1203,13 +1243,13 @@ mod tests {
     }
 
     /// The Python port (tools/order-ml/feat.py) and the exported model (tools/order-ml/train.py) against this file: features exactly, the
-    /// framework's logit of the model to 1e-3, on the 100 samples tools/order-ml/model/agree.jsonl (pairs of CI-build neighbourhoods).
+    /// framework's logit of the model to 1e-3, on the 100 samples tools/order-ml/model/agree.txt (pairs of CI-build neighbourhoods).
     #[test]
     fn mlrank_python_scores_agree() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/order-ml/model");
         let ranker = Ranker::load(&format!("{dir}/order-rank.json")).unwrap();
         let m = Model::new(&ci_build());
-        let text = std::fs::read_to_string(format!("{dir}/agree.jsonl")).unwrap();
+        let text = std::fs::read_to_string(format!("{dir}/agree.txt")).unwrap();
         let mut n = 0;
         let mut worst = 0f32;
         for l in text.lines() {

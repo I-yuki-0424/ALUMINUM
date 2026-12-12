@@ -5,7 +5,7 @@ import numpy as np
 
 NK = 20
 NF = 2 * NK + 35 + NK
-NEAR = 2
+NEAR = 4
 KIND_NAMES = ["solid", "rail", "powered_rail", "det_rail", "piston", "sticky_piston", "observer", "hopper", "repeater", "comparator",
               "wire", "torch", "dropper", "lever_button", "redstone_block", "fluid", "partial", "gravity", "attached", "special"]
 FV = np.array([[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0], [0, 0, 0]], dtype=np.int32)

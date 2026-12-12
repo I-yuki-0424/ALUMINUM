@@ -16,7 +16,7 @@ case ${1:-} in
           "${SSH[@]}" 'wsl.exe -d Ubuntu-24.04 -- bash -c "mkdir -p /root/aip/order-ml/src && rm -rf /root/aip/order-ml/src/* && tar xf - -C /root/aip/order-ml/src"' ;;
   build) printf '%s\n' '. ~/.cargo/env' 'cd /root/aip/order-ml/src/rust/aipbot' 'CARGO_TARGET_DIR=/root/aip/order-ml/target nice -n 10 cargo +1.99.1 build --release -j 8 2>&1 | tail -${TAIL:-30}' | W ;;
   devbuild) printf '%s\n' '. ~/.cargo/env' 'cd /root/aip/order-ml/src/rust/aipbot' 'CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_TARGET_DIR=/root/aip/order-ml/target-dev nice -n 10 cargo +1.99.1 build --release -j 8 2>&1 | tail -${TAIL:-30}' | W ;;
-  devtest) printf '%s\n' '. ~/.cargo/env' 'cd /root/aip/order-ml/src/rust/aipbot' "CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_TARGET_DIR=/root/aip/order-ml/target-dev nice -n 10 cargo +1.99.1 test --release -q -j 8 $2 2>&1 | tail -\${TAIL:-40}" | W ;;
+  devtest) printf '%s\n' '. ~/.cargo/env' 'cd /root/aip/order-ml/src/rust/aipbot' "CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_TARGET_DIR=/root/aip/order-ml/target-dev nice -n 10 cargo +1.99.1 test --release -q -j 8 $2 2>&1 | tail -${TAIL:-40}" | W ;;
   run) printf '%s\n' '. ~/.cargo/env' 'mkdir -p /root/aip/order-ml/logs /root/aip/order-ml/data; cd /root/aip/order-ml' "$2" | W ;;
   bg) printf '%s\n' '. ~/.cargo/env' 'mkdir -p /root/aip/order-ml/logs /root/aip/order-ml/data; cd /root/aip/order-ml' "nohup setsid nice -n 10 bash -c '$3' > logs/$2.log 2>&1 < /dev/null &" 'sleep 2' 'echo started' | W ;;
   pull) L=${3:-/mnt/data/forgeaip-play/order-ml}; mkdir -p "$L"; "${SSH[@]}" "wsl.exe -d Ubuntu-24.04 -- tar cf - -C \$(dirname $2) \$(basename $2)" | tar xf - -C "$L" ;;
