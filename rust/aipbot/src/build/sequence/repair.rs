@@ -327,6 +327,7 @@ pub fn analyse(
             },
             kind: "repair".into(),
             lift: procs::LIFT,
+            loose: Vec::new(),
         };
         case.add_targets(&targets);
         // the slot is PITCH high: a column that does not fit above and below the origin is cut at the neighbourhood after all

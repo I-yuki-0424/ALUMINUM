@@ -381,6 +381,25 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
             }
         }
     }
+    // the rails a rail of the box links to outside it (a slope's upper neighbour, the next rail of a run): they stand before the pattern
+    // and are not judged for their shape
+    let mut linked: Vec<Cell> = Vec::new();
+    for (r, spec) in &cells {
+        if !is_rail_spec(spec) {
+            continue;
+        }
+        for l in super::super::rails::links(*r, &shape_of(spec).unwrap_or_default()) {
+            let a = add(o, l);
+            if !kept.contains(&l) && !anchors.iter().any(|t| t.0 == l) && !linked.contains(&l) {
+                if let Some(j) = m.at(a) {
+                    if super::super::rails::is_rail(m.name(j)) {
+                        linked.push(l);
+                        anchors.push((l, m.place_spec[j as usize].clone()));
+                    }
+                }
+            }
+        }
+    }
     add_supports(m, o, &mut anchors, &|r| kept.contains(&r));
     anchors.sort();
     Pattern {
@@ -393,6 +412,16 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
             None
         },
     }
+}
+
+/// The `shape` of a rail's state.
+pub fn shape_of(spec: &str) -> Option<String> {
+    let (_, p) = dry::parse_spec(spec);
+    p.into_iter().find(|(k, _)| k == "shape").map(|t| t.1)
+}
+
+pub fn is_rail_spec(spec: &str) -> bool {
+    super::super::rails::is_rail(&dry::parse_spec(spec).0)
 }
 
 /// The blocks the cells of `list` (relative to `o`, with their states) stand or hang on, followed down: a rail on a rail on a floor, a
@@ -449,6 +478,9 @@ pub struct Case {
     /// the height of the origin above the slot floor when the pattern does not stand on the ground (`LIFT`; a case with cells far
     /// below the origin, a support column, takes more)
     pub lift: i32,
+    /// context rails that only have to stay the same kind of rail: the rails outside the box that a target rail's shape links to (their
+    /// own links lie beyond the micro world, so a neighbour update may bend them there)
+    pub loose: Vec<Cell>,
 }
 
 pub fn want_of(spec: &str) -> Want {
@@ -472,6 +504,7 @@ impl Case {
             ground: p.ground,
             kind: p.kind.clone(),
             lift: LIFT,
+            loose: Vec::new(),
         };
         let (free, cells): (Vec<_>, Vec<_>) = p.cells.iter().cloned().partition(|t| t.1 == FREE);
         c.free = free.into_iter().map(|t| t.0).collect();
@@ -480,6 +513,18 @@ impl Case {
             .anchors
             .iter()
             .map(|(r, st)| (*r, st.clone(), want_of(st)))
+            .collect();
+        let linked: HashSet<Cell> = p
+            .cells
+            .iter()
+            .filter(|t| is_rail_spec(&t.1))
+            .flat_map(|t| super::super::rails::links(t.0, &shape_of(&t.1).unwrap_or_default()))
+            .collect();
+        c.loose = p
+            .anchors
+            .iter()
+            .filter(|t| is_rail_spec(&t.1) && linked.contains(&t.0))
+            .map(|t| t.0)
             .collect();
         c
     }
@@ -831,6 +876,9 @@ impl Micro {
             let cs = case.cells.iter().map(|t| (t.0, &t.1.spec));
             let cx = case.context.iter().map(|t| (t.0, &t.2.spec));
             for ((c, spec), w) in cs.chain(cx).zip(targets.iter().chain(ctx.iter())) {
+                if case.loose.contains(&c) && dry::parse_spec(&dry.state_at(at(c))).0 == w.name {
+                    continue;
+                }
                 if !holds(c, w) {
                     out.wrong += 1;
                     out.bad.push(format!(
@@ -1554,7 +1602,7 @@ fn rail_plans(case: &Case) -> Vec<Vec<RStep>> {
                                         mask & (1 << j) == 0
                                             || m.get(cc) == Some(&(name_of(*ii), sh.clone()))
                                     })
-                                    && w0.iter().all(|(cc, v)| m.get(cc) == Some(v));
+                                    && w0.iter().all(|(cc, v)| case.loose.contains(cc) || m.get(cc) == Some(v));
                                 if !right {
                                     ok = false;
                                     break 'looks;
@@ -3103,6 +3151,28 @@ pub(crate) mod tests {
         );
         let (steps, ..) = solve_and_report(&p);
         assert_eq!(steps.iter().filter(|s| is_place(s.k)).count(), 4);
+    }
+
+    #[test]
+    fn order_procs_rail_slope_needs_its_linked_anchor() {
+        // a powered slope whose upper neighbour (1,1,0) is a rail outside the box: the neighbour stands first, is not judged for its
+        // shape, and the slope forms because it is there
+        let mut p = pat(
+            "rail",
+            Some(-1),
+            &[
+                ([0, 0, 0], "powered_rail[shape=ascending_east,powered=false]"),
+                ([-1, 0, 0], "powered_rail[shape=east_west,powered=false]"),
+            ],
+        );
+        p.anchors = vec![
+            ([1, 0, 0], "minecraft:stone".into()),
+            ([1, 1, 0], "minecraft:rail[shape=east_west]".into()),
+        ];
+        let case = Case::of(&p);
+        assert_eq!(case.loose, vec![[1, 1, 0]]);
+        let (steps, ..) = solve_and_report(&p);
+        assert_eq!(steps.iter().filter(|s| is_place(s.k)).count(), 2);
     }
 
     #[test]
