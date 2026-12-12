@@ -357,6 +357,10 @@ pub fn click_mask(m: &Model, i: u32) -> u8 {
     if let Some(a) = attached_to(m, i) {
         return face_of([a[0] - c[0], a[1] - c[1], a[2] - c[2]]).map_or(ALL, |f| 1 << f);
     }
+    // scaffolding: on the floor, or beside its holder (a sneaking click on the holder's side)
+    if n == "scaffolding" {
+        return 1 | SIDES;
+    }
     if needs_under(n) && !forgeaip_sim::sim::gravity_block(n) && !n.ends_with("anvil") {
         return 1;
     }
@@ -440,6 +444,19 @@ pub fn base(m: &Model) -> Graph {
         }
         if let Some(a) = attached_to(m, i).and_then(|a| m.at(a)) {
             g.edge(g.place[a as usize], me, why::ATTACHED);
+        }
+        // scaffolding hanging sideways (distance d > 0) is held by a neighbour of distance d - 1: that one first
+        if name == "scaffolding" {
+            let dist = |j: u32| m.prop(j, "distance").and_then(|v| v.parse::<i32>().ok());
+            if let Some(d) = dist(i).filter(|d| *d > 0) {
+                let holder = FACES[2..]
+                    .iter()
+                    .filter_map(|f| m.at(add(c, *f)))
+                    .find(|&j| m.name(j) == "scaffolding" && dist(j) == Some(d - 1));
+                if let Some(j) = holder {
+                    g.edge(g.place[j as usize], me, why::SUPPORT);
+                }
+            }
         }
         if name == "observer" {
             if let Some(f) = m.prop(i, "facing").and_then(dir) {
