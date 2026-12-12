@@ -50,6 +50,11 @@ pub struct Stats {
     /// plan's T steps placed by a jump from the cell itself
     pub free_walks: AtomicU64,
     pub jumps: AtomicU64,
+    /// skipped steps done by a later pass / failed tries of those passes
+    pub retried: AtomicU64,
+    /// blocks given back to the chests after a trip (more than the rest of the area uses)
+    pub returned: AtomicU64,
+    pub retry_failed: AtomicU64,
 }
 
 /// One build's plan and its shared progress.
@@ -65,8 +70,14 @@ pub struct Line {
     pub stats: Stats,
     /// a bot reads the supply now
     pub reading: AtomicBool,
+    /// one bot at a time at the materials (BUILD_LINE_TRIPS=par lets them in together: the old behaviour)
+    pub at_chest: AtomicBool,
+    /// the items any place step of the plan puts (what a surplus return may give back; the tools and the rest of the pack stay)
+    pub plan_items: std::sync::OnceLock<std::collections::HashSet<String>>,
     /// every skipped or failed step by reason (the table printed with the stats; no silent skip)
     pub reasons: Mutex<BTreeMap<String, u64>>,
+    /// the reason of the latest skip (the step trace of BUILD_LINE_TRACE=1)
+    pub last_why: Mutex<std::collections::HashMap<String, String>>,
     /// the bot clock (ms) of the last table line
     pub printed: AtomicU64,
 }
@@ -82,12 +93,16 @@ impl Line {
             members,
             stats: Stats::default(),
             reading: AtomicBool::new(false),
+            at_chest: AtomicBool::new(false),
+            plan_items: std::sync::OnceLock::new(),
             reasons: Mutex::new(BTreeMap::new()),
+            last_why: Mutex::new(Default::default()),
             printed: AtomicU64::new(0),
         }
     }
     /// Count one skipped / failed step (or failed walk) under its reason.
-    pub fn why(&self, why: &str) {
+    pub fn why(&self, bot: &str, why: &str) {
+        crate::build::drive::lk(&self.last_why).insert(bot.to_string(), why.to_string());
         *crate::build::drive::lk(&self.reasons)
             .entry(why.to_string())
             .or_insert(0) += 1;
