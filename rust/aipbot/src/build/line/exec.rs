@@ -45,11 +45,29 @@ struct Tm {
     walk_down: f64,
     place: f64,
     trip: f64,
-    idle: f64,
     dig: f64,
+    /// waits for another area's steps
+    seam: f64,
+    /// time of steps that ended skipped, less the walks / trips / seam waits inside them
+    failed: f64,
+    /// time of steps that ended well, less the named parts: nothing names it (the target is under 5 % of all bot time)
+    other: f64,
+    /// bot time inside steps (all) and what the last flush has sent of every figure, by name
+    in_steps: f64,
+    sent: Vec<(&'static str, f64)>,
+    /// the current step ended skipped
+    failed_now: bool,
     at: f64,
+    start: f64,
     /// items a kit trip did not bring, with the bot's time it may try again (no trip per step for an item the stock lacks)
     missing: Vec<(String, f64)>,
+}
+
+impl Tm {
+    /// every named part (what the steps spent)
+    fn named(&self) -> f64 {
+        self.walk + self.walk_up + self.walk_down + self.place + self.trip + self.dig + self.seam
+    }
 }
 
 /// How long an item a trip did not bring is not fetched again.
@@ -159,6 +177,7 @@ async fn run(dx: &Dx, sites: Vec<Site>, spec: &str) -> String {
     }
     let mut tm = Tm {
         at: dx.now(),
+        start: dx.now(),
         ..Tm::default()
     };
     while let Some(a) = line.take_area(&name) {
@@ -168,11 +187,13 @@ async fn run(dx: &Dx, sites: Vec<Site>, spec: &str) -> String {
         ));
         if !area(dx, &mut mv, &line, a, &mut tm).await {
             flush(dx, &line, &mut tm);
+            report(dx, &line, &tm, true);
             return "cancelled".into();
         }
         dx.say(&format!("line: {name} finished area {a}"));
     }
     flush(dx, &line, &mut tm);
+    report(dx, &line, &tm, true);
     "finished".into()
 }
 
@@ -270,18 +291,28 @@ fn carried(dx: &Dx, it: &str) -> f64 {
 fn flush(dx: &Dx, line: &Line, tm: &mut Tm) {
     let s = &line.stats;
     let mut job = dx.crew.job();
-    for (k, v) in [
-        ("walk", &mut tm.walk),
-        ("walk_up", &mut tm.walk_up),
-        ("walk_down", &mut tm.walk_down),
-        ("place", &mut tm.place),
-        ("trip", &mut tm.trip),
-        ("idle", &mut tm.idle),
-        ("dig", &mut tm.dig),
-    ] {
-        if *v > 0.0 {
-            time_add(&mut job, k, *v);
-            *v = 0.0;
+    let idle = (dx.now() - tm.start - tm.in_steps).max(0.0);
+    let figs: [(&'static str, f64); 10] = [
+        ("walk", tm.walk),
+        ("walk_up", tm.walk_up),
+        ("walk_down", tm.walk_down),
+        ("place", tm.place),
+        ("trip", tm.trip),
+        ("dig", tm.dig),
+        ("seam", tm.seam),
+        ("failed", tm.failed),
+        ("other", tm.other),
+        ("idle", idle),
+    ];
+    for (k, v) in figs {
+        let at = tm.sent.iter().position(|e| e.0 == k);
+        let before = at.map_or(0.0, |i| tm.sent[i].1);
+        if v > before {
+            time_add(&mut job, k, v - before);
+        }
+        match at {
+            Some(i) => tm.sent[i].1 = v.max(before),
+            None => tm.sent.push((k, v)),
         }
     }
     for (k, a) in [
@@ -300,6 +331,41 @@ fn flush(dx: &Dx, line: &Line, tm: &mut Tm) {
         stat_set(&mut job, k, Json::Num(a.load(Ordering::Relaxed) as f64));
     }
     tm.at = dx.now();
+}
+
+/// The reason table and the time shares, once a minute of the first bot to ask, and at every end.
+fn report(dx: &Dx, line: &Line, tm: &Tm, force: bool) {
+    let now = dx.now() as u64;
+    let last = line.printed.load(Ordering::Relaxed);
+    if !force && now < last + 60_000 {
+        return;
+    }
+    if line
+        .printed
+        .compare_exchange(last, now.max(1), Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+        && !force
+    {
+        return;
+    }
+    let total = (dx.now() - tm.start).max(1.0);
+    let pc = |v: f64| 100.0 * v / total;
+    dx.say(&format!(
+        "line: {} time of {:.0} s: walk {:.1}% (up {:.1} down {:.1}) place {:.1}% seam {:.1}% trip {:.1}% dig {:.1}% failed {:.1}% other {:.1}% idle {:.1}%",
+        dx.name,
+        total / 1000.0,
+        pc(tm.walk + tm.walk_up + tm.walk_down),
+        pc(tm.walk_up),
+        pc(tm.walk_down),
+        pc(tm.place),
+        pc(tm.seam),
+        pc(tm.trip),
+        pc(tm.dig),
+        pc(tm.failed),
+        pc(tm.other),
+        pc((total - tm.in_steps).max(0.0)),
+    ));
+    dx.say(&format!("line: reasons {}", line.table()));
 }
 
 /// One area's queue from where it stands. False: cancelled.
@@ -343,7 +409,10 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
             }
             dx.sleep(250.0, "wait: seam").await;
         }
-        tm.idle += dx.now() - t0;
+        let sw = dx.now() - t0;
+        tm.seam += sw;
+        let (st0, nm0) = (t0, tm.named() - sw);
+        tm.failed_now = false;
         match s.kind {
             // lazy temporaries: set aside until a place step finds no way without them
             b'T' | b'R' if lazy => pending.push(i),
@@ -386,8 +455,20 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
             b'U' | b'Q' => take_away(dx, mv, line, s, mid, tm).await,
             _ => {
                 line.stats.not_done.fetch_add(1, Ordering::Relaxed);
+                line.why(&format!("not done: {} steps", s.kind as char));
+                tm.failed_now = true;
             }
         }
+        // the step's time: what it spent in named parts, the rest as failed (a skipped step) or other (nothing names it)
+        let el = dx.now() - st0;
+        let rest = (el - (tm.named() - nm0)).max(0.0);
+        if tm.failed_now {
+            tm.failed += rest;
+        } else {
+            tm.other += rest;
+        }
+        tm.in_steps += el;
+        report(dx, line, tm, false);
         line.done[a].store(i as u32 + 1, Ordering::SeqCst);
         i += 1;
     }
@@ -395,8 +476,16 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
 }
 
 /// A walk with its time by kind (up, down, level).
-async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, to: [i32; 3], tm: &mut Tm) -> bool {
+async fn walk(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    line: &Line,
+    to: [i32; 3],
+    tm: &mut Tm,
+) -> bool {
     let (t0, y0) = (dx.now(), B::feet(&dx.io.bot()).1);
+    // travel only: the mover digs nothing and places nothing on the way (drive/hooks.rs `Strict`); a walk that needs either fails and is counted
+    dx.crew.job().strict_travel.insert(dx.name.clone());
     let r = mv
         .goto(
             to,
@@ -408,6 +497,7 @@ async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, to: [i32; 3], tm: &mut Tm) ->
             },
         )
         .await;
+    dx.crew.job().strict_travel.remove(&dx.name);
     let (dt, y1) = (dx.now() - t0, B::feet(&dx.io.bot()).1);
     if y1 > y0 {
         tm.walk_up += dt;
@@ -415,6 +505,12 @@ async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, to: [i32; 3], tm: &mut Tm) ->
         tm.walk_down += dt;
     } else {
         tm.walk += dt;
+    }
+    if !r.ok {
+        line.why(&format!(
+            "walk failed: {}",
+            r.why.as_deref().unwrap_or("no reason").chars().take(60).collect::<String>()
+        ));
     }
     r.ok
 }
@@ -573,6 +669,8 @@ async fn put(
     let c = line.world(s.c);
     let Some((want, item)) = want_of(dx, line, s) else {
         line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+        line.why(&format!("{}: no block to put", s.kind as char));
+        tm.failed_now = true;
         return;
     };
     if B::name_at(&dx.io.bot(), (c[0], c[1], c[2])).as_deref() == Some(want.name.as_str()) {
@@ -591,6 +689,8 @@ async fn put(
                 skipped(dx, line, "not in the pack after a kit trip", s, &item);
             }
             line.stats.no_stock.fetch_add(1, Ordering::Relaxed);
+            line.why(&format!("no stock: {item}"));
+            tm.failed_now = true;
             return;
         }
     }
@@ -604,7 +704,7 @@ async fn put(
                 if s.kind != b'P' {
                     dx.crew
                         .job()
-                        .add_temp((c[0], c[1], c[2]), "temp", &dx.name, Some(&item));
+                        .add_temp((c[0], c[1], c[2]), "plan", &dx.name, Some(&item));
                 }
                 crate::build::drive::work::click(mv, &w).await;
                 for _ in 0..8 {
@@ -630,7 +730,9 @@ async fn put(
         }
         if tried >= 2 || dx.is(&dx.cancel) {
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+            line.why(&format!("{}: no click after the walks", s.kind as char));
             skipped(dx, line, "no click after the walks", s, &item);
+            tm.failed_now = true;
             return;
         }
         // to a stance that reaches it (a fresh list on the retry: the world changed)
@@ -650,6 +752,8 @@ async fn put(
         let far = dist(eye(me), c) > 2.0 * REACH;
         let Some(st) = found.or_else(|| list.first().copied().filter(|_| far && tried == 0)) else {
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+            line.why(&format!("{}: no stance reaches it with a face in sight", s.kind as char));
+            tm.failed_now = true;
             let why = format!(
                 "no stance of {} reaches it with a face in sight",
                 list.len()
@@ -658,7 +762,7 @@ async fn put(
             return;
         };
         line.stats.stances.fetch_add(1, Ordering::Relaxed);
-        walk(dx, mv, st, tm).await;
+        walk(dx, mv, line, st, tm).await;
         tried += 1;
     }
 }
@@ -707,8 +811,11 @@ async fn take_away(
                 }
             }
         });
-        if let Some((_, st)) = best {
-            walk(dx, mv, st, tm).await;
+        match best {
+            Some((_, st)) => {
+                walk(dx, mv, line, st, tm).await;
+            }
+            None => line.why("U: no stance in reach of the temporary block"),
         }
     }
     let t0 = dx.now();
@@ -717,6 +824,8 @@ async fn take_away(
         dx.crew.job().drop_temp((c[0], c[1], c[2]));
     } else {
         line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+        line.why(&format!("U: dig failed ({})", mv.dig_why));
+        tm.failed_now = true;
     }
     tm.dig += dx.now() - t0;
 }

@@ -16,6 +16,7 @@ pub mod plan;
 use crate::build::drive::Crew;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// `BUILD_PLAN` (empty or `0`: not selected).
@@ -60,6 +61,10 @@ pub struct Line {
     pub stats: Stats,
     /// a bot reads the supply now
     pub reading: AtomicBool,
+    /// every skipped or failed step by reason (the table printed with the stats; no silent skip)
+    pub reasons: Mutex<BTreeMap<String, u64>>,
+    /// the bot clock (ms) of the last table line
+    pub printed: AtomicU64,
 }
 
 impl Line {
@@ -73,7 +78,27 @@ impl Line {
             members,
             stats: Stats::default(),
             reading: AtomicBool::new(false),
+            reasons: Mutex::new(BTreeMap::new()),
+            printed: AtomicU64::new(0),
         }
+    }
+    /// Count one skipped / failed step (or failed walk) under its reason.
+    pub fn why(&self, why: &str) {
+        *crate::build::drive::lk(&self.reasons)
+            .entry(why.to_string())
+            .or_insert(0) += 1;
+    }
+    /// The reason table, largest first: `n x reason; ...`.
+    pub fn table(&self) -> String {
+        let mut v: Vec<(String, u64)> = crate::build::drive::lk(&self.reasons)
+            .iter()
+            .map(|(k, n)| (k.clone(), *n))
+            .collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        v.iter()
+            .map(|(k, n)| format!("{n} x {k}"))
+            .collect::<Vec<_>>()
+            .join("; ")
     }
     /// The area this bot works next: its own (its place among the members), then any area nobody took.
     pub fn take_area(&self, name: &str) -> Option<usize> {

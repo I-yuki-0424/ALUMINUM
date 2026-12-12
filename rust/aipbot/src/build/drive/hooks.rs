@@ -101,8 +101,21 @@ pub fn with_crew_rules_on<T>(
     f(&mut r)
 }
 
+/// The rules of a bot that only travels (the line executor's stance walks): nothing is dug and no blueprint block is put down as a step
+/// on the way (`CAN_DIG`, `BUILD_BLOCK` answer no); its temporary blocks are absent too (`MoverHooks::temp` answers None).
+struct Strict<'a, R: Rules>(&'a mut R);
+impl<R: Rules> Rules for Strict<'_, R> {
+    fn rule(&mut self, k: u32, x: i32, y: i32, z: i32) -> f64 {
+        match k {
+            rule::CAN_DIG | rule::BUILD_BLOCK => 0.0,
+            _ => self.0.rule(k, x, y, z),
+        }
+    }
+}
+
 /// What one search of a bot reads of the job, copied when the search starts ([`MoverHooks::snapshot`]).
 struct RulesSnap {
+    strict: bool,
     facts: JobFacts,
     crew: Vec<[f64; 3]>,
     items: Vec<(String, f64)>,
@@ -234,13 +247,20 @@ impl MoverHooks for DriveHooks {
             job.f.depot = depot;
         }
         let now = self.now(bot);
-        with_crew_rules(bot, &job, &self.name, me.facts, me.mine, now, |r| f(r));
+        let strict = job.strict_travel.contains(&self.name);
+        with_crew_rules(bot, &job, &self.name, me.facts, me.mine, now, |r| {
+            if strict {
+                f(&mut Strict(r))
+            } else {
+                f(r)
+            }
+        });
     }
     /// The job's facts for one search, taken under the job's lock once (the depot, the crew and the pack outside it).
     fn snapshot(&self, bot: &Bot) -> Option<Snap> {
         let depot = self.crew.depot_facts();
         let items = B::items(bot);
-        let (facts, members) = {
+        let (facts, members, strict) = {
             let mut job = self.job();
             if job.f.depot != depot {
                 job.f.depot = depot;
@@ -248,10 +268,16 @@ impl MoverHooks for DriveHooks {
             (
                 job.f.for_search(),
                 job.bots.keys().cloned().collect::<HashSet<String>>(),
+                job.strict_travel.contains(&self.name),
             )
         };
         let crew = B::crew_at(bot, &|n| members.contains(n));
-        Some(Arc::new(RulesSnap { facts, crew, items }))
+        Some(Arc::new(RulesSnap {
+            strict,
+            facts,
+            crew,
+            items,
+        }))
     }
     fn rules_on(
         &self,
@@ -273,7 +299,13 @@ impl MoverHooks for DriveHooks {
             me.facts,
             me.mine,
             now,
-            |r| f(r),
+            |r| {
+                if s.strict {
+                    f(&mut Strict(r))
+                } else {
+                    f(r)
+                }
+            },
         );
     }
     fn mask(&self) -> u32 {
@@ -281,11 +313,21 @@ impl MoverHooks for DriveHooks {
     }
     fn temp(&self, bot: &Bot) -> Option<String> {
         let job = self.job();
+        // a bot that only travels has no temporary blocks to pillar or bridge with
+        if job.strict_travel.contains(&self.name) {
+            return None;
+        }
         self.temp_of(bot, &job)
     }
     fn own_temp(&self, _bot: &Bot, c: Cell) -> Option<bool> {
         let job = self.job();
-        Some(job.f.ledger.get(c).is_some_and(|m| *m.by == *self.name))
+        // (a plan's own temporary block, how "plan", is never the mover's to dig)
+        Some(
+            job.f
+                .ledger
+                .get(c)
+                .is_some_and(|m| *m.by == *self.name && &*m.how != "plan"),
+        )
     }
     fn own_pillar(&self, _bot: &Bot, c: Cell) -> Option<bool> {
         let job = self.job();
@@ -313,6 +355,9 @@ impl MoverHooks for DriveHooks {
         B::carries(bot, &it).then_some(it)
     }
     fn on_temp(&mut self, bot: &Bot, c: Cell, how: &str, item: &str) {
+        if self.job().strict_travel.contains(&self.name) {
+            self.job().inc("lineTravelPlaced");
+        }
         let how = if how.is_empty() { "temp" } else { how };
         self.job().add_temp(c, how, &self.name, Some(item));
         let mut l = B::BotLook::new(bot);
@@ -328,6 +373,9 @@ impl MoverHooks for DriveHooks {
         job.inc("untemp");
     }
     fn on_dug(&mut self, _bot: &Bot, c: Cell, name: &str) {
+        if self.job().strict_travel.contains(&self.name) {
+            self.job().inc("lineTravelDug");
+        }
         self.job().reopen(c, name);
     }
     fn on_temp_fail(&mut self, _bot: &Bot, c: Cell, why: &str) {
