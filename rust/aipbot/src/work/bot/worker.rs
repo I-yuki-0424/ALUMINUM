@@ -124,6 +124,10 @@ pub trait Job: Send {
     fn cleanup<'a>(&'a mut self, _env: &'a mut BotEnv) -> Option<Step<'a, ()>> {
         None
     }
+    /// The janitor's policy for the next unit (the job's own view of what to keep; unit mineb-water). Default: unchanged.
+    fn upkeep_policy(&self, p: super::janitor::Policy) -> super::janitor::Policy {
+        p
+    }
     /// `job.audit(env, now, {full})`: `{checked, reopened: [...], gaveUp: [...]}`; None: no audit; Err: it threw
     fn audit(&mut self, _env: &mut BotEnv, _now: f64, _full: bool) -> Option<Result<Json, String>> {
         None
@@ -459,7 +463,7 @@ pub async fn run_worker(
                     break;
                 }
             }
-            if let Some(p) = o.policy.clone() {
+            if let Some(p) = o.policy.clone().map(|p| job.upkeep_policy(p)) {
                 env.act = Some("janitor".into());
                 let m = super::upkeep::maintain(env, &p).await;
                 if !ok_of(&m) {

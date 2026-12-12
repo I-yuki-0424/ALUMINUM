@@ -840,18 +840,19 @@ pub struct PitState {
     pub floor_pending_on: bool,
     pub wrapping: bool,
     pub end_report: Json,
-    /// TASK-20261213-097 (unit mineb-water): the job met water (a lake fill placed blocks); from then on the pit keeps a larger stock of
-    /// dug stone to fill it with ([`stone_cap`]). Sticky: the water of a box is met again a few layers down.
-    pub wet: bool,
+    /// TASK-20261213-097 (unit mineb-water): a fill or seal of this job ran out of blocks (`missing_item`); from then on the pit keeps a
+    /// larger stock of dug stone to fill water with ([`stone_cap`], the janitor's keep through `Job::upkeep_policy`). Sticky.
+    pub short: bool,
 }
 
-/// TASK-20261213-097 (unit mineb-water): how many of a cheap dug block the expert's drop sweep picks up (`max` = the janitor's keep).
-/// A wet pit fills its water with cobblestone and cobbled deepslate, 100-300 blocks a layer: with the dry cap of 64 each the stock ran
-/// out mid-lake (T26 mine_b s008, r6: every fill `missing_item`, units parked at `fill_above` until the 240 min limit). So once the
-/// job met water those two are picked up to [`WET_STONE`]; every other block keeps its keep.
+/// TASK-20261213-097 (unit mineb-water): how many of a cheap dug block the expert's drop sweep and the janitor keep (`max` = the keep).
+/// A pit in water fills it with cobblestone and cobbled deepslate, 100-300 blocks a layer: with the cap of 64 each the stock ran out
+/// mid-lake (T26 mine_b s008, r6: every fill `missing_item`, the cells deferred and reported `not_confirmed at fill_above`, units parked
+/// twice per layer until the 240 min limit). So once a fill of the job ran short (`short`) those two are kept up to [`WET_STONE`];
+/// every other block, and a job that never ran short, keeps its keep (raising it for every wet pit cost lava and drowning deaths).
 pub const WET_STONE: f64 = 256.0;
-pub fn stone_cap(name: &str, max: f64, wet: bool) -> f64 {
-    if wet && matches!(name, "cobblestone" | "cobbled_deepslate") {
+pub fn stone_cap(name: &str, max: f64, short: bool) -> f64 {
+    if short && matches!(name, "cobblestone" | "cobbled_deepslate") {
         max.max(WET_STONE)
     } else {
         max
@@ -1137,7 +1138,7 @@ pub fn plan_json(p: &Plan) -> Json {
 mod tests {
     use super::*;
 
-    /// unit mineb-water: a wet pit's drop sweep keeps up to 256 cobblestone and cobbled deepslate; a dry one and every other block keep their cap
+    /// unit mineb-water: a pit whose fill ran short keeps up to 256 cobblestone and cobbled deepslate; any other pit and every other block keep their cap
     #[test]
     fn mineb_water_stone_cap() {
         assert_eq!(stone_cap("cobblestone", 64.0, false), 64.0);

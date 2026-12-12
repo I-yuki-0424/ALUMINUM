@@ -1794,6 +1794,17 @@ impl<L: PitCrew + Send + 'static> Job for PitJob<L> {
     fn ledger(&self) -> Arc<Mutex<dyn Ledger>> {
         self.ledger.clone()
     }
+    /// unit mineb-water: once a fill of the job ran short, the janitor keeps as much dug stone as the drop sweep picks up (pit::stone_cap)
+    fn upkeep_policy(
+        &self,
+        mut p: crate::work::bot::janitor::Policy,
+    ) -> crate::work::bot::janitor::Policy {
+        let short = lk(&self.st).short;
+        for k in &mut p.keep {
+            k.2 = super::pit::stone_cap(&k.0, k.2, short);
+        }
+        p
+    }
     fn run_unit<'a>(
         &'a mut self,
         region: &'a Json,

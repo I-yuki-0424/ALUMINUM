@@ -783,20 +783,6 @@ impl Service {
             pol.push(("depot", d.clone()));
             pol.push(("storeMin", d.get("minValue").clone()));
         }
-        // TASK-20261213-097 (unit mineb-water): the janitor keeps as much dug stone as a wet pit's drop sweep picks up (work::jobs::pit::stone_cap);
-        // a dry pit's sweep stops at 64 as before, so only the blocks walked over add to it there
-        let stone = |max: f64| j::o(vec![("min", j::n(16.0)), ("max", j::n(max))]);
-        pol.push((
-            "keep",
-            j::o(vec![
-                ("cobblestone", stone(crate::work::jobs::pit::WET_STONE)),
-                ("dirt", j::o(vec![("min", j::n(0.0)), ("max", j::n(32.0))])),
-                (
-                    "cobbled_deepslate",
-                    stone(crate::work::jobs::pit::WET_STONE),
-                ),
-            ]),
-        ));
         pol.push((
             "discardWorn",
             j::b(g.settings.get("discardWorn").bool() != Some(false)),

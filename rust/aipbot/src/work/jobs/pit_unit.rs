@@ -343,8 +343,11 @@ impl<'p> UnitRun<'p> {
         for q in placed {
             st.lake_add(*q);
         }
-        if !placed.is_empty() {
-            st.wet = true;
+    }
+    /// unit mineb-water: a fill or seal that ran out of blocks makes the job keep more stone from now on ([`super::pit::stone_cap`])
+    fn note_short(&mut self, res: &Json) {
+        if reason_of(res) == Some("missing_item") {
+            self.st().short = true;
         }
     }
     fn timed<T>(&mut self, env: &dyn PitEnv, k: &str, t0: f64, v: T) -> T {
@@ -538,8 +541,8 @@ impl<'p> UnitRun<'p> {
         if self.sweep && env.has_items() && self.r.num("mined") > 0.0 {
             let s = self.cells.station.or_else(|| cells.first().copied());
             if let Some(s) = s {
-                let wet = self.st().wet;
-                let sd = sweep_drops(env, s, wet).await;
+                let short = self.st().short;
+                let sd = sweep_drops(env, s, short).await;
                 self.r.set("picked", sd.get("picked").clone());
                 self.r.set("seen", sd.get("seen").clone());
                 if sd.has("fail") {
@@ -668,6 +671,7 @@ impl<'p> UnitRun<'p> {
             let t = env.now();
             let s = self.seal(env, c, true).await;
             let s = self.timed(env, "seal", t, s);
+            self.note_short(&s);
             if !ok_of(&s) {
                 return if reason_of(&s) == Some("missing_item") && !last {
                     CellRes::Defer
@@ -911,6 +915,7 @@ impl<'p> UnitRun<'p> {
             self.r.add("mined", 1.0);
             for _round in 0..3 {
                 let s = self.seal(env, c, false).await;
+                self.note_short(&s);
                 if !ok_of(&s) {
                     return if reason_of(&s) == Some("missing_item") && !last {
                         CellRes::Defer
@@ -1305,6 +1310,7 @@ impl<'p> UnitRun<'p> {
             hi: c[1],
         });
         let res = fill_lake(env, self, &o, &seeds).await;
+        self.note_short(&res);
         let dt = env.now() - t0;
         self.lake_stats(|l| {
             l.add("calls", 1.0);
@@ -1367,6 +1373,7 @@ impl<'p> UnitRun<'p> {
         o.slab = Some(Slab { lo: y, hi: y });
         o.rounds = 10;
         let res = fill_lake(env, self, &o, &seeds).await;
+        self.note_short(&res);
         let dt = env.now() - t0;
         self.lake_stats(|l| {
             let f = res.get("filled").num().unwrap_or(0.0);
@@ -2386,8 +2393,8 @@ impl<'p> UnitRun<'p> {
             last_n = dug;
             self.expert_add("cells", dug as f64);
             if self.r.num("mined") > 0.0 && env.has_items() {
-                let wet = self.st().wet;
-                let sd = sweep_drops(env, s, wet).await;
+                let short = self.st().short;
+                let sd = sweep_drops(env, s, short).await;
                 self.r.add("picked", sd.get("picked").num().unwrap_or(0.0));
                 self.r.add("seen", sd.get("seen").num().unwrap_or(0.0));
                 if sd.has("fail") {
@@ -2514,7 +2521,7 @@ impl<'p> UnitRun<'p> {
 }
 
 /// pit.js `sweepDrops(env, S)`: item entities near the station, nearest first; cheap stone and dirt are left once the pack has enough.
-pub async fn sweep_drops(env: &mut dyn PitEnv, s: C3, wet: bool) -> Json {
+pub async fn sweep_drops(env: &mut dyn PitEnv, s: C3, short: bool) -> Json {
     let keep = crate::work::bot::janitor::Policy::default().keep;
     let near = [
         f64::from(s[0]) + 0.5,
@@ -2528,7 +2535,7 @@ pub async fn sweep_drops(env: &mut dyn PitEnv, s: C3, wet: bool) -> Json {
         let max = super::pit::stone_cap(
             &it.name,
             keep.iter().find(|k| k.0 == it.name).map_or(16.0, |k| k.2),
-            wet,
+            short,
         );
         if crate::work::values::value_of(&it.name, &[]) <= 5.0 && env.have(&it.name) >= max {
             continue;
