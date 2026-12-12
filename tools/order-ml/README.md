@@ -23,3 +23,6 @@ python prep.py all.pkl data/*.jsonl && python train.py all.pkl out/             
 aipbot sequence mlrank-eval x.litematic --hoods out/holdout-x.jsonl --model out/model.json --out out/eval-x.jsonl --random 8 --temp 0.3
 python evaluate.py out x
 ```
+
+GPU training (owner 2026-12-12): `train.py` uses `device="cuda"` for xgboost and torch CUDA for the MLP by default (`ORDERML_DEVICE=cpu` forces the CPU); `gpu_bench.sh` runs the same training on both with `nvidia-smi` samples,
+`gpu_scale.py` shows the break-even size. `train.py --public DATA.pkl OUT` trains the repo model (the public CI-build fixture only; models trained on the owner's blueprints stay in `/mnt/data/forgeaip-play/order-ml/`).
