@@ -259,7 +259,7 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
             }
             let mut bestv = vec![(-1.0f64, 0u16); ncl];
             let mut vv: Vec<_> = votes.into_iter().collect();
-            vv.sort_by(|x, y| x.0.cmp(&y.0));
+            vv.sort_by_key(|x| x.0);
             for ((k, a), w) in vv {
                 if w > bestv[k as usize].0 {
                     bestv[k as usize] = (w, a.min(n as u16 - 1));
@@ -478,7 +478,8 @@ pub fn seam_table(m: &Model, g: &Graph, area_of: &[u16]) -> Vec<(String, usize)>
                         mask & (1 << f) != 0
                             && (if let Some(j) = m.at(add(c, FACES[f as usize])) {
                                 m.clickable(j)
-                                    && area_of.get(g.place[j as usize] as usize).copied() == Some(ab)
+                                    && area_of.get(g.place[j as usize] as usize).copied()
+                                        == Some(ab)
                             } else {
                                 f == 0 && c[1] == 0
                             })

@@ -340,6 +340,8 @@ pub fn list_sched(
             avail[a].push(Reverse((k, r, x)));
         }
         if let Some(Reverse((_, _, x))) = avail[a].pop() {
+            // never before its ready time (the heaps hold milliseconds; a gate completes at the exact time)
+            let now = now.max(ready_t[x as usize]);
             start[x as usize] = now;
             let e = now + dur.get(x as usize).copied().unwrap_or(0.0);
             busy[a] = e;

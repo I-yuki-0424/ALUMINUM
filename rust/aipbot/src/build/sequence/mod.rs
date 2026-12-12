@@ -560,9 +560,20 @@ fn round2(
         let area_of: Vec<u16> = ar.pos.iter().map(|p| p.0).collect();
         let t = areas_deep::seam_table(model, &graph, &area_of);
         let n: usize = t.iter().map(|x| x.1).sum();
-        eprintln!("plan2 bots={bots} cross-area edges {n} (queue seams {}): {t:?}", ar.seam);
+        eprintln!(
+            "plan2 bots={bots} cross-area edges {n} (queue seams {}): {t:?}",
+            ar.seam
+        );
     }
-    let st = stance::sequence(model, &graph, &order, &area, &*fenced(&ar, fence_w()), &split, threads);
+    let st = stance::sequence(
+        model,
+        &graph,
+        &order,
+        &area,
+        &fenced(&ar, fence_w()),
+        &split,
+        threads,
+    );
     let sc = schedule::simulate(model, &st.steps);
     if std::env::var_os("PLAN2_DEBUG").is_some() {
         eprintln!(
@@ -673,7 +684,10 @@ fn fenced(ar: &areas::Areas, w: usize) -> std::borrow::Cow<'_, areas::Areas> {
 }
 
 fn fence_w() -> usize {
-    std::env::var("PLAN2_FENCE").ok().and_then(|v| v.parse().ok()).unwrap_or(FENCE)
+    std::env::var("PLAN2_FENCE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(FENCE)
 }
 
 /// The global order a stance plan actually runs: every node by its start in the strict schedule (the stance pass reorders steps
@@ -772,7 +786,11 @@ fn mitigate(
             // every third pass: the global deadline sort of the kept plan (`schedule::prioritise`, the earlier mitigation)
             None if it % 3 == 2 => {
                 let (want, dur) = wants(&graph, &st, &sc, model);
-                (schedule::prioritise(&graph, &order.seq, &want, &dur), f64::NAN, f64::NAN)
+                (
+                    schedule::prioritise(&graph, &order.seq, &want, &dur),
+                    f64::NAN,
+                    f64::NAN,
+                )
             }
             None => {
                 let (cs, cst, csc) = match &cur {
@@ -798,7 +816,15 @@ fn mitigate(
         }
         let kept = std::mem::replace(&mut order.seq, seq.clone());
         let ar2 = areas::queues(&graph, &order, &area, bots);
-        let st2 = stance::sequence(model, &graph, &order, &area, &*fenced(&ar2, fence_w()), &split, threads);
+        let st2 = stance::sequence(
+            model,
+            &graph,
+            &order,
+            &area,
+            &fenced(&ar2, fence_w()),
+            &split,
+            threads,
+        );
         order.seq = kept;
         let sc2 = schedule::simulate(model, &st2.steps);
         if dbg {
@@ -1361,6 +1387,40 @@ mod tests {
                 .any(|(_, _, f)| matches!(f, dry::Fault::Disturbed | dry::Fault::Outside)),
             "{:?}",
             dry.faults
+        );
+    }
+
+    /// The owner's rule: a bot held up by a neighbour's order is a planning fault. On CI-build with 4 bots the deep split's
+    /// modelled waits stay at most 10 % of the bots' busy time (2026-12-12: 60 % before the seam mitigation was fed the stance
+    /// plan's actual order; 7.7 % after), and the plan finishes no later than the equal split's.
+    #[test]
+    fn order_plan2_ci_build_blocked_share() {
+        let buf = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/CI-build.litematic"
+        ))
+        .unwrap();
+        let b = crate::work::jobs::litematic::read(&buf, false).unwrap();
+        let mk = make2(&b, 4, "dirt", 4);
+        eprintln!("PLAN2 {}", mk.line);
+        assert_eq!(mk.sched.stuck, 0, "{}", mk.line);
+        assert!(mk.sched.blocked_share() <= 0.10, "{}", mk.line);
+        let eq = make2_with(
+            &b,
+            4,
+            "dirt",
+            4,
+            Opts2 {
+                equal: true,
+                ..Default::default()
+            },
+        );
+        eprintln!("PLAN2 {}", eq.line);
+        assert!(
+            mk.sched.finish_s <= eq.sched.finish_s,
+            "deep {} equal {}",
+            mk.line,
+            eq.line
         );
     }
 }
