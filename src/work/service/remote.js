@@ -555,6 +555,7 @@ class RemoteWorkService extends EventEmitter {
     async stop() {
         if (this._closed) return;
         clearInterval(this._tempsTimer); clearTimeout(this._retrying);
+        try { await require('../../debug/stuck').drain(this); } catch (_) { /* never holds the stop */ }          // the last failure's snapshot needs the host alive
         // a shared host (a sibling container) outlives this process: it saves, the bots go on; else the host stops with this service
         try { await Promise.race([this._call(this.shared ? 'save' : 'stop', {}), new Promise((r) => setTimeout(r, 10000))]); } catch (_) { /* gone already */ }
         this._closed = true;

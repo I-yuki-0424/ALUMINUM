@@ -369,4 +369,16 @@ function observe(service, e) {
     } catch (_) { return null; }
 }
 
-module.exports = { regionBlockAt, serverKind, observe, StuckWatch, Limiter, LIMITS, KINDS, classify, slowOf, botOf, placesOf, prune, du, enabled, SAFE, VIEWS };
+/**
+ * Before a service stops: let the snapshots of its last failures finish (a test ends right after the failing command; the host must be alive for the region read and the server's
+ * truth). The wait for later log lines is cut to nothing; at most `ms` wall. Never throws.
+ */
+async function drain(service, ms = 20000) {
+    try {
+        const w = watches.get(service); if (!w) return;
+        w.o.afterMs = 0; const end = Date.now() + ms;
+        while (w.pending > 0 && Date.now() < end) { await w.busy; await new Promise((r) => setImmediate(r)); }
+    } catch (_) { /* a snapshot never holds a service */ }
+}
+
+module.exports = { drain, regionBlockAt, serverKind, observe, StuckWatch, Limiter, LIMITS, KINDS, classify, slowOf, botOf, placesOf, prune, du, enabled, SAFE, VIEWS };
