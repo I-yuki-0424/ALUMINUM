@@ -195,7 +195,9 @@ pub fn replay(
     let mut rep = Report::default();
     let mut by_step: Vec<u16> = Vec::with_capacity(seq.len() + 1);
     // VERIFY_SLOW=ms: print every step that took at least that long, with its server ticks (profiling only: wall time)
-    let slow: Option<usize> = std::env::var("VERIFY_SLOW").ok().and_then(|v| v.parse().ok());
+    let slow: Option<usize> = std::env::var("VERIFY_SLOW")
+        .ok()
+        .and_then(|v| v.parse().ok());
     for &(a, i) in seq {
         let st = &p.areas[a as usize][i as usize];
         let tk0 = super::dry::TICKS.with(|t| t.get());
@@ -295,7 +297,11 @@ pub fn replay(
     }
     dry.finish();
     rep.cells = match judge {
-        Some(j) => dry.want.keys().filter(|c| areas.get(*c) == Some(&j)).count(),
+        Some(j) => dry
+            .want
+            .keys()
+            .filter(|c| areas.get(*c) == Some(&j))
+            .count(),
         None => dry.want.len(),
     };
     let mut left: Vec<Cell> = dry.temps.iter().copied().collect();
@@ -324,7 +330,10 @@ pub fn replay(
             continue;
         }
         // per-area worlds: a blueprint cell outside this world (flowing water reaching the next area's cells) is not outside the blueprint
-        if *f == Fault::Outside && cells.is_some() && (m.idx.contains_key(c) || m.derived.contains_key(c)) {
+        if *f == Fault::Outside
+            && cells.is_some()
+            && (m.idx.contains_key(c) || m.derived.contains_key(c))
+        {
             continue;
         }
         if *f == Fault::Final && judge.is_some() && areas.get(c) != judge.as_ref() {
@@ -385,7 +394,17 @@ fn passable(m: &Model, c: Cell) -> bool {
     let Some(i) = m.at(c) else { return true };
     let n = m.name(i);
     m.source(i)
-        || matches!(n, "redstone_wire" | "tripwire" | "string" | "repeater" | "comparator" | "lever" | "scaffolding" | "ladder")
+        || matches!(
+            n,
+            "redstone_wire"
+                | "tripwire"
+                | "string"
+                | "repeater"
+                | "comparator"
+                | "lever"
+                | "scaffolding"
+                | "ladder"
+        )
         || n.ends_with("rail")
         || n.ends_with("torch")
         || n.ends_with("_button")
@@ -450,7 +469,13 @@ pub fn per_area(
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out = std::sync::Mutex::new(Report::default());
     let err = std::sync::Mutex::new(None::<String>);
-    let buckets: Vec<Cell> = p.areas.iter().flatten().filter(|s| s.kind == 'B').map(|s| s.c).collect();
+    let buckets: Vec<Cell> = p
+        .areas
+        .iter()
+        .flatten()
+        .filter(|s| s.kind == 'B')
+        .map(|s| s.c)
+        .collect();
     std::thread::scope(|sc| {
         for _ in 0..threads.max(1) {
             sc.spawn(|| {
@@ -472,7 +497,10 @@ pub fn per_area(
                     let t0 = super::dry::TICKS.with(|t| t.get());
                     let mut keep: HashSet<Cell> = HashSet::new();
                     // VERIFY_HALO=n: a wider world (diagnostics: is a fault an artefact of the cut?)
-                    let h = std::env::var("VERIFY_HALO").ok().and_then(|v| v.parse().ok()).unwrap_or(HALO);
+                    let h = std::env::var("VERIFY_HALO")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(HALO);
                     for s in &p.areas[a] {
                         for dx in -h..=h {
                             for dy in -h..=h {
@@ -490,7 +518,10 @@ pub fn per_area(
                         .collect();
                     // VERIFY_MAX=n: only the first n steps of the area's world (profiling)
                     let mut sub = sub;
-                    if let Some(n) = std::env::var("VERIFY_MAX").ok().and_then(|v| v.parse().ok()) {
+                    if let Some(n) = std::env::var("VERIFY_MAX")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                    {
                         sub.truncate(n);
                     }
                     let r = replay(d.clone(), m, p, &sub, Some(&keep), Some(a as u16));
@@ -542,7 +573,7 @@ pub fn line(label: &str, r: &Report, secs: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::edges::tests::bp;
+    use super::super::edges::tests::{bp, TestCell};
     use super::*;
     use crate::work::jobs::blueprint::Blueprint;
 
@@ -581,7 +612,7 @@ mod tests {
     #[test]
     fn order_plan_water_pool_fills_after_its_walls_in_any_interleaving() {
         // a 3 x 3 pool of sources inside stone walls on a stone floor, split into 4 areas
-        let mut cells: Vec<([i32; 3], &str, &[(&str, &str)])> = Vec::new();
+        let mut cells: Vec<TestCell> = Vec::new();
         for x in 1..6 {
             for z in 1..6 {
                 cells.push(([x, 0, z], "stone", &[]));
@@ -711,8 +742,11 @@ mod tests {
                 "an interleaving changed the faults: a seam edge is missing"
             );
         }
+        // RESIDUE is the ceiling of the faults left; it is 0 now, so the comparison is against the type's minimum
+        #[allow(clippy::absurd_extreme_comparisons)]
+        let within = rs[0].total() <= RESIDUE;
         assert!(
-            rs[0].total() <= RESIDUE,
+            within,
             "{} faults (residue {RESIDUE}): {:?}",
             rs[0].total(),
             rs[0].by_block

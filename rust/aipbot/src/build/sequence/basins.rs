@@ -111,13 +111,14 @@ pub fn add_edges(m: &Model, g: &mut Graph) -> Basins {
 
 #[cfg(test)]
 mod tests {
+    use super::super::edges::tests::TestCell;
     use super::super::edges::{base, Model};
     use super::*;
 
     #[test]
     fn order_plan_water_waits_for_every_wall_of_its_basin() {
         // a 1 x 1 pool: floor, four walls, the source, and a waterlogged slab beside it in the same basin
-        let mut cells: Vec<([i32; 3], &str, &[(&str, &str)])> = vec![
+        let mut cells: Vec<TestCell> = vec![
             ([2, 0, 2], "stone", &[]),
             ([2, 0, 3], "stone", &[]),
             ([2, 1, 1], "stone", &[]),

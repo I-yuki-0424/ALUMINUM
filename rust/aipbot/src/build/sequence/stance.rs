@@ -1203,7 +1203,7 @@ mod tests {
         assert!(floor("hopper") && floor("oak_slab"));
     }
 
-    use super::super::edges::tests::bp;
+    use super::super::edges::tests::{bp, TestCell};
     use super::super::{areas, make2, planfile};
 
     fn ok_plan(mk: &super::super::Made2) {
@@ -1266,7 +1266,7 @@ mod tests {
     #[test]
     fn order_plan2_equal_split_by_cells_not_box() {
         // a heavy tower in one corner and a thin floor: the box would give the tower one area
-        let mut cells: Vec<([i32; 3], &str, &[(&str, &str)])> = Vec::new();
+        let mut cells: Vec<TestCell> = Vec::new();
         for x in 0..12 {
             for z in 0..12 {
                 cells.push(([x, 0, z], "stone", &[]));
@@ -1325,7 +1325,7 @@ mod tests {
     #[test]
     fn order_plan2_walls_and_floor_get_legal_stances() {
         // a 6 x 6 floor with 3-high walls: every step has a standable stance in reach and sight
-        let mut cells: Vec<([i32; 3], &str, &[(&str, &str)])> = Vec::new();
+        let mut cells: Vec<TestCell> = Vec::new();
         for x in 0..6 {
             for z in 0..6 {
                 cells.push(([x, 0, z], "stone", &[]));
@@ -1348,8 +1348,7 @@ mod tests {
     #[test]
     fn order_plan2_a_high_block_gets_a_pillar_taken_down_after() {
         // a block at y 7 on a stone column: the bot cannot reach its top from the ground
-        let cells: Vec<([i32; 3], &str, &[(&str, &str)])> =
-            (0..8).map(|y| ([5, y, 5], "stone", &[][..])).collect();
+        let cells: Vec<TestCell> = (0..8).map(|y| ([5, y, 5], "stone", &[][..])).collect();
         let mk = make2(&bp(&cells), 1, "dirt", 1);
         ok_plan(&mk);
         let q = &mk.file.areas[0];

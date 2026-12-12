@@ -645,7 +645,7 @@ fn balance(w: &[f64], adj: &[Vec<(u32, f64)>], part: &mut [u16], n: usize, mean:
 
 #[cfg(test)]
 mod tests {
-    use super::super::edges::tests::bp;
+    use super::super::edges::tests::{bp, TestCell};
     use super::super::{basins, edges, machine_edges};
     use super::*;
 
@@ -662,7 +662,7 @@ mod tests {
     /// the straight equal cut at x 12 would cut the machine; the deep split keeps it in one area and stays balanced.
     #[test]
     fn order_plan2_deep_never_cuts_a_machine() {
-        let mut cells: Vec<([i32; 3], &str, &[(&str, &str)])> = Vec::new();
+        let mut cells: Vec<TestCell> = Vec::new();
         for x in 0..24 {
             for z in 0..8 {
                 cells.push(([x, 0, z], "stone", &[]));
@@ -717,7 +717,7 @@ mod tests {
     /// Balance is on difficulty, not cell count: a row of chests full of items (FILL each) on one side gets a smaller area.
     #[test]
     fn order_plan2_deep_balances_difficulty() {
-        let mut cells: Vec<([i32; 3], &str, &[(&str, &str)])> = Vec::new();
+        let mut cells: Vec<TestCell> = Vec::new();
         for x in 0..40 {
             for z in 0..4 {
                 cells.push(([x, 0, z], "stone", &[]));

@@ -721,6 +721,14 @@ fn way_from(
     (!r.is_empty()).then(|| r.swap_remove(k))
 }
 
+/// What `stances` is asked for: the world cell, the area's middle (x, z) and the step's kind.
+#[derive(Clone, Copy)]
+struct StanceFor {
+    c: [i32; 3],
+    mid: [f64; 2],
+    kind: u8,
+}
+
 /// Stances that reach world cell `c`, best first: the plan's stance, then standable cells in reach scored by the walk to them, how many
 /// of the next steps they reach too, and the pull toward the area's middle.
 fn stances(
@@ -729,10 +737,9 @@ fn stances(
     line: &Line,
     a: usize,
     i: usize,
-    c: [i32; 3],
-    mid: [f64; 2],
-    kind: u8,
+    at: &StanceFor,
 ) -> Vec<[i32; 3]> {
+    let StanceFor { c, mid, kind } = *at;
     let me = feet(dx);
     let steps = &line.plan.areas[a].steps;
     let next: Vec<[i32; 3]> = steps[i..]
@@ -942,7 +949,14 @@ async fn put(
         // to a stance that reaches it (a fresh list on the retry: the world changed)
         let list = match cands.take() {
             Some(l) if tried == 0 => l,
-            _ => stances(dx, mv, line, a, i, c, mid, s.kind),
+            _ => {
+                let at = StanceFor {
+                    c,
+                    mid,
+                    kind: s.kind,
+                };
+                stances(dx, mv, line, a, i, &at)
+            }
         };
         let me = feet(dx);
         let found = list

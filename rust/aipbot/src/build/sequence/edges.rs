@@ -544,7 +544,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::work::jobs::blueprint::{BpBlock, PState};
 
-    pub fn bp(cells: &[([i32; 3], &str, &[(&str, &str)])]) -> Blueprint {
+    /// One test cell: position, block name, block properties.
+    pub type TestCell<'a> = ([i32; 3], &'a str, &'a [(&'a str, &'a str)]);
+
+    pub fn bp(cells: &[TestCell]) -> Blueprint {
         let mut palette = vec![PState {
             name: "minecraft:air".into(),
             props: vec![],

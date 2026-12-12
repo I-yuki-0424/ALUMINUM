@@ -8,6 +8,7 @@
 //!   `edges` watched + watch-around); with every part (`PART` gate edges) a part placed after it is not fired: nothing changes in front
 //!   of it. An observer that holds up the cell it
 //!   watches (a comparator on it) is a part instead (`edges::Graph::early_obs`).
+//!
 //! What stands on or hangs from a source or an observer (a wire on a redstone block), or comes after one by any edge, is left out of
 //! these edges (else a cycle). Local edges keep it linear (at most (2 MR + 1)^3 per source or observer) and keep the seams few: a hall
 //! that is one machine does not make every source wait for the whole hall. A piston head stands (`Graph::head_gate`) once the sources
@@ -162,7 +163,8 @@ pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
             // or it watches an observer that holds up such a cell (`edges::Graph::early_obs`: that one is first and pulses with power)
             watched(o).is_some_and(|w| {
                 changed_by_power(m, w)
-                    || (g.early_obs.contains(&w) && watched(w).is_some_and(|w2| changed_by_power(m, w2)))
+                    || (g.early_obs.contains(&w)
+                        && watched(w).is_some_and(|w2| changed_by_power(m, w2)))
             })
         })
         .collect();
@@ -457,7 +459,9 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
                     || m.at(n).is_none_or(|j| {
                         if m.name(j) == "observer" {
                             // an observer beside it neither watches it (`watched`) nor outputs into it
-                            m.prop(j, "facing").and_then(dir).is_none_or(|f| add(n, [-f[0], -f[1], -f[2]]) != b)
+                            m.prop(j, "facing")
+                                .and_then(dir)
+                                .is_none_or(|f| add(n, [-f[0], -f[1], -f[2]]) != b)
                         } else {
                             !conducts_near(m.name(j))
                         }
@@ -470,7 +474,9 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
             && !m.derived.contains_key(&p)
             && !m.free.contains(&p)
             && !watched.contains(&p)
-            && (p[1] == 0 || m.idx.contains_key(&add(p, [0, -1, 0])) || support_ok(add(p, [0, -1, 0])))
+            && (p[1] == 0
+                || m.idx.contains_key(&add(p, [0, -1, 0]))
+                || support_ok(add(p, [0, -1, 0])))
     };
     let seq = rails::plan_all(&list, &free);
     st.rail_groups += seq.steps.iter().filter(|s| !s.temps.is_empty()).count();
@@ -484,7 +490,8 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
                     let q = add(*f, d);
                     let b = add(q, [0, -1, 0]);
                     let nm = |c: Cell| m.at(c).map_or("air", |i| m.name(i));
-                    let around: Vec<&str> = super::edges::FACES.iter().map(|e| nm(add(b, *e))).collect();
+                    let around: Vec<&str> =
+                        super::edges::FACES.iter().map(|e| nm(add(b, *e))).collect();
                     eprintln!(
                         "  side {q:?} {} free={} below {} support_ok={} around_below={around:?}",
                         nm(q),

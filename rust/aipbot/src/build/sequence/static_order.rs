@@ -81,7 +81,8 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
     let mut queued = vec![false; n0];
     // temporaries planned for a cell: removed after it
     let mut temps_for: HashMap<u32, Vec<u32>> = HashMap::new();
-    let mut heap: BinaryHeap<Reverse<(u32, i32, u16, Ev, u32)>> = BinaryHeap::new();
+    type Item = Reverse<(u32, i32, u16, Ev, u32)>;
+    let mut heap: BinaryHeap<Item> = BinaryHeap::new();
     let ycell = |g: &Graph, n: u32| g.cell_of(n).map_or(0, |c| m.cells[c as usize][1]);
     let ar = |g: &Graph, n: u32| g.cell_of(n).map_or(u16::MAX, |c| area[c as usize]);
     // the step needs a click: a place step, or the bucket of a fluid source cell
@@ -371,7 +372,10 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
             // when nothing else is open
             let waiting: HashSet<u32> = keep.iter().map(|&(_, n)| n).collect();
             let open_cycle = (0..n0 as u32).any(|k| {
-                !done[k as usize] && !queued[k as usize] && unmet[k as usize] > 0 && !waiting.contains(&k)
+                !done[k as usize]
+                    && !queued[k as usize]
+                    && unmet[k as usize] > 0
+                    && !waiting.contains(&k)
             });
             if open_cycle {
                 stuck = keep;

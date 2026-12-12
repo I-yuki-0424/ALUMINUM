@@ -619,8 +619,7 @@ fn step_ok(w: &W, tg: &HashMap<P, (String, String)>, temps: &[P], c: P, sims: &m
     let base = |p: P| w.get(&p).cloned();
     let (tn, ts) = &tg[&c];
     let kept = |o: &Overlay| {
-        o.ch
-            .iter()
+        o.ch.iter()
             .all(|(p, v)| *p == c || !w.contains_key(p) || v.as_ref() == w.get(p))
     };
     for combo in 0..(1u32 << temps.len()) {
@@ -808,7 +807,10 @@ pub fn plan_all(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Seq 
             }
             if step_ok(&w, &tg, &[], c, &mut sims) {
                 apply(c, &[], &mut w);
-                seq.steps.push(Step { c, temps: Vec::new() });
+                seq.steps.push(Step {
+                    c,
+                    temps: Vec::new(),
+                });
                 done.insert(c);
                 wake(c, &mut waiting, &mut queue, &mut tried);
             } else {
@@ -834,7 +836,10 @@ pub fn plan_all(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Seq 
             };
             let undo = apply(c, &t, &mut w);
             let mut fine = true;
-            for d in n4(c).into_iter().flat_map(|q| [q, up(q), [q[0], q[1] - 1, q[2]]]) {
+            for d in n4(c)
+                .into_iter()
+                .flat_map(|q| [q, up(q), [q[0], q[1] - 1, q[2]]])
+            {
                 if fine && tg.contains_key(&d) && !done.contains(&d) && d != c {
                     fine = step_ok(&w, &tg, &[], d, &mut sims)
                         || temps_at(&w, &tg, d, free, &mut sims).is_some();

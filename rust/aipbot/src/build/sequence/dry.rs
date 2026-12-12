@@ -361,7 +361,12 @@ impl Dry {
         }) {
             if (a..=b).contains(&self.step) {
                 for (wpos, sid) in &ch {
-                    eprintln!("  TRACE step {} {:?} {}", self.step, Self::local(*wpos), self.srv.d.block(*sid).name);
+                    eprintln!(
+                        "  TRACE step {} {:?} {}",
+                        self.step,
+                        Self::local(*wpos),
+                        self.srv.d.block(*sid).name
+                    );
                 }
             }
         }

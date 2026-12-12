@@ -7,6 +7,7 @@
 //!   + ORIENT (0.35 s) when its state depends on how it is placed (facing, axis, half, rotation, slab type, attach face, hinge)
 //!   + BUCKET (1.5 s: fill the bucket, aim, pour) for a fluid source or a waterlogged block
 //!   + FILL (4.0 s: open the container, move the stacks, close) when the blueprint holds items in it.
+//!
 //! A step (`step_secs`): P = the cell's place part, B = BUCKET, F = FILL, T/R (temporary block / rail on) = PLACE, U/Q (off) = DIG.
 //! Walking between stances: WALK (0.25 s) per block. Calibration: PLACE and WALK are the owner's numbers (2026-12-12); a temporary block
 //! costs a place and a dig (DIG 0.75 s: dirt by hand); CIRCUIT, ORIENT, BUCKET and FILL are estimates, not yet measured on the server.

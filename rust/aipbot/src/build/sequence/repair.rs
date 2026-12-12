@@ -331,20 +331,33 @@ pub fn analyse(
         };
         case.add_targets(&targets);
         // the slot is PITCH high: a column that does not fit above and below the origin is cut at the neighbourhood after all
-        let lo = world.iter().chain(caps.iter()).map(|c| c[1]).min().unwrap_or(o[1]);
-        let hi = world.iter().chain(set.iter()).map(|c| c[1]).max().unwrap_or(o[1]);
+        let lo = world
+            .iter()
+            .chain(caps.iter())
+            .map(|c| c[1])
+            .min()
+            .unwrap_or(o[1]);
+        let hi = world
+            .iter()
+            .chain(set.iter())
+            .map(|c| c[1])
+            .max()
+            .unwrap_or(o[1]);
         if case.ground.is_none() {
             let lift = procs::LIFT.max(o[1] - lo + 1);
             if hi - o[1] + lift < procs::PITCH - 3 {
                 case.lift = lift;
             } else {
                 caps.clear();
-                world.retain(|c| c[1] >= o[1] - procs::LIFT + 1);
+                world.retain(|c| c[1] > o[1] - procs::LIFT);
             }
         }
         for c in &caps {
-            case.context
-                .push((rel(*c), "minecraft:stone".into(), want_of("minecraft:stone")));
+            case.context.push((
+                rel(*c),
+                "minecraft:stone".into(),
+                want_of("minecraft:stone"),
+            ));
         }
         for c in &world {
             let Some(st) = state_of(*c) else { continue };
@@ -471,8 +484,8 @@ pub fn main(args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::procs::is_place;
+    use super::*;
     use crate::build::sequence::edges::tests::bp;
 
     type C<'a> = ([i32; 3], &'a str, &'a [(&'a str, &'a str)]);

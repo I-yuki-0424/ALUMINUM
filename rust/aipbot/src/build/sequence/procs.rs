@@ -406,7 +406,12 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
     add_supports(m, o, &mut anchors, &|r| kept.contains(&r));
     // the plan puts fluids last (a bucket after everything it would flow over): a fluid standing from the start would run into the
     // cells the pattern is about to fill, and nothing is clicked on or held up by it
-    anchors.retain(|t| !matches!(dry::parse_spec(&t.1).0.as_str(), "water" | "lava" | "bubble_column"));
+    anchors.retain(|t| {
+        !matches!(
+            dry::parse_spec(&t.1).0.as_str(),
+            "water" | "lava" | "bubble_column"
+        )
+    });
     anchors.sort();
     Pattern {
         kind: kind.to_string(),
@@ -1018,7 +1023,12 @@ pub fn rail_init_axis(spec: &str, east_west: bool) -> String {
     let (n, mut p) = dry::parse_spec(spec);
     for (k, v) in p.iter_mut() {
         if k == "shape" {
-            *v = if east_west { "east_west" } else { "north_south" }.to_string();
+            *v = if east_west {
+                "east_west"
+            } else {
+                "north_south"
+            }
+            .to_string();
         }
     }
     S::str_of(&n, &p)
@@ -1029,8 +1039,16 @@ pub fn rail_init(spec: &str, across: bool) -> String {
     let (n, mut p) = dry::parse_spec(spec);
     for (k, v) in p.iter_mut() {
         if k == "shape" {
-            let ew = matches!(v.as_str(), "east_west" | "ascending_east" | "ascending_west");
-            *v = if ew != across { "east_west" } else { "north_south" }.to_string();
+            let ew = matches!(
+                v.as_str(),
+                "east_west" | "ascending_east" | "ascending_west"
+            );
+            *v = if ew != across {
+                "east_west"
+            } else {
+                "north_south"
+            }
+            .to_string();
         }
     }
     S::str_of(&n, &p)
@@ -1334,7 +1352,11 @@ fn rail_walks(case: &Case) -> Vec<(Vec<usize>, &'static str)> {
     }
     let n = rs.len();
     let adj: Vec<Vec<usize>> = (0..n)
-        .map(|i| (0..n).filter(|&j| j != i && touch(rs[i].1, rs[j].1)).collect())
+        .map(|i| {
+            (0..n)
+                .filter(|&j| j != i && touch(rs[i].1, rs[j].1))
+                .collect()
+        })
         .collect();
     // groups
     let mut group = vec![usize::MAX; n];
@@ -1405,12 +1427,28 @@ fn rail_seeds(case: &Case) -> Vec<Cand> {
         .map(|t| plain(&t.1.name, &t.1.spec))
         .collect();
     let mut base: Vec<usize> = (0..n).collect();
-    base.sort_by_key(|&i| (case.cells[i].0[1], !pl[i], case.cells[i].0 == [0, 0, 0], case.cells[i].0));
+    base.sort_by_key(|&i| {
+        (
+            case.cells[i].0[1],
+            !pl[i],
+            case.cells[i].0 == [0, 0, 0],
+            case.cells[i].0,
+        )
+    });
     let rails: HashSet<usize> = rail_targets(case).iter().map(|t| t.0).collect();
-    let others: Vec<usize> = base.iter().copied().filter(|i| !rails.contains(i)).collect();
+    let others: Vec<usize> = base
+        .iter()
+        .copied()
+        .filter(|i| !rails.contains(i))
+        .collect();
     let mut v = Vec::new();
     for (k, plan) in rail_plans(case).iter().enumerate() {
-        v.extend(plan_cands(case, &others, plan, if k == 0 { "fwd" } else { "rev" }));
+        v.extend(plan_cands(
+            case,
+            &others,
+            plan,
+            if k == 0 { "fwd" } else { "rev" },
+        ));
     }
     let mut seen: HashSet<Vec<usize>> = HashSet::new();
     for (walk, wn) in rail_walks(case) {
@@ -1425,9 +1463,9 @@ fn rail_seeds(case: &Case) -> Vec<Cand> {
         let mut left = others.clone();
         for &r in &walk {
             let rc = case.cells[r].0;
-            let (now, later): (Vec<usize>, Vec<usize>) = left
-                .iter()
-                .partition(|&&i| case.cells[i].0[1] < rc[1] || case.cells[i].0 == add(rc, [0, -1, 0]));
+            let (now, later): (Vec<usize>, Vec<usize>) = left.iter().partition(|&&i| {
+                case.cells[i].0[1] < rc[1] || case.cells[i].0 == add(rc, [0, -1, 0])
+            });
             m3.extend(now);
             left = later;
             m3.push(r);
@@ -1499,7 +1537,8 @@ fn rail_plans(case: &Case) -> Vec<Vec<RStep>> {
         .filter(|(_, n)| clickable_name(n) && !R::is_rail(n))
         .map(|t| t.0)
         .collect();
-    let held = |q: Cell| solid.contains(&add(q, [0, -1, 0])) || case.ground.is_some_and(|g| q[1] - 1 <= g);
+    let held =
+        |q: Cell| solid.contains(&add(q, [0, -1, 0])) || case.ground.is_some_and(|g| q[1] - 1 <= g);
     let horizontal = |spec: &str, across: bool| {
         if rail_init(spec, across).contains("east_west") {
             "east"
@@ -1543,14 +1582,22 @@ fn rail_plans(case: &Case) -> Vec<Vec<RStep>> {
                     base.insert(*c, (name_of(*i), shape.clone()));
                 }
             }
-            let order: Vec<usize> = if rev { (0..n).rev().collect() } else { (0..n).collect() };
+            let order: Vec<usize> = if rev {
+                (0..n).rev().collect()
+            } else {
+                (0..n).collect()
+            };
             for k in order.into_iter().filter(|k| mask & (1 << k) == 0) {
                 let (i, c, shape) = &tg[k];
                 let spec = &case.cells[*i].1.spec;
                 // temporary rails: where the wanted shape links to, beside the target, beside a placed neighbour of it
                 let mut spots: Vec<(Cell, bool)> = Vec::new();
                 let push = |q: Cell, spots: &mut Vec<(Cell, bool)>| {
-                    if q == *c || taken.contains(&q) || base.contains_key(&q) || spots.iter().any(|t| t.0 == q) {
+                    if q == *c
+                        || taken.contains(&q)
+                        || base.contains_key(&q)
+                        || spots.iter().any(|t| t.0 == q)
+                    {
                         return;
                     }
                     if case.ground.is_some_and(|g| q[1] <= g) {
@@ -1581,10 +1628,11 @@ fn rail_plans(case: &Case) -> Vec<Vec<RStep>> {
                 }
                 spots.truncate(8);
                 // (before, after) sets of temporary rails, the fewest first
-                let mut sets: Vec<(Vec<(Cell, bool)>, Vec<(Cell, bool)>)> = vec![(Vec::new(), Vec::new())];
-                for a in 0..spots.len() {
-                    sets.push((vec![spots[a]], Vec::new()));
-                    sets.push((Vec::new(), vec![spots[a]]));
+                type Rails = Vec<(Cell, bool)>;
+                let mut sets: Vec<(Rails, Rails)> = vec![(Vec::new(), Vec::new())];
+                for &s in &spots {
+                    sets.push((vec![s], Vec::new()));
+                    sets.push((Vec::new(), vec![s]));
                 }
                 for a in 0..spots.len() {
                     for b in 0..spots.len() {
@@ -1625,7 +1673,9 @@ fn rail_plans(case: &Case) -> Vec<Vec<RStep>> {
                                         mask & (1 << j) == 0
                                             || m.get(cc) == Some(&(name_of(*ii), sh.clone()))
                                     })
-                                    && w0.iter().all(|(cc, v)| case.loose.contains(cc) || m.get(cc) == Some(v));
+                                    && w0.iter().all(|(cc, v)| {
+                                        case.loose.contains(cc) || m.get(cc) == Some(v)
+                                    });
                                 if !right {
                                     ok = false;
                                     break 'looks;
@@ -1670,14 +1720,26 @@ fn rail_plans(case: &Case) -> Vec<Vec<RStep>> {
         }
         let tgv: Vec<(usize, Cell, String)> = tg.iter().map(|t| (t.0, t.1, t.2.clone())).collect();
         if dfs(
-            0, n, rev, &tgv, case, &w0, &held, &taken, &name_of, &horizontal, &mut sims, &mut dead,
+            0,
+            n,
+            rev,
+            &tgv,
+            case,
+            &w0,
+            &held,
+            &taken,
+            &name_of,
+            &horizontal,
+            &mut sims,
+            &mut dead,
             &mut steps,
         ) {
             plans.push(steps);
         }
     }
     plans.dedup_by(|a, b| {
-        a.iter().map(|s| (s.t, s.across)).collect::<Vec<_>>() == b.iter().map(|s| (s.t, s.across)).collect::<Vec<_>>()
+        a.iter().map(|s| (s.t, s.across)).collect::<Vec<_>>()
+            == b.iter().map(|s| (s.t, s.across)).collect::<Vec<_>>()
     });
     plans
 }
@@ -1694,7 +1756,10 @@ fn plan_block(case: &Case, st: &RStep) -> Vec<PStep> {
         }
     };
     on(&st.before, &mut v);
-    v.push(PStep::new(if st.across { 'W' } else { 'P' }, case.cells[st.t].0));
+    v.push(PStep::new(
+        if st.across { 'W' } else { 'P' },
+        case.cells[st.t].0,
+    ));
     if case.cells[st.t].4 {
         v.push(PStep::new('B', case.cells[st.t].0));
     }
@@ -1743,7 +1808,11 @@ fn fix_clicks(case: &Case, steps: &[PStep]) -> Vec<PStep> {
                 .map(|ti| {
                     let t = &case.cells[ti];
                     (
-                        if t.1.name == "water" || t.1.name == "lava" { 0b11_1111 } else { t.3 },
+                        if t.1.name == "water" || t.1.name == "lava" {
+                            0b11_1111
+                        } else {
+                            t.3
+                        },
                         t.1.name.clone(),
                     )
                 })
@@ -1766,7 +1835,9 @@ fn fix_clicks(case: &Case, steps: &[PStep]) -> Vec<PStep> {
         }
         out.push(st.clone());
         match st.k {
-            'P' | 'W' | 'N' | 'E' if clickable_name(&name) && !super::super::rails::is_rail(&name) => {
+            'P' | 'W' | 'N' | 'E'
+                if clickable_name(&name) && !super::super::rails::is_rail(&name) =>
+            {
                 solid.insert(st.c);
             }
             'T' => {
@@ -1791,7 +1862,10 @@ fn fix_clicks(case: &Case, steps: &[PStep]) -> Vec<PStep> {
 fn plan_cands(case: &Case, others: &[usize], plan: &[RStep], tag: &str) -> Vec<Cand> {
     let rails: HashSet<Cell> = rail_targets(case).iter().map(|t| t.1).collect();
     let block: Vec<PStep> = plan.iter().flat_map(|st| plan_block(case, st)).collect();
-    let temps = plan.iter().map(|s| s.before.len() + s.after.len()).sum::<usize>();
+    let temps = plan
+        .iter()
+        .map(|s| s.before.len() + s.after.len())
+        .sum::<usize>();
     let feats = |how: &str| {
         vec![
             format!("o:rail_plan_{how}"),
@@ -1889,7 +1963,8 @@ fn with_serve(case: &Case, base: &Cand) -> Vec<Cand> {
         .filter(|(_, n)| clickable_name(n) && !super::super::rails::is_rail(n))
         .map(|t| t.0)
         .collect();
-    let held = |q: Cell| solid.contains(&add(q, [0, -1, 0])) || case.ground.is_some_and(|g| q[1] - 1 <= g);
+    let held =
+        |q: Cell| solid.contains(&add(q, [0, -1, 0])) || case.ground.is_some_and(|g| q[1] - 1 <= g);
     for (_, c, _) in rail_targets(case) {
         for f in &FACES[2..] {
             for dy in [0, 1, -1] {
@@ -1925,7 +2000,11 @@ fn with_serve(case: &Case, base: &Cand) -> Vec<Cand> {
             continue;
         };
         for (on, off, kind) in post {
-            for (at, nm) in [(1usize, "right_after"), (2, "after_next"), (usize::MAX, "end")] {
+            for (at, nm) in [
+                (1usize, "right_after"),
+                (2, "after_next"),
+                (usize::MAX, "end"),
+            ] {
                 let mut s = base.steps.clone();
                 let mut ons = Vec::new();
                 let mut offs = Vec::new();
@@ -1940,7 +2019,11 @@ fn with_serve(case: &Case, base: &Cand) -> Vec<Cand> {
                     s.insert(j + k, st);
                 }
                 // the rail step is now at j + n_on; the temporaries come off `at` steps after it
-                let pos = if at == usize::MAX { s.len() } else { (j + n_on + at).min(s.len()) };
+                let pos = if at == usize::MAX {
+                    s.len()
+                } else {
+                    (j + n_on + at).min(s.len())
+                };
                 for (k, st) in offs.into_iter().enumerate() {
                     s.insert((pos + k).min(s.len()), st);
                 }
@@ -2031,7 +2114,12 @@ fn bridge(to: Cell, blocked: &dyn Fn(Cell) -> bool, ok: &dyn Fn(Cell) -> bool) -
         }
         for f in FACES {
             let q = add(c, f);
-            if prev.contains_key(&q) || blocked(q) || q[0].abs() > 6 || q[2].abs() > 6 || q[1].abs() > 6 {
+            if prev.contains_key(&q)
+                || blocked(q)
+                || q[0].abs() > 6
+                || q[2].abs() > 6
+                || q[1].abs() > 6
+            {
                 continue;
             }
             prev.insert(q, c);
@@ -2638,7 +2726,10 @@ pub fn unsolved_line(p: &Pattern, key: &str, best: Option<&Best>) -> String {
             .iter()
             .find(|t| t.0 == st.c)
             .map_or("temp".to_string(), |t| t.1.clone());
-        Some(format!("{}@{},{},{}={}", st.k, st.c[0], st.c[1], st.c[2], want))
+        Some(format!(
+            "{}@{},{},{}={}",
+            st.k, st.c[0], st.c[1], st.c[2], want
+        ))
     });
     format!(
         "U\t{}\t{}\t{}\t{}\t{}\t{}\t{key}",
@@ -2647,7 +2738,11 @@ pub fn unsolved_line(p: &Pattern, key: &str, best: Option<&Best>) -> String {
         b.out.label(),
         step.unwrap_or_else(|| "-".into()),
         b.out.bad.join(" ; "),
-        b.steps.iter().map(PStep::short).collect::<Vec<_>>().join(" ")
+        b.steps
+            .iter()
+            .map(PStep::short)
+            .collect::<Vec<_>>()
+            .join(" ")
     )
 }
 
@@ -2717,8 +2812,7 @@ pub fn run_model(
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some((key, cp)) = todo.get(i) else { break };
                     let mut l = Vec::new();
-                    let (f, b) =
-                        search_full(&mut micro, &Case::of(cp), key, stats, budget, &mut l);
+                    let (f, b) = search_full(&mut micro, &Case::of(cp), key, stats, budget, &mut l);
                     if let Ok(mut r) = results.lock() {
                         r.push((key.clone(), f, b, l));
                     }
@@ -2731,7 +2825,9 @@ pub fn run_model(
         }
     });
     if no_data.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err(format!("cannot read the block data {data_path} (--data FILE or SIM_DATA)"));
+        return Err(format!(
+            "cannot read the block data {data_path} (--data FILE or SIM_DATA)"
+        ));
     }
     let mut res = results.into_inner().map_err(|e| e.to_string())?;
     res.sort_by(|a, b| a.0.cmp(&b.0));
@@ -3207,7 +3303,10 @@ pub(crate) mod tests {
         assert!(served.iter().any(|c| {
             let r = c.steps.iter().position(|s| s.k == 'R' && s.c == [1, 0, 0]);
             let q = c.steps.iter().position(|s| s.k == 'Q' && s.c == [1, 0, 0]);
-            let corner = c.steps.iter().position(|s| s.c == [0, 0, 0] && is_place(s.k));
+            let corner = c
+                .steps
+                .iter()
+                .position(|s| s.c == [0, 0, 0] && is_place(s.k));
             matches!((r, corner, q), (Some(r), Some(k), Some(q)) if r < k && k < q)
         }));
         let looks = with_look(&case, &base);
@@ -3240,10 +3339,7 @@ pub(crate) mod tests {
         let p = pat(
             "rail",
             Some(-1),
-            &[
-                ([0, 0, 0], "rail[shape=north_east]"),
-                ([0, 0, -1], "stone"),
-            ],
+            &[([0, 0, 0], "rail[shape=north_east]"), ([0, 0, -1], "stone")],
         );
         let case = Case::of(&p);
         assert!(link_spots(&case).iter().any(|t| t.0 == [0, 0, -1]));
@@ -3253,7 +3349,8 @@ pub(crate) mod tests {
             level: 0,
         };
         let served = with_serve(&case, &base);
-        let at = |c: &Cand, k: char, cell: Cell| c.steps.iter().position(|s| s.k == k && s.c == cell);
+        let at =
+            |c: &Cand, k: char, cell: Cell| c.steps.iter().position(|s| s.k == k && s.c == cell);
         assert!(served.iter().any(|c| {
             let (r, q) = (at(c, 'R', [0, 0, -1]), at(c, 'Q', [0, 0, -1]));
             let (corner, stone) = (at(c, 'P', [0, 0, 0]), at(c, 'P', [0, 0, -1]));
@@ -3288,7 +3385,10 @@ pub(crate) mod tests {
             seeds[0].steps
         );
         let (steps, ..) = solve_and_report(&p);
-        assert!(steps.iter().filter(|s| s.k == 'T').count() >= 2, "{steps:?}");
+        assert!(
+            steps.iter().filter(|s| s.k == 'T').count() >= 2,
+            "{steps:?}"
+        );
         let blocked = |c: Cell| c[1] <= -3;
         let path = bridge([0, 0, 0], &blocked, &|c| c[1] == -2);
         assert_eq!(path.len(), 3, "{path:?}");
@@ -3304,7 +3404,10 @@ pub(crate) mod tests {
             "rail",
             Some(-1),
             &[
-                ([0, 0, 0], "powered_rail[shape=ascending_east,powered=false]"),
+                (
+                    [0, 0, 0],
+                    "powered_rail[shape=ascending_east,powered=false]",
+                ),
                 ([-1, 0, 0], "powered_rail[shape=east_west,powered=false]"),
                 ([1, 0, 0], "stone"),
                 ([1, 1, 0], "powered_rail[shape=east_west,powered=false]"),
@@ -3322,7 +3425,10 @@ pub(crate) mod tests {
             "rail",
             Some(-1),
             &[
-                ([0, 0, 0], "powered_rail[shape=ascending_east,powered=false]"),
+                (
+                    [0, 0, 0],
+                    "powered_rail[shape=ascending_east,powered=false]",
+                ),
                 ([-1, 0, 0], "powered_rail[shape=east_west,powered=false]"),
             ],
         );
@@ -3436,7 +3542,8 @@ pub(crate) mod tests {
         let case = Case::of(&p);
         let mut log = Vec::new();
         let mut slot = Micro::new(data());
-        let (found, best) = search_full(&mut slot, &case, &p.key(), &Stats::default(), 90, &mut log);
+        let (found, best) =
+            search_full(&mut slot, &case, &p.key(), &Stats::default(), 90, &mut log);
         assert!(found.is_none() && best.is_some());
         let mut fresh = Micro::new(data());
         fresh.fresh = true;
