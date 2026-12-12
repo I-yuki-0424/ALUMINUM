@@ -634,7 +634,9 @@ impl<L: PitCrew + 'static> PitJob<L> {
         if !lock(&self.ledger).finished() {
             return None;
         }
+        end_trace(&self.plan, env, "start");
         let trees = clean_trees(&self.plan, env).await;
+        end_trace(&self.plan, env, "trees");
         let t = clean_temps(
             env,
             &CleanOpts {
@@ -647,7 +649,9 @@ impl<L: PitCrew + 'static> PitJob<L> {
         )
         .await;
         let hanging = clean_hanging(&self.plan, &self.st, env).await;
+        end_trace(&self.plan, env, "temps+hanging");
         clean_lake_blocks(&self.plan, &self.st, env).await;
+        end_trace(&self.plan, env, "lake_blocks");
         let seals = clean_temps(
             env,
             &CleanOpts {
@@ -662,6 +666,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
         // B2 (unit b2mineb): a seal broken above can still let water in a few seconds later (sweep b2mineb-2: q6's ring seal 16,6,0 let
         // water down the box wall from y 6 to -9 after the box scan). The cells broken that hold fluid now are filled again, then the flow drains.
         let resealed = reseal(&self.plan, &self.st, env, &seals).await;
+        end_trace(&self.plan, env, "seals+reseal");
         let left0 = box_left(&self.plan, super::pit_env::wv(env), 256);
         let movement2: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
         let (leftover, after) = if left0.is_empty() {
@@ -683,6 +688,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
             (l, a)
         };
         let box_n = box_left(&self.plan, super::pit_env::wv(env), 256).len();
+        end_trace(&self.plan, env, "leftover");
         let terrain = to_terrain(env, &b, 120000.0).await;
         let mut st = lk(&self.st);
         st.end_report = j::o(vec![
@@ -801,6 +807,29 @@ impl<L: PitCrew + 'static> PitJob<L> {
 fn pit_trace() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var("PIT_TRACE").is_ok_and(|v| v == "1"))
+}
+
+/// PIT_TRACE=1 (diagnostics, unit mineb-timeouts): the cells left in the box after each pass of the job's end, how many of them hold fluid,
+/// and the first fluid cells (which pass let water back into the finished box). Nothing is decided from it.
+fn end_trace(plan: &Plan, env: &mut BotEnv, pass: &str) {
+    if !pit_trace() {
+        return;
+    }
+    let w = super::pit_env::wv(env);
+    let left = box_left(plan, w, 4096);
+    let fl: Vec<C3> = left
+        .iter()
+        .copied()
+        .filter(|c| super::pit::is_fluid(w, c[0], c[1], c[2]))
+        .collect();
+    eprintln!(
+        "[pit-trace] t={:.0} end after {pass}: boxLeft {} fluid {} first {:?} at {:?}",
+        env.now(),
+        left.len(),
+        fl.len(),
+        &fl[..fl.len().min(4)],
+        env.feet()
+    );
 }
 
 fn trace_break(env: &dyn PitEnv, what: &str, c: C3) {
