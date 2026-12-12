@@ -9,6 +9,9 @@
 //! The static order (docs/proposed/build-order/unit-plan.md; units U1-U3 of the main-storage order design): `edges` + `basins` +
 //! `machine_edges` give the hard edges, `areas` the split, `static_order` the linear-time order, `planfile` the file, `verify` the dry
 //! build of the plan per area and in random interleavings of the areas.
+//! aipbot sequence plan <blueprint.litematic> --bots N [--out plan.txt] [--temp-block NAME] [--threads N]
+//!     the owner's pipeline (2026-12-12): `areas::equal` (N areas of equal cell count, straight x/z cuts), the static order, a stance
+//!     per step (`stance`), plan file version 2 (`planfile`); prints the PLAN2 line. Without --bots: the old solver below.
 //! aipbot sequence static <blueprint.litematic> [--areas N] [--bots N] [--out plan.txt] [--temp-block NAME]
 //! aipbot sequence verify <blueprint.litematic> <plan.txt> [--interleave K] [--skew] [--per-area] [--whole] [--threads N] [--show N]
 //!     [--top N] [--faults-out PREFIX] [--only a,b,...]  (every fault as TSV: PREFIX.<label>.tsv; --only: these areas per area)
@@ -25,6 +28,7 @@ pub mod planfile;
 pub mod procs;
 pub mod repair;
 pub mod solve;
+pub mod stance;
 pub mod static_order;
 pub mod train;
 pub mod verify;
@@ -151,6 +155,9 @@ pub fn make(
     );
     Made {
         file: planfile::PlanFile {
+            version: 1,
+            bots: 0,
+            stats: Vec::new(),
             size: model.size,
             temp_block: temp_block.to_string(),
             summary,
@@ -406,7 +413,100 @@ fn weights(args: &[String]) -> Result<[f64; plan::N_FEAT], String> {
     }
 }
 
+/// A plan made by the owner's pipeline: the order of `make` on the equal split, then the stances.
+pub struct Made2 {
+    pub model: edges::Model,
+    pub graph: edges::Graph,
+    pub order: static_order::Order,
+    pub area: Vec<u16>,
+    pub split: areas::Split,
+    pub stances: stance::Stances,
+    pub file: planfile::PlanFile,
+    pub line: String,
+}
+
+/// Plan a blueprint for `bots` bots: equal areas, the order, the stances, the version 2 file and the PLAN2 line.
+pub fn make2(
+    bp: &crate::work::jobs::blueprint::Blueprint,
+    bots: usize,
+    temp_block: &str,
+    threads: usize,
+) -> Made2 {
+    // wall: profiling only (the secs= of the PLAN2 line)
+    let t = std::time::Instant::now();
+    let bots = bots.max(1);
+    let model = edges::Model::new(bp);
+    let mut graph = edges::base(&model);
+    basins::add_edges(&model, &mut graph);
+    let mut machines = machine_edges::MachineStats::default();
+    machine_edges::add_rails(&model, &mut graph, &mut machines);
+    let (area, split) = areas::equal(&model, bots);
+    machine_edges::add_machines(&model, &mut graph, &area);
+    let order = static_order::order(&model, &mut graph, &area);
+    let ar = areas::queues(&graph, &order, &area, bots);
+    let st = stance::sequence(&model, &graph, &order, &area, &ar, &split, threads);
+    let secs = t.elapsed().as_secs_f64();
+    let mut per = vec![0usize; bots];
+    for a in &area {
+        per[*a as usize] += 1;
+    }
+    let steps: usize = st.stats.iter().map(|s| s.steps).sum();
+    let stances: usize = st.stats.iter().map(|s| s.stances).sum();
+    let walk: f64 = st.stats.iter().map(|s| s.walk).sum();
+    let line = format!(
+        "cells={} bots={bots} steps={steps} stances={stances} blocks_per_stance={:.2} walk_per_block={:.3} area_min={} area_max={} seam={} secs={secs:.1} forced={} pillars={} unordered={}",
+        model.cells.len(),
+        steps as f64 / stances.max(1) as f64,
+        walk / steps.max(1) as f64,
+        per.iter().min().unwrap_or(&0),
+        per.iter().max().unwrap_or(&0),
+        st.areas.seam,
+        st.forced,
+        st.pillars,
+        order.unordered.len() + order.cycles.len(),
+    );
+    let file = planfile::PlanFile {
+        version: 2,
+        bots,
+        stats: st.stats.clone(),
+        size: model.size,
+        temp_block: temp_block.to_string(),
+        summary: line.clone(),
+        areas: st.steps.clone(),
+    };
+    Made2 {
+        model,
+        graph,
+        order,
+        area,
+        split,
+        stances: st,
+        file,
+        line,
+    }
+}
+
+fn run_plan2(args: &[String]) -> Result<(), String> {
+    let pos = positional(args);
+    let f = pos.first().ok_or("plan: blueprint")?;
+    let bp = read_bp(f)?;
+    let mk = make2(
+        &bp,
+        num(args, "--bots", 1),
+        opt(args, "--temp-block").unwrap_or("dirt"),
+        threads(args),
+    );
+    println!("PLAN2 {}", mk.line);
+    if let Some(out) = opt(args, "--out") {
+        std::fs::write(out, planfile::write(&mk.file)).map_err(|e| format!("{out}: {e}"))?;
+    }
+    Ok(())
+}
+
 fn run_plan(args: &[String]) -> Result<(), String> {
+    if opt(args, "--bots").is_some() {
+        return run_plan2(args);
+    }
     let pos = positional(args);
     let f = pos.first().ok_or("plan: blueprint")?;
     let buf = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
