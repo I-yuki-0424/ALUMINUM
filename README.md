@@ -1,6 +1,6 @@
-# Aluminium: Rust bots and a Rust port of the vanilla 1.21.1 server, built to place a very large blueprint in survival
+# ALUMINUM: Rust bots and a Rust port of the vanilla 1.21.1 server, built to place a very large blueprint in survival
 
-> **Renamed (2026-12-12):** this project was `forge1201-MODED-AIPlayer` (ForgeAIP). It is now **Aluminium**: *AI Logic Using ML Is Not Ubiquitous Mashup*. Forge development is frozen, so the old name no longer described it. GitHub redirects the old URL; paths, branch names and task ids in older documents still use the old name.
+> **Renamed (2026-12-12):** this project was `forge1201-MODED-AIPlayer` (ForgeAIP). It is now **ALUMINUM**: *AI Logic Using ML Is Not Ubiquitous Mashup*. Forge development is frozen, so the old name no longer described it. GitHub redirects the old URL; paths, branch names and task ids in older documents still use the old name.
 
 This repository is a bot system for Minecraft (Fabric 1.21.1) that works with determinism, RL and ML and has no LLM in its loop. It has three parts:
 
@@ -15,7 +15,7 @@ The current goal (owner 2026-12-12, `docs/proposed/PLAN-20261212.md`): build the
 ## Quick start (dev container, only Docker is needed)
 
 ```bash
-git clone https://github.com/I-yuki-0424/Aluminium.git && cd Aluminium
+git clone https://github.com/I-yuki-0424/ALUMINUM.git && cd ALUMINUM
 scripts/dev.sh build          # image on first use, `npm ci`, then aipbot and the Rust server in release mode
 scripts/dev.sh sim move_a     # one test of scripts/ci/plan.txt on the Rust server, all inside the container
 ```
