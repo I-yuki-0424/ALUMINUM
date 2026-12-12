@@ -2055,6 +2055,18 @@ fn bridge(to: Cell, blocked: &dyn Fn(Cell) -> bool, ok: &dyn Fn(Cell) -> bool) -
 /// (the ground, an anchor, a cell placed); when none has, the first one gets a temporary block on an allowed face that is free in the
 /// pattern. Two candidates: temporaries taken away at the end, and right after the cell they serve.
 fn click_seeds(case: &Case) -> Vec<Cand> {
+    let mut v = click_seed_run(case, false);
+    for c in click_seed_run(case, true) {
+        if !v.iter().any(|d| d.steps == c.steps) {
+            v.push(c);
+        }
+    }
+    v
+}
+
+/// One click-greedy run; `from_end`: when no cell has anything to click on, the bridge serves the last cell of the base order (the hard
+/// cell, often the one the others stand on) and not the first.
+fn click_seed_run(case: &Case, from_end: bool) -> Vec<Cand> {
     let n = case.cells.len();
     let pl: Vec<bool> = case
         .cells
@@ -2112,7 +2124,8 @@ fn click_seeds(case: &Case) -> Vec<Cand> {
             Some(k) => k,
             None => {
                 // a temporary on the first allowed face that is free in the pattern (and itself has something to click on)
-                let i = rest[0];
+                let at = if from_end { rest.len() - 1 } else { 0 };
+                let i = rest[at];
                 let c = case.cells[i].0;
                 let m = mask_of(i);
                 let spot = (0..6)
@@ -2136,9 +2149,9 @@ fn click_seeds(case: &Case) -> Vec<Cand> {
                             solid.insert(b);
                             fresh += 1;
                         }
-                        0
+                        at
                     }
-                    None => 0,
+                    None => at,
                 }
             }
         };
