@@ -152,7 +152,9 @@ function createHub({ worlds = [], registryDir = null, access = null, publicHost 
         const m = req.method;
         const body = m === 'GET' || m === 'HEAD' ? null : await readBody(req, MAX_UPLOAD);
         const headers = {}; for (const k of ['content-type', 'accept', 'accept-encoding']) if (req.headers[k]) headers[k] = req.headers[k];
-        let up; try { up = await u.call(m, p + search, { headers, body }); } catch (e) { return fail(res, 502, `world "${u.id}" is not reachable (${String(e && e.message || e).slice(0, 60)})`); }
+        // a large blueprint's material check, job creation or helper stock takes minutes (300,650 blocks: over the 30 s default): these routes wait longer
+        const slow = /^\/api\/(litematic\/|jobs\/litematic$|helper\/place$)/.test(p) ? { timeoutMs: 900000 } : {};
+        let up; try { up = await u.call(m, p + search, { headers, body, ...slow }); } catch (e) { return fail(res, 502, `world "${u.id}" is not reachable (${String(e && e.message || e).slice(0, 60)})`); }
         const out = {}; for (const k of COPY) if (up.headers[k] !== undefined) out[k] = up.headers[k];
         res.writeHead(up.statusCode, out); up.pipe(res); up.on('error', () => res.destroy());
     }
