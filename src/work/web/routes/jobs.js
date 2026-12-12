@@ -21,7 +21,7 @@ module.exports = (service) => async (req, url, m, p) => {
     if ((a = /^\/api\/jobs\/(j\d{1,9})(?:\/(start|pause|cancel|repair|supply|assign|unassign))?$/.exec(p))) {
         const id = a[1], act = a[2];
         if (m === 'GET' && !act) return service.jobDetail(id);
-        if (m === 'DELETE' && !act) { service.deleteJob(id); return { ok: true }; }
+        if (m === 'DELETE' && !act) { await service.deleteJob(id); return { ok: true }; }                 // awaited: a refusal of the bot host is this request's error, not an unhandled rejection that ends the console
         if (m === 'POST') {
             if (act === 'start') return service.startJob(id);
             if (act === 'pause') return service.pauseJob(id);
