@@ -219,7 +219,7 @@ class StuckWatch {
     /** The facts of the moment around a bot, read at once (synchronous, on the turn after the log line). `blockAt` / `where`: the Rust runtime's region read first (_captureRemote). */
     _capture(service, ev, blockAtFn = null, where = null) {
         where = where || this._where(service, ev); if (!where) return null;
-        const { rec, bot, pos, c } = where, Vec3 = require('vec3').Vec3, e = bot.entity, now = Date.now(), R = S.R;
+        const { rec, bot, pos, c } = where, Vec3 = require('vec3').Vec3, e = bot.entity, now = Date.now(), R = S.R, pl = ev.places;
         const temps = [];
         try { for (const t of service.temps.list()) if (near(t, c, R)) temps.push({ x: t.x, y: t.y, z: t.z, by: t.by, kind: t.kind }); } catch (_) { /* none */ }
         try { for (const j of service.jobs.values()) { const L = j.impl && j.impl.build && j.impl.build.ledger; if (!L || typeof L.list !== 'function') continue; for (const t of L.list()) if (near(t, c, R)) temps.push({ x: t.x, y: t.y, z: t.z, by: t.by, kind: t.how, state: t.state, job: j.id }); } } catch (_) { /* none */ }
