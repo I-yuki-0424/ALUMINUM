@@ -41,6 +41,8 @@ pub struct Stats {
     pub seam_waits: AtomicU64,
     pub stances: AtomicU64,
     pub trips: AtomicU64,
+    /// skip lines logged
+    pub logged: AtomicU64,
 }
 
 /// One build's plan and its shared progress.

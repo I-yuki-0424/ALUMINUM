@@ -445,9 +445,15 @@ fn stances(
                     {
                         continue;
                     }
-                    if !(v.fits(s[0], s[1], s[2]) && v.stands(s[0], s[1] - 1, s[2])) {
+                    if !v.fits(s[0], s[1], s[2]) {
                         continue;
                     }
+                    // a cell with no floor: the mover pillars or bridges to it (its own temporary blocks), at a cost
+                    let air = if v.stands(s[0], s[1] - 1, s[2]) {
+                        0.0
+                    } else {
+                        6.0
+                    };
                     let walk = (f64::from(s[0] - me[0]).powi(2)
                         + f64::from(s[1] - me[1]).powi(2) * 4.0
                         + f64::from(s[2] - me[2]).powi(2))
@@ -455,7 +461,7 @@ fn stances(
                     let covers = next.iter().filter(|n| dist(eye(s), **n) <= REACH).count() as f64;
                     let pull =
                         (f64::from(s[0]) + 0.5 - mid[0]).hypot(f64::from(s[2]) + 0.5 - mid[1]);
-                    cand.push((walk * 0.5 - covers * 1.5 + pull * 0.05, s));
+                    cand.push((walk * 0.5 - covers * 1.5 + pull * 0.05 + air, s));
                 }
             }
         }
@@ -468,6 +474,17 @@ fn stances(
         }
     }
     out
+}
+
+/// A skipped step, logged (the first 40 of the crew).
+fn skipped(dx: &Dx, line: &Line, why: &str, s: &Step, item: &str) {
+    if line.stats.logged.fetch_add(1, Ordering::Relaxed) < 40 {
+        let f = feet(dx);
+        dx.say(&format!(
+            "line: {} skips {} {},{},{} ({item}): {why}; feet {},{},{}",
+            dx.name, s.kind as char, s.c[0], s.c[1], s.c[2], f[0], f[1], f[2]
+        ));
+    }
 }
 
 /// A P/T/R step.
@@ -494,6 +511,7 @@ async fn put(
         kit_trip(dx, mv, line, a, i, tm).await;
         if carried(dx, &item) <= 0.0 {
             line.stats.no_stock.fetch_add(1, Ordering::Relaxed);
+            skipped(dx, line, "not in the pack after a kit trip", s, &item);
             return;
         }
     }
@@ -530,6 +548,7 @@ async fn put(
         }
         if tried >= 2 || dx.is(&dx.cancel) {
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+            skipped(dx, line, "no click after the walks", s, &item);
             return;
         }
         // to a stance that reaches it (a fresh list on the retry: the world changed)
@@ -541,10 +560,15 @@ async fn put(
         let Some(&st) = list
             .iter()
             .filter(|&&st| st != me)
-            .take(12)
+            .take(20)
             .find(|&&st| way_from(dx, c, &want, &item, st, s.face).is_some())
         else {
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+            let why = format!(
+                "no stance of {} reaches it with a face in sight",
+                list.len()
+            );
+            skipped(dx, line, &why, s, &item);
             return;
         };
         line.stats.stances.fetch_add(1, Ordering::Relaxed);
