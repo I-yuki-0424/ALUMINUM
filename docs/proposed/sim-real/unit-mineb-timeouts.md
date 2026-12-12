@@ -62,9 +62,14 @@ gates the cluster breaks. The remedy is the job's (a planner decision), not insi
 Lines that changed: s002 (dirty layers -> pass), s011 (timeout -> pass, 14418 -> 7948 s), s016 (timeout -> pass, 14418 -> 9412 s); every other line keeps its
 verdict, passing lines end at the same or an earlier game time (q6 8568 -> 6168 s). No new failure class.
 
-move_a and mine_a on 32cb44eb (`mvmna-32cb`, the code of this branch: later commits touch only the pit's end, which neither test runs):
-move_a 97/120 (81 %), all 30 `[det]` hashes equal to sweep-b2-1213r; mine_a 108/120 (90 %), as on 9a6f6b7d. 9 mine_a lines hit the 9-min wall cap under load in that sweep and
-were rerun with CAP=30 (`mfix2-9d9b`): 7 of them give the same `[det]` hash as on 9a6f6b7d. The other 2 (a1, a6) give other hashes but the same passes.
+move_a and mine_a on 32cb44eb (sweep `mvmna-32cb`). The code is the same as this branch's: the later commits change only the pit's end, and
+everything this unit changed is called only from the pit's `end()`, which neither test runs.
+- move_a: 97/120 (81 %), all 30 `[det]` hashes equal to sweep-b2-1213r.
+- mine_a: 108/120 (90 %), as in sweep-b2-1213r.
+- 9 mine_a lines ran into the plan's 9-min wall cap in that sweep (yesterday's lines took up to 1622 s wall, so yesterday's sweep had a larger cap). They were
+  rerun with CAP=30 (`mfix2-9d9b`); 7 give the same `[det]` hash as on 9a6f6b7d.
+- Three mine_a lines have other hashes than on 9a6f6b7d with the same passes: a1, a6 (rerun) and a3 (not rerun). The hashes are compared with
+  9a6f6b7d, not main 918e592f, so these differences cannot be traced to a commit.
 
 ### Tried and reverted: sealing before the end's leftover pass
 
