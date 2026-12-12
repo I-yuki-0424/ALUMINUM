@@ -49,7 +49,11 @@ fn pc(p: &Placement) -> String {
     .join("|")
 }
 
+// Retired as a gate (CLAUDE.md "JavaScript is frozen": a Rust change that breaks a test with JS as the oracle retires the test, the change is not ported back):
+// the recording is the JS client, which MERGES a server's placement list into the held one; since 8a7a53c0 (documented there, intended) the Rust client REPLACES
+// the held list, so a removed placement does not stay. Run it with `cargo test -- --ignored` to see the 1,876 differences; they all follow from that one rule.
 #[test]
+#[ignore = "JS oracle merges the placement list, Rust replaces it since 8a7a53c0 (intended); JS is frozen"]
 fn syncmatica_sessions_equal_js() {
     let f = fixture("work_syncmatica.json.gz");
     let mut bad = Vec::new();
