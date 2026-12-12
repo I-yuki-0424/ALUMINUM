@@ -48,7 +48,12 @@ struct Tm {
     idle: f64,
     dig: f64,
     at: f64,
+    /// items a kit trip did not bring, with the bot's time it may try again (no trip per step for an item the stock lacks)
+    missing: Vec<(String, f64)>,
 }
+
+/// How long an item a trip did not bring is not fetched again.
+const MISSING_MS: f64 = 120_000.0;
 
 /// `drive`'s twin for the line executor: the future (with the pump) of one bot. Output: how it ended.
 pub fn drive(
@@ -508,10 +513,17 @@ async fn put(
         return;
     }
     if carried(dx, &item) <= 0.0 {
-        kit_trip(dx, mv, line, a, i, tm).await;
+        let now = dx.now();
+        tm.missing.retain(|m| m.1 > now);
+        if !tm.missing.iter().any(|m| m.0 == item) {
+            kit_trip(dx, mv, line, a, i, tm).await;
+        }
         if carried(dx, &item) <= 0.0 {
+            if !tm.missing.iter().any(|m| m.0 == item) {
+                tm.missing.push((item.clone(), dx.now() + MISSING_MS));
+                skipped(dx, line, "not in the pack after a kit trip", s, &item);
+            }
             line.stats.no_stock.fetch_add(1, Ordering::Relaxed);
-            skipped(dx, line, "not in the pack after a kit trip", s, &item);
             return;
         }
     }
