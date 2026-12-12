@@ -28,7 +28,8 @@ changing them.
 - **Micro-simulator (`Micro`):** the Rust server's block-update logic through `dry::Dry`.
   - One server costs about 10 ms to create and a tick about 13-30 µs. So one world (8x8 chunks) is cut into 192 slots of 24 cells (4x4
     columns times 12 layers). Each check takes a fresh slot. A grounded pattern above the first layer gets an 11x11 stone floor.
-  - Context and anchor cells are set as they stand, without updates.
+  - Context and anchor cells are set without updates, in the state the plan leaves them in (`place_spec`: a piston retracted, an
+    observer unpowered, a waterlogged block dry). They are judged against their wanted state.
   - Each step is `setblock` plus ticks until two quiet ticks (at least 2). The end is `finish` (at least 10 ticks).
   - A placement needs a click face: one allowed by `click_mask` whose neighbour is a block (ground, anchor, placed cell). A stored face is
     required as given. A placement into an occupied cell is refused.
@@ -149,19 +150,19 @@ into a neighbour.
 Main storage (`/mnt/data/forgeaip-play/schematics/main-storage/mainstorage-Original-ver1.litematic`, never in the repository): 109,074
 hard cells, 3,246 patterns.
 
-Run: `--context --budget 400 --threads 10`, 676,516 checks, 626 s (1,080 checks/s on 10 threads, 124 per thread at load 28). Registry,
-log and output are in `/mnt/data/forgeaip-play/msbuild/procs/` (`ms-reg.txt`, 1,883 procedures; `ms.log`; `ms-run.txt`). They are not in the
-repository because they are fragments of the owner's design.
+Run: `--context --budget 400 --threads 10`, 671,096 checks, 1,049 s (640 checks/s on 10 threads, 94 per thread at load about 28, next to an
+LTO build). Registry, log and output are in `/mnt/data/forgeaip-play/msbuild/procs/` (`ms-reg.txt`, 1,889 procedures; `ms.log`;
+`ms-run.txt`). They are not in the repository because they are fragments of the owner's design.
 
 | kind | instances | patterns | solved | unsolved | context failures (corrected / variant / left) |
 |---|---|---|---|---|---|
-| observer | 43,676 | 1,257 | 816 | 441 | 169 (13 / 75 / 81) |
-| hopper | 13,524 | 483 | 311 | 172 | 161 (0 / 148 / 13) |
-| piston | 17,349 | 508 | 275 | 233 | 40 (5 / 13 / 22) |
-| diode | 22,882 | 696 | 204 | 492 | 2 (0 / 0 / 2) |
+| observer | 43,676 | 1,254 | 816 | 438 | 169 (13 / 75 / 81) |
+| hopper | 13,524 | 483 | 316 | 167 | 163 (0 / 148 / 15) |
+| piston | 17,349 | 503 | 274 | 229 | 35 (5 / 13 / 17) |
+| diode | 22,882 | 696 | 206 | 490 | 2 (0 / 0 / 2) |
 | rail | 11,616 | 290 | 39 | 251 | 18 (12 / 0 / 6) |
 | waterlogged | 27 | 12 | 4 | 8 | 0 |
-| all | 109,074 | 3,246 | 1,649 (51 %) | 1,597 | 390 (30 / 236 / 124) |
+| all | 109,074 | 3,238 | 1,655 (51 %) | 1,583 | 387 (30 / 236 / 121) |
 
 Rails are the weak kind (13 % solved): parallel powered-rail tracks need more than two temporaries or the rest of the group. The 400-check
 budget also cuts the search short.
@@ -180,5 +181,9 @@ The repair CLI on CI-build's plan (`sequence static --areas 8`):
   groups, clocks wider than 3) is judged wrong at the box edge. The context check (radius 2) and context variants partly cover it. A
   whole-area dry build of the procedures, which would correct entries against `verify::per_area`, is not done.
 - Unsolved patterns are not retried with a larger budget or with 3+ temporaries.
-- No trainer for the ranking policy (the log format is its input).
+- No trainer for the ranking policy (the log format is its input). The success-count ranking does not help yet. A CI-build rerun with
+  the first run's log as `--log` solved the same 203 patterns in 166,689 checks, against 158,520 with an empty log.
+- `P` writes the wanted state as `setblock` does. A state that only the neighbours or the look can give (an isolated curved rail, a chest
+  half) may pass here even though a player could not place it that way.
+- `lookup_ctx` matches only the exact context list that `context_case` builds, anchors included.
 - The repair `after` relation crosses areas only coarsely: any two cells of different areas count as "after".
