@@ -113,6 +113,10 @@ function scene(slab = [[0, 0, 0, 1, 0.5, 1]]) {
         assert.strictEqual(W.classify('job j3: Bd4e: evacuated from 1 64 2: nothing done for 4 min'), 'evacuate');
         assert.strictEqual(W.classify('job j3: [move] Bd4e: no start at 1,64,2 (in air, on smooth_stone_slab, body at 64.500, on the ground true)'), 'move_no_start');
         assert.strictEqual(W.classify('job j3: claims in the last minute: {}'), null, 'control');
+        assert.strictEqual(W.classify('Bot_1: move failed: unreachable the same step failed four times here: walk (cell 1,64,2)'), 'step_failed', 'more specific than unreachable');
+        assert.strictEqual(W.classify('Bot_1: place failed: not_confirmed the same step failed once: pillar (not_confirmed)'), 'not_confirmed');
+        assert.strictEqual(W.classify('Bot_1: move failed: unreachable no move gets the bot any closer'), 'unreachable');
+        assert.strictEqual(W.classify('Bot_1: state timeout'), 'timeout'); assert.strictEqual(W.classify('Bot_1 died: tried to swim in lava'), 'death');
         assert.strictEqual(W.botOf('[stall] Bd4e no action', ['Bd4', 'Bd4e', 'Bd']), 'Bd4e', 'the longest name that stands as a word');
         assert.strictEqual(W.botOf('[stall] Bd4ex no action', ['Bd4e']), null, 'not inside another word');
         assert.deepStrictEqual(W.placesOf('stall', '[stall] B no action for 61 s at 1.50,64.50,-2.30 in x').pos, { x: 1.5, y: 64.5, z: -2.3 });

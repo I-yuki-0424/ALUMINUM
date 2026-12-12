@@ -34,12 +34,18 @@ const CAUSES = [
     ['move_no_start', /\[move\] [A-Za-z0-9_]{1,16}: no start at/],
     ['no_progress', /\bno progress\b/],
     ['evacuate', /: evacuated from /],
-    ['death', /\bdied\b/],
+    ['death', /\bdied\b|\bthe bot died\b/],
+    // the Rust bots' failure texts (a failed command's reason and detail, remote.js `_event`), the more specific first: one line, one event
+    ['step_failed', /the same step failed (?:four|\d+) times/],
+    ['not_confirmed', /\bnot_confirmed\b/],
+    ['unreachable', /\bunreachable\b/],
+    ['timeout', /\bstate timeout\b|\btimed out\b/],
 ];
 // per kind: one event per key (bot, build) per `every` ms, at most `max` per run
 const LIMITS = {
     stall: { every: 120000, max: 40 }, no_stance: { every: 120000, max: 40 }, move_no_start: { every: 120000, max: 30 }, no_progress: { every: 120000, max: 30 },
     evacuate: { every: 120000, max: 30 }, death: { every: 60000, max: 40 }, guard: { every: 300000, max: 20 },
+    unreachable: { every: 60000, max: 40 }, not_confirmed: { every: 60000, max: 40 }, step_failed: { every: 60000, max: 40 }, timeout: { every: 60000, max: 40 },
     slow_plan: { every: 300000, max: 20 }, retry: { every: 300000, max: 20 }, long_wait: { every: 300000, max: 20 }, progress: { every: 600000, max: 150 },
 };
 const KINDS = Object.keys(LIMITS);

@@ -6,7 +6,7 @@
 // Read-only; everything from the files is shown with textContent (the log lines carry whatever the bots and the server wrote).
 const SNAP_KINDS = {
     stall: 'no action for a minute', no_stance: 'no way to the stance', move_no_start: 'the planner found no start', no_progress: 'no progress', evacuate: 'evacuated from the site',
-    death: 'died', guard: 'held at an edge by the fall guard, again and again', slow_plan: 'a plan kept the thread for long', retry: 'trying again after a failure for long',
+    death: 'died', unreachable: 'no way to the target (Rust bots)', not_confirmed: 'a step the server did not confirm', step_failed: 'the same step failed four times', timeout: 'a state or step timed out', guard: 'held at an edge by the fall guard, again and again', slow_plan: 'a plan kept the thread for long', retry: 'trying again after a failure for long',
     long_wait: 'a long wait for another bot or the server', progress: 'a build, every 10 minutes',
 };
 function stuckPage() {

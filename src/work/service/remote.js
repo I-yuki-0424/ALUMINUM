@@ -250,6 +250,9 @@ class RemoteWorkService extends EventEmitter {
             this.emit('change');
         } else if (ev === 'cmd') {
             const rec = this.bots.get(d.name); if (rec) this._cmd(rec, d.cmd);
+            // a failed command's reason and detail never pass `note` (the host logs only name and status): the failure text is a stuck line (src/debug/stuck.js)
+            const c = d.cmd, r = c && c.result;
+            if (c && c.status === 'failed') this._stuck({ t: Date.now(), level: 'warn', msg: `${d.name}: ${c.name} failed: ${c.reason || (r && r.reason) || 'error'}${r && r.detail ? ` ${r.detail}` : ''}`.slice(0, 900) });
         } else if (ev === 'note') {
             this.log.push(d); if (this.log.length > 400) this.log.shift();
             this.emit('event', d);
