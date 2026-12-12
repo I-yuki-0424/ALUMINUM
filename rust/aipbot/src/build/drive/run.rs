@@ -717,6 +717,49 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 continue;
             }
         }
+        // (TASK-097, fallback unit c) the bill is the front of the bot's own build order: when the first tasks it would build next need an
+        // item it does not carry at all (the supports under what it can build now), it fetches those before pillaring up to cells
+        // that float over them (the claim only sees what the pack holds). At most one such trip in 90 s; it ends itself, as the pack then
+        // holds every kind of the front.
+        {
+            let now = dx.now();
+            let (stage, wrapping) = {
+                let job = dx.crew.job();
+                (job.stage, job.wrapping)
+            };
+            let lt = dx.crew.ds().last_trip.get(&name).copied();
+            if stage == Stage::Place
+                && !wrapping
+                && !lt.is_some_and(|t| now - t < 90000.0)
+                && dx.hands.free_slots() >= 6.0
+            {
+                let f = B::feet(&dx.io.bot());
+                let have = dx.hands.carried();
+                let up = dx.crew.job().upcoming(&name, (f.0, f.2), 16);
+                let held = super::ground::stocked(dx);
+                let mut miss = Counts::new();
+                for (it, n) in up {
+                    if get_count(&have, &it) <= 0.0
+                        && !held.as_ref().is_some_and(|h| !h.contains(&it))
+                    {
+                        crate::work::ordmap::bump(&mut miss, &it, n);
+                    }
+                }
+                if !needs_for(dx, &miss).is_empty() {
+                    dx.crew.ds().last_trip.set(name.clone(), now);
+                    settle(dx, mv, None, "trip").await;
+                    let tt = dx.now();
+                    let w = dx.pz_begin("trip");
+                    let t = dx.within(&dx.cancel, 180000.0);
+                    supply_trip(dx, mv, &miss, &t).await;
+                    dx.pz_end(w);
+                    let t2 = dx.now();
+                    time_add(&mut dx.crew.job(), "trip", t2 - tt);
+                    stat_add(&mut dx.crew.job(), "frontTrips", 1.0);
+                    continue;
+                }
+            }
+        }
         if dx.crew.job().pit_phase.as_ref().is_some_and(|p| !p.done) {
             dx.sleep(2000.0, "wait: the pit clears the site").await;
             continue;
