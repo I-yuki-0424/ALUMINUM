@@ -342,6 +342,10 @@ impl MoverHooks for DriveHooks {
     }
     fn may_dig(&self, bot: &Bot, c: Cell) -> Option<bool> {
         let job = self.job();
+        // a bot that only travels digs nothing (not even the mover's own clean-up of an earlier temporary block)
+        if job.strict_travel.contains(&self.name) {
+            return Some(false);
+        }
         let crew = B::crew_at(bot, &|n| job.bots.has(&n.to_string()));
         let now = self.now(bot);
         Some(

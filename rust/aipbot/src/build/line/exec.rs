@@ -525,7 +525,7 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
 async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, to: [i32; 3], tm: &mut Tm) -> bool {
     let (t0, y0) = (dx.now(), B::feet(&dx.io.bot()).1);
     // travel only: the mover digs nothing and places nothing on the way (drive/hooks.rs `Strict`); a walk that needs either fails, is counted
-    // (`why`), and goes on in the mover's free mode unless BUILD_LINE_STRICT=1 (its digs and placements of non-plan blocks are counted too)
+    // (`why`), and goes on in the mover's free mode only with BUILD_LINE_FREE=1 (its digs and placements of non-plan blocks are counted too)
     let opts = |dx: &Dx| GotoOpts {
         cancel: dx.cancel.c.clone(),
         max_nodes: 20000.0,
@@ -537,7 +537,7 @@ async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, to: [i32; 3], tm
     dx.crew.job().strict_travel.remove(&dx.name);
     if !r.ok
         && !dx.is(&dx.cancel)
-        && std::env::var("BUILD_LINE_STRICT").ok().as_deref() != Some("1")
+        && std::env::var("BUILD_LINE_FREE").ok().as_deref() == Some("1")
     {
         line.stats.free_walks.fetch_add(1, Ordering::Relaxed);
         dx.crew.job().free_travel.insert(dx.name.clone());
@@ -1004,6 +1004,16 @@ async fn kit_trip(
     // a few slots stay free: the pickaxe, the temporary blocks supply adds for the mover's pillars, what a box unpacking drops
     let free = (dx.hands.free_slots() as usize).saturating_sub(6);
     let (fetch, covered) = kit::horizon(names.iter().map(Option::as_deref), &have, &stack, free);
+    // never more of an item than the rest of the area uses: a whole stack of each kind in every pack empties the shared stock (a crew of 4
+    // took 61 of the 58 note blocks the first trip) and the next bot's steps find no stock
+    let all = kit::first_use(names.iter().map(Option::as_deref));
+    let fetch: kit::List = fetch
+        .into_iter()
+        .map(|(it, n)| {
+            let cap = all.iter().find(|e| e.0 == it).map_or(n, |e| e.1);
+            (it, n.min(cap))
+        })
+        .collect();
     // the rest (unsecured): fetched by a later trip, in first-use order
     let rest = kit::first_use(
         names[covered.min(names.len())..]
