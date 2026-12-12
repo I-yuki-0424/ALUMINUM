@@ -80,6 +80,44 @@ scaffolding 325, note_block 58, powered_rail 54, sticky_piston 50, ...; 81 cells
 `lineNoStock` 137 (oak_sign, scaffolding, sticky_piston, sand: "not in the pack after a kit trip"), 109 temporaries, 10 seam waits.
 Log: `t26/out/simci-1212-1900-69cb98e8-line097ci4/build_ci-fixed.log`.
 
+## Second pass (2026-12-12 evening, branch line-fix1): CI-build, 4 bots, 15 game minutes, one run per line (PC, 2 cpus, ~100-300 s wall)
+
+Judge `wrong` (cells wrong of 1,899; the old builder on the same fixture and crew: 1,080). Step log: `BUILD_LINE_TRACE=1` (`line-trace <bot> a<area> #<step> <kind> <cell> <s> <result> feet | item | reason`),
+per-bot skip reasons, `lineFreeDug/lineFreePlaced/lineTravelDug/lineTravelPlaced/lineReturned/lineRetried` counters. Logs `t26/out/line-fix1/s1..s10-ci4.log`.
+
+| run | change | wrong | lineNoStock | lineNoWay | note |
+|---|---|---|---|---|---|
+| s1 | step-1 commit + free-walk fallback | 1,743 | 160 | 758 | **step 1 NOT confirmed**: `lineTravelDug` 501, `lineFreeDug` 627, `lineFreePlaced` 1,334 (the mover digs and pillars on its own in the fallback and after it in "strict" walks: its clean-up of earlier temporaries goes through `Mover::dig`, which asks only `may_dig`) |
+| s3 | strict by default (`may_dig` refuses while travelling; fallback only with `BUILD_LINE_FREE=1`), kit asks no more than the area uses | 1,588 | 366 | 1,505 | `lineTravelDug` = `lineTravelPlaced` = 0; every walk that needs a pillar fails and is counted (`walk failed: no plan (nodes` 1,521) |
+| s4 | one bot at the chests (`BUILD_LINE_TRIPS=par` = old) | 1,610 | 441 | 1,834 | the last of four bots starts placing after 543 s |
+| s5 | supply legs repeated while a trip brings something | 1,609 | 231 | 1,184 | |
+| s7 | retry passes over the skipped steps at the end of an area | 1,608 | 428 | 1,824 | 0-3 of ~500 skipped steps per area done in a retry: the roots stay missing |
+| s9 | surplus returned to the chest after a trip (`BUILD_LINE_KEEP=1` = off) | 1,602 | 155 | 2,061 | 739 blocks given back; trips take 50-75 % of bot time |
+
+**Verified causes (measurement, not guesses):**
+1. A kind that the stock holds in ONE stack (sticky_piston 53, note_block, observer ...) goes whole to the first bot that asks (`supply.rs take` withdraws a part only below a quarter of the stack): in the 4-bot run the
+   first trip of one bot took 53 of the crew's 53 sticky pistons for 21 steps. The other bots then log `no stock` for every layer-1 block (266 of the first 1,785 steps), and everything above a skipped block is skipped as
+   `nothing around the cell (floating)` (1,131 P + 661 T): a cascade, not 1,792 independent faults. Fix: give back what the rest of the area does not use (s9: `lineNoStock` 413 -> 155).
+   It did not lower `wrong`, because the next root is movement/placement, not stock:
+2. Layer 2 and up: `P ... no click after the walks` / `1 blocks around, no way (rail|chest)` (rails and chests on glass, scaffolding on scaffolding) and strict walks that find no plan (`walk failed: no plan (nodes` 3,908 tries).
+   The executor never climbs: no stance is on top of its own work except the T-pillar jump (`lineJumps` 86). The old builder's pillars/bridges are what places the 819 cells it gets right.
+3. `scaffolding` is 324 of the 1,602 wrong cells (a 1-wide tower: the base is skipped for stock, then `no click`).
+
+**Time accounting** (`line: <bot> time of N s`, names 100 % of bot time): at 15 game minutes walk 3-68 %, seam 5-44 %, trip 20-75 %, place 1-8 %, failed/other/idle ~0 %.
+
+**Skip-reason table** (the last run's `line: reasons`, counts every try incl. retries): walk failed: no plan (nodes) 3,908; P nothing around the cell (floating) 2,863; T nothing around the cell (floating) 1,588;
+walk failed: no plan (no more cells) 262; no stock: redstone 68, white_concrete 49, redstone_torch 43, comparator 41, repeater 41 ...; P no click after the walks 24; R floating 24; F steps not done 24; P/R rail no way ~15.
+
+## Regions (msbench-set, PC, BUILD_PLAN=auto, 30 game minutes, judge off; rate = placed per bot-minute, 1 / 4 bots; label `line-s10`, tree of 6114cc47)
+
+| region | line 1 bot | line 4 bots | old builder (old-9a6f6b7d) 1 / 4 |
+|---|---|---|---|
+| R3 rails | 13.47 | 4.13 | 29.93 / 13.95 |
+| R4 sorter | 23.75 (queue finished at 17.1 min, 407 placed) | 3.47 | 14.27 / 12.12 |
+| R6 water | 2.57 | 2.94 | 22.87 / 17.76 |
+
+R4 with one bot is above the old builder; R6 (F/B steps: `not done`, water cells) and every 4-bot line are far below it. Counts are the builder's own `placed`, not judged.
+
 ## Not done
 
 - **The mover digs plan temporaries (fix first).** Register them under an owner that is not the bot (or as kept) so the mover's rules

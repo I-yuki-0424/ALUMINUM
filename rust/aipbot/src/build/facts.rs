@@ -378,6 +378,15 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         {
             return false;
         }
+        // a plan's temporary block (the line executor's, how "plan") stays until its own U step
+        if self
+            .job
+            .ledger
+            .get((x, y, z))
+            .is_some_and(|m| &*m.how == "plan")
+        {
+            return false;
+        }
         let Some(s) = self.world.state(x, y, z) else {
             return false;
         };
@@ -432,7 +441,7 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         self.job
             .ledger
             .get(c)
-            .is_some_and(|m| &*m.by == self.bot.name)
+            .is_some_and(|m| &*m.by == self.bot.name && &*m.how != "plan")
     }
     /// `ownPillar`.
     pub fn own_pillar(&self, c: Cell) -> bool {

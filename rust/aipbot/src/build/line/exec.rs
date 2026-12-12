@@ -14,7 +14,7 @@ use crate::build::drive::feed::{FeedState, Pump, Pumped};
 use crate::build::drive::hooks::{hands_of, Bw, DriveHooks};
 use crate::build::drive::trips::supply_trip;
 use crate::build::drive::{lk, stat_set, time_add, Crew, Dx, Tok};
-use crate::build::mover::{bot_world, DigTool, GotoOpts, Mover, ViewMemo};
+use crate::build::mover::{bot_world, DigTool, GotoOpts, Mover, PathNode, ViewMemo};
 use crate::build::place::{self, Station, WaysOpts};
 use crate::build::state::{item_of, St};
 use crate::build::supply::{self, Reach, Site, Walked};
@@ -24,6 +24,7 @@ use crate::skills::exec::Io;
 use crate::skills::options::Rules;
 use crate::skills::runner::Cancel;
 use crate::work::ordmap::Counts;
+use aipcore::crew::Move;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -45,12 +46,33 @@ struct Tm {
     walk_down: f64,
     place: f64,
     trip: f64,
-    idle: f64,
     dig: f64,
+    /// waits for another area's steps
+    seam: f64,
+    /// time of steps that ended skipped, less the walks / trips / seam waits inside them
+    failed: f64,
+    /// time of steps that ended well, less the named parts: nothing names it (the target is under 5 % of all bot time)
+    other: f64,
+    /// bot time inside steps (all) and what the last flush has sent of every figure, by name
+    in_steps: f64,
+    sent: Vec<(&'static str, f64)>,
+    /// the current step ended skipped
+    failed_now: bool,
     at: f64,
+    start: f64,
     /// items a kit trip did not bring, with the bot's time it may try again (no trip per step for an item the stock lacks)
     missing: Vec<(String, f64)>,
 }
+
+impl Tm {
+    /// every named part (what the steps spent)
+    fn named(&self) -> f64 {
+        self.walk + self.walk_up + self.walk_down + self.place + self.trip + self.dig + self.seam
+    }
+}
+
+/// Passes over the skipped steps at the end of an area.
+const RETRY_PASSES: usize = 4;
 
 /// How long an item a trip did not bring is not fetched again.
 const MISSING_MS: f64 = 120_000.0;
@@ -159,6 +181,7 @@ async fn run(dx: &Dx, sites: Vec<Site>, spec: &str) -> String {
     }
     let mut tm = Tm {
         at: dx.now(),
+        start: dx.now(),
         ..Tm::default()
     };
     while let Some(a) = line.take_area(&name) {
@@ -168,11 +191,13 @@ async fn run(dx: &Dx, sites: Vec<Site>, spec: &str) -> String {
         ));
         if !area(dx, &mut mv, &line, a, &mut tm).await {
             flush(dx, &line, &mut tm);
+            report(dx, &line, &tm, true);
             return "cancelled".into();
         }
         dx.say(&format!("line: {name} finished area {a}"));
     }
     flush(dx, &line, &mut tm);
+    report(dx, &line, &tm, true);
     "finished".into()
 }
 
@@ -270,18 +295,28 @@ fn carried(dx: &Dx, it: &str) -> f64 {
 fn flush(dx: &Dx, line: &Line, tm: &mut Tm) {
     let s = &line.stats;
     let mut job = dx.crew.job();
-    for (k, v) in [
-        ("walk", &mut tm.walk),
-        ("walk_up", &mut tm.walk_up),
-        ("walk_down", &mut tm.walk_down),
-        ("place", &mut tm.place),
-        ("trip", &mut tm.trip),
-        ("idle", &mut tm.idle),
-        ("dig", &mut tm.dig),
-    ] {
-        if *v > 0.0 {
-            time_add(&mut job, k, *v);
-            *v = 0.0;
+    let idle = (dx.now() - tm.start - tm.in_steps).max(0.0);
+    let figs: [(&'static str, f64); 10] = [
+        ("walk", tm.walk),
+        ("walk_up", tm.walk_up),
+        ("walk_down", tm.walk_down),
+        ("place", tm.place),
+        ("trip", tm.trip),
+        ("dig", tm.dig),
+        ("seam", tm.seam),
+        ("failed", tm.failed),
+        ("other", tm.other),
+        ("idle", idle),
+    ];
+    for (k, v) in figs {
+        let at = tm.sent.iter().position(|e| e.0 == k);
+        let before = at.map_or(0.0, |i| tm.sent[i].1);
+        if v > before {
+            time_add(&mut job, k, v - before);
+        }
+        match at {
+            Some(i) => tm.sent[i].1 = v.max(before),
+            None => tm.sent.push((k, v)),
         }
     }
     for (k, a) in [
@@ -295,11 +330,51 @@ fn flush(dx: &Dx, line: &Line, tm: &mut Tm) {
         ("lineNotDone", &s.not_done),
         ("lineSeamWaits", &s.seam_waits),
         ("lineStances", &s.stances),
+        ("lineRetried", &s.retried),
+        ("lineReturned", &s.returned),
+        ("lineRetryFailed", &s.retry_failed),
+        ("lineFreeWalks", &s.free_walks),
+        ("lineJumps", &s.jumps),
         ("trips", &s.trips),
     ] {
         stat_set(&mut job, k, Json::Num(a.load(Ordering::Relaxed) as f64));
     }
     tm.at = dx.now();
+}
+
+/// The reason table and the time shares, once a minute of the first bot to ask, and at every end.
+fn report(dx: &Dx, line: &Line, tm: &Tm, force: bool) {
+    let now = dx.now() as u64;
+    let last = line.printed.load(Ordering::Relaxed);
+    if !force && now < last + 60_000 {
+        return;
+    }
+    if line
+        .printed
+        .compare_exchange(last, now.max(1), Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+        && !force
+    {
+        return;
+    }
+    let total = (dx.now() - tm.start).max(1.0);
+    let pc = |v: f64| 100.0 * v / total;
+    dx.say(&format!(
+        "line: {} time of {:.0} s: walk {:.1}% (up {:.1} down {:.1}) place {:.1}% seam {:.1}% trip {:.1}% dig {:.1}% failed {:.1}% other {:.1}% idle {:.1}%",
+        dx.name,
+        total / 1000.0,
+        pc(tm.walk + tm.walk_up + tm.walk_down),
+        pc(tm.walk_up),
+        pc(tm.walk_down),
+        pc(tm.place),
+        pc(tm.seam),
+        pc(tm.trip),
+        pc(tm.dig),
+        pc(tm.failed),
+        pc(tm.other),
+        pc((total - tm.in_steps).max(0.0)),
+    ));
+    dx.say(&format!("line: reasons {}", line.table()));
 }
 
 /// One area's queue from where it stands. False: cancelled.
@@ -314,6 +389,9 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
     // BUILD_LINE_LAZY=1: the plan's temporary blocks only where a place step needs them (unit-line.md)
     let lazy = std::env::var("BUILD_LINE_LAZY").ok().as_deref() == Some("1");
     let mut pending: Vec<usize> = Vec::new();
+    let mut deferred: Vec<usize> = Vec::new();
+    // BUILD_LINE_TRACE=1: one log line per step (kind, cell, outcome, the bot's feet)
+    let trace = std::env::var("BUILD_LINE_TRACE").ok().as_deref() == Some("1");
     while i < steps.len() {
         if dx.is(&dx.cancel) {
             return false;
@@ -343,7 +421,17 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
             }
             dx.sleep(250.0, "wait: seam").await;
         }
-        tm.idle += dx.now() - t0;
+        let sw = dx.now() - t0;
+        tm.seam += sw;
+        let (st0, nm0) = (t0, tm.named() - sw);
+        let snap = [
+            line.stats.placed.load(Ordering::Relaxed),
+            line.stats.no_way.load(Ordering::Relaxed),
+            line.stats.no_stock.load(Ordering::Relaxed),
+            line.stats.already.load(Ordering::Relaxed),
+            line.stats.temps.load(Ordering::Relaxed),
+        ];
+        tm.failed_now = false;
         match s.kind {
             // lazy temporaries: set aside until a place step finds no way without them
             b'T' | b'R' if lazy => pending.push(i),
@@ -386,28 +474,186 @@ async fn area(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, a: usize, tm: &m
             b'U' | b'Q' => take_away(dx, mv, line, s, mid, tm).await,
             _ => {
                 line.stats.not_done.fetch_add(1, Ordering::Relaxed);
+                line.why(&dx.name, &format!("not done: {} steps", s.kind as char));
+                tm.failed_now = true;
             }
+        }
+        // the step's time: what it spent in named parts, the rest as failed (a skipped step) or other (nothing names it)
+        let el = dx.now() - st0;
+        let rest = (el - (tm.named() - nm0)).max(0.0);
+        if tm.failed_now {
+            tm.failed += rest;
+        } else {
+            tm.other += rest;
+        }
+        tm.in_steps += el;
+        if trace {
+            let st = &line.stats;
+            let now = [
+                st.placed.load(Ordering::Relaxed),
+                st.no_way.load(Ordering::Relaxed),
+                st.no_stock.load(Ordering::Relaxed),
+                st.already.load(Ordering::Relaxed),
+                st.temps.load(Ordering::Relaxed),
+            ];
+            let res = if now[1] > snap[1] {
+                "NOWAY"
+            } else if now[2] > snap[2] {
+                "NOSTOCK"
+            } else if now[0] > snap[0] {
+                "placed"
+            } else if now[3] > snap[3] {
+                "already"
+            } else if now[4] > snap[4] {
+                "temp"
+            } else {
+                "-"
+            };
+            let f = feet(dx);
+            dx.say(&format!(
+                "line-trace {} a{a} #{i} {} {:?} {:.0}s {res} feet {},{},{} | {} | {}",
+                dx.name,
+                s.kind as char,
+                s.c,
+                el / 1000.0,
+                f[0],
+                f[1],
+                f[2],
+                want_of(dx, line, s).map_or(String::new(), |w| w.1),
+                if res == "NOWAY" || res == "NOSTOCK" {
+                    crate::build::drive::lk(&line.last_why)
+                        .get(&dx.name)
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                }
+            ));
+        }
+        report(dx, line, tm, false);
+        if tm.failed_now && matches!(s.kind, b'P' | b'T' | b'R') && !lazy {
+            deferred.push(i);
         }
         line.done[a].store(i as u32 + 1, Ordering::SeqCst);
         i += 1;
+    }
+    // the skipped steps again, in queue order, while a pass places something: a step skipped for stock may find it now (what the others
+    // used is gone from the shelves, the next trip brings the rest), and the ones above a skipped support find it in place. The temporary
+    // blocks this places are taken away again after the pass, top-down.
+    let mut pass = 0;
+    while !deferred.is_empty() && pass < RETRY_PASSES {
+        pass += 1;
+        tm.missing.clear();
+        let before = deferred.len();
+        let mut back: Vec<usize> = Vec::new();
+        let mut still: Vec<usize> = Vec::new();
+        for &j in &deferred {
+            if dx.is(&dx.cancel) {
+                return false;
+            }
+            if dx.now() - tm.at > 3000.0 {
+                flush(dx, line, tm);
+            }
+            let s = &steps[j];
+            let (st0, nm0) = (dx.now(), tm.named());
+            tm.failed_now = false;
+            let (w0, k0) = (
+                line.stats.no_way.load(Ordering::Relaxed),
+                line.stats.no_stock.load(Ordering::Relaxed),
+            );
+            put(dx, mv, line, a, j, mid, tm).await;
+            if tm.failed_now {
+                // a failed retry is not a new skip: the counters count a step once (the reason table counts every try)
+                let (w1, k1) = (
+                    line.stats.no_way.load(Ordering::Relaxed),
+                    line.stats.no_stock.load(Ordering::Relaxed),
+                );
+                line.stats
+                    .no_way
+                    .fetch_sub(w1.saturating_sub(w0), Ordering::Relaxed);
+                line.stats
+                    .no_stock
+                    .fetch_sub(k1.saturating_sub(k0), Ordering::Relaxed);
+                line.stats.retry_failed.fetch_add(1, Ordering::Relaxed);
+                still.push(j);
+            } else {
+                line.stats.retried.fetch_add(1, Ordering::Relaxed);
+                if matches!(s.kind, b'T' | b'R') {
+                    back.push(j);
+                }
+            }
+            let el = dx.now() - st0;
+            let rest = (el - (tm.named() - nm0)).max(0.0);
+            if tm.failed_now {
+                tm.failed += rest;
+            } else {
+                tm.other += rest;
+            }
+            tm.in_steps += el;
+            if trace && pass == 1 {
+                dx.say(&format!(
+                    "line-retry {} a{a} #{j} {} {:?} {:.0}s {} | {} | {}",
+                    dx.name,
+                    s.kind as char,
+                    s.c,
+                    el / 1000.0,
+                    if tm.failed_now { "FAILED" } else { "ok" },
+                    want_of(dx, line, s).map_or(String::new(), |w| w.1),
+                    crate::build::drive::lk(&line.last_why)
+                        .get(&dx.name)
+                        .cloned()
+                        .unwrap_or_default()
+                ));
+            }
+            report(dx, line, tm, false);
+        }
+        for &j in back.iter().rev() {
+            tm.failed_now = false;
+            take_away(dx, mv, line, &steps[j], mid, tm).await;
+        }
+        deferred = still;
+        dx.say(&format!(
+            "line: {} area {a} retry pass {pass}: {} of {before} skipped steps done, {} left",
+            dx.name,
+            before - deferred.len(),
+            deferred.len()
+        ));
+        if deferred.len() == before {
+            break;
+        }
     }
     true
 }
 
 /// A walk with its time by kind (up, down, level).
-async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, to: [i32; 3], tm: &mut Tm) -> bool {
+async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, to: [i32; 3], tm: &mut Tm) -> bool {
     let (t0, y0) = (dx.now(), B::feet(&dx.io.bot()).1);
-    let r = mv
-        .goto(
-            to,
-            GotoOpts {
-                cancel: dx.cancel.c.clone(),
-                max_nodes: 20000.0,
-                tries: 3,
-                ..GotoOpts::default()
+    // travel only: the mover digs nothing and places nothing on the way (drive/hooks.rs `Strict`); a walk that needs either fails, is counted
+    // (`why`), and goes on in the mover's free mode only with BUILD_LINE_FREE=1 (its digs and placements of non-plan blocks are counted too)
+    let opts = |dx: &Dx| GotoOpts {
+        cancel: dx.cancel.c.clone(),
+        max_nodes: 20000.0,
+        tries: 3,
+        ..GotoOpts::default()
+    };
+    dx.crew.job().strict_travel.insert(dx.name.clone());
+    let mut r = mv.goto(to, opts(dx)).await;
+    dx.crew.job().strict_travel.remove(&dx.name);
+    if !r.ok && !dx.is(&dx.cancel) && std::env::var("BUILD_LINE_FREE").ok().as_deref() == Some("1")
+    {
+        line.stats.free_walks.fetch_add(1, Ordering::Relaxed);
+        dx.crew.job().free_travel.insert(dx.name.clone());
+        r = mv.goto(to, opts(dx)).await;
+        dx.crew.job().free_travel.remove(&dx.name);
+        line.why(
+            &dx.name,
+            if r.ok {
+                "walk: strict failed, free walk ok"
+            } else {
+                "walk: strict failed, free walk failed"
             },
-        )
-        .await;
+        );
+    }
     let (dt, y1) = (dx.now() - t0, B::feet(&dx.io.bot()).1);
     if y1 > y0 {
         tm.walk_up += dt;
@@ -415,6 +661,20 @@ async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, to: [i32; 3], tm: &mut Tm) ->
         tm.walk_down += dt;
     } else {
         tm.walk += dt;
+    }
+    if !r.ok {
+        line.why(
+            &dx.name,
+            &format!(
+                "walk failed: {}",
+                r.why
+                    .as_deref()
+                    .unwrap_or("no reason")
+                    .split([',', ':'])
+                    .next()
+                    .unwrap_or("")
+            ),
+        );
     }
     r.ok
 }
@@ -471,6 +731,7 @@ fn stances(
     i: usize,
     c: [i32; 3],
     mid: [f64; 2],
+    kind: u8,
 ) -> Vec<[i32; 3]> {
     let me = feet(dx);
     let steps = &line.plan.areas[a].steps;
@@ -486,7 +747,12 @@ fn stances(
             for dz in -3..=3 {
                 for dxx in -3..=3 {
                     let s = [c[0] + dxx, c[1] + dy, c[2] + dz];
-                    if (s[0] == c[0] && s[2] == c[2] && (s[1] == c[1] || s[1] + 1 == c[1]))
+                    // a T step may be set by a jump from its own cell (the bot's pillar, `jump_place`), with a floor under it
+                    let own_cell = kind == b'T' && s == c && v.stands(c[0], c[1] - 1, c[2]);
+                    if (s[0] == c[0]
+                        && s[2] == c[2]
+                        && (s[1] == c[1] || s[1] + 1 == c[1])
+                        && !own_cell)
                         || dist(eye(s), c) > REACH
                     {
                         continue;
@@ -507,7 +773,11 @@ fn stances(
                     let covers = next.iter().filter(|n| dist(eye(s), **n) <= REACH).count() as f64;
                     let pull =
                         (f64::from(s[0]) + 0.5 - mid[0]).hypot(f64::from(s[2]) + 0.5 - mid[1]);
-                    cand.push((walk * 0.5 - covers * 1.5 + pull * 0.05 + air, s));
+                    cand.push((
+                        walk * 0.5 - covers * 1.5 + pull * 0.05 + air
+                            - if own_cell { 3.0 } else { 0.0 },
+                        s,
+                    ));
                 }
             }
         }
@@ -520,6 +790,25 @@ fn stances(
         }
     }
     out
+}
+
+/// How many of the six cells around `w` hold a block (not air, not a fluid).
+fn solid_around(dx: &Dx, w: [i32; 3]) -> usize {
+    let bot = dx.io.bot();
+    [
+        [0, -1, 0],
+        [0, 1, 0],
+        [0, 0, -1],
+        [0, 0, 1],
+        [-1, 0, 0],
+        [1, 0, 0],
+    ]
+    .iter()
+    .filter(|d| {
+        B::name_at(&bot, (w[0] + d[0], w[1] + d[1], w[2] + d[2]))
+            .is_some_and(|n| !n.ends_with("air") && n != "water" && n != "lava")
+    })
+    .count()
 }
 
 /// A skipped step, logged (the first 40 of the crew).
@@ -573,6 +862,8 @@ async fn put(
     let c = line.world(s.c);
     let Some((want, item)) = want_of(dx, line, s) else {
         line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+        line.why(&dx.name, &format!("{}: no block to put", s.kind as char));
+        tm.failed_now = true;
         return;
     };
     if B::name_at(&dx.io.bot(), (c[0], c[1], c[2])).as_deref() == Some(want.name.as_str()) {
@@ -591,12 +882,22 @@ async fn put(
                 skipped(dx, line, "not in the pack after a kit trip", s, &item);
             }
             line.stats.no_stock.fetch_add(1, Ordering::Relaxed);
+            line.why(&dx.name, &format!("no stock: {item}"));
+            tm.failed_now = true;
             return;
         }
     }
     let mut tried = 0;
     let mut cands: Option<Vec<[i32; 3]>> = None;
     loop {
+        if s.kind == b'T' && feet(dx) == c {
+            let t0 = dx.now();
+            let ok = jump_place(dx, mv, line, c, &want, &item).await;
+            tm.place += dx.now() - t0;
+            if ok {
+                return;
+            }
+        }
         if let Some(w) = way_from(dx, c, &want, &item, feet(dx), s.face) {
             let t0 = dx.now();
             if mv.hold(&item).await {
@@ -604,7 +905,7 @@ async fn put(
                 if s.kind != b'P' {
                     dx.crew
                         .job()
-                        .add_temp((c[0], c[1], c[2]), "temp", &dx.name, Some(&item));
+                        .add_temp((c[0], c[1], c[2]), "plan", &dx.name, Some(&item));
                 }
                 crate::build::drive::work::click(mv, &w).await;
                 for _ in 0..8 {
@@ -630,26 +931,50 @@ async fn put(
         }
         if tried >= 2 || dx.is(&dx.cancel) {
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+            line.why(
+                &dx.name,
+                &format!("{}: no click after the walks", s.kind as char),
+            );
             skipped(dx, line, "no click after the walks", s, &item);
+            tm.failed_now = true;
             return;
         }
         // to a stance that reaches it (a fresh list on the retry: the world changed)
         let list = match cands.take() {
             Some(l) if tried == 0 => l,
-            _ => stances(dx, mv, line, a, i, c, mid),
+            _ => stances(dx, mv, line, a, i, c, mid, s.kind),
         };
         let me = feet(dx);
         let found = list
             .iter()
             .filter(|&&st| st != me)
             // every candidate: the nearest ones are often on the wrong side of the face the click needs
-            .find(|&&st| way_from(dx, c, &want, &item, st, s.face).is_some())
+            .find(|&&st| {
+                (s.kind == b'T' && st == c) || way_from(dx, c, &want, &item, st, s.face).is_some()
+            })
             .copied();
         // none checks out from here: a far bot's view of the place may be stale or partial, so it goes to the best stance and looks
         // again from there (once)
         let far = dist(eye(me), c) > 2.0 * REACH;
         let Some(st) = found.or_else(|| list.first().copied().filter(|_| far && tried == 0)) else {
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+            let n = solid_around(dx, c);
+            if n == 0 {
+                line.why(
+                    &dx.name,
+                    &format!("{}: nothing around the cell (floating)", s.kind as char),
+                );
+            } else {
+                line.why(
+                    &dx.name,
+                    &format!(
+                        "{}: {n} blocks around, no way ({})",
+                        s.kind as char,
+                        if s.kind == b'P' { item.as_str() } else { "T" }
+                    ),
+                );
+            }
+            tm.failed_now = true;
             let why = format!(
                 "no stance of {} reaches it with a face in sight",
                 list.len()
@@ -658,9 +983,53 @@ async fn put(
             return;
         };
         line.stats.stances.fetch_add(1, Ordering::Relaxed);
-        walk(dx, mv, st, tm).await;
+        walk(dx, mv, line, st, tm).await;
         tried += 1;
     }
+}
+
+/// A T step whose cell holds the bot's feet: jump, put the block into the cell, land on it (the pillar of a T chain). The block is the
+/// ledger's plan temporary from the click on.
+async fn jump_place(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    line: &Line,
+    c: [i32; 3],
+    want: &St,
+    item: &str,
+) -> bool {
+    let stands = {
+        let mut memo = ViewMemo::default();
+        mv.with_view(&mut memo, |v| v.stands(c[0], c[1] - 1, c[2]))
+    };
+    if !stands {
+        return false;
+    }
+    dx.crew
+        .job()
+        .add_temp((c[0], c[1], c[2]), "plan", &dx.name, Some(item));
+    let node = PathNode {
+        x: c[0],
+        y: c[1] + 1,
+        z: c[2],
+        mv: Move::Pillar,
+        dig: None,
+        place: None,
+        off: false,
+        temp_only: true,
+        sink: None,
+    };
+    mv.pillar_with(&node, item, false, false).await;
+    for _ in 0..8 {
+        if B::name_at(&dx.io.bot(), (c[0], c[1], c[2])).as_deref() == Some(want.name.as_str()) {
+            line.stats.temps.fetch_add(1, Ordering::Relaxed);
+            line.stats.jumps.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        dx.sleep(50.0, "wait: block update").await;
+    }
+    dx.crew.job().drop_temp((c[0], c[1], c[2]));
+    false
 }
 
 /// A U/Q step: the temporary block broken (from where it is in reach).
@@ -707,8 +1076,11 @@ async fn take_away(
                 }
             }
         });
-        if let Some((_, st)) = best {
-            walk(dx, mv, st, tm).await;
+        match best {
+            Some((_, st)) => {
+                walk(dx, mv, line, st, tm).await;
+            }
+            None => line.why(&dx.name, "U: no stance in reach of the temporary block"),
         }
     }
     let t0 = dx.now();
@@ -717,6 +1089,8 @@ async fn take_away(
         dx.crew.job().drop_temp((c[0], c[1], c[2]));
     } else {
         line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+        line.why(&dx.name, &format!("U: dig failed ({})", mv.dig_why));
+        tm.failed_now = true;
     }
     tm.dig += dx.now() - t0;
 }
@@ -744,6 +1118,16 @@ async fn kit_trip(
     // a few slots stay free: the pickaxe, the temporary blocks supply adds for the mover's pillars, what a box unpacking drops
     let free = (dx.hands.free_slots() as usize).saturating_sub(6);
     let (fetch, covered) = kit::horizon(names.iter().map(Option::as_deref), &have, &stack, free);
+    // never more of an item than the rest of the area uses: a whole stack of each kind in every pack empties the shared stock (a crew of 4
+    // took 61 of the 58 note blocks the first trip) and the next bot's steps find no stock
+    let all = kit::first_use(names.iter().map(Option::as_deref));
+    let fetch: kit::List = fetch
+        .into_iter()
+        .map(|(it, n)| {
+            let cap = all.iter().find(|e| e.0 == it).map_or(n, |e| e.1);
+            (it, n.min(cap))
+        })
+        .collect();
     // the rest (unsecured): fetched by a later trip, in first-use order
     let rest = kit::first_use(
         names[covered.min(names.len())..]
@@ -773,6 +1157,126 @@ async fn kit_trip(
     ));
     line.stats.trips.fetch_add(1, Ordering::Relaxed);
     let t0 = dx.now();
-    supply_trip(dx, mv, &need, &dx.cancel).await;
+    // one bot at a time at the chests: four bots opening boxes in the same aisle took each other's boxes ("did not come out") and came
+    // back with a fraction of the kit (CI-build, 4 bots)
+    let par = std::env::var("BUILD_LINE_TRIPS").ok().as_deref() == Some("par");
+    while !par
+        && line
+            .at_chest
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+    {
+        if dx.is(&dx.cancel) {
+            return;
+        }
+        dx.sleep(500.0, "wait: a turn at the materials").await;
+    }
+    // one trip visits at most three chests and brings what those hold: go on while it brings something and the kit is not complete
+    for _ in 0..8 {
+        let got = supply_trip(dx, mv, &need, &dx.cancel).await;
+        if !got
+            || dx.is(&dx.cancel)
+            || crate::build::drive::trips::needs_for(dx, &need).is_empty()
+            || dx.hands.free_slots() <= 7.0
+        {
+            break;
+        }
+    }
+    // a trip takes whole stacks (supply.rs `take`: a withdraw only while under a quarter of the stack is wanted): a kind the stock holds in one
+    // stack goes to the first bot that asks, and the others find "no stock". What the rest of the area does not use goes back.
+    if std::env::var("BUILD_LINE_KEEP").ok().as_deref() != Some("1") {
+        return_surplus(dx, mv, line, &names).await;
+    }
+    line.at_chest.store(false, Ordering::SeqCst);
     tm.trip += dx.now() - t0;
+}
+
+/// Gives back to the nearest chest what the pack holds of plan items beyond what the rest of the area (`names`, one item per step) uses.
+async fn return_surplus(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    line: &Line,
+    names: &[Option<String>],
+) {
+    let items = line.plan_items.get_or_init(|| {
+        let mut set = std::collections::HashSet::new();
+        for ar in &line.plan.areas {
+            for s in &ar.steps {
+                if let Some((_, it)) = want_of(dx, line, s) {
+                    set.insert(it);
+                }
+            }
+        }
+        set
+    });
+    let temp = temp_item(dx, line);
+    let pack = dx.hands.carried();
+    let uses = kit::first_use(names.iter().map(Option::as_deref));
+    let mut give: Vec<(String, i64)> = Vec::new();
+    for (it, have) in pack.iter() {
+        if !items.contains(it) || *it == temp {
+            continue;
+        }
+        let u = uses.iter().find(|e| &e.0 == it).map_or(0.0, |e| e.1);
+        if *have - u >= 1.0 {
+            give.push((it.clone(), (*have - u) as i64));
+        }
+    }
+    if give.is_empty() || dx.is(&dx.cancel) {
+        return;
+    }
+    let me = dx.hands.pos();
+    let site = {
+        let ds = dx.crew.ds();
+        ds.sites
+            .iter()
+            .min_by(|a, b| {
+                let d = |s: &Site| {
+                    (f64::from(s.x) - me[0]).hypot(f64::from(s.z) - me[2])
+                        + (f64::from(s.y) - me[1]).abs()
+                };
+                d(a).total_cmp(&d(b))
+            })
+            .cloned()
+    };
+    let Some(mut site) = site else { return };
+    let r = crate::build::drive::trips::goto_near(mv, (site.x, site.y, site.z), &dx.cancel).await;
+    if !r.ok {
+        line.why(&dx.name, "return: no way to a chest");
+        return;
+    }
+    if supply::open(&dx.hands, site.cell()).await.is_err() {
+        line.why(&dx.name, "return: the chest did not open");
+        return;
+    }
+    let mut n = 0.0;
+    for (it, k) in &give {
+        let id = dx.io.bot().inv.items.id(it);
+        let Some(id) = id else { continue };
+        let r = dx
+            .io
+            .bot()
+            .inv_op(|inv, out| inv.deposit(id, Some(*k), out));
+        if r.is_ok() {
+            n += *k as f64;
+            dx.hands.sleep_c(250.0).await;
+        }
+    }
+    supply::store_read(&dx.hands, &mut site);
+    supply::close_safe(&dx.hands).await;
+    dx.hands.sleep_c(250.0).await;
+    {
+        let mut ds = dx.crew.ds();
+        if let Some(x) = ds.sites.iter_mut().find(|x| x.cell() == site.cell()) {
+            x.holds_all = site.holds_all.clone();
+            x.holds_at = site.holds_at;
+        }
+    }
+    line.stats.returned.fetch_add(n as u64, Ordering::Relaxed);
+    dx.say(&format!(
+        "line: {} gives back {} blocks of {} kinds (more than the rest of the area uses)",
+        dx.name,
+        n,
+        give.len()
+    ));
 }
