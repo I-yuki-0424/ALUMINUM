@@ -59,8 +59,10 @@ const members = {
         spec = this._withRange(spec);
         need(spec.tile === undefined || (Number.isInteger(spec.tile) && spec.tile >= 8 && spec.tile <= 256), 'tile: an integer 8..256');
         need(spec.bots === undefined || (Array.isArray(spec.bots) && spec.bots.length <= 24), 'bots: a list of names');
-        const bots = Array.isArray(spec.bots) && spec.bots.length ? spec.bots.map(String) : spec.bot ? [String(spec.bot)] : [];
-        need(bots.length, 'spec.bots: the crew (BOT_RUNTIME=rust takes it at creation)');
+        // no crew chosen on the page: every bot that is online and has no job (owner 2026-12-13: "Create and start does not work at all")
+        const idle = () => [...this.bots.values()].filter((r) => r && r.state === 'online' && !r.job).map((r) => r.name).slice(0, 24);
+        const bots = Array.isArray(spec.bots) && spec.bots.length ? spec.bots.map(String) : spec.bot ? [String(spec.bot)] : idle();
+        need(bots.length, 'no bot is online and free: add bots on the Bots page (or tick the crew on this page), then create the job', 409);
         const f = await this._syncFetch(spec.placement, spec.bot || bots[0]), p = f.placement;
         let pos = { x: p.pos.x, y: p.pos.y, z: p.pos.z };
         if (spec.origin) {
