@@ -333,9 +333,12 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
             }
             let ss = std::mem::take(&mut succ[n as usize]);
             for &s in &ss {
-                unmet[s as usize] -= 1;
-                if unmet[s as usize] == 0 {
-                    newly.push(s);
+                // a step whose cycle was broken (unmet set to 0) still has these predecessors: it stays at 0 (no u32 underflow)
+                if unmet[s as usize] > 0 {
+                    unmet[s as usize] -= 1;
+                    if unmet[s as usize] == 0 {
+                        newly.push(s);
+                    }
                 }
             }
             succ[n as usize] = ss;
@@ -362,6 +365,34 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
             }
             if keep.len() < before {
                 stuck = keep;
+                continue;
+            }
+            // a cycle elsewhere may hold the click face these wait for: broken first (below), a stuck cell goes without a click only
+            // when nothing else is open
+            let waiting: HashSet<u32> = keep.iter().map(|&(_, n)| n).collect();
+            let open_cycle = (0..n0 as u32).any(|k| {
+                !done[k as usize] && !queued[k as usize] && unmet[k as usize] > 0 && !waiting.contains(&k)
+            });
+            if open_cycle {
+                stuck = keep;
+                let pick = (0..n0 as u32)
+                    .filter(|&k| {
+                        !done[k as usize]
+                            && !queued[k as usize]
+                            && unmet[k as usize] > 0
+                            && !waiting.contains(&k)
+                    })
+                    .min_by_key(|&k| (unmet[k as usize], ycell(g, k), k));
+                if let Some(k) = pick {
+                    let open: Vec<u32> = g.preds[k as usize]
+                        .iter()
+                        .map(|(p, _)| *p)
+                        .filter(|p| !done[*p as usize])
+                        .collect();
+                    o.cycles.push((k, open));
+                    unmet[k as usize] = 0;
+                    ready!(k);
+                }
                 continue;
             }
             // none can be clicked: the lowest goes without a click

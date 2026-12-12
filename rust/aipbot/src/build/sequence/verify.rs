@@ -14,46 +14,68 @@ use std::rc::Rc;
 /// Cells around an area replayed with it (per-area worlds).
 pub const HALO: i32 = 2;
 
+/// One faulty cell: its first fault (kind, the area charged, "Kind wanted -> has", the TSV line, the description).
+#[derive(Debug, Clone)]
+pub struct Rec {
+    pub kind: String,
+    pub area: u16,
+    pub key: String,
+    pub line: String,
+    pub text: String,
+}
+
 #[derive(Default, Debug, Clone)]
 pub struct Report {
     pub steps: usize,
-    /// fault kind -> count (kinds: Disturbed Spill Outside Refused Final NoClick TempLeft)
+    /// blueprint cells judged
+    pub cells: usize,
+    /// faulty cells by kind, each cell once (by its first fault; kinds: Disturbed Spill Outside Refused Final NoClick TempLeft)
     pub faults: BTreeMap<String, usize>,
-    /// faults per area
+    /// faulty cells per area
     pub per_area: BTreeMap<u16, usize>,
     /// fill steps (contents are not modelled by the dry build)
     pub fills: usize,
     /// the first faults, described
     pub first: Vec<String>,
-    /// every fault by kind and block: "Kind wanted -> has"
+    /// faulty cells by kind and block: "Kind wanted -> has"
     pub by_block: BTreeMap<String, usize>,
-    /// every fault, one TSV line: area, step, x, y, z, kind, wanted, has, the step placed then
+    /// every faulty cell, one TSV line: area, step, x, y, z, kind, wanted, has, the step placed then
     pub all: Vec<String>,
+    /// fault events before the one-per-cell count (a cell bent again by every later change counts each time here)
+    pub raw: usize,
+    pub recs: BTreeMap<Cell, Rec>,
 }
 
 impl Report {
     pub fn total(&self) -> usize {
-        self.faults.values().sum()
+        self.recs.len()
+    }
+
+    /// Count a fault at `c` unless the cell already has one.
+    pub fn record(&mut self, c: Cell, r: Rec) {
+        self.raw += 1;
+        if self.recs.contains_key(&c) {
+            return;
+        }
+        *self.faults.entry(r.kind.clone()).or_default() += 1;
+        *self.per_area.entry(r.area).or_default() += 1;
+        *self.by_block.entry(r.key.clone()).or_default() += 1;
+        self.all.push(r.line.clone());
+        if self.first.len() < 400 {
+            self.first.push(r.text.clone());
+        }
+        self.recs.insert(c, r);
     }
 
     pub fn absorb(&mut self, o: &Report) {
         self.steps += o.steps;
         self.fills += o.fills;
-        for (k, v) in &o.faults {
-            *self.faults.entry(k.clone()).or_default() += v;
+        self.cells += o.cells;
+        let raw = self.raw + o.raw;
+        for (c, r) in &o.recs {
+            self.record(*c, r.clone());
         }
-        for (k, v) in &o.per_area {
-            *self.per_area.entry(*k).or_default() += v;
-        }
-        for f in &o.first {
-            if self.first.len() < 400 {
-                self.first.push(f.clone());
-            }
-        }
-        for (k, v) in &o.by_block {
-            *self.by_block.entry(k.clone()).or_default() += v;
-        }
-        self.all.extend(o.all.iter().cloned());
+        self.raw = raw;
     }
 }
 
@@ -172,8 +194,12 @@ pub fn replay(
     let areas = cell_areas(p);
     let mut rep = Report::default();
     let mut by_step: Vec<u16> = Vec::with_capacity(seq.len() + 1);
+    // VERIFY_SLOW=ms: print every step that took at least that long, with its server ticks (profiling only: wall time)
+    let slow: Option<usize> = std::env::var("VERIFY_SLOW").ok().and_then(|v| v.parse().ok());
     for &(a, i) in seq {
         let st = &p.areas[a as usize][i as usize];
+        let tk0 = super::dry::TICKS.with(|t| t.get());
+        let w0 = slow.map(|_| std::time::Instant::now());
         by_step.push(a);
         rep.steps += 1;
         // the click face must be something to click on now (or the ground)
@@ -186,27 +212,30 @@ pub fn replay(
                 }
             };
             if !ok && judge.is_none_or(|j| j == a) {
-                *rep.faults.entry("NoClick".into()).or_default() += 1;
-                *rep.per_area.entry(a).or_default() += 1;
                 let wanted = dry
                     .want
                     .get(&st.c)
                     .map_or("-", |w| w.name.as_str())
                     .to_string();
-                *rep.by_block.entry(format!("NoClick {wanted}")).or_default() += 1;
-                rep.all.push(format!(
-                    "{a}\t{i}\t{}\t{}\t{}\tNoClick\t{wanted}\tface {:?}\t-",
-                    st.c[0], st.c[1], st.c[2], st.face
-                ));
-                if rep.first.len() < 400 {
-                    rep.first.push(format!(
-                        "area {a} step {i} {}{:?} NoClick face {:?} want {}",
-                        st.kind,
-                        st.c,
-                        st.face,
-                        dry.want.get(&st.c).map_or("-", |w| w.spec.as_str())
-                    ));
-                }
+                rep.record(
+                    st.c,
+                    Rec {
+                        kind: "NoClick".into(),
+                        area: a,
+                        key: format!("NoClick {wanted}"),
+                        line: format!(
+                            "{a}\t{i}\t{}\t{}\t{}\tNoClick\t{wanted}\tface {:?}\t-",
+                            st.c[0], st.c[1], st.c[2], st.face
+                        ),
+                        text: format!(
+                            "area {a} step {i} {}{:?} NoClick face {:?} want {}",
+                            st.kind,
+                            st.c,
+                            st.face,
+                            dry.want.get(&st.c).map_or("-", |w| w.spec.as_str())
+                        ),
+                    },
+                );
             }
         }
         dry.min_ticks = min_ticks(m, st);
@@ -251,10 +280,38 @@ pub fn replay(
             }
         }
         dry.min_ticks = 0;
+        if let Some(n) = slow {
+            let used = super::dry::TICKS.with(|t| t.get()) - tk0;
+            let ms = w0.map_or(0, |w| w.elapsed().as_millis() as usize);
+            if ms >= n {
+                eprintln!(
+                    "SLOW area {a} step {i} {}{:?} {} ticks={used} ms={ms}",
+                    st.kind,
+                    st.c,
+                    m.at(st.c).map_or("-", |ci| m.name(ci))
+                );
+            }
+        }
     }
     dry.finish();
-    if !dry.temps.is_empty() {
-        *rep.faults.entry("TempLeft".into()).or_default() += dry.temps.len();
+    rep.cells = match judge {
+        Some(j) => dry.want.keys().filter(|c| areas.get(*c) == Some(&j)).count(),
+        None => dry.want.len(),
+    };
+    let mut left: Vec<Cell> = dry.temps.iter().copied().collect();
+    left.sort();
+    for c in left {
+        let a = by_step.last().copied().unwrap_or(0);
+        rep.record(
+            c,
+            Rec {
+                kind: "TempLeft".into(),
+                area: a,
+                key: "TempLeft".into(),
+                line: format!("{a}\t-\t{}\t{}\t{}\tTempLeft\t-\t-\t-", c[0], c[1], c[2]),
+                text: format!("temporary left at {c:?}"),
+            },
+        );
     }
     for (step, c, f) in &dry.faults {
         let a = if *f == Fault::Final {
@@ -273,8 +330,10 @@ pub fn replay(
         if *f == Fault::Final && judge.is_some() && areas.get(c) != judge.as_ref() {
             continue;
         }
-        *rep.faults.entry(format!("{f:?}")).or_default() += 1;
-        *rep.per_area.entry(a).or_default() += 1;
+        if rep.recs.contains_key(c) {
+            rep.raw += 1;
+            continue;
+        }
         let bare = |s: &str| {
             s.split('[')
                 .next()
@@ -284,37 +343,96 @@ pub fn replay(
         };
         let wanted = dry.want.get(c).map_or("-".to_string(), |w| bare(&w.spec));
         let has = bare(&dry.state_at(*c));
-        *rep.by_block
-            .entry(format!("{f:?} {wanted} -> {has}"))
-            .or_default() += 1;
         let by0 = seq
             .get(step.wrapping_sub(1))
             .map_or("-".to_string(), |(b, k)| {
                 let s = &p.areas[*b as usize][*k as usize];
                 format!("{}{},{},{}", s.kind, s.c[0], s.c[1], s.c[2])
             });
-        rep.all.push(format!(
+        let line = format!(
             "{a}\t{step}\t{}\t{}\t{}\t{f:?}\t{}\t{}\t{by0}",
             c[0],
             c[1],
             c[2],
             dry.want.get(c).map_or("-", |w| w.spec.as_str()),
             dry.state_at(*c)
-        ));
-        if rep.first.len() < 400 {
-            let by = seq.get(step.wrapping_sub(1)).map(|(b, k)| {
-                let s = &p.areas[*b as usize][*k as usize];
-                format!("{}{:?}", s.kind, s.c)
-            });
-            rep.first.push(format!(
-                "area {a} step {step} {c:?} {f:?} want {} has {} (step placed {})",
-                dry.want.get(c).map_or("-", |w| w.spec.as_str()),
-                dry.state_at(*c),
-                by.unwrap_or_else(|| "-".into())
-            ));
-        }
+        );
+        let text = format!(
+            "area {a} step {step} {c:?} {f:?} want {} has {} (step placed {by0})",
+            dry.want.get(c).map_or("-", |w| w.spec.as_str()),
+            dry.state_at(*c),
+        );
+        rep.record(
+            *c,
+            Rec {
+                kind: format!("{f:?}"),
+                area: a,
+                key: format!("{f:?} {wanted} -> {has}"),
+                line,
+                text,
+            },
+        );
     }
     rep
+}
+
+/// Cells a fluid of this area can flow through before the blueprint stops it (no step up, 8 sideways after each drop, 32 down).
+const FLUID_SIDE: u8 = 8;
+const FLUID_DOWN: i32 = 32;
+
+/// Can water flow into this blueprint cell (or wash its block away)? Generous: a cell wrongly called passable only widens the world.
+fn passable(m: &Model, c: Cell) -> bool {
+    let Some(i) = m.at(c) else { return true };
+    let n = m.name(i);
+    m.source(i)
+        || matches!(n, "redstone_wire" | "tripwire" | "string" | "repeater" | "comparator" | "lever" | "scaffolding" | "ladder")
+        || n.ends_with("rail")
+        || n.ends_with("torch")
+        || n.ends_with("_button")
+        || n.ends_with("carpet")
+        || n.ends_with("pressure_plate")
+}
+
+/// Per-area worlds hold the cells a fluid can reach from any bucket in the world (the area's, a neighbour's in the halo, and so on to a
+/// fixpoint) and the blocks that stop it, so water is held by the neighbouring areas' walls as in the whole build (built or not at that
+/// point of the interleaving), instead of running out of a world cut at `HALO` (main storage: 2,481 water faults of area 57 were that).
+fn fluid_reach(m: &Model, buckets: &[Cell], keep: &mut HashSet<Cell>) {
+    let mut seen: HashMap<Cell, u8> = HashMap::new();
+    let mut seeded: HashSet<Cell> = HashSet::new();
+    let mut q: std::collections::VecDeque<(Cell, u8, i32)> = std::collections::VecDeque::new();
+    loop {
+        for b in buckets {
+            if keep.contains(b) && seeded.insert(*b) {
+                seen.insert(*b, FLUID_SIDE);
+                q.push_back((*b, FLUID_SIDE, 0));
+            }
+        }
+        if q.is_empty() {
+            break;
+        }
+        while let Some((c, side, down)) = q.pop_front() {
+            keep.insert(c);
+            // the block above is kept so a wall on top stands as in the whole build
+            keep.insert(add(c, [0, 1, 0]));
+            let mut next: Vec<(Cell, u8, i32)> = Vec::new();
+            if down < FLUID_DOWN {
+                next.push((add(c, [0, -1, 0]), FLUID_SIDE, down + 1));
+            }
+            if side > 0 {
+                for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
+                    next.push((add(c, d), side - 1, down));
+                }
+            }
+            for (n, side, down) in next {
+                keep.insert(n);
+                if n[1] < 0 || !passable(m, n) || seen.get(&n).is_some_and(|&s| s >= side) {
+                    continue;
+                }
+                seen.insert(n, side);
+                q.push_back((n, side, down));
+            }
+        }
+    }
 }
 
 /// Per-area worlds: each area's steps plus every step within `HALO` of its cells, in the global interleaving `seq`; only the area's own
@@ -332,6 +450,7 @@ pub fn per_area(
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out = std::sync::Mutex::new(Report::default());
     let err = std::sync::Mutex::new(None::<String>);
+    let buckets: Vec<Cell> = p.areas.iter().flatten().filter(|s| s.kind == 'B').map(|s| s.c).collect();
     std::thread::scope(|sc| {
         for _ in 0..threads.max(1) {
             sc.spawn(|| {
@@ -350,30 +469,43 @@ pub fn per_area(
                     let a = list[k];
                     // wall: profiling only (the per-area progress line)
                     let t = std::time::Instant::now();
+                    let t0 = super::dry::TICKS.with(|t| t.get());
                     let mut keep: HashSet<Cell> = HashSet::new();
+                    // VERIFY_HALO=n: a wider world (diagnostics: is a fault an artefact of the cut?)
+                    let h = std::env::var("VERIFY_HALO").ok().and_then(|v| v.parse().ok()).unwrap_or(HALO);
                     for s in &p.areas[a] {
-                        for dx in -HALO..=HALO {
-                            for dy in -HALO..=HALO {
-                                for dz in -HALO..=HALO {
+                        for dx in -h..=h {
+                            for dy in -h..=h {
+                                for dz in -h..=h {
                                     keep.insert(add(s.c, [dx, dy, dz]));
                                 }
                             }
                         }
                     }
+                    fluid_reach(m, &buckets, &mut keep);
                     let sub: Vec<(u16, u32)> = seq
                         .iter()
                         .copied()
                         .filter(|(b, i)| keep.contains(&p.areas[*b as usize][*i as usize].c))
                         .collect();
+                    // VERIFY_MAX=n: only the first n steps of the area's world (profiling)
+                    let mut sub = sub;
+                    if let Some(n) = std::env::var("VERIFY_MAX").ok().and_then(|v| v.parse().ok()) {
+                        sub.truncate(n);
+                    }
                     let r = replay(d.clone(), m, p, &sub, Some(&keep), Some(a as u16));
                     eprintln!(
-                        "AREA {a} steps={} replayed={} faults={} {:?} secs={:.0}",
+                        "AREA {a} steps={} replayed={} faults={} {:?} ticks={} secs={:.0}",
                         p.areas[a].len(),
                         sub.len(),
                         r.total(),
                         r.faults,
+                        super::dry::TICKS.with(|t| t.get()) - t0,
                         t.elapsed().as_secs_f64()
                     );
+                    if forgeaip_sim::tprof::on() {
+                        eprintln!("  PROF {}", forgeaip_sim::tprof::report());
+                    }
                     out.lock().unwrap_or_else(|e| e.into_inner()).absorb(&r);
                 }
             });
@@ -387,18 +519,22 @@ pub fn per_area(
     Ok(r)
 }
 
+/// `VERIFY cells=N faults=F by_kind={...} secs=X` (faulty cells, each once), then the label, the verdict and the rest.
 pub fn line(label: &str, r: &Report, secs: f64) -> String {
     let worst: Vec<String> = {
         let mut v: Vec<(&u16, &usize)> = r.per_area.iter().collect();
         v.sort_by(|a, b| b.1.cmp(a.1));
         v.iter().take(5).map(|(a, n)| format!("{a}:{n}")).collect()
     };
+    let kinds: Vec<String> = r.faults.iter().map(|(k, v)| format!("{k}:{v}")).collect();
     format!(
-        "VERIFY {label} {} steps={} faults={} {:?} fills_unmodelled={} worst_areas=[{}] secs={secs:.1}",
+        "VERIFY cells={} faults={} by_kind={{{}}} secs={secs:.1} {label} {} steps={} raw={} fills_unmodelled={} worst_areas=[{}]",
+        r.cells,
+        r.total(),
+        kinds.join(","),
         if r.total() == 0 { "PASS" } else { "FAIL" },
         r.steps,
-        r.total(),
-        r.faults,
+        r.raw,
         r.fills,
         worst.join(",")
     )
@@ -545,13 +681,11 @@ mod tests {
     }
 
     /// CI-build (tests/fixtures/CI-build.litematic) in 8 areas: the plan, then the dry build in round robin and 5 random interleavings
-    /// (one area twice as fast). Every interleaving must give exactly the round robin's faults (the seams hold), and those are the
-    /// known residue listed in docs/proposed/build-order/unit-plan.md (art rails without a rails::plan, a floating scaffolding line,
-    /// observers and shulker boxes moved by the flying machine's own pistons, hoppers whose only click face comes later): at most
-    /// RESIDUE faults. A fix that removes some lowers RESIDUE.
+    /// (one area twice as fast). Every interleaving must give exactly the round robin's faults (the seams hold), and those must be none
+    /// (docs/proposed/build-order/unit-plan.md).
     #[test]
     fn order_plan_ci_build() {
-        const RESIDUE: usize = 58;
+        const RESIDUE: usize = 0;
         let buf = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/fixtures/CI-build.litematic"

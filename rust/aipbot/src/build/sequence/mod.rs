@@ -139,12 +139,12 @@ pub fn make(
     let mut machines = machine_edges::MachineStats::default();
     machine_edges::add_rails(&model, &mut graph, &mut machines);
     lap("basins + rails");
-    let rails = (machines.rail_groups, machines.rail_temps);
+    let rails = (machines.rail_groups, machines.rail_temps, machines.rail_failed);
     // the cut first (from the cell-to-cell edges): the machines' gates are per area
     let area = areas::cut(&model, &graph, n_areas);
     lap("areas");
     machines = machine_edges::add_machines(&model, &mut graph, &area);
-    (machines.rail_groups, machines.rail_temps) = rails;
+    (machines.rail_groups, machines.rail_temps, machines.rail_failed) = rails;
     lap("machines");
     let order = static_order::order(&model, &mut graph, &area);
     lap("order");
@@ -257,6 +257,25 @@ fn run_static(args: &[String]) -> Result<(), String> {
                     .at(c)
                     .map(|i| mk.model.want[i as usize].spec.clone());
                 eprintln!("  probe {c:?} {w:?} free={}", mk.model.free.contains(&c));
+            }
+        }
+    }
+    // DEBUGPATH
+    if let Ok(v) = std::env::var("SEQ_PATH") {
+        let cs: Vec<Vec<i32>> = v.split('>').map(|c| c.split(',').filter_map(|x| x.parse().ok()).collect()).collect();
+        let a = mk.model.at([cs[0][0], cs[0][1], cs[0][2]]).map(|i| mk.graph.place[i as usize]);
+        let b = mk.model.at([cs[1][0], cs[1][1], cs[1][2]]).map(|i| mk.graph.place[i as usize]);
+        if let (Some(a), Some(b)) = (a, b) {
+            let mut succ: Vec<Vec<(u32, u8)>> = vec![Vec::new(); mk.graph.nodes.len()];
+            for (n, ps) in mk.graph.preds.iter().enumerate() { for (p, w) in ps { succ[*p as usize].push((n as u32, *w)); } }
+            let mut prev: std::collections::HashMap<u32, (u32, u8)> = Default::default();
+            let mut q = std::collections::VecDeque::from([a]);
+            while let Some(x) = q.pop_front() { if x == b { break; } for &(y, w) in &succ[x as usize] { if y != a && !prev.contains_key(&y) { prev.insert(y, (x, w)); q.push_back(y); } } }
+            let mut x = b;
+            while let Some(&(p, w)) = prev.get(&x) {
+                let c = mk.graph.cell_of(x).map(|i| (mk.model.cells[i as usize], mk.model.name(i).to_string()));
+                eprintln!("  PATH {:?} {c:?} <-{}", mk.graph.nodes[x as usize], edges::why::NAMES[w as usize]);
+                x = p;
             }
         }
     }

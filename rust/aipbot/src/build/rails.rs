@@ -196,6 +196,11 @@ pub fn place(m: &mut dyn RailMap, pos: P, name: &str, horizontal: &str, powered:
     } else {
         "north_south"
     };
+    place_init(m, pos, name, init, powered)
+}
+
+/// `place` from a given initial shape: a bot's look gives north_south or east_west, `setblock` (the dry build) the full target shape.
+pub fn place_init(m: &mut dyn RailMap, pos: P, name: &str, init: &str, powered: bool) -> String {
     m.set(pos, Some((name.to_string(), init.to_string())));
     let me = rs(pos, name, init);
     let [x, y, z] = pos;
@@ -549,6 +554,324 @@ pub fn plan(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Vec<Grou
     out
 }
 
+/// Cells within this many blocks (horizontal Manhattan; the same bound in y) of a rail event can read or bend what it changes: a placement
+/// reads the rails within 2 (a neighbour and that neighbour's links) and bends those within 1, so two events further apart commute.
+pub const REACH: i32 = 3;
+
+/// A linear plan of every rail of a blueprint (`plan_all`): one order, each step with the temporary rails that stand while it is placed
+/// (put in in the listed order, taken away after it). Any order of the steps that keeps the relative order of steps within `REACH` of each
+/// other (and of their temporary rails) gives the same shapes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seq {
+    pub steps: Vec<Step>,
+    /// rails no order or set of temporary rails found a step for (placed anyway where they fall in the order)
+    pub failed: Vec<P>,
+    /// single placements simulated
+    pub sims: usize,
+}
+
+/// The rails a placement at `c` may have to find: the target at the cell or one up or down (as `get_rail`).
+fn find_t(tg: &HashMap<P, (String, String)>, q: P) -> Option<P> {
+    [q, up(q), [q[0], q[1] - 1, q[2]]]
+        .into_iter()
+        .find(|p| tg.contains_key(p))
+}
+
+/// Tracks: rails that link each other both ways, walked from one end (cycles from their least cell); lone and art rails are tracks of one.
+fn track_order(tg: &HashMap<P, (String, String)>) -> Vec<P> {
+    let recip = |p: P| -> Vec<P> {
+        let (_, s) = &tg[&p];
+        links(p, s)
+            .into_iter()
+            .filter_map(|q| find_t(tg, q))
+            .filter(|q| q != &p && has_conn(&rs(*q, &tg[q].0, &tg[q].1), p))
+            .collect()
+    };
+    let mut keys: Vec<P> = tg.keys().copied().collect();
+    keys.sort_by_key(|p| (p[1], p[0], p[2]));
+    let adj: HashMap<P, Vec<P>> = keys.iter().map(|p| (*p, recip(*p))).collect();
+    let mut seen: HashSet<P> = HashSet::new();
+    let mut out = Vec::with_capacity(keys.len());
+    // ends first (degree < 2), then what is left (cycles)
+    for pass in 0..2 {
+        for &k in &keys {
+            if seen.contains(&k) || (pass == 0 && adj[&k].len() >= 2) {
+                continue;
+            }
+            let mut cur = k;
+            loop {
+                seen.insert(cur);
+                out.push(cur);
+                match adj[&cur].iter().find(|q| !seen.contains(*q)) {
+                    Some(n) => cur = *n,
+                    None => break,
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One step tried on the world `w` (the targets placed so far, in the shapes they hold): the temporary rails `temps` in this order, each
+/// with either look, then target `c`, both with the target shape as its initial one (`setblock`) and with some look (a bot). True when
+/// in every case `c` gets its shape and no placed rail changes.
+fn step_ok(w: &W, tg: &HashMap<P, (String, String)>, temps: &[P], c: P, sims: &mut usize) -> bool {
+    let base = |p: P| w.get(&p).cloned();
+    let (tn, ts) = &tg[&c];
+    let kept = |o: &Overlay| {
+        o.ch
+            .iter()
+            .all(|(p, v)| *p == c || !w.contains_key(p) || v.as_ref() == w.get(p))
+    };
+    for combo in 0..(1u32 << temps.len()) {
+        let mut o = Overlay {
+            base: &base,
+            ch: HashMap::new(),
+        };
+        for (k, t) in temps.iter().enumerate() {
+            *sims += 1;
+            let init = if combo & (1 << k) != 0 {
+                "east_west"
+            } else {
+                "north_south"
+            };
+            place_init(&mut o, *t, TEMP, init, false);
+        }
+        if !kept(&o) {
+            return false;
+        }
+        let mut first = true;
+        let mut any_look = false;
+        for init in [ts.as_str(), "north_south", "east_west"] {
+            *sims += 1;
+            let mut o2 = Overlay {
+                base: &base,
+                ch: o.ch.clone(),
+            };
+            let ok = &place_init(&mut o2, c, tn, init, false) == ts && kept(&o2);
+            if first && !ok {
+                return false;
+            }
+            any_look |= !first && ok;
+            first = false;
+        }
+        if !any_look {
+            return false;
+        }
+    }
+    true
+}
+
+/// The temporary rails (at most 3, fewest first) that make `c` come out right on `w`; candidates: the free cells beside `c` and beside its
+/// placed neighbours (a placed rail that would bend towards `c` is held by them), and the cells of targets still to come.
+fn temps_at(
+    w: &W,
+    tg: &HashMap<P, (String, String)>,
+    c: P,
+    free: &dyn Fn(P) -> bool,
+    sims: &mut usize,
+) -> Option<Vec<P>> {
+    let mut cand: Vec<P> = Vec::new();
+    let ok = |p: P, cand: &Vec<P>| {
+        p != c
+            && !w.contains_key(&p)
+            && !cand.contains(&p)
+            && (tg.contains_key(&p) || free(p))
+            && !w.contains_key(&up(p))
+            && !w.contains_key(&[p[0], p[1] - 1, p[2]])
+    };
+    for q in n4(c) {
+        if ok(q, &cand) {
+            cand.push(q);
+        }
+    }
+    for q in n4(c) {
+        if let Some(r) = find_t(w, q) {
+            for s in n4(r) {
+                if ok(s, &cand) {
+                    cand.push(s);
+                }
+            }
+        }
+    }
+    cand.truncate(12);
+    let n = cand.len();
+    for k in 1..=3usize.min(n) {
+        // subsets of size k in lexicographic order
+        let mut idx: Vec<usize> = (0..k).collect();
+        loop {
+            let t: Vec<P> = idx.iter().map(|&i| cand[i]).collect();
+            if step_ok(w, tg, &t, c, sims) {
+                return Some(t);
+            }
+            let mut i = k;
+            while i > 0 && idx[i - 1] == n - k + i - 1 {
+                i -= 1;
+            }
+            if i == 0 {
+                break;
+            }
+            idx[i - 1] += 1;
+            for j in i..k {
+                idx[j] = idx[j - 1] + 1;
+            }
+        }
+    }
+    None
+}
+
+/// The plan of all rails at once, in time linear in their number: tracks walked end to end; a rail that would not come out right (or
+/// would bend a placed one) waits until a rail within `REACH` is placed; when nothing is left that goes without, the first waiting rail in
+/// track order gets temporary rails; a rail nothing helps is placed as it falls and listed in `failed`.
+pub fn plan_all(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Seq {
+    let tg: HashMap<P, (String, String)> = rails
+        .iter()
+        .map(|(p, n, s)| (*p, (n.clone(), s.clone())))
+        .collect();
+    let order = track_order(&tg);
+    let rank: HashMap<P, usize> = order.iter().enumerate().map(|(i, p)| (*p, i)).collect();
+    let mut w: W = HashMap::new();
+    let mut seq = Seq::default();
+    let mut queue: std::collections::VecDeque<P> = order.iter().copied().collect();
+    // waiting rails by track rank; `tried`: temporary rails found nothing since the last change near it
+    let mut waiting: std::collections::BTreeSet<usize> = Default::default();
+    let mut tried: HashSet<P> = HashSet::new();
+    let mut sims = 0usize;
+    // the waiting rails near a placed one are tried again
+    let wake = |c: P,
+                waiting: &mut std::collections::BTreeSet<usize>,
+                queue: &mut std::collections::VecDeque<P>,
+                tried: &mut HashSet<P>| {
+        for dx in -REACH..=REACH {
+            for dz in -REACH..=REACH {
+                if dx.abs() + dz.abs() > REACH {
+                    continue;
+                }
+                for dy in -REACH..=REACH {
+                    let q = [c[0] + dx, c[1] + dy, c[2] + dz];
+                    if let Some(&r) = rank.get(&q) {
+                        if waiting.remove(&r) {
+                            tried.remove(&q);
+                            queue.push_back(q);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    // the world after a step: the target-shaped placement on top of the temporary rails, which then go; returns the old values (undo)
+    let apply = |c: P, temps: &[P], w: &mut W| -> Vec<(P, Option<(String, String)>)> {
+        let base = |p: P| w.get(&p).cloned();
+        let mut o = Overlay {
+            base: &base,
+            ch: HashMap::new(),
+        };
+        for t in temps {
+            place_init(&mut o, *t, TEMP, "north_south", false);
+        }
+        let (tn, ts) = tg[&c].clone();
+        place_init(&mut o, c, &tn, &ts, false);
+        let ch: Vec<(P, Option<(String, String)>)> = o.ch.into_iter().collect();
+        let mut undo = Vec::new();
+        for (p, v) in ch {
+            if p == c || w.contains_key(&p) {
+                undo.push((p, w.get(&p).cloned()));
+                match v {
+                    Some(v) => {
+                        w.insert(p, v);
+                    }
+                    None => {
+                        w.remove(&p);
+                    }
+                }
+            }
+        }
+        undo
+    };
+    let revert = |undo: Vec<(P, Option<(String, String)>)>, w: &mut W| {
+        for (p, v) in undo.into_iter().rev() {
+            match v {
+                Some(v) => {
+                    w.insert(p, v);
+                }
+                None => {
+                    w.remove(&p);
+                }
+            }
+        }
+    };
+    let mut done: HashSet<P> = HashSet::new();
+    loop {
+        while let Some(c) = queue.pop_front() {
+            if done.contains(&c) {
+                continue;
+            }
+            if step_ok(&w, &tg, &[], c, &mut sims) {
+                apply(c, &[], &mut w);
+                seq.steps.push(Step { c, temps: Vec::new() });
+                done.insert(c);
+                wake(c, &mut waiting, &mut queue, &mut tried);
+            } else {
+                waiting.insert(rank[&c]);
+            }
+        }
+        if waiting.is_empty() {
+            break;
+        }
+        // temporary rails for the first waiting rail (in track order) that leaves every waiting rail beside it a step of its own (one step
+        // of look-ahead: an art rail placed first can make its neighbour impossible); none: the first that has temporary rails at all
+        let mut placed = None;
+        let mut fallback = None;
+        let list: Vec<usize> = waiting.iter().copied().collect();
+        for r in list {
+            let c = order[r];
+            if tried.contains(&c) {
+                continue;
+            }
+            let Some(t) = temps_at(&w, &tg, c, free, &mut sims) else {
+                tried.insert(c);
+                continue;
+            };
+            let undo = apply(c, &t, &mut w);
+            let mut fine = true;
+            for d in n4(c).into_iter().flat_map(|q| [q, up(q), [q[0], q[1] - 1, q[2]]]) {
+                if fine && tg.contains_key(&d) && !done.contains(&d) && d != c {
+                    fine = step_ok(&w, &tg, &[], d, &mut sims)
+                        || temps_at(&w, &tg, d, free, &mut sims).is_some();
+                }
+            }
+            revert(undo, &mut w);
+            if fine {
+                placed = Some((r, t));
+                break;
+            }
+            if fallback.is_none() {
+                fallback = Some((r, t));
+            }
+            if sims > 50_000_000 {
+                break;
+            }
+        }
+        let (r, t) = match placed.or(fallback) {
+            Some(x) => x,
+            None => {
+                // nothing helps any waiting rail: the first one is placed as it falls
+                let r = *waiting.iter().next().unwrap_or(&0);
+                seq.failed.push(order[r]);
+                (r, Vec::new())
+            }
+        };
+        waiting.remove(&r);
+        let c = order[r];
+        apply(c, &t, &mut w);
+        seq.steps.push(Step { c, temps: t });
+        done.insert(c);
+        wake(c, &mut waiting, &mut queue, &mut tried);
+    }
+    seq.sims = sims;
+    seq
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,5 +1073,86 @@ mod tests {
         let covered: usize = g.iter().map(|gr| gr.steps.len()).sum();
         assert_eq!(covered, rails.len(), "every rail is in a plan");
         replay(&rails, &g);
+    }
+
+    /// Replays a linear plan as the dry build runs it (temporary rails with the default look, targets with their own shape as the initial
+    /// one) and as bots run it (temporary rails with either look): every target ends in its shape, no step bends a placed one.
+    fn replay_seq(rails: &[(P, String, String)], seq: &Seq) {
+        let tg: HashMap<P, (String, String)> = rails
+            .iter()
+            .map(|(p, n, s)| (*p, (n.clone(), s.clone())))
+            .collect();
+        for look in ["north_south", "east_west"] {
+            let mut m = w();
+            let mut done: Vec<P> = Vec::new();
+            for s in &seq.steps {
+                for t in &s.temps {
+                    place_init(&mut m, *t, TEMP, look, false);
+                }
+                let (n, want) = &tg[&s.c];
+                let got = place_init(&mut m, s.c, n, want, false);
+                assert_eq!(&got, want, "step {:?} ({look})", s.c);
+                for t in &s.temps {
+                    m.remove(t);
+                }
+                done.push(s.c);
+                for d in &done {
+                    assert_eq!(m[d], tg[d], "{d:?} bent at step {:?} ({look})", s.c);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plan_all_ci_rails_and_parallel_tracks() {
+        let rails = ci_rails();
+        let free = |p: P| p[1] == 1 && (0..16).contains(&p[0]) && (0..16).contains(&p[2]);
+        let s = plan_all(&rails, &free);
+        for st in &s.steps {
+            eprintln!("  {:?} temps {:?}", st.c, st.temps);
+        }
+        assert!(s.failed.is_empty(), "{:?}", s.failed);
+        replay_seq(&rails, &s);
+        // four parallel powered tracks side by side, ends flush, no free cell beyond them
+        let mut par: Vec<(P, String, String)> = Vec::new();
+        for x in 0..4 {
+            for z in 0..40 {
+                par.push(([x, 0, z], "powered_rail".into(), "north_south".into()));
+            }
+        }
+        for x in 4..6 {
+            for z in 0..40 {
+                par.push(([x, 0, z], "rail".into(), "north_south".into()));
+            }
+        }
+        let s = plan_all(&par, &|_| false);
+        assert!(s.failed.is_empty(), "{:?}", s.failed);
+        replay_seq(&par, &s);
+    }
+
+    /// Main storage's grid of short powered tracks (x 45-48, z 182-183 and 185-186 at y 53): four tracks of two side by side, twice.
+    #[test]
+    fn plan_all_grid_of_short_powered_tracks() {
+        let mut g: Vec<(P, String, String)> = Vec::new();
+        for x in 0..4 {
+            for z in [0, 1, 3, 4] {
+                g.push(([x, 0, z], "powered_rail".into(), "north_south".into()));
+            }
+        }
+        for (name, free) in [
+            ("none", Box::new(|_: P| false) as Box<dyn Fn(P) -> bool>),
+            ("gap", Box::new(|p: P| p[1] == 0 && p[2] == 2)),
+        ] {
+            let s = plan_all(&g, &*free);
+            eprintln!("{name}: failed {:?}", s.failed);
+            if name == "gap" {
+                // a free cell between the rows: a temporary rail holds each inner track
+                assert!(s.failed.is_empty(), "{:?}", s.failed);
+                replay_seq(&g, &s);
+            } else {
+                // no free cell: an inner column has no plan (an open pattern, docs/proposed/build-order/unit-plan.md)
+                assert_eq!(s.failed.len(), 4, "{:?}", s.failed);
+            }
+        }
     }
 }
