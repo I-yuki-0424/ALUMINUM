@@ -2015,6 +2015,42 @@ fn clickable_name(n: &str) -> bool {
         || dry::is_air(n))
 }
 
+/// The cells of a bridge of temporary blocks that ends at `to`, the first next to something to click on (`ok`): a breadth-first walk
+/// through the cells that are not `blocked`, at most 4 long, within the micro world's reach. Just `[to]` when it already has something.
+fn bridge(to: Cell, blocked: &dyn Fn(Cell) -> bool, ok: &dyn Fn(Cell) -> bool) -> Vec<Cell> {
+    if ok(to) {
+        return vec![to];
+    }
+    let mut prev: HashMap<Cell, Cell> = HashMap::new();
+    let mut queue: std::collections::VecDeque<(Cell, usize)> = std::collections::VecDeque::new();
+    queue.push_back((to, 0));
+    prev.insert(to, to);
+    while let Some((c, d)) = queue.pop_front() {
+        if d >= 4 {
+            continue;
+        }
+        for f in FACES {
+            let q = add(c, f);
+            if prev.contains_key(&q) || blocked(q) || q[0].abs() > 6 || q[2].abs() > 6 || q[1].abs() > 6 {
+                continue;
+            }
+            prev.insert(q, c);
+            if ok(q) {
+                // walk back from q to `to`: the bridge in the order it is laid
+                let mut path = vec![q];
+                let mut at = q;
+                while at != to {
+                    at = prev[&at];
+                    path.push(at);
+                }
+                return path;
+            }
+            queue.push_back((q, d + 1));
+        }
+    }
+    vec![to]
+}
+
 /// The click-greedy order (deterministic): place, in the base order, the first cell that has something to click on an allowed face
 /// (the ground, an anchor, a cell placed); when none has, the first one gets a temporary block on an allowed face that is free in the
 /// pattern. Two candidates: temporaries taken away at the end, and right after the cell they serve.
@@ -2058,6 +2094,8 @@ fn click_seeds(case: &Case) -> Vec<Cand> {
     };
     let mut steps: Vec<PStep> = Vec::new();
     let mut temps: Vec<(Cell, usize)> = Vec::new();
+    // how many of the last temporaries belong to the cell about to be placed (a bridge of more than one)
+    let mut fresh = 0usize;
     while !rest.is_empty() {
         let mask_of = |i: usize| {
             let t = &case.cells[i];
@@ -2084,9 +2122,20 @@ fn click_seeds(case: &Case) -> Vec<Cand> {
                     .min_by_key(|q| !can(*q, 0b11_1111, &solid));
                 match spot {
                     Some(q) => {
-                        steps.push(PStep::new('T', q));
-                        temps.push((q, steps.len()));
-                        solid.insert(q);
+                        // a spot with nothing to click on is reached by a bridge of temporaries from the nearest cell that has
+                        let blocked = |c: Cell| {
+                            taken.contains(&c)
+                                || solid.contains(&c)
+                                || temps.iter().any(|t| t.0 == c)
+                                || ground.is_some_and(|g| c[1] <= g)
+                        };
+                        let chain = bridge(q, &blocked, &|c| can(c, 0b11_1111, &solid));
+                        for b in chain {
+                            steps.push(PStep::new('T', b));
+                            temps.push((b, steps.len()));
+                            solid.insert(b);
+                            fresh += 1;
+                        }
                         0
                     }
                     None => 0,
@@ -2103,11 +2152,11 @@ fn click_seeds(case: &Case) -> Vec<Cand> {
         if clickable_name(&w.name) && !src {
             solid.insert(*c);
         }
-        if let Some(t) = temps.last_mut() {
-            if t.1 == steps.len() - 1 - usize::from(*logged) {
-                t.1 = steps.len();
-            }
+        let n_temps = temps.len();
+        for t in temps[n_temps - fresh.min(n_temps)..].iter_mut() {
+            t.1 = steps.len();
         }
+        fresh = 0;
     }
     let mut at_end = steps.clone();
     for (q, _) in temps.iter().rev() {
@@ -3207,6 +3256,31 @@ pub(crate) mod tests {
         // and the search still solves the corner with the stone
         let (steps, ..) = solve_and_report(&p);
         assert_eq!(steps.iter().filter(|s| is_place(s.k)).count(), 2);
+    }
+
+    #[test]
+    fn order_procs_bridge_of_temporaries_to_something_to_click_on() {
+        // a hopper that outputs east is clicked on the block east of it; that cell floats two above the ground, so the temporary there
+        // needs a bridge down to the ground first
+        let p = pat(
+            "hopper",
+            Some(-3),
+            &[([0, 0, 0], "hopper[facing=east,enabled=true]")],
+        );
+        let case = Case::of(&p);
+        let seeds = click_seeds(&case);
+        assert!(
+            seeds[0].steps.iter().filter(|s| s.k == 'T').count() >= 2,
+            "{:?}",
+            seeds[0].steps
+        );
+        let (steps, ..) = solve_and_report(&p);
+        assert!(steps.iter().filter(|s| s.k == 'T').count() >= 2, "{steps:?}");
+        let blocked = |c: Cell| c[1] <= -3;
+        let path = bridge([0, 0, 0], &blocked, &|c| c[1] == -2);
+        assert_eq!(path.len(), 3, "{path:?}");
+        assert_eq!(path[0][1], -2);
+        assert_eq!(path[2], [0, 0, 0]);
     }
 
     #[test]
