@@ -6,7 +6,7 @@
 // Read-only; everything from the files is shown with textContent (the log lines carry whatever the bots and the server wrote).
 const SNAP_KINDS = {
     stall: 'no action for a minute', no_stance: 'no way to the stance', move_no_start: 'the planner found no start', no_progress: 'no progress', evacuate: 'evacuated from the site',
-    death: 'died', guard: 'held at an edge by the fall guard, again and again', slow_plan: 'a plan kept the thread for long', retry: 'trying again after a failure for long',
+    death: 'died', unreachable: 'no way to the target (Rust bots)', not_confirmed: 'a step the server did not confirm', step_failed: 'the same step failed four times', timeout: 'a state or step timed out', guard: 'held at an edge by the fall guard, again and again', slow_plan: 'a plan kept the thread for long', retry: 'trying again after a failure for long',
     long_wait: 'a long wait for another bot or the server', progress: 'a build, every 10 minutes',
 };
 function stuckPage() {
@@ -17,17 +17,20 @@ function stuckPage() {
     const textQ = h('input', { class: 'search', type: 'search', placeholder: 'text of the log line', 'aria-label': 'filter by log text', oninput: () => render() });
     const orderSel = h('select', { class: 'sel', 'aria-label': 'order', onchange: () => { Keep.set('stuck.order', orderSel.value); render(); } }, h('option', { value: 'new', text: 'newest first' }), h('option', { value: 'old', text: 'oldest first' }));
     orderSel.value = Keep.get('stuck.order', 'new');
+    const rustOnly = h('input', { type: 'checkbox', 'aria-label': 'Rust server only', onchange: () => { Keep.set('stuck.rust', rustOnly.checked ? '1' : ''); fillRuns(); } });
+    rustOnly.checked = !!Keep.get('stuck.rust', '');
     const status = h('span', { class: 'muted small' }), meta = h('div', {}), box = h('div', { class: 'stack' });
     let runs = [], index = null, shown = {};
     const PAGE = 24;
     const mb = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
     const span = (a, z) => (a ? (z && z - a > 60000 ? `${new Date(a).toLocaleString()} - ${new Date(z).toLocaleTimeString()}` : new Date(a).toLocaleString()) : '');
     const img = (run, id, view, cls = 'snap-thumb') => h('img', { class: cls, src: wurl(`/api/stuck/img/${encodeURIComponent(run)}/${encodeURIComponent(id)}/${view}.png`), alt: `${view} of ${id}`, loading: 'lazy' });
-    const runText = (x) => `${x.title}${x.title !== x.run ? ` [${x.run}]` : ''} — ${x.events} events, ${mb(x.bytes || 0)}${x.last ? `, ${new Date(x.last).toLocaleDateString()}` : ''}`;
+    const tags = (m) => (m ? [m.server && (m.server === 'rust-server' ? 'Rust server' : 'Fabric'), m.runtime && (m.runtime === 'rust' ? 'Rust bots' : 'JS bots')].filter(Boolean) : []);
+    const runText = (x) => `${tags(x.meta).length ? `[${tags(x.meta).join(' · ')}] ` : ''}${x.title}${x.title !== x.run ? ` [${x.run}]` : ''} — ${x.events} events, ${mb(x.bytes || 0)}${x.last ? `, ${new Date(x.last).toLocaleDateString()}` : ''}`;
 
     function fillRuns() {
         const t = runQ.value.trim().toLowerCase(), keep = Keep.get('stuck.run') || runSel.value;
-        const list = runs.filter((x) => !t || `${x.title} ${x.run} ${(x.meta && `${x.meta.script} ${x.meta.sha} ${x.meta.subject}`) || ''}`.toLowerCase().includes(t));
+        const list = runs.filter((x) => (!rustOnly.checked || (x.meta && x.meta.server === 'rust-server')) && (!t || `${x.title} ${x.run} ${(x.meta && `${x.meta.script} ${x.meta.sha} ${x.meta.subject}`) || ''}`.toLowerCase().includes(t)));
         runSel.replaceChildren(...list.map((x) => h('option', { value: x.run, text: runText(x) })));
         if (list.some((x) => x.run === keep)) runSel.value = keep;
         if (runSel.value !== (index && index.run)) loadRun();
@@ -57,7 +60,7 @@ function stuckPage() {
         const rows = [['title', index.title], ['run', index.run], ['script', m && m.script], ['commit', m && m.sha ? `${m.sha.slice(0, 8)} ${m.subject || ''}` : ''], ['world / game', m ? [m.world && `test world ${m.world}`, m.mc, m.speed && `x${m.speed}`].filter(Boolean).join(' · ') : ''],
             ['time', span(x.first || (m && Date.parse(m.started)), x.last)], ['events', `${(index.events || []).length}${index.pruned ? ` (${index.pruned} old ones pruned)` : ''}`], ['size', mb(index.bytes || 0)]].filter(([, v]) => v);
         meta.append(h('div', { class: 'snap-run' },
-            h('div', { class: 'row tight' }, h('strong', { class: 'run-name', text: index.title }), ci ? pill(`CI ${ci.kind}`, 'muted') : null, ci && ci.why ? pill(ci.why, ci.why === 'nightly' ? 'paused' : 'muted') : null,
+            h('div', { class: 'row tight' }, h('strong', { class: 'run-name', text: index.title }), ...tags(m).map((t) => pill(t, t.startsWith('Rust') ? 'paused' : 'muted')), ci ? pill(`CI ${ci.kind}`, 'muted') : null, ci && ci.why ? pill(ci.why, ci.why === 'nightly' ? 'paused' : 'muted') : null,
                 ci ? h('button', { class: 'btn small', onclick: () => { Keep.set('ci.q', ci.id); Keep.set('ci.what', 'all'); show('ci'); } }, 'Open the CI run') : null),
             h('table', { class: 'tbl' }, h('tbody', {}, rows.map(([k, v]) => h('tr', {}, h('td', { class: 'muted', text: k }), h('td', { class: 'mono small', text: String(v) })))))));
     }
@@ -118,6 +121,6 @@ function stuckPage() {
             h('pre', { class: 'logbox', text: ['before:', ...(ev.before || []), '', `>> ${ev.line}`, '', 'after:', ...(ev.after || [])].join('\n') }),
             ev.status ? h('pre', { class: 'logbox', text: JSON.stringify(ev.status, null, 1) }) : null];
     }
-    return { el: panel('Snapshots', h('div', { class: 'stack' }, h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: loadRuns }, 'Reload'), runQ, field('Run', runSel), status),
+    return { el: panel('Snapshots', h('div', { class: 'stack' }, h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: loadRuns }, 'Reload'), runQ, field('Run', runSel), field('Rust server only', rustOnly), status),
         meta, h('div', { class: 'row' }, field('Kind', kindSel), field('Bot', botSel), field('Text', textQ), field('Order', orderSel)), box)), onShow: loadRuns };
 }

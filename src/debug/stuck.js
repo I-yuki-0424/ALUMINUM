@@ -12,7 +12,11 @@
 // on a bot's tick. Each kind has its own limit (one per bot or build per interval, a cap per run); at most `queue` waiting. A byte budget for the whole folder (default 20 GB since 2026-11-29, when the data disk had room: an event is 12-37 KB, so the
 // 2 GB of before was never the limit, the per-run caps were; those are doubled too): the oldest events go first. Pictures are indexed PNGs (256 colours).
 //
-// Environment: STUCK_SNAPSHOTS=1 / 0 turns it on / off (default: on in a harness container, i.e. where /out exists), STUCK_DIR (default /out/stuck, else <data>/stuck), RUN (the run's name),
+// Rust runtime (BOT_RUNTIME=rust, RemoteWorkService, `service.remote`): the world stays in the bot host, so the scene is read as ONE region (`readRegion`, bot-scoped) before
+// the pictures instead of through `bot.blockAt`; the server's truth goes over an RCON client of this folder's own (service.o.rcon, else RCON_HOST/PORT/PASSWORD: the simulated
+// server's); progress pictures need a JS build job (`impl.build`) and are skipped. meta.json / event.json say `runtime` (rust|js) and `server` (rust-server when SIM_SEED is set, i.e. a simulated run, else fabric).
+//
+// Environment: STUCK_SNAPSHOTS=1 / 0 turns it on / off (default: on in a harness container, i.e. where /out exists), STUCK_DIR (default /out/stuck, else <data>/stuck), RUN (the run's name; STUCK_RUN names the snapshot folder alone: a simulated CI run keeps RUN for its result folder),
 // STUCK_BUDGET_MB (default 20480), STUCK_MAX (scales every kind's cap, default 2), RUN_TITLE / RUN_SHA / RUN_SUBJECT (what the run is called in the console: meta.json), STUCK_PROGRESS_MIN (default 10), STUCK_ASSETS (the texture cache root; default WORK_ASSETS,
 // /mc-assets, /out/mc-assets, /mnt/data/forgeaip/mc-assets).
 const fs = require('fs');
@@ -30,12 +34,18 @@ const CAUSES = [
     ['move_no_start', /\[move\] [A-Za-z0-9_]{1,16}: no start at/],
     ['no_progress', /\bno progress\b/],
     ['evacuate', /: evacuated from /],
-    ['death', /\bdied\b/],
+    ['death', /\bdied\b|\bthe bot died\b/],
+    // the Rust bots' failure texts (a failed command's reason and detail, remote.js `_event`), the more specific first: one line, one event
+    ['step_failed', /the same step failed (?:four|\d+) times/],
+    ['not_confirmed', /\bnot_confirmed\b/],
+    ['unreachable', /\bunreachable\b/],
+    ['timeout', /\bstate timeout\b|\btimed out\b/],
 ];
 // per kind: one event per key (bot, build) per `every` ms, at most `max` per run
 const LIMITS = {
     stall: { every: 120000, max: 40 }, no_stance: { every: 120000, max: 40 }, move_no_start: { every: 120000, max: 30 }, no_progress: { every: 120000, max: 30 },
     evacuate: { every: 120000, max: 30 }, death: { every: 60000, max: 40 }, guard: { every: 300000, max: 20 },
+    unreachable: { every: 60000, max: 40 }, not_confirmed: { every: 60000, max: 40 }, step_failed: { every: 60000, max: 40 }, timeout: { every: 60000, max: 40 },
     slow_plan: { every: 300000, max: 20 }, retry: { every: 300000, max: 20 }, long_wait: { every: 300000, max: 20 }, progress: { every: 600000, max: 150 },
 };
 const KINDS = Object.keys(LIMITS);
@@ -135,7 +145,7 @@ class StuckWatch {
         const limits = { ...LIMITS, progress: { ...LIMITS.progress, every: this.o.progressMs } };
         this.limit = new Limiter({ limits, scale: this.o.scale, now: this.o.now || Date.now });
         this.pending = 0; this.dropped = 0; this.busy = Promise.resolve(); this.guardSeen = new Map(); this.textures = new Map(); this.events = []; this.timer = null;
-        this.bytes = null; this.pruned = 0;
+        this.bytes = null; this.pruned = 0; this.rc = null; this.runtime = 'js';
         this.seq = this._existing();
     }
     get dir() { return path.join(this.o.root, this.run); }
@@ -146,6 +156,7 @@ class StuckWatch {
         if (!this.timer) { this.timer = setInterval(() => { try { this.poll(service); } catch (_) { /* a report never breaks the service */ } }, POLL_MS); if (this.timer.unref) this.timer.unref(); }
         const msg = String(e && e.msg || ''), cause = classify(msg);
         if (!cause) return null;
+        this.runtime = service.remote === true ? 'rust' : 'js';
         const name = botOf(msg, [...service.bots.keys()]);
         return name ? this._event(service, { cause, bot: name, key: name, line: msg, t: e.t || Date.now(), places: placesOf(cause, msg) }) : null;
     }
@@ -154,8 +165,13 @@ class StuckWatch {
         if (this.pending >= this.o.queue) { this.dropped++; return null; }
         this.pending++;
         setImmediate(() => {
-            let snap = null; try { snap = ev.cause === 'progress' ? this._progress(service, ev) : this._capture(service, ev); } catch (err) { snap = null; ev.error = String(err && err.message || err); }
-            this.busy = this.busy.then(() => this._finish(service, ev, snap)).catch((err) => { if (typeof service.note === 'function') service.note('debug', `[stuck] ${ev.cause} ${ev.key}: ${err && err.message}`); }).finally(() => { this.pending--; });
+            let snap = null, where = null;
+            try {
+                if (ev.cause === 'progress') snap = this._progress(service, ev);
+                else if (service.remote === true) where = this._where(service, ev);          // the facts of the moment now, the region read after it
+                else snap = this._capture(service, ev);
+            } catch (err) { snap = null; ev.error = String(err && err.message || err); }
+            this.busy = this.busy.then(async () => { if (where) { try { snap = await this._captureRemote(service, ev, where); } catch (err) { snap = null; ev.error = String(err && err.message || err); } } return this._finish(service, ev, snap); }).catch((err) => { if (typeof service.note === 'function') service.note('debug', `[stuck] ${ev.cause} ${ev.key}: ${err && err.message}`); }).finally(() => { this.pending--; });
         });
         return ev;
     }
@@ -191,31 +207,52 @@ class StuckWatch {
         const p = { job: j.id, stage: st.stage, right: st.right, total: st.total, box: { x: box.x, y: box.y, z: box.z, sx: box.sx, sy: box.sy, sz: box.sz }, top, side, bots, temps, work: st.work };
         return { progress: p, facts: { job: j.id, name: j.name || null, status: { stage: st.stage, right: st.right, total: st.total, work: st.work, claimed: st.claimed, parked: st.parked, stats: st.stats, time: st.time }, bots, before: [] } };
     }
-    /** The facts of the moment around a bot, read at once (synchronous, on the turn after the log line). */
-    _capture(service, ev) {
+    /** Where the bot is: { rec, bot, pos (exact), c (its feet cell) }, or null (offline). */
+    _where(service, ev) {
         const rec = service.bots.get(ev.bot), bot = rec && rec.bot;
         if (!bot || !bot.entity || typeof bot.blockAt !== 'function') { ev.error = 'the bot has no world (offline)'; return null; }
-        const Vec3 = require('vec3').Vec3, e = bot.entity, now = Date.now(), pl = ev.places;
+        const e = bot.entity, pl = ev.places;
         const pos = pl.pos || (pl.cell && ev.cause === 'death' ? { x: pl.cell.x + 0.5, y: pl.cell.y, z: pl.cell.z + 0.5 } : { x: e.position.x, y: e.position.y, z: e.position.z });
-        const c = { x: Math.floor(pos.x), y: Math.floor(pos.y + 1e-3), z: Math.floor(pos.z) }, R = S.R;
+        return { rec, bot, pos, c: { x: Math.floor(pos.x), y: Math.floor(pos.y + 1e-3), z: Math.floor(pos.z) } };
+    }
+    /** The Rust runtime's scene: the cells the scene reads as one region of the host's world store for this bot (13 x 13 x 13), then the same capture over it. */
+    async _captureRemote(service, ev, where) {
+        if (!where) return null;
+        const { readRegion } = require('../work/service/region'), R = S.R, c = where.c;
+        const region = await readRegion(service, { x0: c.x - R, x1: c.x + R, y0: c.y - R, y1: c.y + R, z0: c.z - R, z1: c.z + R }, { bot: ev.bot });
+        return this._capture(service, ev, regionBlockAt(region, where.bot.version || (service.o && service.o.version) || process.env.MC_VERSION || '1.21.1'), where);
+    }
+    /** The facts of the moment around a bot, read at once (synchronous, on the turn after the log line). `blockAt` / `where`: the Rust runtime's region read first (_captureRemote). */
+    _capture(service, ev, blockAtFn = null, where = null) {
+        where = where || this._where(service, ev); if (!where) return null;
+        const { rec, bot, pos, c } = where, Vec3 = require('vec3').Vec3, e = bot.entity, now = Date.now(), R = S.R, pl = ev.places;
         const temps = [];
         try { for (const t of service.temps.list()) if (near(t, c, R)) temps.push({ x: t.x, y: t.y, z: t.z, by: t.by, kind: t.kind }); } catch (_) { /* none */ }
-        for (const j of service.jobs.values()) { const L = j.impl && j.impl.build && j.impl.build.ledger; if (!L || typeof L.list !== 'function') continue; for (const t of L.list()) if (near(t, c, R)) temps.push({ x: t.x, y: t.y, z: t.z, by: t.by, kind: t.how, state: t.state, job: j.id }); }
+        try { for (const j of service.jobs.values()) { const L = j.impl && j.impl.build && j.impl.build.ledger; if (!L || typeof L.list !== 'function') continue; for (const t of L.list()) if (near(t, c, R)) temps.push({ x: t.x, y: t.y, z: t.z, by: t.by, kind: t.how, state: t.state, job: j.id }); } } catch (_) { /* none */ }
         const others = [];
         for (const o of service.bots.values()) { if (o.name === ev.bot || !o.bot || !o.bot.entity) continue; const p = o.bot.entity.position; if (near(p, c, R)) others.push({ name: o.name, x: p.x, y: p.y, z: p.z }); }
         const g = bot.__fallGuard, last = g && g.episodes && g.episodes[g.episodes.length - 1];
         const guard = g && g.lastStop && now - g.lastStop.at < 120000 ? { ...g.lastStop, ago: now - g.lastStop.at, stops: g.stops, ...(last ? { from: last.from, to: last.to, n: last.n, under: last.under, tag: last.tag } : {}) } : null;
         const route = rec.path && now - rec.path.at < 180000 ? rec.path.cells : [];
-        const sc = S.capture((x, y, z) => bot.blockAt(new Vec3(x, y, z), false), pos, e.yaw, { path: route, temps, others, guard, mark: pl.mark || null, sneak: !!(bot.controlState && bot.controlState.sneak) });
+        const sc = S.capture(blockAtFn || ((x, y, z) => bot.blockAt(new Vec3(x, y, z), false)), pos, e.yaw, { path: route, temps, others, guard, mark: pl.mark || null, sneak: !!(bot.controlState && bot.controlState.sneak) });
         const facts = {
-            pos, cell: c, yaw: e.yaw, pitch: e.pitch, onGround: !!e.onGround, health: bot.health, food: bot.food, dim: dimOf(bot), version: bot.version || null,
+            pos, cell: c, yaw: e.yaw, pitch: e.pitch, onGround: !!e.onGround, health: bot.health, food: bot.food, dim: dimOf(bot), version: bot.version || (service.o && service.o.version) || null,
             controls: ['forward', 'back', 'left', 'right', 'jump', 'sneak', 'sprint'].filter((k) => bot.controlState && bot.controlState[k]),
             phase: rec.phase || null, moveTag: bot.__moveTag || null, job: rec.job || null,
             moves: bot.__mover && Array.isArray(bot.__mover.trace) ? bot.__mover.trace.slice(-8) : [],          // the build mover's last steps (src/build/move.js note)
             guard: g ? { stops: g.stops, lastStop: g.lastStop, episodes: (g.episodes || []).slice(-4) } : null, route, temps, others,
             before: (service.log || []).filter((l) => l.t >= ev.t - 180000 && l.t <= ev.t && String(l.msg).includes(ev.bot)).slice(-30).map((l) => `${stamp(l.t)} ${l.level} ${l.msg}`),
         };
-        return { sc, facts, version: bot.version, rcon: service.o && service.o.rcon && typeof service.rcon === 'function' ? (cmd) => service.rcon(cmd) : null };
+        return { sc, facts, version: bot.version || (service.o && service.o.version), rcon: service.remote === true ? this._rconFor(service) : service.o && service.o.rcon && typeof service.rcon === 'function' ? (cmd) => service.rcon(cmd) : null };
+    }
+    /** An RCON function for the Rust runtime (its service has none: remote.js lists `rcon` as not ported): the repo's client (src/rl/rcon.js) on service.o.rcon, else RCON_HOST/RCON_PORT/RCON_PASSWORD (a simulated run's server); null when neither is set. One connection, kept. */
+    _rconFor(service) {
+        const o = service.o && service.o.rcon && service.o.rcon.password !== undefined ? service.o.rcon : process.env.RCON_PASSWORD ? { host: process.env.RCON_HOST || '127.0.0.1', port: Number(process.env.RCON_PORT) || 25575, password: process.env.RCON_PASSWORD } : null;
+        if (!o) return null;
+        return async (cmd) => {
+            if (!this.rc) { const { Rcon } = require('../rl/rcon'), r = new Rcon({ host: o.host, port: o.port, password: o.password, timeoutMs: 8000 }); await r.connect(); this.rc = r; }
+            try { return await this.rc.command(cmd); } catch (err) { try { this.rc.close(); } catch (_) { /* gone */ } this.rc = null; throw err; }
+        };
     }
     _textures(version) {
         const v = String(version || ''); if (this.textures.has(v)) return this.textures.get(v);
@@ -232,7 +269,7 @@ class StuckWatch {
         const who = ev.bot || ev.key, id = `${String(++this.seq).padStart(3, '0')}-${ev.cause}-${String(who).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 16)}`, dir = path.join(this.dir, id);
         if (ev.cause !== 'progress') await new Promise((r) => { const tm = setTimeout(r, this.o.afterMs); if (tm.unref) tm.unref(); });
         const after = ev.bot ? (service.log || []).filter((l) => l.t > ev.t && String(l.msg).includes(ev.bot)).slice(0, 20).map((l) => `${stamp(l.t)} ${l.level} ${l.msg}`) : [];
-        const out = { id, run: this.run, kind: ev.cause, bot: ev.bot, t: ev.t, time: new Date(ev.t).toISOString(), line: ev.line, error: ev.error || null, ...(snap ? snap.facts : {}), after, images: [], bytes: 0 };
+        const out = { id, run: this.run, runtime: this.runtime, server: serverKind(), kind: ev.cause, bot: ev.bot, t: ev.t, time: new Date(ev.t).toISOString(), line: ev.line, error: ev.error || null, ...(snap ? snap.facts : {}), after, images: [], bytes: 0 };
         const t0 = Date.now();
         fs.mkdirSync(dir, { recursive: true });
         if (snap && snap.progress) { await new Promise((r) => setImmediate(r)); await this._png(dir, 'progress.png', progressPicture(snap.progress), out); }
@@ -265,7 +302,7 @@ class StuckWatch {
             const f = path.join(this.dir, 'meta.json'); if (fs.existsSync(f)) return;
             const env = process.env, script = (process.argv[1] || '').replace(/^.*\//, '');
             const m = { run: this.run, title: harnessTitle({ run: this.run, script, sha: env.RUN_SHA, subject: env.RUN_SUBJECT, title: env.RUN_TITLE }), script, sha: env.RUN_SHA || null, subject: String(env.RUN_SUBJECT || '').slice(0, 200) || null,
-                world: env.T26_WORLD || null, mc: env.MC_VERSION || null, speed: env.GAME_SPEED || null, started: new Date().toISOString() };
+                runtime: this.runtime, server: serverKind(), world: env.T26_WORLD || null, mc: env.MC_VERSION || null, speed: env.GAME_SPEED || null, started: new Date().toISOString() };
             fs.writeFileSync(f + '.tmp', JSON.stringify(m)); fs.renameSync(f + '.tmp', f);
         } catch (_) { /* a name only */ }
     }
@@ -285,8 +322,30 @@ class StuckWatch {
         const f = path.join(this.o.root, 'status.json');
         try { fs.writeFileSync(f + '.tmp', JSON.stringify({ updated: new Date().toISOString(), bytes: this.bytes, budget: this.o.budget, pruned: this.pruned, run: this.run })); fs.renameSync(f + '.tmp', f); } catch (_) { /* a status only */ }
     }
-    stop() { clearInterval(this.timer); this.timer = null; }
+    stop() { clearInterval(this.timer); this.timer = null; if (this.rc) { try { this.rc.close(); } catch (_) { /* gone */ } this.rc = null; } }
 }
+/** The server the run was on: a simulated run (scripts/sim/ci.sh, sweep_line.sh set SIM_SEED) is on the Rust server, any other on a real Fabric one. */
+function serverKind(env = process.env) { return env.SIM_SEED !== undefined || env.SIM_SPAWN !== undefined ? 'rust-server' : 'fabric'; }
+
+const BLOCK_SHAPES = new Map();
+/**
+ * A synchronous blockAt for scene.capture over a `Region` (service/region.js): block-like objects { name, shapes, getProperties } or null (not loaded / outside). The collision boxes
+ * are those of the block's default state (a region read carries names and waterlogging, not states: stairs and slabs draw as their default form); a name the registry does not know is a full block.
+ */
+function regionBlockAt(region, version) {
+    let B = null, reg = null; try { reg = require('prismarine-registry')(version); B = require('prismarine-block')(reg); } catch (_) { /* flat shapes */ }
+    const shapesOf = (name) => {
+        let s = BLOCK_SHAPES.get(`${version}|${name}`);
+        if (!s) {
+            s = [[0, 0, 0, 1, 1, 1]];
+            try { const rb = reg && reg.blocksByName[name]; if (rb) s = B.fromStateId(rb.defaultState, 0).shapes.map((q) => q.slice()); } catch (_) { /* a full block */ }
+            BLOCK_SHAPES.set(`${version}|${name}`, s);
+        }
+        return s;
+    };
+    return (x, y, z) => { if (!region.contains(x, y, z)) return null; const b = region.at(x, y, z); return b ? { name: b.name, shapes: shapesOf(b.name), getProperties: () => b.getProperties() } : null; };
+}
+
 function optional(m) { try { return require(m); } catch (_) { return null; } }
 
 const watches = new WeakMap();
@@ -301,7 +360,7 @@ function observe(service, e) {
         if (w === undefined) {
             const env = process.env;
             w = enabled(env) ? new StuckWatch({
-                root: env.STUCK_DIR || (fs.existsSync('/out') ? '/out/stuck' : path.join((service.o && service.o.dataDir) || '.', 'stuck')), run: env.RUN,
+                root: env.STUCK_DIR || (fs.existsSync('/out') ? '/out/stuck' : path.join((service.o && service.o.dataDir) || '.', 'stuck')), run: env.STUCK_RUN || env.RUN,
                 budget: (Number(env.STUCK_BUDGET_MB) || DEFAULT_BUDGET_MB) * 1024 * 1024, scale: Number(env.STUCK_MAX) || DEFAULT_SCALE, progressMs: (Number(env.STUCK_PROGRESS_MIN) || 10) * 60000,
             }) : null;
             watches.set(service, w);
@@ -310,4 +369,16 @@ function observe(service, e) {
     } catch (_) { return null; }
 }
 
-module.exports = { observe, StuckWatch, Limiter, LIMITS, KINDS, classify, slowOf, botOf, placesOf, prune, du, enabled, SAFE, VIEWS };
+/**
+ * Before a service stops: let the snapshots of its last failures finish (a test ends right after the failing command; the host must be alive for the region read and the server's
+ * truth). The wait for later log lines is cut to nothing; at most `ms` wall. Never throws.
+ */
+async function drain(service, ms = 20000) {
+    try {
+        const w = watches.get(service); if (!w) return;
+        w.o.afterMs = 0; const end = Date.now() + ms;
+        while (w.pending > 0 && Date.now() < end) { await w.busy; await new Promise((r) => setImmediate(r)); }
+    } catch (_) { /* a snapshot never holds a service */ }
+}
+
+module.exports = { drain, regionBlockAt, serverKind, observe, StuckWatch, Limiter, LIMITS, KINDS, classify, slowOf, botOf, placesOf, prune, du, enabled, SAFE, VIEWS };

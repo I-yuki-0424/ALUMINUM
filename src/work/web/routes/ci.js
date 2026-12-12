@@ -4,7 +4,7 @@
 //   GET /api/ci/runs          the runs, newest first (the lines of history.jsonl: per test verdict, trials, seconds; what got worse and what got better), each with its `name`
 //                             (what its commit did, src/debug/names.js; runs recorded before the names existed get one made here)
 //   GET /api/ci/run/<id>      one run's record (runs/<id>.json: every test with its seed, speed, failures and its change against the baseline), with `name` and `snapshots` (the
-//                             stuck-snapshot runs the CI run wrote, `ci-<id>-fixed|random`, when stuckDir has them)
+//                             stuck-snapshot runs the CI run wrote, `ci-<id>-fixed|random` and, for a simulated run, `simci-<id>-<test>`, when stuckDir has them)
 const fs = require('fs');
 const path = require('path');
 const { Problem } = require('../../service');
@@ -36,7 +36,10 @@ module.exports = (service, { ciDir = null, stuckDir = null } = {}) => {
         if (x && ID.test(x[1])) {
             const f = inside('runs', `${x[1]}.json`); if (!f) throw new Problem('not found', 404);
             let r; try { r = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { throw new Problem('unreadable', 500); }
-            const snaps = ['fixed', 'random'].map((k) => `ci-${x[1]}-${k}`).filter((n) => { try { return !!stuckDir && fs.statSync(path.join(stuckDir, n, 'index.json')).isFile(); } catch (_) { return false; } });
+            const has = (n) => { try { return !!stuckDir && fs.statSync(path.join(stuckDir, n, 'index.json')).isFile(); } catch (_) { return false; } };
+            const snaps = ['fixed', 'random'].map((k) => `ci-${x[1]}-${k}`).filter(has);
+            // a simulated run (scripts/sim/ci.sh) writes one snapshot run per test: simci-<id>-<test>
+            try { if (stuckDir) for (const d of fs.readdirSync(stuckDir, { withFileTypes: true })) if (d.isDirectory() && d.name.startsWith(`simci-${x[1]}-`) && d.name.length <= 64 && has(d.name)) snaps.push(d.name); } catch (_) { /* no folder */ }
             return { ...r, name: runName(r), snapshots: snaps };
         }
         throw new Problem('not found', 404);           // every other path under /api/ci/ (a traversal attempt among them)

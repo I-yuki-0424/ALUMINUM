@@ -47,7 +47,7 @@ module.exports = (service, { stuckDir = null, ciDir = null } = {}) => {
         let meta = null; const mf = inside(run, 'meta.json'); if (mf) { try { meta = JSON.parse(fs.readFileSync(mf, 'utf8')); } catch (_) { meta = null; } }
         const m = CI_RUN.exec(run), ci = m ? ciById().get(m[1]) : null;
         const title = meta && meta.title ? String(meta.title).slice(0, 100) : ci ? `CI · ${ci.name} · ${m[2]} seed` : run;
-        return { title, meta: meta && { script: meta.script || null, sha: meta.sha || null, subject: meta.subject || null, world: meta.world || null, mc: meta.mc || null, speed: meta.speed || null, started: meta.started || null }, ci: m ? { id: m[1], kind: m[2], why: ci ? ci.why : '', label: ci ? ci.label : '' } : null };
+        return { title, meta: meta && { script: meta.script || null, sha: meta.sha || null, subject: meta.subject || null, runtime: meta.runtime || null, server: meta.server || null, world: meta.world || null, mc: meta.mc || null, speed: meta.speed || null, started: meta.started || null }, ci: m ? { id: m[1], kind: m[2], why: ci ? ci.why : '', label: ci ? ci.label : '' } : null };
     }
     const readJson = (...parts) => { const f = inside(...parts); if (!f) throw new Problem('not found', 404); try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { throw new Problem('unreadable', 500); } };
     return async (req, url, m, p) => {

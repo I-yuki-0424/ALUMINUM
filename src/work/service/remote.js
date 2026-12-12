@@ -86,7 +86,7 @@ class RemoteWorkService extends EventEmitter {
         need(this.o.dataDir, 'dataDir');
         fs.mkdirSync(this.o.dataDir, { recursive: true });
         fs.mkdirSync(path.join(this.o.dataDir, 'structures'), { recursive: true });   // the structure library (structures.js, run on this side)
-        this.runtime = 'rust';
+        this.runtime = 'rust'; this.remote = true;          // `remote`: the world stays in the host (debug/stuck.js reads it as a region, not through bot.blockAt)
         this.shared = this.o.shared ?? process.env.AIPBOT_SHARED === '1';
         this.known = this.o.known || null;
         this.harness = this.o.harness || null;
@@ -250,9 +250,13 @@ class RemoteWorkService extends EventEmitter {
             this.emit('change');
         } else if (ev === 'cmd') {
             const rec = this.bots.get(d.name); if (rec) this._cmd(rec, d.cmd);
+            // a failed command's reason and detail never pass `note` (the host logs only name and status): the failure text is a stuck line (src/debug/stuck.js)
+            const c = d.cmd, r = c && c.result;
+            if (c && c.status === 'failed') this._stuck({ t: Date.now(), level: 'warn', msg: `${d.name}: ${c.name} failed: ${c.reason || (r && r.reason) || 'error'}${r && r.detail ? ` ${r.detail}` : ''}`.slice(0, 900) });
         } else if (ev === 'note') {
             this.log.push(d); if (this.log.length > 400) this.log.shift();
             this.emit('event', d);
+            this._stuck(d);              // the host's own log lines (stall, no way to the stance, died ...) are the stuck events
         } else if (ev === 'settings') {
             for (const k of Object.keys(this._settings)) if (!(k in d)) delete this._settings[k];
             Object.assign(this._settings, d);
@@ -282,7 +286,10 @@ class RemoteWorkService extends EventEmitter {
         this.log.push(e); if (this.log.length > 400) this.log.shift();
         this.emit('event', e);
         if (level !== 'debug') console.log(`[work] ${level} ${e.msg}`);
+        this._stuck(e);
     }
+    /** Stuck snapshots (src/debug/stuck.js), as service/index.js note: a stuck line schedules three pictures around its bot, off this call. Never throws. */
+    _stuck(e) { try { require('../../debug/stuck').observe(this, e); } catch (_) { /* a snapshot never breaks the service */ } }
 
     _localView(rec) {
         return rec.view || { name: rec.name, state: rec.state, dim: null, job: rec.job, working: false, retired: null, error: rec.error, cmd: null, pos: null, health: null, food: null, pickaxes: 0, free: null, tools: [], script: null, routine: null, phase: null, act: null, problem: null, inPit: false, reflex: null, moved: null };
@@ -548,6 +555,7 @@ class RemoteWorkService extends EventEmitter {
     async stop() {
         if (this._closed) return;
         clearInterval(this._tempsTimer); clearTimeout(this._retrying);
+        try { await require('../../debug/stuck').drain(this); } catch (_) { /* never holds the stop */ }          // the last failure's snapshot needs the host alive
         // a shared host (a sibling container) outlives this process: it saves, the bots go on; else the host stops with this service
         try { await Promise.race([this._call(this.shared ? 'save' : 'stop', {}), new Promise((r) => setTimeout(r, 10000))]); } catch (_) { /* gone already */ }
         this._closed = true;
