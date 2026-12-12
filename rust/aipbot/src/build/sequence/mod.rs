@@ -462,6 +462,9 @@ pub const SPREAD: f64 = 0.10;
 pub const BLOCKED: f64 = 0.01;
 /// Stance passes of the seam mitigation (`mitigate`; `PLAN2_MITIGATE` overrides).
 pub const MITIGATE: usize = 3;
+/// The stance pass may pull a step ahead of its queue head only within this many places after a step another area waits for
+/// (`fenced`; `PLAN2_FENCE` overrides, 0 = no fence).
+pub const FENCE: usize = 0;
 
 fn graph2(model: &edges::Model) -> edges::Graph {
     let mut graph = edges::base(model);
@@ -535,7 +538,10 @@ fn round2(
     schedule::Sched,
     (usize, usize),
 ) {
+    // wall: profiling only (PLAN2_DEBUG phase times)
+    let t0 = std::time::Instant::now();
     let mut graph = graph2(model);
+    let t_graph = t0.elapsed().as_secs_f64();
     let (area, split, cut) = if o.equal {
         let (a, s) = areas::equal(model, bots);
         (a, s, (0, 0))
@@ -548,10 +554,23 @@ fn round2(
     if std::env::var_os("PLAN2_DEBUG").is_some() {
         eprintln!("plan2 bots={bots} reclicked {reclicked}");
     }
+    let t_order = t0.elapsed().as_secs_f64();
     let ar = areas::queues(&graph, &order, &area, bots);
-    let st = stance::sequence(model, &graph, &order, &area, &ar, &split, threads);
+    if std::env::var_os("PLAN2_DEBUG").is_some() {
+        let area_of: Vec<u16> = ar.pos.iter().map(|p| p.0).collect();
+        let t = areas_deep::seam_table(model, &graph, &area_of);
+        let n: usize = t.iter().map(|x| x.1).sum();
+        eprintln!("plan2 bots={bots} cross-area edges {n} (queue seams {}): {t:?}", ar.seam);
+    }
+    let st = stance::sequence(model, &graph, &order, &area, &*fenced(&ar, fence_w()), &split, threads);
     let sc = schedule::simulate(model, &st.steps);
-    let _ = o;
+    if std::env::var_os("PLAN2_DEBUG").is_some() {
+        eprintln!(
+            "plan2 bots={bots} phases: graph {t_graph:.1}s areas+order {:.1}s stances+schedule {:.1}s",
+            t_order - t_graph,
+            t0.elapsed().as_secs_f64() - t_order
+        );
+    }
     (graph, order, area, split, st, sc, cut)
 }
 
@@ -612,6 +631,51 @@ fn estimate(
     reorder(&r.0, &r.1.seq, &area_of, bots, &dur, rounds)
 }
 
+/// The queues as the stance pass sees them: a step more than `w` places behind a step another area waits for gets a placeholder
+/// seam entry, so the stance pass (which pulls only steps with no seam ahead of the head) cannot run it before that awaited step
+/// (`stance.rs` takes `Areas::deps` for nothing else; the plan's seams are recomputed from the stance order). `w = 0`: unchanged.
+fn fenced(ar: &areas::Areas, w: usize) -> std::borrow::Cow<'_, areas::Areas> {
+    if w == 0 {
+        return std::borrow::Cow::Borrowed(ar);
+    }
+    let mut deps = ar.deps.clone();
+    for (a, q) in ar.queues.iter().enumerate() {
+        // the awaited indexes of this area, ascending: a step is fenced by the last awaited index before it
+        let mut aw: Vec<usize> = Vec::new();
+        for d in &ar.deps {
+            for &(b, i) in d {
+                if b as usize == a {
+                    aw.push(i as usize);
+                }
+            }
+        }
+        aw.sort_unstable();
+        aw.dedup();
+        let mut j = 0;
+        for (k, &nd) in q.iter().enumerate() {
+            while j < aw.len() && aw[j] < k {
+                j += 1;
+            }
+            // aw[j - 1] < k: the nearest awaited step before k
+            if j > 0 && k > aw[j - 1] + w && deps[nd as usize].is_empty() {
+                deps[nd as usize].push((a as u16, aw[j - 1] as u32));
+            }
+        }
+    }
+    std::borrow::Cow::Owned(areas::Areas {
+        n: ar.n,
+        queues: ar.queues.clone(),
+        pos: ar.pos.clone(),
+        deps,
+        seam: ar.seam,
+        chain: ar.chain,
+    })
+}
+
+fn fence_w() -> usize {
+    std::env::var("PLAN2_FENCE").ok().and_then(|v| v.parse().ok()).unwrap_or(FENCE)
+}
+
 /// The global order a stance plan actually runs: every node by its start in the strict schedule (the stance pass reorders steps
 /// within an area), gates at the end of their last predecessor; ties keep the area's own sequence, then `seq`'s rank.
 fn stance_seq(
@@ -653,7 +717,8 @@ fn stance_seq(
     out.sort_by(|x, y| {
         let (x, y) = (*x as usize, *y as usize);
         t[x].total_cmp(&t[y])
-            .then((pos[x] == u32::MAX).cmp(&(pos[y] == u32::MAX)))
+            // at equal times a gate goes first: its successors may start exactly when it completes
+            .then((pos[x] != u32::MAX).cmp(&(pos[y] != u32::MAX)))
             .then(pos[x].cmp(&pos[y]))
             .then(rank[x].cmp(&rank[y]))
     });
@@ -704,6 +769,11 @@ fn mitigate(
     for it in 0..iters {
         let (seq, ef, eb) = match est.take() {
             Some(e) => e,
+            // every third pass: the global deadline sort of the kept plan (`schedule::prioritise`, the earlier mitigation)
+            None if it % 3 == 2 => {
+                let (want, dur) = wants(&graph, &st, &sc, model);
+                (schedule::prioritise(&graph, &order.seq, &want, &dur), f64::NAN, f64::NAN)
+            }
             None => {
                 let (cs, cst, csc) = match &cur {
                     Some((q, a, b)) => (q.as_slice(), a, b),
@@ -728,7 +798,7 @@ fn mitigate(
         }
         let kept = std::mem::replace(&mut order.seq, seq.clone());
         let ar2 = areas::queues(&graph, &order, &area, bots);
-        let st2 = stance::sequence(model, &graph, &order, &area, &ar2, &split, threads);
+        let st2 = stance::sequence(model, &graph, &order, &area, &*fenced(&ar2, fence_w()), &split, threads);
         order.seq = kept;
         let sc2 = schedule::simulate(model, &st2.steps);
         if dbg {
@@ -746,6 +816,7 @@ fn mitigate(
             sc = sc2;
             cur = None;
         } else {
+            // not kept: the next pass starts from this plan's actual order
             cur = Some((seq, st2, sc2));
         }
     }
