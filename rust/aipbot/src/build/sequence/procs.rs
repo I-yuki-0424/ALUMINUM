@@ -50,7 +50,7 @@ pub const VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PStep {
-    /// P place, B bucket, T/U temporary block on/off, R/Q temporary rail on/off, X break
+    /// P place, W place a rail looking across, N/E place a rail looking north_south / east_west (absolute), B bucket, T/U temporary block on/off, R/Q temporary rail on/off, X break
     pub k: char,
     pub c: Cell,
     pub face: Option<u8>,
@@ -134,16 +134,24 @@ impl Tf {
     fn face(f: Option<u8>, map: impl Fn(Cell) -> Cell) -> Option<u8> {
         f.and_then(|f| face_of(map(FACES[f as usize])).map(|g| g as u8))
     }
+    /// A rail's look is an absolute axis (`N` north_south, `E` east_west): a quarter turn swaps them.
+    fn kind(&self, k: char) -> char {
+        match (k, self.q % 2) {
+            ('N', 1) => 'E',
+            ('E', 1) => 'N',
+            _ => k,
+        }
+    }
     pub fn step(&self, s: &PStep) -> PStep {
         PStep {
-            k: s.k,
+            k: self.kind(s.k),
             c: self.pos(s.c),
             face: Self::face(s.face, |d| self.pos(d)),
         }
     }
     pub fn step_inv(&self, s: &PStep) -> PStep {
         PStep {
-            k: s.k,
+            k: self.kind(s.k),
             c: self.inv(s.c),
             face: Self::face(s.face, |d| self.inv(d)),
         }
@@ -729,7 +737,7 @@ impl Micro {
             let w = at(st.c);
             let mut st = st.clone();
             let ok = match st.k {
-                'P' | 'B' | 'W' => {
+                'P' | 'B' | 'W' | 'N' | 'E' => {
                     let Some(ti) = case.target(st.c) else {
                         out.refused = true;
                         break;
@@ -754,7 +762,13 @@ impl Micro {
                         }
                         // a rail is put down looking along one axis (the look the player has: the shape it starts from); W looks across
                         if super::super::rails::is_rail(&wn.name) {
-                            dry.place_as(w, &rail_init(place, st.k == 'W'), !*logged)
+                            let init = match st.k {
+                                'N' | 'E' => rail_init_axis(place, st.k == 'E'),
+                                k => rail_init(place, k == 'W'),
+                            };
+                            // the step is kept with its absolute look: the frame it was found in does not matter after a turn
+                            st.k = if init.contains("east_west") { 'E' } else { 'N' };
+                            dry.place_as(w, &init, !*logged)
                         } else {
                             dry.place_as(w, place, !*logged)
                         }
@@ -917,7 +931,18 @@ impl Micro {
 }
 
 /// The state a player's placement gives a rail before its neighbours bend it (`BaseRailBlock.getStateForPlacement`): north_south or
-/// east_west, by the way the player looks. `across` takes the other axis than the wanted shape's own (a corner's own: north_south).
+/// east_west, by the way the player looks (`east_west`: looking along x).
+pub fn rail_init_axis(spec: &str, east_west: bool) -> String {
+    let (n, mut p) = dry::parse_spec(spec);
+    for (k, v) in p.iter_mut() {
+        if k == "shape" {
+            *v = if east_west { "east_west" } else { "north_south" }.to_string();
+        }
+    }
+    S::str_of(&n, &p)
+}
+
+/// `across` takes the other axis than the wanted shape's own (a corner's own: north_south).
 pub fn rail_init(spec: &str, across: bool) -> String {
     let (n, mut p) = dry::parse_spec(spec);
     for (k, v) in p.iter_mut() {
@@ -1193,7 +1218,7 @@ fn with_temp(case: &Case, base: &Cand, rails: bool) -> Vec<Cand> {
 // ------------------------------------------------------------------------------------------------ rails
 
 fn is_place(k: char) -> bool {
-    k == 'P' || k == 'W'
+    matches!(k, 'P' | 'W' | 'N' | 'E')
 }
 
 /// The rail targets of a case: (index into `case.cells`, cell, wanted shape).
@@ -1631,7 +1656,7 @@ fn fix_clicks(case: &Case, steps: &[PStep]) -> Vec<PStep> {
     let mut autos: Vec<Cell> = Vec::new();
     for st in steps {
         let (mask, name): (u8, String) = match st.k {
-            'P' | 'W' => case
+            'P' | 'W' | 'N' | 'E' => case
                 .target(st.c)
                 .map(|ti| {
                     let t = &case.cells[ti];
@@ -1645,7 +1670,7 @@ fn fix_clicks(case: &Case, steps: &[PStep]) -> Vec<PStep> {
             'T' => (0b11_1111, "temp".into()),
             _ => (0b11_1111, String::new()),
         };
-        if matches!(st.k, 'P' | 'W' | 'R' | 'T') && !can(st.c, mask, &solid) {
+        if matches!(st.k, 'P' | 'W' | 'N' | 'E' | 'R' | 'T') && !can(st.c, mask, &solid) {
             let spot = (0..6)
                 .filter(|f| mask & (1 << f) != 0)
                 .map(|f| add(st.c, FACES[f]))
@@ -1659,7 +1684,7 @@ fn fix_clicks(case: &Case, steps: &[PStep]) -> Vec<PStep> {
         }
         out.push(st.clone());
         match st.k {
-            'P' | 'W' if clickable_name(&name) && !super::super::rails::is_rail(&name) => {
+            'P' | 'W' | 'N' | 'E' if clickable_name(&name) && !super::super::rails::is_rail(&name) => {
                 solid.insert(st.c);
             }
             'T' => {
@@ -2923,7 +2948,7 @@ pub(crate) mod tests {
             ],
         );
         let (steps, ..) = solve_and_report(&p);
-        assert!(steps.iter().filter(|s| s.k == 'P').count() == 6);
+        assert!(steps.iter().filter(|s| is_place(s.k)).count() == 6);
     }
 
     #[test]
@@ -3036,7 +3061,8 @@ pub(crate) mod tests {
 
     #[test]
     fn order_procs_rail_ascending_powered_rail() {
-        // a powered rail climbing east onto a stone with a rail on top: it needs the rail above its east side when it is placed
+        // a powered rail climbing east onto a stone with a rail on top: the slope forms when the rail on top joins it, or the rail on top
+        // stands first
         let p = pat(
             "rail",
             Some(-1),
@@ -3049,9 +3075,6 @@ pub(crate) mod tests {
         );
         let (steps, ..) = solve_and_report(&p);
         assert_eq!(steps.iter().filter(|s| is_place(s.k)).count(), 4);
-        // the rail on top stands before the slope
-        let at = |c: Cell| steps.iter().position(|s| s.c == c && is_place(s.k));
-        assert!(at([1, 1, 0]) < at([0, 0, 0]), "{steps:?}");
     }
 
     #[test]
@@ -3140,20 +3163,23 @@ pub(crate) mod tests {
 
     #[test]
     fn order_procs_slot_world_gives_the_fresh_world_outcomes() {
-        // the reused slot world judges candidates of a search as a fresh world per check does (failures and the success)
-        let p = art_corner();
+        // the reused slot world judges candidates of a search as a fresh world per check does (failures and the success): a rail
+        // corner whose wanted legs are stone never works, so the search runs through its candidates
+        let p = pat(
+            "rail",
+            Some(-1),
+            &[
+                ([0, 0, 0], "rail[shape=south_east]"),
+                ([1, 0, 0], "stone"),
+                ([0, 0, 1], "stone"),
+                ([-1, 0, 1], "rail[shape=north_south]"),
+            ],
+        );
         let case = Case::of(&p);
         let mut log = Vec::new();
         let mut slot = Micro::new(data());
-        let found = search(
-            &mut slot,
-            &case,
-            &p.key(),
-            &Stats::default(),
-            BUDGET,
-            &mut log,
-        )
-        .expect("solved");
+        let (found, best) = search_full(&mut slot, &case, &p.key(), &Stats::default(), 90, &mut log);
+        assert!(found.is_none() && best.is_some());
         let mut fresh = Micro::new(data());
         fresh.fresh = true;
         let mut n = 0;
@@ -3167,8 +3193,19 @@ pub(crate) mod tests {
             assert_eq!(a.label(), f[5], "{l}");
             n += 1;
         }
-        assert!(fresh.check(&case, &found.steps).ok);
         assert!(n >= 20, "{n}");
+        // and a solved search: the winning steps hold in a fresh world too
+        let art = art_corner();
+        let found = search(
+            &mut slot,
+            &Case::of(&art),
+            &art.key(),
+            &Stats::default(),
+            BUDGET,
+            &mut Vec::new(),
+        )
+        .expect("solved");
+        assert!(fresh.check(&Case::of(&art), &found.steps).ok);
         eprintln!(
             "slot vs fresh: {n} candidates equal; slot {:.0}/s fresh {:.0}/s",
             slot.per_sec(),
