@@ -13,6 +13,9 @@
 #   CAP=25        wall-minute cap of the run (the container is killed then; the result is the last progress line, exit 4)
 #   CI_CPUS=2 CI_MEM=<4g + 0.25g per bot>   the container's cpus and memory (outputs do not depend on the cpus)
 #   MS_VIEW=32    the simulated server's view distance (the site is 24 chunks wide: the chest search and the survey read what the bots' chunks hold; ci.sh's default 10 finds no chest)
+#   MS_PLAN=      the line executor (rust/aipbot/src/build/line, docs/proposed/build-order/unit-line.md): `auto` = the host runs the order planner on the job's .litematic
+#                 (aipbot sequence static, one area per bot; also with REGION: it plans the cropped file), or a host path of an AIPORDER file (copied to $OUTROOT/msbench/plans/);
+#                 unset = the old builder
 #   BENCH_ENV="A=b C=d"   more NAME=value settings for build_t.js (e.g. SIM_FAST=1; PROGRESS_MS=15000 samples the progress lines more often)
 # Output: ONE last line
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<placed per bot-minute> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
@@ -35,7 +38,7 @@ BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; 
 for a in $BENCH_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{0,100}$ ]] || { echo "msbench: bad BENCH_ENV entry $a" >&2; exit 2; }; done
 OUTROOT=/mnt/data/forgeaip-play/t26/out; BENCH=$OUTROOT/msbench; SEED=88088; FLATW=/mnt/data/forgeaip-play/sim/worlds/$SEED
 [ -f "$FLATW/level.dat" ] || { echo "msbench: no superflat level.dat at $FLATW (the build_ci world of scripts/ci/plan.txt)" >&2; exit 2; }
-  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}          # one run per (BOTS, REGION) at a time
+  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}${MS_PLAN:+-p}          # one run per (BOTS, REGION, line or old) at a time
   mkdir -p "$BENCH/bp" "$BENCH/worlds/$SEED/region" "$BENCH/ci-$KEY"
   exec 7>"$BENCH/msbench-$KEY.lock"; flock -n 7 || { echo "msbench: a bench run with BOTS=$BOTS REGION=${REGION:-whole} is going" >&2; exit 75; }   # runs with different BOTS may go side by side (one tree: do not edit it meanwhile)
 
@@ -61,6 +64,9 @@ SHORT=$(git -C "$SRC" rev-parse --short=8 refs/msb/snap)
 # build_t.js arguments: the real run's (RESTART.cmd: FLAT=1 JUDGE=0 TOURS=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 TOOL_VOL=<non-air cells>) (the bench leaves TOURS at its default, on: the builder as shipped), a time limit in game minutes, no wrap-up, no judge
 ARGS="LITEMATIC=/out/msbench/bp/main.litematic FLAT=1 JUDGE=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$GAME_MIN WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $BENCH_ENV"
 if [ -n "$REGION" ]; then ARGS="$ARGS REGION=$REGION"; else ARGS="$ARGS TOOL_VOL=300650"; fi
+case "${MS_PLAN:-}" in '') ;; auto) ARGS="$ARGS BUILD_PLAN=auto" ;;
+  *) [ -f "$MS_PLAN" ] || { echo "msbench: MS_PLAN=$MS_PLAN is not a file" >&2; exit 2; }; mkdir -p "$BENCH/plans"; PF=plan-$(md5sum < "$MS_PLAN" | cut -c1-8).txt
+     cp "$MS_PLAN" "$BENCH/plans/$PF" || exit 2; ARGS="$ARGS BUILD_PLAN=/out/msbench/plans/$PF" ;; esac
 PLAN=$BENCH/plan-$SHORT-$KEY.txt; echo "msbench build_t.js $SEED $CAP $ARGS" > "$PLAN"
 export CI_CPUS=${CI_CPUS:-2}; export CI_MEM=${CI_MEM:-$(( 4 + (BOTS + 3) / 4 ))g}
 RUNLOG=$BENCH/run-$SHORT-$KEY-$(date +%H%M%S).log
