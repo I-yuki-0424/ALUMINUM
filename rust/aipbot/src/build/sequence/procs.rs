@@ -2556,10 +2556,12 @@ pub fn run_model(
     let busy = std::sync::atomic::AtomicU64::new(0);
     let worlds = std::sync::atomic::AtomicU64::new(0);
     let wiped = std::sync::atomic::AtomicU64::new(0);
+    let no_data = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|sc| {
         for _ in 0..threads.max(1) {
             sc.spawn(|| {
                 let Ok(d) = Data::from_file(data_path) else {
+                    no_data.store(true, std::sync::atomic::Ordering::Relaxed);
                     return;
                 };
                 let mut micro = Micro::new(Rc::new(d));
@@ -2581,6 +2583,9 @@ pub fn run_model(
             });
         }
     });
+    if no_data.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(format!("cannot read the block data {data_path} (--data FILE or SIM_DATA)"));
+    }
     let mut res = results.into_inner().map_err(|e| e.to_string())?;
     res.sort_by(|a, b| a.0.cmp(&b.0));
     for (key, f, best, l) in res {
