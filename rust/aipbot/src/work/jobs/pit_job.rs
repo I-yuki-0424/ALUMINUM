@@ -689,7 +689,26 @@ impl<L: PitCrew + 'static> PitJob<L> {
         };
         let box_n = box_left(&self.plan, super::pit_env::wv(env), 256).len();
         end_trace(&self.plan, env, "leftover");
-        let terrain = to_terrain(env, &b, 120000.0).await;
+        let mut terrain = to_terrain(env, &b, 120000.0).await;
+        // TASK-20261213-097 (unit mineb-water): the terrain pass walks to the ring's blocks, and its walk bridges over the box (T26 mine_b s008:
+        // a `bridge` block at the box corner 143,10,16 broken by every end round's temps pass and placed again by its terrain pass, so every
+        // round ended with one dirty layer); the movement blocks it left in the box go as after the leftover pass
+        let movement3: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
+        let after_terrain = clean_temps(
+            env,
+            &CleanOpts {
+                box_: Some(b),
+                reach: true,
+                max: 60,
+                max_ms: 300000.0,
+                kinds: movement3,
+            },
+        )
+        .await;
+        if after_terrain.get("tried").num().unwrap_or(0.0) > 0.0 {
+            terrain = j::merge(terrain, j::o(vec![("afterTerrain", after_terrain)]));
+        }
+        end_trace(&self.plan, env, "terrain");
         let mut st = lk(&self.st);
         st.end_report = j::o(vec![
             ("trees", trees),
