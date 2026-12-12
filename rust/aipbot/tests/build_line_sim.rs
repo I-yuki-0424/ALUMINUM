@@ -144,8 +144,11 @@ fn build_line_places_a_small_plan_on_the_simulator() {
         vec!["dirt".into()],
     );
     // the plan: the floor row, a temporary block beside the row (on the floor), the two planks, the temporary block away
-    let text = "AIPORDER 1\nsize 5 2 1\ntemp_block dirt\narea 0 10 0 0 4 0\n\
-P 0 0 0 0\nP 1 0 0 0\nP 2 0 0 0\nP 3 0 0 0\nP 4 0 0 0\nT 5 0 0 0\nP 1 1 0 0\nP 3 1 0 0\nU 5 0 0 -\nB 2 1 0 -\nend\n";
+    // then a pillar of three temporary blocks with a bridge block out of its top (the planner's access temporaries: no click face, '-'),
+    // taken away top first
+    let text = "AIPORDER 1\nsize 5 2 1\ntemp_block dirt\narea 0 18 0 0 4 0\n\
+P 0 0 0 0\nP 1 0 0 0\nP 2 0 0 0\nP 3 0 0 0\nP 4 0 0 0\nT 5 0 0 0\nP 1 1 0 0\nP 3 1 0 0\nU 5 0 0 -\nB 2 1 0 -\n\
+T 7 0 0 -\nT 7 1 0 -\nT 7 2 0 -\nT 8 2 0 -\nU 8 2 0 -\nU 7 2 0 -\nU 7 1 0 -\nU 7 0 0 -\nend\n";
     let p = plan::read(text).expect("plan");
     let ln = line::install(&crew, Line::new(p, origin, vec![name.to_string()]));
     let ended: Ended = Arc::default();
@@ -187,7 +190,7 @@ P 0 0 0 0\nP 1 0 0 0\nP 2 0 0 0\nP 3 0 0 0\nP 4 0 0 0\nT 5 0 0 0\nP 1 1 0 0\nP 3
         format!("gamemode survival {name}"),
         format!("give {name} minecraft:stone 16"),
         format!("give {name} minecraft:oak_planks 8"),
-        format!("give {name} minecraft:dirt 8"),
+        format!("give {name} minecraft:dirt 16"),
         format!("give {name} minecraft:iron_pickaxe 1"),
         format!("give {name} minecraft:iron_shovel 1"),
         format!(
@@ -232,8 +235,8 @@ P 0 0 0 0\nP 1 0 0 0\nP 2 0 0 0\nP 3 0 0 0\nP 4 0 0 0\nT 5 0 0 0\nP 1 1 0 0\nP 3
         7,
         "every block of the plan stands"
     );
-    assert_eq!(n(&st.temps), 1, "the temporary block was set");
-    assert_eq!(n(&st.removed), 1, "the temporary block was taken away");
+    assert_eq!(n(&st.temps), 5, "the temporary blocks were set");
+    assert_eq!(n(&st.removed), 5, "the temporary blocks were taken away");
     assert_eq!(
         n(&st.not_done),
         1,

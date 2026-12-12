@@ -533,6 +533,12 @@ async fn put(
         if let Some(w) = way_from(dx, c, &want, &item, feet(dx), s.face) {
             let t0 = dx.now();
             if mv.hold(&item).await {
+                // a temporary block (rail) is the job's ledger's from the click on (the mover's rules, the feed's watch, the clean-up)
+                if s.kind != b'P' {
+                    dx.crew
+                        .job()
+                        .add_temp((c[0], c[1], c[2]), "temp", &dx.name, Some(&item));
+                }
                 crate::build::drive::work::click(mv, &w).await;
                 for _ in 0..8 {
                     if B::name_at(&dx.io.bot(), (c[0], c[1], c[2])).as_deref()
@@ -544,16 +550,13 @@ async fn put(
                         } else {
                             // a temporary block (rail): the job's ledger knows it (the mover's rules, the end's clean-up)
                             line.stats.temps.fetch_add(1, Ordering::Relaxed);
-                            dx.crew.job().add_temp(
-                                (c[0], c[1], c[2]),
-                                "temp",
-                                &dx.name,
-                                Some(&item),
-                            );
                         }
                         return;
                     }
                     dx.sleep(50.0, "wait: block update").await;
+                }
+                if s.kind != b'P' {
+                    dx.crew.job().drop_temp((c[0], c[1], c[2]));
                 }
             }
             tm.place += dx.now() - t0;
