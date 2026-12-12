@@ -142,16 +142,7 @@ pub fn prioritise(g: &Graph, seq: &[u32], want: &[f64], dur: &[f64]) -> Vec<u32>
             }
         }
     }
-    let mut dl: Vec<f64> = want.to_vec();
-    dl.resize(nn, f64::INFINITY);
-    for &n in seq.iter().rev() {
-        let d = dur.get(n as usize).copied().unwrap_or(0.0);
-        let mut v = dl[n as usize];
-        for &s in &succ[n as usize] {
-            v = v.min(dl[s as usize] - d);
-        }
-        dl[n as usize] = v;
-    }
+    let dl = deadlines(g, seq, want, dur);
     // keys: deadline in milliseconds (total order), then the old rank
     let key = |n: u32| -> (i64, u32) {
         let d = dl[n as usize];
@@ -183,19 +174,52 @@ pub fn prioritise(g: &Graph, seq: &[u32], want: &[f64], dur: &[f64]) -> Vec<u32>
     out
 }
 
-/// A new global order by list scheduling: the N bots run their queues (the global order restricted to each area) with the durations
-/// `dur`; a bot whose next step still waits for another area takes instead the first step within `window` of its queue whose
-/// predecessors are all done (the partial order allows it), and only waits when none is. The new order = the steps by simulated
-/// start (ties: the old rank); gates complete with their last predecessor. Every step starts after its predecessors end, so the order is
-/// a linear extension of the graph (as far as `seq` honours it).
-pub fn list_order(
+/// The deadlines of `prioritise`: `want[node]` lowered to (deadline of a successor - own duration) over every successor `seq` honours.
+pub fn deadlines(g: &Graph, seq: &[u32], want: &[f64], dur: &[f64]) -> Vec<f64> {
+    let nn = g.nodes.len();
+    let mut rank = vec![u32::MAX; nn];
+    for (k, &s) in seq.iter().enumerate() {
+        rank[s as usize] = k as u32;
+    }
+    let mut dl: Vec<f64> = want.to_vec();
+    dl.resize(nn, f64::INFINITY);
+    // in reverse rank a node's deadline is final once every successor's is
+    let mut succ: Vec<Vec<u32>> = vec![Vec::new(); nn];
+    for (b, ps) in g.preds.iter().enumerate() {
+        if rank[b] == u32::MAX {
+            continue;
+        }
+        for &(a, _) in ps {
+            if rank[a as usize] < rank[b] {
+                succ[a as usize].push(b as u32);
+            }
+        }
+    }
+    for &n in seq.iter().rev() {
+        let d = dur.get(n as usize).copied().unwrap_or(0.0);
+        let mut v = dl[n as usize];
+        for &s in &succ[n as usize] {
+            v = v.min(dl[s as usize] - d);
+        }
+        dl[n as usize] = v;
+    }
+    dl
+}
+
+/// A list schedule of the whole queues (the seam mitigation): the N bots run with the durations `dur`; a free bot takes, among the
+/// steps of its area whose predecessors are all done, the one with the lowest `key` (ties: the old rank; `None` = the old rank alone,
+/// i.e. its queue order skipping what still waits), and waits only when no step of its area is ready. Gates (nodes in no area)
+/// complete with their last predecessor. Returns the new order (the steps by start, ties: the old rank), the finish and the
+/// blocked seconds of that schedule. O((N + E) log N). Every step starts after its predecessors end, so the order is a linear
+/// extension of every edge `seq` honours, and the strict simulation of the queues cut from it is at least as early.
+pub fn list_sched(
     g: &Graph,
     seq: &[u32],
     area_of: &[u16],
     n: usize,
     dur: &[f64],
-    window: usize,
-) -> Vec<u32> {
+    key: Option<&[f64]>,
+) -> (Vec<u32>, f64, f64) {
     let nn = g.nodes.len();
     let mut rank = vec![u32::MAX; nn];
     for (k, &s) in seq.iter().enumerate() {
@@ -214,186 +238,146 @@ pub fn list_order(
             }
         }
     }
-    let mut queues: Vec<Vec<u32>> = vec![Vec::new(); n];
+    let ms = |t: f64| (t * 1000.0).round() as i64;
+    let kf = |x: u32| -> i64 {
+        match key {
+            Some(k) => {
+                let v = k.get(x as usize).copied().unwrap_or(f64::INFINITY);
+                if v.is_finite() {
+                    ms(v)
+                } else {
+                    i64::MAX
+                }
+            }
+            None => 0,
+        }
+    };
+    let area = |x: u32| -> usize {
+        let a = area_of.get(x as usize).copied().unwrap_or(u16::MAX) as usize;
+        if a < n {
+            a
+        } else {
+            usize::MAX
+        }
+    };
+    let mut left = vec![0usize; n];
     for &s in seq {
-        let a = area_of.get(s as usize).copied().unwrap_or(u16::MAX);
-        if (a as usize) < n {
-            queues[a as usize].push(s);
+        let a = area(s);
+        if a != usize::MAX {
+            left[a] += 1;
         }
     }
     let mut ready_t = vec![0.0f64; nn];
     let mut start = vec![f64::INFINITY; nn];
-    let mut done = vec![false; nn];
-    // a node is scheduled: its successors learn its end; gates complete at once
-    fn settle(
-        x: u32,
-        end: f64,
-        succ: &[Vec<u32>],
-        unmet: &mut [u32],
-        ready_t: &mut [f64],
-        start: &mut [f64],
-        done: &mut [bool],
-        area_of: &[u16],
-        n: usize,
-        woke: &mut Vec<u32>,
-    ) {
-        let mut st = vec![(x, end)];
-        while let Some((v, e)) = st.pop() {
-            for &s in &succ[v as usize] {
-                ready_t[s as usize] = ready_t[s as usize].max(e);
-                unmet[s as usize] -= 1;
-                let a = area_of.get(s as usize).copied().unwrap_or(u16::MAX);
-                if unmet[s as usize] == 0 && (a as usize) < n {
-                    woke.push(s);
-                }
-                if unmet[s as usize] == 0 && (a as usize) >= n && !done[s as usize] {
-                    // a gate (or a node in no queue): completes when its predecessors do
-                    done[s as usize] = true;
-                    start[s as usize] = ready_t[s as usize];
-                    st.push((s, ready_t[s as usize]));
+    // per area: ready nodes not yet released by time (by ready time), and released ones (by key, rank)
+    type Pend = BinaryHeap<Reverse<(i64, i64, u32, u32)>>;
+    type Avail = BinaryHeap<Reverse<(i64, u32, u32)>>;
+    let mut pend: Vec<Pend> = (0..n).map(|_| BinaryHeap::new()).collect();
+    let mut avail: Vec<Avail> = (0..n).map(|_| BinaryHeap::new()).collect();
+    // bots: busy until, the time of their pending event (i64::MAX = parked) and its version
+    let mut busy = vec![0.0f64; n];
+    let mut next_ev = vec![0i64; n];
+    let mut ver = vec![0u32; n];
+    let mut ev: BinaryHeap<Reverse<(i64, usize, u32)>> =
+        (0..n).map(|a| Reverse((0i64, a, 0u32))).collect();
+    let mut finish = 0.0f64;
+    // a node is done at `end`: successors learn it; gates complete at once; a node whose last predecessor ends joins its area's
+    // pending heap and wakes its bot if that bot would otherwise look later
+    let mut stack: Vec<(u32, f64)> = Vec::new();
+    macro_rules! settle {
+        ($x:expr, $end:expr) => {{
+            stack.push(($x, $end));
+            while let Some((v, e)) = stack.pop() {
+                for i in 0..succ[v as usize].len() {
+                    let s = succ[v as usize][i];
+                    let su = s as usize;
+                    ready_t[su] = ready_t[su].max(e);
+                    unmet[su] -= 1;
+                    if unmet[su] > 0 {
+                        continue;
+                    }
+                    let b = area(s);
+                    if b == usize::MAX {
+                        start[su] = ready_t[su];
+                        stack.push((s, ready_t[su]));
+                        continue;
+                    }
+                    pend[b].push(Reverse((ms(ready_t[su]), kf(s), rank[su], s)));
+                    let t = ms(busy[b].max(ready_t[su]));
+                    if t < next_ev[b] {
+                        next_ev[b] = t;
+                        ver[b] += 1;
+                        ev.push(Reverse((t, b, ver[b])));
+                    }
                 }
             }
-        }
+        }};
     }
-    let mut woke: Vec<u32> = Vec::new();
-    // nodes in no queue with no predecessor complete at time 0
+    // roots
     for &s in seq {
-        let a = area_of.get(s as usize).copied().unwrap_or(u16::MAX);
-        if (a as usize) >= n && unmet[s as usize] == 0 && !done[s as usize] {
-            done[s as usize] = true;
+        if unmet[s as usize] != 0 {
+            continue;
+        }
+        let a = area(s);
+        if a == usize::MAX {
             start[s as usize] = 0.0;
-            settle(
-                s,
-                0.0,
-                &succ,
-                &mut unmet,
-                &mut ready_t,
-                &mut start,
-                &mut done,
-                area_of,
-                n,
-                &mut woke,
-            );
+            settle!(s, 0.0);
+        } else {
+            pend[a].push(Reverse((0, kf(s), rank[s as usize], s)));
         }
     }
-    let mut head = vec![0usize; n];
-    let mut free = vec![0.0f64; n];
-    let mut heap: BinaryHeap<Reverse<(i64, usize)>> = (0..n).map(|a| Reverse((0i64, a))).collect();
-    let ms = |t: f64| (t * 1000.0).round() as i64;
-    let mut idle: Vec<usize> = Vec::new();
-    let mut parked = vec![false; n];
-    loop {
-        let Some(Reverse((tm, a))) = heap.pop() else {
-            if idle.is_empty() {
-                break;
-            }
-            // every bot waits on something no one has scheduled: let them look through their whole queue
-            let mut moved = false;
-            for a in std::mem::take(&mut idle) {
-                parked[a] = false;
-                let t = free[a];
-                let q = &queues[a];
-                if let Some(k) =
-                    (head[a]..q.len()).find(|&k| !done[q[k] as usize] && unmet[q[k] as usize] == 0)
-                {
-                    let x = q[k];
-                    let s0 = t.max(ready_t[x as usize]);
-                    done[x as usize] = true;
-                    start[x as usize] = s0;
-                    let e = s0 + dur.get(x as usize).copied().unwrap_or(0.0);
-                    free[a] = e;
-                    settle(
-                        x,
-                        e,
-                        &succ,
-                        &mut unmet,
-                        &mut ready_t,
-                        &mut start,
-                        &mut done,
-                        area_of,
-                        n,
-                        &mut woke,
-                    );
-                    heap.push(Reverse((ms(e), a)));
-                    moved = true;
-                } else if head[a] < q.len() {
-                    parked[a] = true;
-                    idle.push(a);
-                }
-            }
-            for s in woke.drain(..) {
-                let b = area_of[s as usize] as usize;
-                if parked[b] {
-                    parked[b] = false;
-                    idle.retain(|&x| x != b);
-                    heap.push(Reverse((ms(free[b].max(ready_t[s as usize])), b)));
-                }
-            }
-            if !moved && heap.is_empty() {
-                break;
-            }
-            continue;
-        };
-        let t = free[a].max(tm as f64 / 1000.0);
-        let q = &queues[a];
-        while head[a] < q.len() && done[q[head[a]] as usize] {
-            head[a] += 1;
-        }
-        if head[a] >= q.len() {
+    while let Some(Reverse((tm, a, v))) = ev.pop() {
+        if v != ver[a] || left[a] == 0 {
             continue;
         }
-        let hi = (head[a] + window).min(q.len());
-        let mut pick: Option<usize> = None;
-        let mut next_t = f64::INFINITY;
-        for k in head[a]..hi {
-            let x = q[k] as usize;
-            if done[x] || unmet[x] > 0 {
-                continue;
-            }
-            if ready_t[x] <= t + 1e-9 {
-                pick = Some(k);
+        let now = (tm as f64 / 1000.0).max(busy[a]);
+        let nowm = ms(now);
+        while let Some(Reverse((rt, k, r, x))) = pend[a].peek().copied() {
+            if rt > nowm {
                 break;
             }
-            next_t = next_t.min(ready_t[x]);
+            pend[a].pop();
+            avail[a].push(Reverse((k, r, x)));
         }
-        match pick {
-            Some(k) => {
-                let x = q[k];
-                done[x as usize] = true;
-                start[x as usize] = t;
-                let e = t + dur.get(x as usize).copied().unwrap_or(0.0);
-                free[a] = e;
-                settle(
-                    x,
-                    e,
-                    &succ,
-                    &mut unmet,
-                    &mut ready_t,
-                    &mut start,
-                    &mut done,
-                    area_of,
-                    n,
-                    &mut woke,
-                );
-                heap.push(Reverse((ms(e), a)));
-            }
-            None if next_t.is_finite() => {
-                free[a] = next_t;
-                heap.push(Reverse((ms(next_t), a)));
-            }
-            None => {
-                // parked until one of its steps has all its predecessors scheduled
-                free[a] = t;
-                parked[a] = true;
-                idle.push(a);
+        if let Some(Reverse((_, _, x))) = avail[a].pop() {
+            start[x as usize] = now;
+            let e = now + dur.get(x as usize).copied().unwrap_or(0.0);
+            busy[a] = e;
+            finish = finish.max(e);
+            left[a] -= 1;
+            ver[a] += 1;
+            next_ev[a] = ms(e);
+            ev.push(Reverse((ms(e), a, ver[a])));
+            settle!(x, e);
+        } else if let Some(Reverse((rt, _, _, _))) = pend[a].peek().copied() {
+            // the next step of this area becomes ready later: the bot waits (blocked)
+            busy[a] = rt as f64 / 1000.0;
+            ver[a] += 1;
+            next_ev[a] = rt;
+            ev.push(Reverse((rt, a, ver[a])));
+        } else {
+            // nothing of this area is ready: parked until a step of it gets its last predecessor
+            busy[a] = now;
+            ver[a] += 1;
+            next_ev[a] = i64::MAX;
+        }
+    }
+    // blocked: per area the gaps between a step's start and the end of the step before it
+    let mut parked_wait = 0.0f64;
+    {
+        let mut per: Vec<Vec<u32>> = vec![Vec::new(); n];
+        for &s in seq {
+            let a = area(s);
+            if a != usize::MAX && start[s as usize].is_finite() {
+                per[a].push(s);
             }
         }
-        for s in woke.drain(..) {
-            let b = area_of[s as usize] as usize;
-            if parked[b] {
-                parked[b] = false;
-                idle.retain(|&x| x != b);
-                heap.push(Reverse((ms(free[b].max(ready_t[s as usize])), b)));
+        for q in per.iter_mut() {
+            q.sort_by(|x, y| start[*x as usize].total_cmp(&start[*y as usize]));
+            let mut t = 0.0f64;
+            for &x in q.iter() {
+                parked_wait += (start[x as usize] - t).max(0.0);
+                t = start[x as usize] + dur.get(x as usize).copied().unwrap_or(0.0);
             }
         }
     }
@@ -403,7 +387,7 @@ pub fn list_order(
             .total_cmp(&start[*y as usize])
             .then(rank[*x as usize].cmp(&rank[*y as usize]))
     });
-    out
+    (out, finish, parked_wait)
 }
 
 /// True when `new` is a permutation of `old` that keeps every edge `old` honours (predecessor ranked lower) in order.
