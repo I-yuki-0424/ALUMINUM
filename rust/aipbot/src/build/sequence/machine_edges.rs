@@ -154,10 +154,16 @@ pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
         .copied()
         .filter(|o| !g.early_obs.contains(o))
         .filter(|&o| {
-            m.prop(o, "facing")
-                .and_then(dir)
-                .and_then(|f| m.at(add(m.cells[o as usize], f)))
-                .is_some_and(|w| changed_by_power(m, w))
+            let watched = |o: u32| {
+                m.prop(o, "facing")
+                    .and_then(dir)
+                    .and_then(|f| m.at(add(m.cells[o as usize], f)))
+            };
+            // or it watches an observer that holds up such a cell (`edges::Graph::early_obs`: that one is first and pulses with power)
+            watched(o).is_some_and(|w| {
+                changed_by_power(m, w)
+                    || (g.early_obs.contains(&w) && watched(w).is_some_and(|w2| changed_by_power(m, w2)))
+            })
         })
         .collect();
     let late_obs = |i: u32| late.contains(&i);

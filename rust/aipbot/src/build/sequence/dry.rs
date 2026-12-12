@@ -320,6 +320,17 @@ impl Dry {
             }
         }
         let ch: Vec<([i32; 3], u16)> = order.into_iter().map(|w| (w, last[&w])).collect();
+        // DRY_TRACE=a-b: every change of steps a..=b (debugging an order)
+        if let Some((a, b)) = std::env::var("DRY_TRACE").ok().and_then(|v| {
+            let (a, b) = v.split_once('-')?;
+            Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))
+        }) {
+            if (a..=b).contains(&self.step) {
+                for (wpos, sid) in &ch {
+                    eprintln!("  TRACE step {} {:?} {}", self.step, Self::local(*wpos), self.srv.d.block(*sid).name);
+                }
+            }
+        }
         for (wpos, sid) in ch {
             let c = Self::local(wpos);
             if self.free.contains(&c) || self.derived.contains(&c) || self.temps.contains(&c) {
