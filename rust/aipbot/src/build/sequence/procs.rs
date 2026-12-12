@@ -404,6 +404,9 @@ pub fn pattern_at(m: &Model, i: u32, kind: &str, radius: i32) -> Pattern {
         }
     }
     add_supports(m, o, &mut anchors, &|r| kept.contains(&r));
+    // the plan puts fluids last (a bucket after everything it would flow over): a fluid standing from the start would run into the
+    // cells the pattern is about to fill, and nothing is clicked on or held up by it
+    anchors.retain(|t| !matches!(dry::parse_spec(&t.1).0.as_str(), "water" | "lava" | "bubble_column"));
     anchors.sort();
     Pattern {
         kind: kind.to_string(),
@@ -1834,15 +1837,20 @@ fn plan_cands(case: &Case, others: &[usize], plan: &[RStep], tag: &str) -> Vec<C
     v
 }
 
+/// The cells a temporary rail cannot take: the target rails and what stands at the start. The cell of another target can hold one until
+/// that target is placed (a corner's missing leg is the cell of the block that goes there later).
+fn rail_blocked(case: &Case) -> HashSet<Cell> {
+    rail_targets(case)
+        .iter()
+        .map(|t| t.1)
+        .chain(case.occupied_at_start())
+        .collect()
+}
+
 /// The free cells a rail's wanted shape links to that no target rail holds, with the rail they serve: a temporary rail there forces the
 /// corner or the slope.
 fn link_spots(case: &Case) -> Vec<(Cell, Cell)> {
-    let taken: HashSet<Cell> = case
-        .cells
-        .iter()
-        .map(|t| t.0)
-        .chain(case.occupied_at_start())
-        .collect();
+    let taken = rail_blocked(case);
     let mut v: Vec<(Cell, Cell)> = Vec::new();
     for (_, c, shape) in rail_targets(case) {
         for l in super::super::rails::links(c, &shape) {
@@ -1872,6 +1880,7 @@ fn with_serve(case: &Case, base: &Cand) -> Vec<Cand> {
         .map(|t| t.0)
         .chain(case.occupied_at_start())
         .collect();
+    let blocked = rail_blocked(case);
     let solid: HashSet<Cell> = case
         .cells
         .iter()
@@ -1885,7 +1894,7 @@ fn with_serve(case: &Case, base: &Cand) -> Vec<Cand> {
         for f in &FACES[2..] {
             for dy in [0, 1, -1] {
                 let q = add(add(c, *f), [0, dy, 0]);
-                if taken.contains(&q)
+                if blocked.contains(&q)
                     || spots.iter().any(|t| t.0 == q && t.1 == c)
                     || q.iter().any(|x| x.abs() > 3)
                     || case.ground.is_some_and(|g| q[1] <= g)
@@ -1898,12 +1907,14 @@ fn with_serve(case: &Case, base: &Cand) -> Vec<Cand> {
     }
     let mut v = Vec::new();
     for (q, rc, why) in spots {
-        if base.steps.iter().any(|s| s.c == q) {
-            continue;
-        }
         let Some(j) = base.steps.iter().position(|s| s.c == rc && is_place(s.k)) else {
             continue;
         };
+        // the cell of a block the candidate places later may hold the temporary rail until then
+        let real = base.steps.iter().position(|s| s.c == q);
+        if real.is_some_and(|r| r <= j || !is_place(base.steps[r].k)) {
+            continue;
+        }
         // with its own temporary block under it when nothing holds it
         let under = add(q, [0, -1, 0]);
         let post = if held(q) {
@@ -1932,6 +1943,12 @@ fn with_serve(case: &Case, base: &Cand) -> Vec<Cand> {
                 let pos = if at == usize::MAX { s.len() } else { (j + n_on + at).min(s.len()) };
                 for (k, st) in offs.into_iter().enumerate() {
                     s.insert((pos + k).min(s.len()), st);
+                }
+                // the temporary rail comes off before the block of its cell goes there
+                let off_at = s.iter().position(|st| st.k == 'Q' && st.c == q);
+                let real_at = s.iter().position(|st| st.c == q && is_place(st.k));
+                if matches!((off_at, real_at), (Some(a), Some(b)) if a > b) {
+                    continue;
                 }
                 let mut feats = base.feats.clone();
                 feats.push(format!("t:{kind}_{why}:{}", dir_feat(q)));
@@ -3153,6 +3170,43 @@ pub(crate) mod tests {
         );
         let (steps, ..) = solve_and_report(&p);
         assert_eq!(steps.iter().filter(|s| is_place(s.k)).count(), 6);
+    }
+
+    #[test]
+    fn order_procs_rail_temporary_rail_in_the_cell_of_a_later_block() {
+        // a corner whose north leg is the cell of a stone the candidate places after it: a temporary rail holds that cell until then
+        let p = pat(
+            "rail",
+            Some(-1),
+            &[
+                ([0, 0, 0], "rail[shape=north_east]"),
+                ([0, 0, -1], "stone"),
+            ],
+        );
+        let case = Case::of(&p);
+        assert!(link_spots(&case).iter().any(|t| t.0 == [0, 0, -1]));
+        let base = Cand {
+            steps: vec![PStep::new('P', [0, 0, 0]), PStep::new('P', [0, 0, -1])],
+            feats: vec![],
+            level: 0,
+        };
+        let served = with_serve(&case, &base);
+        let at = |c: &Cand, k: char, cell: Cell| c.steps.iter().position(|s| s.k == k && s.c == cell);
+        assert!(served.iter().any(|c| {
+            let (r, q) = (at(c, 'R', [0, 0, -1]), at(c, 'Q', [0, 0, -1]));
+            let (corner, stone) = (at(c, 'P', [0, 0, 0]), at(c, 'P', [0, 0, -1]));
+            matches!((r, corner, q, stone), (Some(r), Some(k), Some(q), Some(st)) if r < k && k < q && q < st)
+        }));
+        // never a temporary rail left on the cell when the stone goes there
+        assert!(served.iter().all(|c| {
+            match (at(c, 'Q', [0, 0, -1]), at(c, 'P', [0, 0, -1])) {
+                (Some(q), Some(st)) => q < st,
+                _ => true,
+            }
+        }));
+        // and the search still solves the corner with the stone
+        let (steps, ..) = solve_and_report(&p);
+        assert_eq!(steps.iter().filter(|s| is_place(s.k)).count(), 2);
     }
 
     #[test]
