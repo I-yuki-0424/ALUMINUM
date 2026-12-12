@@ -364,6 +364,34 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                 stuck = keep;
                 continue;
             }
+            // a cycle elsewhere may hold the click face these wait for: broken first (below), a stuck cell goes without a click only
+            // when nothing else is open
+            let waiting: HashSet<u32> = keep.iter().map(|&(_, n)| n).collect();
+            let open_cycle = (0..n0 as u32).any(|k| {
+                !done[k as usize] && !queued[k as usize] && unmet[k as usize] > 0 && !waiting.contains(&k)
+            });
+            if open_cycle {
+                stuck = keep;
+                let pick = (0..n0 as u32)
+                    .filter(|&k| {
+                        !done[k as usize]
+                            && !queued[k as usize]
+                            && unmet[k as usize] > 0
+                            && !waiting.contains(&k)
+                    })
+                    .min_by_key(|&k| (unmet[k as usize], ycell(g, k), k));
+                if let Some(k) = pick {
+                    let open: Vec<u32> = g.preds[k as usize]
+                        .iter()
+                        .map(|(p, _)| *p)
+                        .filter(|p| !done[*p as usize])
+                        .collect();
+                    o.cycles.push((k, open));
+                    unmet[k as usize] = 0;
+                    ready!(k);
+                }
+                continue;
+            }
             // none can be clicked: the lowest goes without a click
             keep.sort_by_key(|&(wv, n)| (ycell(g, n), wv, n));
             let (wv, n) = keep.remove(0);

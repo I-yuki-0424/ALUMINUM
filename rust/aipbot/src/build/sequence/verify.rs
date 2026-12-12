@@ -592,13 +592,11 @@ mod tests {
     }
 
     /// CI-build (tests/fixtures/CI-build.litematic) in 8 areas: the plan, then the dry build in round robin and 5 random interleavings
-    /// (one area twice as fast). Every interleaving must give exactly the round robin's faults (the seams hold), and those are the
-    /// known residue listed in docs/proposed/build-order/unit-plan.md (art rails without a rails::plan, a floating scaffolding line,
-    /// observers and shulker boxes moved by the flying machine's own pistons, hoppers whose only click face comes later): at most
-    /// RESIDUE faults. A fix that removes some lowers RESIDUE.
+    /// (one area twice as fast). Every interleaving must give exactly the round robin's faults (the seams hold), and those must be none
+    /// (docs/proposed/build-order/unit-plan.md).
     #[test]
     fn order_plan_ci_build() {
-        const RESIDUE: usize = 58;
+        const RESIDUE: usize = 0;
         let buf = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/fixtures/CI-build.litematic"

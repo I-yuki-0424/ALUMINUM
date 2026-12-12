@@ -262,8 +262,16 @@ pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
             continue;
         }
         st.gated += 1;
+        // a hopper (power only locks it) and a dropper or dispenser that power does not reach in the blueprint neither move nor emit
+        // when placed into a powered circuit: free to come later (the only click face may be a part that waits for power)
+        let inert = |i: u32| match m.name(i) {
+            "hopper" => true,
+            "dropper" | "dispenser" => m.prop(i, "triggered") != Some("true"),
+            _ => false,
+        };
         let early = |i: u32| {
             !is_source(m, i)
+                && !inert(i)
                 && !late_obs(i)
                 && !late_s.contains(&i)
                 && !late_o.contains(&i)
