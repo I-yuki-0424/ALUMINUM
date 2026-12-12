@@ -259,7 +259,7 @@ pub fn deep_from(m: &Model, g: &Graph, cw: &[f64], n: usize, prev: Option<&[u16]
             }
             let mut bestv = vec![(-1.0f64, 0u16); ncl];
             let mut vv: Vec<_> = votes.into_iter().collect();
-            vv.sort_by(|x, y| x.0.cmp(&y.0));
+            vv.sort_by_key(|x| x.0);
             for ((k, a), w) in vv {
                 if w > bestv[k as usize].0 {
                     bestv[k as usize] = (w, a.min(n as u16 - 1));
@@ -450,6 +450,55 @@ pub fn reclick(m: &Model, g: &mut Graph, o: &mut Order, area: &[u16]) -> usize {
         n_re += 1;
     }
     n_re
+}
+
+/// The cross-area edges of a planned round by kind and origin (PLAN2_DEBUG): per edge `why` name and depth, with three origins
+/// told apart: a click on another area's block although an own-area face is allowed (`click own-face`), a click with no own-area
+/// face (`click forced`), and an edge from a temporary of another area (`temp`). `area_of[node]` = the node's area (u16::MAX: none).
+pub fn seam_table(m: &Model, g: &Graph, area_of: &[u16]) -> Vec<(String, usize)> {
+    let mut by: HashMap<String, usize> = HashMap::new();
+    for (b, ps) in g.preds.iter().enumerate() {
+        let ab = area_of.get(b).copied().unwrap_or(u16::MAX);
+        if ab == u16::MAX {
+            continue;
+        }
+        for &(a, w) in ps {
+            let aa = area_of.get(a as usize).copied().unwrap_or(u16::MAX);
+            if aa == u16::MAX || aa == ab {
+                continue;
+            }
+            let name = why::NAMES.get(w as usize).copied().unwrap_or("?");
+            let key = if matches!(g.nodes[a as usize], Step::Temp(..) | Step::Untemp(..)) {
+                format!("temp ({name})")
+            } else if w == why::CLICK {
+                let own = g.cell_of(b as u32).is_some_and(|i| {
+                    let c = m.cells[i as usize];
+                    let mask = click_mask(m, i);
+                    (0..6u8).any(|f| {
+                        mask & (1 << f) != 0
+                            && (if let Some(j) = m.at(add(c, FACES[f as usize])) {
+                                m.clickable(j)
+                                    && area_of.get(g.place[j as usize] as usize).copied()
+                                        == Some(ab)
+                            } else {
+                                f == 0 && c[1] == 0
+                            })
+                    })
+                });
+                if own {
+                    "click own-face".to_string()
+                } else {
+                    "click forced".to_string()
+                }
+            } else {
+                format!("{name} d{}", depth(w))
+            };
+            *by.entry(key).or_default() += 1;
+        }
+    }
+    let mut v: Vec<(String, usize)> = by.into_iter().collect();
+    v.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(&y.0)));
+    v
 }
 
 #[allow(clippy::too_many_arguments)]

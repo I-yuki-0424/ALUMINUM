@@ -128,6 +128,7 @@ fn split(
 }
 
 /// The per-area queues and the seams.
+#[derive(Clone)]
 pub struct Areas {
     pub n: usize,
     /// per area: its steps (graph nodes) in order

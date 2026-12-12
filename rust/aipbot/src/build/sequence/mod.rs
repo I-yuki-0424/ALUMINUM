@@ -464,7 +464,7 @@ pub struct Opts2 {
     pub equal: bool,
     /// re-partitions on the measured difficulty while the spread is over `SPREAD` (deep split only)
     pub rebalance: usize,
-    /// seam mitigation rounds (`schedule::prioritise`) while blocked time is over `BLOCKED` of the bot time
+    /// deadline rounds of the seam mitigation (`reorder`: list schedules of the whole queues) when blocked time is over `BLOCKED`
     pub prioritise: usize,
 }
 
@@ -481,8 +481,11 @@ impl Default for Opts2 {
 /// The targets the rounds aim for: difficulty spread (max - min) / mean, blocked share of the bots' busy time.
 pub const SPREAD: f64 = 0.10;
 pub const BLOCKED: f64 = 0.01;
-/// How far ahead in its queue a blocked bot looks for a step it may do (`schedule::list_order`).
-pub const LIST_WINDOW: usize = 256;
+/// Stance passes of the seam mitigation (`mitigate`; `PLAN2_MITIGATE` overrides).
+pub const MITIGATE: usize = 3;
+/// The stance pass may pull a step ahead of its queue head only within this many places after a step another area waits for
+/// (`fenced`; `PLAN2_FENCE` overrides, 0 = no fence).
+pub const FENCE: usize = 0;
 
 fn graph2(model: &edges::Model) -> edges::Graph {
     let mut graph = edges::base(model);
@@ -519,13 +522,19 @@ fn wants(
     for (a, q) in st.nodes.iter().enumerate() {
         let d = schedule::durations(m, &st.steps[a]);
         // the area's own timeline without waits: when the bot would reach the step if no other area held it up
+        // pillar blocks (no node) are charged to the next node of the area: the list schedule must see the whole bot time
         let mut t = 0.0;
+        let mut carry = 0.0;
         for (k, nd) in q.iter().enumerate() {
-            if let Some(nd) = nd {
-                want[*nd as usize] = t;
-                dur[*nd as usize] = d[k];
+            match nd {
+                Some(nd) => {
+                    want[*nd as usize] = t;
+                    dur[*nd as usize] = d[k] + carry;
+                    t += d[k] + carry;
+                    carry = 0.0;
+                }
+                None => carry += d[k],
             }
-            t += d[k];
         }
         let _ = sc;
     }
@@ -550,7 +559,10 @@ fn round2(
     schedule::Sched,
     (usize, usize),
 ) {
+    // wall: profiling only (PLAN2_DEBUG phase times)
+    let t0 = std::time::Instant::now();
     let mut graph = graph2(model);
+    let t_graph = t0.elapsed().as_secs_f64();
     let (area, split, cut) = if o.equal {
         let (a, s) = areas::equal(model, bots);
         (a, s, (0, 0))
@@ -563,14 +575,194 @@ fn round2(
     if std::env::var_os("PLAN2_DEBUG").is_some() {
         eprintln!("plan2 bots={bots} reclicked {reclicked}");
     }
+    let t_order = t0.elapsed().as_secs_f64();
     let ar = areas::queues(&graph, &order, &area, bots);
-    let st = stance::sequence(model, &graph, &order, &area, &ar, &split, threads);
+    if std::env::var_os("PLAN2_DEBUG").is_some() {
+        let area_of: Vec<u16> = ar.pos.iter().map(|p| p.0).collect();
+        let t = areas_deep::seam_table(model, &graph, &area_of);
+        let n: usize = t.iter().map(|x| x.1).sum();
+        eprintln!(
+            "plan2 bots={bots} cross-area edges {n} (queue seams {}): {t:?}",
+            ar.seam
+        );
+    }
+    let st = stance::sequence(
+        model,
+        &graph,
+        &order,
+        &area,
+        &fenced(&ar, fence_w()),
+        &split,
+        threads,
+    );
     let sc = schedule::simulate(model, &st.steps);
-    let _ = o;
+    if std::env::var_os("PLAN2_DEBUG").is_some() {
+        eprintln!(
+            "plan2 bots={bots} phases: graph {t_graph:.1}s areas+order {:.1}s stances+schedule {:.1}s",
+            t_order - t_graph,
+            t0.elapsed().as_secs_f64() - t_order
+        );
+    }
     (graph, order, area, split, st, sc, cut)
 }
 
-/// Seam mitigation (`schedule::prioritise`) on a planned round, up to `rounds` times while the bots wait more than `BLOCKED`.
+/// The seam mitigation without stances (cheap): list schedules of the whole queues (`schedule::list_sched`), first in the queue
+/// order, then by deadlines (a step another area waits for, and what it needs in its own area, moves up), up to `rounds` times
+/// while the finish falls. `dur` = per node its time in the planned round. Returns the order, its finish and blocked seconds.
+fn reorder(
+    g: &edges::Graph,
+    seq: &[u32],
+    area_of: &[u16],
+    bots: usize,
+    dur: &[f64],
+    rounds: usize,
+) -> (Vec<u32>, f64, f64) {
+    let mut best = schedule::list_sched(g, seq, area_of, bots, dur, None);
+    for _ in 0..rounds {
+        // the area's own timeline along the best order: when the bot would reach the step if nothing held it up
+        let mut want = vec![f64::INFINITY; g.nodes.len()];
+        let mut t = vec![0.0f64; bots];
+        for &x in &best.0 {
+            let a = area_of.get(x as usize).copied().unwrap_or(u16::MAX) as usize;
+            if a < bots {
+                want[x as usize] = t[a];
+                t[a] += dur.get(x as usize).copied().unwrap_or(0.0);
+            }
+        }
+        let key = schedule::deadlines(g, &best.0, &want, dur);
+        let c = schedule::list_sched(g, &best.0, area_of, bots, dur, Some(&key));
+        if c.1 + 1e-6 >= best.1 && c.2 + 1e-6 >= best.2 {
+            break;
+        }
+        if c.1 <= best.1 * 1.001 {
+            best = c;
+        } else {
+            break;
+        }
+    }
+    best
+}
+
+/// The planned round's node durations and the cheap estimate of its mitigated schedule (finish, blocked).
+fn estimate(
+    model: &edges::Model,
+    bots: usize,
+    r: &(
+        edges::Graph,
+        static_order::Order,
+        Vec<u16>,
+        areas::Split,
+        stance::Stances,
+        schedule::Sched,
+        (usize, usize),
+    ),
+    rounds: usize,
+) -> (Vec<u32>, f64, f64) {
+    let (_, dur) = wants(&r.0, &r.4, &r.5, model);
+    let area_of: Vec<u16> = r.4.areas.pos.iter().map(|p| p.0).collect();
+    reorder(&r.0, &r.1.seq, &area_of, bots, &dur, rounds)
+}
+
+/// The queues as the stance pass sees them: a step more than `w` places behind a step another area waits for gets a placeholder
+/// seam entry, so the stance pass (which pulls only steps with no seam ahead of the head) cannot run it before that awaited step
+/// (`stance.rs` takes `Areas::deps` for nothing else; the plan's seams are recomputed from the stance order). `w = 0`: unchanged.
+fn fenced(ar: &areas::Areas, w: usize) -> std::borrow::Cow<'_, areas::Areas> {
+    if w == 0 {
+        return std::borrow::Cow::Borrowed(ar);
+    }
+    let mut deps = ar.deps.clone();
+    for (a, q) in ar.queues.iter().enumerate() {
+        // the awaited indexes of this area, ascending: a step is fenced by the last awaited index before it
+        let mut aw: Vec<usize> = Vec::new();
+        for d in &ar.deps {
+            for &(b, i) in d {
+                if b as usize == a {
+                    aw.push(i as usize);
+                }
+            }
+        }
+        aw.sort_unstable();
+        aw.dedup();
+        let mut j = 0;
+        for (k, &nd) in q.iter().enumerate() {
+            while j < aw.len() && aw[j] < k {
+                j += 1;
+            }
+            // aw[j - 1] < k: the nearest awaited step before k
+            if j > 0 && k > aw[j - 1] + w && deps[nd as usize].is_empty() {
+                deps[nd as usize].push((a as u16, aw[j - 1] as u32));
+            }
+        }
+    }
+    std::borrow::Cow::Owned(areas::Areas {
+        n: ar.n,
+        queues: ar.queues.clone(),
+        pos: ar.pos.clone(),
+        deps,
+        seam: ar.seam,
+        chain: ar.chain,
+    })
+}
+
+fn fence_w() -> usize {
+    std::env::var("PLAN2_FENCE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(FENCE)
+}
+
+/// The global order a stance plan actually runs: every node by its start in the strict schedule (the stance pass reorders steps
+/// within an area), gates at the end of their last predecessor; ties keep the area's own sequence, then `seq`'s rank.
+fn stance_seq(
+    g: &edges::Graph,
+    seq: &[u32],
+    st: &stance::Stances,
+    sc: &schedule::Sched,
+    dur: &[f64],
+) -> Vec<u32> {
+    let nn = g.nodes.len();
+    let mut t = vec![f64::NAN; nn];
+    let mut pos = vec![u32::MAX; nn];
+    for (a, q) in st.nodes.iter().enumerate() {
+        for (k, nd) in q.iter().enumerate() {
+            if let Some(nd) = nd {
+                t[*nd as usize] = sc.start[a][k];
+                pos[*nd as usize] = k as u32;
+            }
+        }
+    }
+    let mut rank = vec![u32::MAX; nn];
+    for (k, &x) in seq.iter().enumerate() {
+        rank[x as usize] = k as u32;
+    }
+    // gates and nodes in no queue: in `seq` order (topological for the edges it honours), at the latest end of a predecessor
+    for &x in seq {
+        if !t[x as usize].is_nan() {
+            continue;
+        }
+        let mut v = 0.0f64;
+        for &(p, _) in &g.preds[x as usize] {
+            if rank[p as usize] < rank[x as usize] && !t[p as usize].is_nan() {
+                v = v.max(t[p as usize] + dur.get(p as usize).copied().unwrap_or(0.0));
+            }
+        }
+        t[x as usize] = v;
+    }
+    let mut out = seq.to_vec();
+    out.sort_by(|x, y| {
+        let (x, y) = (*x as usize, *y as usize);
+        t[x].total_cmp(&t[y])
+            // at equal times a gate goes first: its successors may start exactly when it completes
+            .then((pos[x] != u32::MAX).cmp(&(pos[y] != u32::MAX)))
+            .then(pos[x].cmp(&pos[y]))
+            .then(rank[x].cmp(&rank[y]))
+    });
+    out
+}
+
+/// Seam mitigation on a planned round: the order of `estimate`, then the stances and the strict schedule of it (the stance plan
+/// pulls ready steps of an area forward for locality, so the strict waits differ from the estimate); repeated from each new stance
+/// plan's durations up to `MITIGATE` times; the best strict finish is kept (blocked breaks near-ties within 1 %).
 #[allow(clippy::type_complexity)]
 fn mitigate(
     model: &edges::Model,
@@ -584,6 +776,7 @@ fn mitigate(
         schedule::Sched,
         (usize, usize),
     ),
+    est: Option<(Vec<u32>, f64, f64)>,
     rounds: usize,
     threads: usize,
 ) -> (
@@ -595,51 +788,83 @@ fn mitigate(
     schedule::Sched,
     (usize, usize),
 ) {
-    let (graph, mut order, area, split, mut st, mut sc, cut) = r;
     let dbg = std::env::var_os("PLAN2_DEBUG").is_some();
-    for round in 0..rounds {
-        if sc.blocked_share() <= BLOCKED {
-            break;
-        }
-        let mut improved = false;
-        // first the list schedule (a blocked bot takes the next ready step), then the deadlines
-        for how in ["list", "deadline"] {
-            let (want, dur) = wants(&graph, &st, &sc, model);
-            let seq = if how == "list" {
-                let area_of: Vec<u16> = st.areas.pos.iter().map(|p| p.0).collect();
-                schedule::list_order(&graph, &order.seq, &area_of, bots, &dur, LIST_WINDOW)
-            } else {
-                schedule::prioritise(&graph, &order.seq, &want, &dur)
-            };
-            if !schedule::consistent(&graph, &order.seq, &seq) {
-                if dbg {
-                    eprintln!("plan2 bots={bots} {how}: not a linear extension, dropped");
-                }
-                continue;
+    if r.5.blocked_share() <= BLOCKED || rounds == 0 {
+        return r;
+    }
+    let (graph, mut order, area, split, mut st, mut sc, cut) = r;
+    let forced0 = st.forced;
+    let mut est = est;
+    // the last tried plan (the next estimate starts from it even when it was not kept)
+    let mut cur: Option<(Vec<u32>, stance::Stances, schedule::Sched)> = None;
+    let iters: usize = std::env::var("PLAN2_MITIGATE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MITIGATE);
+    for it in 0..iters {
+        let (seq, ef, eb) = match est.take() {
+            Some(e) => e,
+            // every third pass: the global deadline sort of the kept plan (`schedule::prioritise`, the earlier mitigation)
+            None if it % 3 == 2 => {
+                let (want, dur) = wants(&graph, &st, &sc, model);
+                (
+                    schedule::prioritise(&graph, &order.seq, &want, &dur),
+                    f64::NAN,
+                    f64::NAN,
+                )
             }
-            let old = std::mem::replace(&mut order.seq, seq);
-            let ar2 = areas::queues(&graph, &order, &area, bots);
-            let st2 = stance::sequence(model, &graph, &order, &area, &ar2, &split, threads);
-            let sc2 = schedule::simulate(model, &st2.steps);
+            None => {
+                let (cs, cst, csc) = match &cur {
+                    Some((q, a, b)) => (q.as_slice(), a, b),
+                    None => (order.seq.as_slice(), &st, &sc),
+                };
+                let (_, dur) = wants(&graph, cst, csc, model);
+                let area_of: Vec<u16> = cst.areas.pos.iter().map(|p| p.0).collect();
+                let ss = stance_seq(&graph, cs, cst, csc, &dur);
+                let ss = if schedule::consistent(&graph, &order.seq, &ss) {
+                    ss
+                } else {
+                    cs.to_vec()
+                };
+                reorder(&graph, &ss, &area_of, bots, &dur, rounds)
+            }
+        };
+        if !schedule::consistent(&graph, &order.seq, &seq) {
             if dbg {
-                eprintln!(
-                    "plan2 bots={bots} {how} {round}: blocked {:.0} -> {:.0} finish {:.0} -> {:.0} forced {} -> {} stuck {}",
-                    sc.blocked_s_total, sc2.blocked_s_total, sc.finish_s, sc2.finish_s, st.forced, st2.forced, sc2.stuck
-                );
+                eprintln!("plan2 bots={bots} reorder {it}: not a linear extension, dropped");
             }
-            if sc2.stuck == 0
-                && st2.forced <= st.forced + st.forced / 10 + 5
-                && sc2.finish_s < sc.finish_s
-            {
-                st = st2;
-                sc = sc2;
-                improved = true;
-                break;
-            }
-            order.seq = old;
-        }
-        if !improved {
             break;
+        }
+        let kept = std::mem::replace(&mut order.seq, seq.clone());
+        let ar2 = areas::queues(&graph, &order, &area, bots);
+        let st2 = stance::sequence(
+            model,
+            &graph,
+            &order,
+            &area,
+            &fenced(&ar2, fence_w()),
+            &split,
+            threads,
+        );
+        order.seq = kept;
+        let sc2 = schedule::simulate(model, &st2.steps);
+        if dbg {
+            eprintln!(
+                "plan2 bots={bots} reorder {it}: estimate finish {ef:.0} blocked {eb:.0}; strict blocked {:.0} -> {:.0} finish {:.0} -> {:.0} forced {} -> {} stuck {}",
+                sc.blocked_s_total, sc2.blocked_s_total, sc.finish_s, sc2.finish_s, st.forced, st2.forced, sc2.stuck
+            );
+        }
+        let better = sc2.finish_s < sc.finish_s * 0.99
+            || (sc2.finish_s <= sc.finish_s * 1.01 && sc2.blocked_s_total < sc.blocked_s_total);
+        if sc2.stuck == 0 && st2.forced <= forced0 + forced0 / 10 + 5 && better {
+            // kept: the next estimate starts from it
+            order.seq = seq;
+            st = st2;
+            sc = sc2;
+            cur = None;
+        } else {
+            // not kept: the next pass starts from this plan's actual order
+            cur = Some((seq, st2, sc2));
         }
     }
     (graph, order, area, split, st, sc, cut)
@@ -700,7 +925,7 @@ pub fn make2_model(
     let mut cw: Vec<f64> = (0..model.cells.len() as u32)
         .map(|i| difficulty::cell_secs(&model, i))
         .collect();
-    let mut best: Option<(f64, _)> = None;
+    let mut best: Option<(f64, _, Option<(Vec<u32>, f64, f64)>)> = None;
     let rounds = if o.equal { 1 } else { 1 + o.rebalance };
     let mut prev: Option<Vec<u16>> = None;
     let (mut acc, mut cnt) = (vec![0.0f64; cw.len()], vec![0.0f64; cw.len()]);
@@ -784,10 +1009,25 @@ pub fn make2_model(
         }
         // the next round's weights: what each cell cost in this round (cells that cost nothing keep their prior)
         let next = attributed(&model, &r.4);
-        let better = best.as_ref().is_none_or(|(b, _)| sp < *b);
+        // the round is judged by its mitigated finish (cheap estimate): seam waits outrank the difficulty balance
+        let est = if o.equal {
+            None
+        } else {
+            Some(estimate(&model, bots, &r, o.prioritise))
+        };
+        let score = est.as_ref().map_or(sp, |e| e.1);
+        if std::env::var_os("PLAN2_DEBUG").is_some() {
+            if let Some(e) = &est {
+                eprintln!(
+                    "plan2 bots={bots} round estimate: finish {:.0} blocked {:.0}",
+                    e.1, e.2
+                );
+            }
+        }
+        let better = best.as_ref().is_none_or(|(b, _, _)| score < *b);
         let done = sp <= SPREAD;
         if better {
-            best = Some((sp, r));
+            best = Some((score, r, est));
         }
         if done {
             break;
@@ -801,11 +1041,38 @@ pub fn make2_model(
             }
         }
     }
-    let r = match best {
-        Some((_, r)) => r,
-        None => round2(&model, bots, &cw, None, o, threads),
+    let (r, est) = match best {
+        Some((_, r, e)) => (r, e),
+        None => (round2(&model, bots, &cw, None, o, threads), None),
     };
-    let (graph, order, area, split, st, sc, cut) = mitigate(&model, bots, r, o.prioritise, threads);
+    let (graph, order, area, split, st, sc, cut) =
+        mitigate(&model, bots, r, est, o.prioritise, threads);
+    if std::env::var_os("PLAN2_DEBUG").is_some() {
+        for l in schedule::top_waits(&st.steps, &sc, 12) {
+            eprintln!("plan2 final {l}");
+        }
+        // per top wait: where the awaited step stood in the queue before the stance pass, and where it stands now
+        let ar = areas::queues(&graph, &order, &area, bots);
+        let mut w: Vec<(f64, usize, usize)> = Vec::new();
+        for (a, v) in sc.wait.iter().enumerate() {
+            for (i, &x) in v.iter().enumerate() {
+                if x > 0.0 {
+                    w.push((x, a, i));
+                }
+            }
+        }
+        w.sort_by(|p, q| q.0.total_cmp(&p.0));
+        for &(x, a, i) in w.iter().take(8) {
+            for &(b, j) in &st.steps[a][i].deps {
+                let nd = st.nodes[b as usize][j as usize];
+                let pre = nd.map(|n| ar.pos[n as usize].1);
+                let own = st.nodes[a][i].map(|n| ar.pos[n as usize].1);
+                eprintln!(
+                    "plan2 final wait {x:.0}s: consumer {a}:{i} (queue pos {own:?}) source {b}:{j} (queue pos before stance {pre:?})"
+                );
+            }
+        }
+    }
     let secs = t.elapsed().as_secs_f64();
     let steps: usize = st.stats.iter().map(|s| s.steps).sum();
     let stances: usize = st.stats.iter().map(|s| s.stances).sum();
@@ -1141,6 +1408,40 @@ mod tests {
                 .any(|(_, _, f)| matches!(f, dry::Fault::Disturbed | dry::Fault::Outside)),
             "{:?}",
             dry.faults
+        );
+    }
+
+    /// The owner's rule: a bot held up by a neighbour's order is a planning fault. On CI-build with 4 bots the deep split's
+    /// modelled waits stay at most 10 % of the bots' busy time (2026-12-12: 60 % before the seam mitigation was fed the stance
+    /// plan's actual order; 7.7 % after), and the plan finishes no later than the equal split's.
+    #[test]
+    fn order_plan2_ci_build_blocked_share() {
+        let buf = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/CI-build.litematic"
+        ))
+        .unwrap();
+        let b = crate::work::jobs::litematic::read(&buf, false).unwrap();
+        let mk = make2(&b, 4, "dirt", 4);
+        eprintln!("PLAN2 {}", mk.line);
+        assert_eq!(mk.sched.stuck, 0, "{}", mk.line);
+        assert!(mk.sched.blocked_share() <= 0.10, "{}", mk.line);
+        let eq = make2_with(
+            &b,
+            4,
+            "dirt",
+            4,
+            Opts2 {
+                equal: true,
+                ..Default::default()
+            },
+        );
+        eprintln!("PLAN2 {}", eq.line);
+        assert!(
+            mk.sched.finish_s <= eq.sched.finish_s,
+            "deep {} equal {}",
+            mk.line,
+            eq.line
         );
     }
 }
