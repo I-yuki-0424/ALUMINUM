@@ -13,7 +13,9 @@
 # Env: PAR_PC=3 runs at once on the owner's PC (MSBENCH_ON=pc), PAR_VPS=2 on this VPS (a VPS run starts only while the 1-minute load is below VPS_LOAD=20; PAR_VPS=0: PC only);
 #      ONLY=<regex> only the files whose path (relative to DIR) matches; EXCLUDE=<regex> not those (e.g. EXCLUDE='^main-storage/');
 #      MS_SRC=$AIP_DATA/simci/repo-bpsurvey the VPS runs' own bench clone (msbench.sh MS_SRC: cloned from this checkout's repository, so an old clone's `origin` is never used); NO_BUILD=1 load and dry build only; AIPBOT=<binary> (default rust/aipbot/bin/aipbot, scripts/bot/ensure.sh builds it);
-#      DRY_S=600 time limit of each dry-build step (s); CAP_MAX=200 wall-minute cap of one build.
+#      DRY_S=600 time limit of each dry-build step (s); CAP_MAX=200 wall-minute cap of one build; GMIN_MAX=120 the most game minutes of one build;
+#      GOAL=1 also the early stop `below` (msbench GOAL_MIN = the run's GAME_MIN: after WARM_MIN=15 game minutes a build that cannot finish by then at its steady rate x 1.5 stops);
+#      TAGP=s the msbench tag prefix (<TAGP>p1.. on the PC, <TAGP>v1.. on the VPS: two surveys at once need different ones).
 # --table LABEL prints the results as an aligned table (and the class counts); --reclass LABEL recomputes every verdict from the run dirs (scripts/sim/bp_verdict.py).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -82,7 +84,7 @@ survey_one() {
   blocks=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("blocks", 0))' "$R/stats.json" 2>/dev/null || echo 0)
   box=$(python3 -I -c 'import json,sys; print("x".join(map(str, json.load(open(sys.argv[1])).get("box", []))))' "$R/stats.json" 2>/dev/null)
   if [ "$blocks" -lt 500 ]; then bots=1; elif [ "$blocks" -lt 5000 ]; then bots=4; else bots=12; fi
-  gmin=$(( blocks / (bots * 5) + 10 )); [ "$gmin" -le 120 ] || gmin=120
+  gmin=$(( blocks / (bots * 5) + 10 )); [ "$gmin" -le "${GMIN_MAX:-120}" ] || gmin=${GMIN_MAX:-120}
   cap=$(( gmin * 3 / 2 + 20 )); [ "$cap" -le "$CAP_MAX" ] || cap=$CAP_MAX
   # (1)+(2) the Rust reader and the dry build
   timeout "$DRY_S" "$AIPBOT" sequence static "$f" --bots "$bots" --out "$R/plan.txt" > "$R/static.txt" 2>&1; local src=$?
@@ -98,13 +100,13 @@ survey_one() {
     if [ "$ON" = pc ]; then
       # one PC start at a time, until it holds a slot (msbench-pc.sh ships the tree once per content: two shipping the same tree at once broke both)
       exec 7>"$OUT/pcstart.lock"; flock 7
-      MSBENCH_ON=pc MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
+      MSBENCH_ON=pc MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks ${BPS_GOAL:+GOAL_MIN=$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
       local mp=$!; until grep -q ' min: \|result in' "$R/err.txt" 2>/dev/null || ! kill -0 $mp 2>/dev/null; do sleep 5; done
       flock -u 7; exec 7>&-
       wait $mp; rc=$?
       local pco; pco=$(sed -n 's/^msbench-pc: result in \([^ ]*\) (exit.*/\1/p' "$R/err.txt" | tail -1); [ -n "$pco" ] && [ -f "$pco/msbench-fixed.log" ] && rlog=$pco/msbench-fixed.log
     else
-      MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt"; rc=$?
+      MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks ${BPS_GOAL:+GOAL_MIN=$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt"; rc=$?
       rlog=$(sed -n 's/^msbench: log \([^ ]*\) (wall.*/\1/p' "$R/err.txt" | tail -1)
     fi
     rline=$(grep '^MSBENCH ' "$R/line.txt" | tail -1)
@@ -131,8 +133,10 @@ worker() {
   done
 }
 pids=()
-for i in $(seq 1 "$PAR_PC"); do [ "$PAR_PC" -gt 0 ] || break; worker pc "sp$i" & pids+=($!); sleep 5; done
-for i in $(seq 1 "$PAR_VPS"); do [ "$PAR_VPS" -gt 0 ] || break; worker vps "sv$i" & pids+=($!); sleep 5; done
-[ ${#pids[@]} -gt 0 ] || worker vps sv1
+TAGP=${TAGP:-s}; [[ $TAGP =~ ^[a-z]{1,4}$ ]] || { echo "bpsurvey: TAGP must be 1-4 letters" >&2; exit 2; }
+[ "${GOAL:-0}" = 1 ] && export BPS_GOAL=1
+for i in $(seq 1 "$PAR_PC"); do [ "$PAR_PC" -gt 0 ] || break; worker pc "${TAGP}p$i" & pids+=($!); sleep 5; done
+for i in $(seq 1 "$PAR_VPS"); do [ "$PAR_VPS" -gt 0 ] || break; worker vps "${TAGP}v$i" & pids+=($!); sleep 5; done
+[ ${#pids[@]} -gt 0 ] || worker vps "${TAGP}v1"
 for p in "${pids[@]}"; do wait "$p"; done
 log "done: $(($(wc -l < "$RES") - 1)) lines in $RES"
