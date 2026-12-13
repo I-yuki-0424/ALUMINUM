@@ -4,48 +4,18 @@
 //! mine / place / nothing there, walk back). They run as [`super::brain::Kind::Op`] over the bot's work env ([`run`], from brain.rs
 //! `run_op`); their arguments are checked by [`check_args`] before the order is given (commands.js `_checkArgs`).
 //!
-//! Still 501, each with its reason ([`not_ported`]): `trades` / `trade` (bot/trade.js: the villager's merchant window, offers and the
-//! trade state machine are not ported to the Rust client) and `break_bedrock` (bot/bedrock.js: the exploit's frame, setting
-//! `bedrockExploit`, off by default).
+//! `come`, `expert_walk` and `expert_escape` are hidden aliases since unit console-commands (`go` {player}, `go` {x, y, z}, `surface`:
+//! catalog.rs [`super::catalog::canonical`]); their arguments are still checked here under the old name. trades / trade /
+//! break_bedrock were removed (catalog.rs REMOVED).
 
 use crate::proto::json::Json;
 use crate::skills::runner::j;
 use crate::work::bot::abyss;
-use crate::work::bot::env::{out_json, res_json, BotEnv};
+use crate::work::bot::env::{res_json, BotEnv};
 use crate::work::world::dimensions;
 
 /// The operator commands this module carries out.
-pub const OPS: [&str; 6] = [
-    "say",
-    "teleport",
-    "come",
-    "expert_walk",
-    "expert_escape",
-    "bridge",
-];
-
-/// The catalog's commands that stay unported, with why.
-pub const STAYS: [(&str, &str); 3] = [
-    (
-        "trades",
-        "bot/trade.js: the villager's merchant window and its offers are not ported to the Rust client",
-    ),
-    (
-        "trade",
-        "bot/trade.js: the villager's merchant window and the trade state machine are not ported to the Rust client",
-    ),
-    (
-        "break_bedrock",
-        "bot/bedrock.js: the bedrock exploit's frame is not ported (setting bedrockExploit, off by default)",
-    ),
-];
-
-/// The 501 message of a catalog command that stays unported (None: not one of them).
-pub fn not_ported(command: &str) -> Option<String> {
-    STAYS.iter().find(|(n, _)| *n == command).map(|(n, why)| {
-        format!("command {n} is not ported to BOT_RUNTIME=rust ({why}; docs/proposed/bot-rust/unit-a3d.md)")
-    })
-}
+pub const OPS: [&str; 3] = ["say", "teleport", "bridge"];
 
 /// common.js COORD
 const COORD: f64 = 29_999_000.0;
@@ -87,7 +57,7 @@ fn given(args: &Json) -> Vec<&'static str> {
         .collect()
 }
 
-fn xyz(args: &Json) -> Option<[i32; 3]> {
+pub(super) fn xyz(args: &Json) -> Option<[i32; 3]> {
     Some([
         int(args, "x").ok()?,
         int(args, "y").ok()?,
@@ -169,6 +139,53 @@ pub fn check_args(command: &str, args: &Json) -> Result<(), String> {
             let p = args.get("player");
             if !p.absent() && !p.str().is_some_and(player_ok) {
                 return Err("player name".into());
+            }
+        }
+        "go" => {
+            if let Some((k, _)) = args
+                .obj()
+                .iter()
+                .find(|(k, _)| !["x", "y", "z", "player", "dim"].contains(&k.as_str()))
+            {
+                return Err(format!(
+                    "unknown argument {}",
+                    k.chars().take(24).collect::<String>()
+                ));
+            }
+            let p = args.get("player");
+            if !p.absent() && !p.str().is_some_and(player_ok) {
+                return Err("player name".into());
+            }
+            let g = given(args);
+            if !g.is_empty() && g.len() != 3 {
+                return Err("give all of x, y, z or none".into());
+            }
+            if !p.absent() && !g.is_empty() {
+                return Err("give a player or x, y, z, not both".into());
+            }
+            for k in &g {
+                int(args, k)?;
+            }
+            let dim = args.get("dim");
+            if !dim.absent() {
+                if !dimensions::is_dim(dim.str()) {
+                    return Err("dim: overworld, nether, end, or a dimension id such as twilightforest:twilight_forest".into());
+                }
+                if g.len() != 3 {
+                    return Err(
+                        "dim goes with x, y, z (a player's dimension is read from the server)"
+                            .into(),
+                    );
+                }
+                dimensions::check_point(
+                    &dimensions::Point {
+                        dim: dimensions::canon(dim.str()),
+                        x: args.get("x").num().unwrap_or(0.0),
+                        y: args.get("y").num(),
+                        z: args.get("z").num().unwrap_or(0.0),
+                    },
+                    None,
+                )?;
             }
         }
         _ => {}
@@ -310,75 +327,11 @@ pub async fn run(env: &mut BotEnv, name: &str, args: &Json) -> Json {
                 Err(e) => refused(&format!("teleport needs RCON: {e}")),
             }
         }
-        "come" => come(env, args).await,
-        "expert_walk" => match xyz(args) {
-            Some(t) => env.expert_move(t).await,
-            None => res_json(false, Some("invalid_args"), Json::Null),
-        },
-        "expert_escape" => {
-            let t = xyz(args);
-            env.expert_escape(t).await
-        }
         "bridge" => work_over(env, args).await,
         other => refused(&format!(
             "{other} is not an operator command of this module"
         )),
     }
-}
-
-/// commands.js `come {player?}`: the named player, else the first player on the server who is not a bot, with a position; then the
-/// action layer's move_to to its cell.
-async fn come(env: &mut BotEnv, args: &Json) -> Json {
-    let no_pos = || {
-        res_json(
-            false,
-            Some("invalid_target"),
-            j::o(vec![(
-                "why",
-                j::s("no operator position (is the player online?)"),
-            )]),
-        )
-    };
-    let list = match env.rcon_cmd("list").await {
-        Ok(r) => r,
-        Err(e) => return refused(&format!("come needs RCON (the players' positions): {e}")),
-    };
-    let me = env.io.bot().session.state.username.clone();
-    let bots: Vec<String> = env
-        .work
-        .others
-        .as_ref()
-        .map(|f| f(&me).into_iter().map(|s| s.name).collect())
-        .unwrap_or_default();
-    let want = args.get("player").str();
-    let mut target = None;
-    for n in list_names(&list) {
-        let pick = match want {
-            Some(w) => n == w,
-            None => n != me && !bots.contains(&n),
-        };
-        if !pick {
-            continue;
-        }
-        let pos = match env.rcon_cmd(&format!("data get entity {n} Pos")).await {
-            Ok(r) => pos_of(&r),
-            Err(_) => None,
-        };
-        if pos.is_some() || want.is_some() {
-            target = pos;
-            break;
-        }
-    }
-    let Some(p) = target else {
-        return no_pos();
-    };
-    let a = j::o(vec![
-        ("x", j::i(p[0].into())),
-        ("y", j::i(p[1].into())),
-        ("z", j::i(p[2].into())),
-    ]);
-    let c = env.cancel.clone();
-    out_json(&env.execute("move_to", &a, c, None).await)
 }
 
 fn xz(c: [i32; 2]) -> Json {
@@ -679,13 +632,17 @@ mod tests {
     }
 
     #[test]
-    fn a3d_names_and_the_501_list() {
+    fn a3d_names_and_the_removed_list() {
         assert!(player_ok("Steve_99") && !player_ok("") && !player_ok("seventeen_chars_x"));
         assert!(item_ok("cobblestone") && item_ok("create:andesite_alloy") && !item_ok("Stone"));
-        for (c, _) in STAYS {
-            assert!(not_ported(c).is_some_and(|m| m.contains(c)));
+        // trades / trade / break_bedrock were 501 here; since unit console-commands they are removed (catalog.rs)
+        for (c, _) in super::super::catalog::REMOVED {
+            assert!(super::super::catalog::removed(c).is_some_and(|m| m.contains(c)));
             assert!(!OPS.contains(&c));
         }
-        assert_eq!(not_ported("say"), None);
+        // come / expert_walk / expert_escape are aliases now, not this module's commands
+        for c in ["come", "expert_walk", "expert_escape"] {
+            assert!(!OPS.contains(&c));
+        }
     }
 }

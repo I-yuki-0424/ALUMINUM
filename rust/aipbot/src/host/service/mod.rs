@@ -16,6 +16,7 @@ pub mod builder;
 mod catalog;
 pub mod clock;
 pub mod construct;
+mod go;
 mod inventory;
 pub mod litematica;
 pub mod operator;
@@ -944,7 +945,15 @@ impl Service {
     }
 
     fn run_command(&self, bots: Bots, command: &str, args: Json) -> Result<Json, Error> {
-        // the meta commands are the work layer's (journey, gather, bridge ...): not ported
+        if let Some(m) = catalog::removed(command) {
+            return Err(Error::invalid(m));
+        }
+        // the hidden aliases (catalog.rs): checked under the old name, run as the new command (come -> go, expert_walk -> go,
+        // expert_escape -> surface); the mirror keeps the name that was sent
+        operator::check_args(command, &args).map_err(Error::invalid)?;
+        let sent = command;
+        let (canon, args) = catalog::canonical(command, &args);
+        let command = canon.as_str();
         let ported = crate::skills::COMMANDS.contains(&command)
             || command == "stop"
             || OPS.contains(&command)
@@ -952,7 +961,7 @@ impl Service {
         if !ported {
             return Err(Error::new(
                 "not_ported",
-                operator::not_ported(command).unwrap_or_else(|| format!("command {command} is not ported to BOT_RUNTIME=rust (the work layer: src/work/service/commands.js)")),
+                format!("command {command} is not ported to BOT_RUNTIME=rust (the work layer: src/work/service/commands.js)"),
             ));
         }
         operator::check_args(command, &args).map_err(Error::invalid)?;
@@ -1036,7 +1045,8 @@ impl Service {
                 "deposit" | "withdraw" => ["x", "y", "z"]
                     .iter()
                     .all(|k| args.get(k).num().is_some_and(|v| v.fract() == 0.0)),
-                "build_bridge" | "surface" | "journey" | "gather" | "obtain" | "set_spawn" => true,
+                "go" | "build_bridge" | "surface" | "journey" | "gather" | "obtain"
+                | "set_spawn" => true,
                 _ => operator::OPS.contains(&command),
             };
             let skills_cmd = crate::skills::COMMANDS.contains(&command);
@@ -1065,7 +1075,7 @@ impl Service {
             let cancel = Cancel::default();
             r.cmd = Some(Cmd {
                 id: seq,
-                name: command.to_string(),
+                name: sent.to_string(),
                 args: args.clone(),
                 via: via.clone(),
                 status: "running",

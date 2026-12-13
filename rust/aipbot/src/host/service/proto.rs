@@ -166,41 +166,42 @@ pub const NOT_PORTED: [(&str, &str); 3] = [
     ),
 ];
 
-/// The console's command catalog (src/work/operator/catalog.js names, closed).
-pub const CATALOG: [&str; 33] = [
-    "activate",
-    "bridge",
-    "build_bridge",
-    "gather",
+/// The commands run_command accepts (closed): the console's list (catalog.rs VISIBLE) and its hidden aliases (catalog.rs HIDDEN).
+/// The removed ones (catalog.rs REMOVED) are refused with their reason.
+pub const CATALOG: [&str; 31] = [
+    // listed
+    "go",
+    "surface",
+    "stop",
     "mine",
     "place",
     "pour",
-    "tunnel",
-    "say",
-    "attack",
-    "craft",
-    "deposit",
-    "eat",
-    "equip",
+    "activate",
+    "build_bridge",
     "obtain",
-    "pickup",
-    "set_contents",
+    "craft",
     "smelt",
-    "toss",
-    "trade",
-    "trades",
+    "deposit",
     "withdraw",
-    "come",
-    "expert_escape",
-    "expert_walk",
-    "journey",
-    "look_at",
-    "move_to",
-    "stop",
-    "surface",
-    "break_bedrock",
-    "set_spawn",
+    "set_contents",
+    "equip",
+    "eat",
+    "toss",
+    "pickup",
+    "attack",
+    "say",
     "teleport",
+    "set_spawn",
+    // hidden aliases
+    "come",
+    "expert_walk",
+    "expert_escape",
+    "move_to",
+    "journey",
+    "gather",
+    "bridge",
+    "look_at",
+    "tunnel",
 ];
 
 /// The settings keys the host accepts (service/world.js setSettings plus what the harness assigns directly), with their type.
@@ -1261,7 +1262,15 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
                 _ => return Err(Error::invalid("bots: a list of bot names or \"all\"")),
             };
             let command = match get(o, "command").str() {
-                Some(c) if CATALOG.contains(&c) => c.to_string(),
+                Some(c) if CATALOG.contains(&c) => {
+                    debug_assert!(super::catalog::listed_or_hidden(c));
+                    c.to_string()
+                }
+                Some(c) if super::catalog::removed(c).is_some() => {
+                    return Err(Error::invalid(
+                        super::catalog::removed(c).unwrap_or_default(),
+                    ))
+                }
                 Some(c) => {
                     return Err(Error::invalid(format!(
                         "unknown command {}",

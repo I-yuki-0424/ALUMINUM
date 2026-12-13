@@ -110,7 +110,7 @@ impl WorkCtx {
 }
 
 /// The service's site registry as the work env reads it.
-fn op_sites(env: &BotEnv) -> crate::work::sites::Sites {
+pub(super) fn op_sites(env: &BotEnv) -> crate::work::sites::Sites {
     match &env.work.ws {
         Some(ws) => {
             let g = read(&ws.sites);
@@ -193,46 +193,7 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
                     &env.execute("move_to", args, env.cancel.clone(), None).await,
                 );
             };
-            let h = env.feet();
-            if aipcore::jsmath::hypot2(f64::from(h[0] - t[0]), f64::from(h[2] - t[2])) > TRAVEL_FAR
-            {
-                let r = env
-                    .travel(
-                        crate::nav::go::Target::cell(t),
-                        crate::nav::go::GoOpts::default(),
-                    )
-                    .await;
-                if r.get("ok").bool() == Some(true) {
-                    return j::o(vec![
-                        ("ok", j::b(true)),
-                        (
-                            "detail",
-                            j::o(vec![
-                                ("how", j::s("legs")),
-                                ("legs", r.get("legs").clone()),
-                                ("walked", r.get("walked").clone()),
-                            ]),
-                        ),
-                    ]);
-                }
-                if r.get("detail").get("stage").str() != Some("last step") {
-                    return r;
-                }
-            }
-            let r = crate::work::bot::climb::climb_to(env, t).await;
-            if r.get("ok").bool() == Some(true) {
-                return j::o(vec![
-                    ("ok", j::b(true)),
-                    (
-                        "detail",
-                        j::o(vec![
-                            ("how", r.get("how").clone()),
-                            ("levels", r.get("levels").clone()),
-                        ]),
-                    ),
-                ]);
-            }
-            r
+            walk_to(env, t).await
         }
         "deposit" | "withdraw" => {
             let o = env.exec_o(name, args.clone(), false, None, None).await;
@@ -274,6 +235,7 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
             ]);
             crate::work::bot::env::out_json(&env.run_o("bridge", a).await)
         }
+        "go" => super::go::go(env, args).await,
         "surface" => {
             env.travel(
                 crate::nav::go::Target::surface(),
@@ -293,11 +255,56 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
     }
 }
 
+/// The operator's walk to a cell in this dimension (commands.js move_to): legs past [`TRAVEL_FAR`] (env.travel), then the last step
+/// by climb.js `climbTo`. move_to's cell arm and `go` both walk this way.
+pub async fn walk_to(env: &mut BotEnv, t: [i32; 3]) -> Json {
+    let h = env.feet();
+    if aipcore::jsmath::hypot2(f64::from(h[0] - t[0]), f64::from(h[2] - t[2])) > TRAVEL_FAR {
+        let r = env
+            .travel(
+                crate::nav::go::Target::cell(t),
+                crate::nav::go::GoOpts::default(),
+            )
+            .await;
+        if r.get("ok").bool() == Some(true) {
+            return j::o(vec![
+                ("ok", j::b(true)),
+                (
+                    "detail",
+                    j::o(vec![
+                        ("how", j::s("legs")),
+                        ("legs", r.get("legs").clone()),
+                        ("walked", r.get("walked").clone()),
+                    ]),
+                ),
+            ]);
+        }
+        if r.get("detail").get("stage").str() != Some("last step") {
+            return r;
+        }
+    }
+    let r = crate::work::bot::climb::climb_to(env, t).await;
+    if r.get("ok").bool() == Some(true) {
+        return j::o(vec![
+            ("ok", j::b(true)),
+            (
+                "detail",
+                j::o(vec![
+                    ("how", r.get("how").clone()),
+                    ("levels", r.get("levels").clone()),
+                ]),
+            ),
+        ]);
+    }
+    r
+}
+
 /// travel.js FAR: farther than this the operator's move_to walks in legs (env.travel) before the last step.
 pub const TRAVEL_FAR: f64 = 56.0;
 
 /// The operator commands [`run_op`] carries out (the rest of the work layer's commands are not ported yet).
-pub const OPS: [&str; 9] = [
+pub const OPS: [&str; 10] = [
+    "go",
     "move_to",
     "deposit",
     "withdraw",
