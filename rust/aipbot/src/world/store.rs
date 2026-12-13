@@ -112,7 +112,7 @@ pub(crate) struct Col {
 #[inline]
 /// PIT_WATCH=x0,y0,z0,x1,y1,z1 (diagnostics, unit mineb-24): every state change the store applies inside that box goes to stderr with the
 /// time and the old and new state id. Off by default; nothing is decided from it.
-fn watch() -> Option<[i32; 6]> {
+pub fn watch() -> Option<[i32; 6]> {
     static V: std::sync::OnceLock<Option<[i32; 6]>> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
         let s = std::env::var("PIT_WATCH").ok()?;

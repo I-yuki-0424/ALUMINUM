@@ -761,6 +761,11 @@ impl Bot {
     }
     /// `bot.dig` with a dig time the caller already knows (a replay checks it against the recorded one first).
     pub fn dig_for(&mut self, cell: [i32; 3], wait_ms: f64, force: bool) {
+        if let Some(w) = crate::world::store::watch() {
+            if (w[0]..=w[3]).contains(&cell[0]) && (w[1]..=w[4]).contains(&cell[1]) && (w[2]..=w[5]).contains(&cell[2]) {
+                eprintln!("[watch-dig] {cell:?} force {force} from {:?}", self.act.body.entity.pos);
+            }
+        }
         let wall = self.act.at.wall;
         if let Some(d) = self.act.digger.start(
             &mut self.act.body,
