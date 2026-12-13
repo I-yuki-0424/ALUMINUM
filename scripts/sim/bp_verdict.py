@@ -16,6 +16,7 @@ Classes (first that holds):
   then, from the dominant reason among the job's tasks left (`[left]`):
   out_of_stock    "missing_item" (the supply had none: the stock or the kit lacks it)
   unreachable     "no stance" (no place to stand within reach of the cell)
+  pit_left        "left by the pit": clear / fill / seal cells of the site the pit stage gave up (rust/aipbot/src/build/job/stage.rs)
   unplaceable_state  "got <other block>", "refused", "orient", "no click": the block was tried and the world holds another state
   stall           tasks never tried ("place X: ?"): the job's order waited (state stalled)
   timeout         tasks never tried and the game time ran out (state done / below)
@@ -57,6 +58,7 @@ def first(pat, s, g=1):
 def bucket(why):
     w = why.lower()
     if 'missing_item' in w or 'stock' in w: return 'out_of_stock'
+    if 'left by the pit' in w: return 'pit_left'
     if 'no stance' in w or 'unreach' in w or 'no way' in w: return 'unreachable'
     if re.search(r'got minecraft:|refused|orient|no click|wrong state|unplace', w): return 'unplaceable_state'
     if re.search(r': \?( \(claimed\))?$', w): return 'untried'
@@ -116,7 +118,7 @@ else:
                 try: wh = json.loads(first(r'"wrongHas":(\{[^{}]*\})', log) or '{}')
                 except ValueError: wh = {}
             top = sorted(by.items(), key=lambda kv_: -kv_[1])
-            dom = next((b for b, _ in top if b in ('out_of_stock', 'unreachable', 'unplaceable_state')), None)
+            dom = next((b for b, _ in top if b in ('out_of_stock', 'unreachable', 'unplaceable_state', 'pit_left')), None)
             if dom and by[dom] * 4 >= sum(by.values()):     # a real refusal of at least a quarter of what is left wins over "never tried"
                 cls = dom
             elif by.get('untried') or by.get('other'):

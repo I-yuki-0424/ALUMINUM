@@ -6,11 +6,11 @@ The owner's 52 blueprints outside `main-storage/` were each loaded, dry-built an
 
 - **Built (7):** only small redstone lines of 21 to 57 blocks with one bot and no container contents: the five dropper lines, the 160 m/s line and the 1wt unloader.
 - **Not built:** nothing of 100 blocks or more was built.
-- **Containers:** no blueprint with container contents got them all right. Of all container stacks, 212 of 5 351 were right, and **none of the 316 renamed stacks** were.
+- **Containers:** only three small blueprints got all their stacks right: CommandLeo 19/19, Rt5h3-Etikle 3/3 and SelectiveShulker 1/1. Of the stacks judged, 212 of 5 351 were right, and **none of the 316 renamed stacks** were. The two XianyuMIS builds and Temp_Storage, which hold most of the renamed items, never reached the judge.
 - **Largest groups of failures:**
   - `unreachable` (16): `no stance`, no place to stand within reach of a cell.
   - `stall` (12): tasks never tried while the order waits, typically rails on observers, observers and bubble columns.
-  - `timeout` (9): the big ones could not finish in their game time.
+  - `timeout` (8): the big ones could not finish in their game time.
 - **Smaller groups:**
   - The two XianyuMIS builds use `pale_oak_trapdoor`, which 1.21.1 does not have.
   - The 530w world eater has a 536-long side, beyond the reader's 512.
@@ -35,8 +35,8 @@ The owner's 52 blueprints outside `main-storage/` were each loaded, dry-built an
   - Second pass (05:41): GAME_MIN at most 60 with `GOAL=1`, for XianyuMIS_lite, compact_bulk, Mechanists_DigSort_v6 and shulker-farm (and Compact Categorizer in the third pass). `GOAL=1` adds the bench's `below` early stop: after 15 game minutes, a build that cannot finish by GAME_MIN at 1.5 x its steady rate stops.
   - A third pass (`FORCE=1 LIST=`, same settings as the second) reran the three files whose PC job had died on the space in their name (fixed below): Full-Featured 1wt Unloader, Monica, Compact Categorizer.
   - Runs were split between the PC (`MSBENCH_ON=pc`, at most 3 at once) and the VPS (at most 2); outputs do not depend on the host.
-- **The verdict is the server's, never the builder's `placed`.** build_t.js asks the server about every cell of the box (`execute if block`) and, new in this unit, every stack of every container the blueprint fills: slot, item, count and custom name (`data get block ... Items`). It prints `[judge] stacks: right R/T renamed r/t`. The old contents judge compared only the containers the job had goals for, which skip every item with components (see `contents_wrong`).
-- The `bpm` column is msbench's `rate`: placed blocks per bot-minute over the whole run. The `dry faults` column is `faults (by kind)` from `sequence verify --whole` of the static order. `verify_timeout` means the dry build did not end within 600 s.
+- **The verdict is the server's, never the builder's `placed`.** build_t.js asks the server about every cell of the box (`execute if block`) and, new in this unit, every stack of every container the blueprint fills: slot, item, count and custom name (`data get block ... Items`). It prints `[judge] stacks: right R/T renamed r/t`. This counts **every** stack, not only the filters that MAIN-STORAGE-v1 requires (renamed filter items plus the plain items in the same filter slots); none of the 52 verdicts depends on the difference. The old contents judge compared only the containers the job had goals for, which skip every item with components (see `contents_wrong`).
+- The `bpm` column is msbench's `rate`: placed blocks per bot-minute over the whole run. The `dry faults` column is `faults (by kind)` from `sequence verify --whole` of the static order. The build itself ran the shipped builder (`MS_PLAN` unset), so dry faults are not the cause of a build's failure; they say whether the static plan would be sound. `verify_timeout` means the dry build did not end within 600 s.
 
 ## Harness changes made in this unit (the measurement fixes only)
 
@@ -97,7 +97,7 @@ The owner's 52 blueprints outside `main-storage/` were each loaded, dry-built an
 | 36 | anything-not-sorted/Global Reset Variable Loader.litematic | 1656 | 27x9x11 | 4 | done | 283 / 2673 | 71/689 | 92.0 | 4.11 | 192 (Disturbed:25,Final:1,NoClick:6,Outside:151,Spill:9) | **unreachable** |
 | 37 | anything-not-sorted/vincent-77-insto Unencoded Variable Temp Storage.litematic | 1754 | 8x11x31 | 4 | stalled | 390 / 2728 | 1/80 | 83.7 | 4.30 | 250 (Disturbed:51,NoClick:5,Outside:176,Refused:1,Spill:17) | **stall** |
 | 38 | etc/CI-build.litematic | 1908 | 16x320x16 | 4 | stalled | 571 / 81920 | 2/96 | 85.3 | 4.53 | 0 | **stall** |
-| 39 | anything-not-sorted/DigSort_V4-CL.litematic | 1913 | 25x34x18 | 4 | done | 557 / 15300 | 48/671 | 105.0 | 3.65 | 556 (Disturbed:66,Final:4,NoClick:9,Outside:446,Refused:3,Spill:28) | **timeout** |
+| 39 | anything-not-sorted/DigSort_V4-CL.litematic | 1913 | 25x34x18 | 4 | done | 557 / 15300 | 48/671 | 105.0 | 3.65 | 556 (Disturbed:66,Final:4,NoClick:9,Outside:446,Refused:3,Spill:28) | **pit_left** |
 | 40 | iron-farm/iron-farm-base.litematic | 2199 | 48x19x48 | 4 | stalled | 104 / 43776 | 0/0 | 57.6 | 7.18 | 21 (Disturbed:12,NoClick:1,Outside:8) | **unreachable** |
 | 41 | anything-not-sorted/100_item_memory_1.17.1.litematic | 2421 | 38x9x23 | 4 | done | 110 / 7866 | 0/0 | 120.0 | 5.07 | 0 | **unreachable** |
 | 42 | anything-not-sorted/Compact Categorizer Barrel Barebones.litematic | 3473 | 27x18x19 | 4 | below | 2543 / 9234 | 0/0 | 22.9 | 10.01 | 212 (Disturbed:23,Final:28,NoClick:14,Outside:143,Spill:4) | **timeout** |
@@ -164,11 +164,11 @@ Symptom: `placed` did not change for 5 game minutes while tasks waited untried (
 - **`bubble_column` as a block task** (8gt Water Stream: 23 tasks `place bubble_column`, never tried). A bubble column is water over soul sand or magma: its item is a water bucket (`rust/aipbot/src/build/state.rs:371`), but the pour waits behind the stalled rest. Lead: the order of `place bubble_column` tasks in the job.
 - **Container goals never served** (`contents hopper: ?`), seen in the 1.16 acaciachan sorter and Monica. See `contents_wrong`.
 
-### timeout: 9
+### timeout: 8
 
-Blueprints: Mechanists_DigSort_v6, compact_bulk_1_28_mil, Compact Categorizer Barrel Barebones, shulker-farm-endonly and Monica (state `below`); 1.84_Mil_Smart_Restock_Bulk, 1wABt SSI Chest Hall, DigSort_V4-CL and the 276w world eater (state `done`: game time over).
+Blueprints: Mechanists_DigSort_v6, compact_bulk_1_28_mil, Compact Categorizer Barrel Barebones, shulker-farm-endonly and Monica (state `below`); 1.84_Mil_Smart_Restock_Bulk, 1wABt SSI Chest Hall and the 276w world eater (state `done`: game time over).
 
-Symptom: still placing at the end. The steady rate of 4 to 7 blocks per bot-minute is far below what these sizes need: 14 401 blocks at 12 bots would need over 4 hours of game time. All of them also hold the stall and `no stance` reasons above, and DigSort_V4-CL has `left by the pit` 268.
+Symptom: still placing at the end. The steady rate of 4 to 7 blocks per bot-minute is far below what these sizes need: 14 401 blocks at 12 bots would need over 4 hours of game time. All of them also hold the stall and `no stance` reasons above.
 
 Leads: the builder's speed (docs/proposed/build-order/unit-limit-2.md, unit-loadcurve.md), then the two classes above. Repro: `ONLY='Monica'` (556 blocks, 4 bots, `below` at 35 game minutes).
 
@@ -194,7 +194,7 @@ The same reason appears in 17 other blueprints, for example:
 
 Lead: `rust/aipbot/src/build/supply.rs` (`toss_hook`) and `rust/aipbot/src/build/items.rs` (`tossed`, cause `toss`): why a bot tosses build items and does not pick them back up. Repro: `ONLY='iron-farm-34-nether-side'`.
 
-### contents_wrong: 1 (and in every blueprint with containers)
+### contents_wrong: 1 (and in nearly every blueprint with containers)
 
 Blueprint: 2x Speed SSI Filter: every cell right, stacks 2/20, renamed 0/8.
 
@@ -203,6 +203,10 @@ Across the survey, 212 of 5 351 stacks were right and 0 of 316 renamed ones. Two
 - **Goals left unserved.** Unnamed goals are mostly left untried at the end of the late stage (`contents hopper: ?`).
 
 Lead: the two `from_block_entity` and the supply of named items (an anvil step or a named stock). Repro: `ONLY='2x Speed'`.
+
+### pit_left: 1
+
+Blueprint: DigSort_V4-CL, with `parked: left by the pit` 268 and 272 wrong cells holding air. These are the site's clear / fill / seal cells that the pit stage gave up and parked. Global Reset Variable Loader (79) and Mechanists_DigSort_v6 (152) also hold this reason, behind `no stance` and untried tasks. Lead: `rust/aipbot/src/build/job/stage.rs` (the `park(&tr, "left by the pit")` branch near line 227). Repro: `ONLY='DigSort_V4'`.
 
 ### circuit_fired: 1
 
@@ -240,7 +244,7 @@ Lead: `scripts/t26/build_t.js` (Target and judge over the whole box, `--max-old-
 |---|---:|---:|---:|---|---:|
 | < 100 | 1 | 13 | 7 | stall 2, unreachable 2, circuit_fired 1, contents_wrong 1 | 10.6 |
 | 100 - 499 | 1 | 9 | 0 | stall 5, unreachable 4 | 8.2 |
-| 500 - 1 999 | 4 | 17 | 0 | unreachable 7, stall 5, timeout 3, out_of_stock 1, unplaceable_state 1 | 4.2 |
+| 500 - 1 999 | 4 | 17 | 0 | unreachable 7, stall 5, timeout 2, pit_left 1, out_of_stock 1, unplaceable_state 1 | 4.2 |
 | 2 000 - 4 999 | 4 | 3 | 0 | unreachable 2, timeout 1 | 7.2 |
 | 5 000 - 19 999 | 12 | 8 | 0 | timeout 5, unknown_item 2, unreachable 1 | 6.2 |
 | >= 20 000 | 12 | 2 | 0 | load_error 1, harness_error 1 | - |
@@ -259,8 +263,9 @@ Size is not the first limit. Up to about 2 000 blocks the failures are the class
 2. **The rail-observer wait and other never-tried tasks** (12): `rust/aipbot/src/build/machine.rs` `waits` + the rail support edge.
 3. **Container contents with components** (every blueprint with filters; 0 of 316 renamed right): `rust/aipbot/src/build/contents.rs` `from_block_entity`, and a supply of named items.
 4. **Tossed stock** (out of stock or missing_item in 18): `rust/aipbot/src/build/supply.rs` `toss_hook`.
-5. **Leftovers:** temporary blocks left standing (`air <- packed_mud` among the wrong cells of 27 blueprints) and `left by the pit` (`rust/aipbot/src/build/job/stage.rs`).
-6. **Limits:**
+5. **Leftovers:** temporary blocks left standing (`air <- packed_mud` among the wrong cells of 27 blueprints) and `left by the pit` (3 blueprints; `rust/aipbot/src/build/job/stage.rs`).
+6. **The judge's `built` rule:** it requires every container stack, not the filters only. A future blueprint with plain stock in its chests would fail on contents the owner does not require; `scripts/sim/bp_verdict.py` and `judgeStacks` should count the filter slots only (MAIN-STORAGE-v1).
+7. **Limits:**
    - `MAX_SIDE` 512 (530w);
    - newer-version items (pale_oak_trapdoor);
    - the harness's heap (Temp_Storage);
