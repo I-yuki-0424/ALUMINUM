@@ -756,6 +756,8 @@ pub struct BuildJob {
     pub strict_travel: HashSet<String>,
     /// ... and while it walks on after a strict walk failed (counted: `lineFreeDug`, `lineFreePlaced`)
     pub free_travel: HashSet<String>,
+    /// the line executor's bots on a kit trip: the fetch takes exactly the kit's counts (supply::FetchOpts::exact), not whole stacks
+    pub exact_take: HashSet<String>,
     ign: Option<(u64, Vec<TaskRef>)>,
     offer_at: f64,
     revive_at: f64,
@@ -922,6 +924,7 @@ impl BuildJob {
             own_block: false,
             mover_rules: HashSet::new(),
             strict_travel: HashSet::new(),
+            exact_take: HashSet::new(),
             free_travel: HashSet::new(),
             ign: None,
             offer_at: 0.0,

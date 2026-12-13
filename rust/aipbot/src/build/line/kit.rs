@@ -138,6 +138,24 @@ pub fn horizon<'a>(
     (out, steps)
 }
 
+/// The pack's kit as exact counts (the line executor's trip, `supply::FetchOpts::exact`): the window is `horizon`'s run of the next steps,
+/// and each item of the window is asked for as the TOTAL its steps use (no whole-stack top-up: a kind the stock holds in one stack is
+/// not emptied by the first bot that asks). Items outside the window are never asked for; items the pack already holds enough of are
+/// left out. Returns the list (first-use order) and the number of steps covered.
+pub fn window<'a>(
+    items: &[Option<&'a str>],
+    have: &dyn Fn(&str) -> f64,
+    stack: &dyn Fn(&str) -> f64,
+    slots: usize,
+) -> (List, usize) {
+    let (_, covered) = horizon(items.iter().copied(), have, stack, slots);
+    let out = first_use(items[..covered.min(items.len())].iter().copied())
+        .into_iter()
+        .filter(|(it, u)| *u > have(it))
+        .collect();
+    (out, covered)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,5 +250,30 @@ mod tests {
         let k = split(&[("diamond_pickaxe".into(), 3.0)], &st, 2, 5);
         assert_eq!(k.boxes.len(), 2);
         assert_eq!(k.boxes[0], vec![("diamond_pickaxe".into(), 3.0)]);
+    }
+
+    #[test]
+    fn build_line_kit_window_exact_counts() {
+        // 3 slots: the window covers steps whose extra stacks fit; counts are what the window uses, not whole stacks, and the kinds
+        // after the window (gold) are not asked for
+        let steps = [
+            Some("sticky_piston"),
+            Some("sticky_piston"),
+            Some("dirt"),
+            None,
+            Some("sticky_piston"),
+            Some("stone"),
+            Some("gold_block"),
+        ];
+        let have = |it: &str| if it == "dirt" { 5.0 } else { 0.0 };
+        let (l, covered) = window(&steps, &have, &st, 2);
+        assert_eq!(covered, 6);
+        assert_eq!(
+            l,
+            vec![("sticky_piston".to_string(), 3.0), ("stone".to_string(), 1.0)]
+        );
+        // everything held: nothing asked
+        let all = |_: &str| 64.0;
+        assert_eq!(window(&steps, &all, &st, 0).0, Vec::new());
     }
 }
