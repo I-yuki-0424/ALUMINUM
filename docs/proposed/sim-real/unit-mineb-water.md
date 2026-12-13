@@ -179,3 +179,41 @@ Nothing happens when the box holds no water. r6 (`m24-r6g`) now passes: the end 
 box drained (wetAfter 0). The box was then clean after two more end rounds (boxLeft 0), at 213 game min.
 
 Code outside the pit is diagnostics only and is off unless `PIT_WATCH` is set (`world/store.rs`, `skills/mod.rs`, `bot.rs`).
+
+### Result: sweep `m24-full1` on cc96bafb (the 30 lines of `mtd-b`'s plan.in, CAP 90 wall min, host load 100-250)
+
+**mine_b: 24/30** (80 %, Wilson 63-90 %), against 23/30 in `mtd-b`. r6 is won, and every line that passed in `mtd-b` still passes.
+`[det]` differs from `mtd-b` on s000, s002 (both still pass), s015 (still fails) and r6. Still failing: s010, s014, s015, s017, t4, t6 (causes as above).
+
+| line | mtd-b (3d3f1a45) | m24-full1 (cc96bafb) | game s |
+|---|---|---|---|
+| mine_b-s000 | 1/1 | 1/1 | 6893 |
+| mine_b-s001 | 1/1 | 1/1 | 5580 |
+| mine_b-s002 | 1/1 | 1/1 | 7865 |
+| mine_b-s003 | 1/1 | 1/1 | 5776 |
+| mine_b-s004 | 1/1 | 1/1 | 7056 |
+| mine_b-s005 | 1/1 | 1/1 | 5110 |
+| mine_b-s006 | 1/1 | 1/1 | 5740 |
+| mine_b-s007 | 1/1 | 1/1 | 5386 |
+| mine_b-s008 | 1/1 | 1/1 | 8136 |
+| mine_b-s009 | 1/1 | 1/1 | 5758 |
+| mine_b-s010 | 0/1 | 0/1 | 14418 |
+| mine_b-s011 | 1/1 | 1/1 | 7948 |
+| mine_b-s012 | 1/1 | 1/1 | 9652 |
+| mine_b-s013 | 1/1 | 1/1 | 5308 |
+| mine_b-s014 | 0/1 | 0/1 | 14418 |
+| mine_b-s015 | 0/1 | 0/1 | 14418 |
+| mine_b-s016 | 1/1 | 1/1 | 8194 |
+| mine_b-s017 | 0/1 | 0/1 | 14418 |
+| mine_b-s018 | 1/1 | 1/1 | 5830 |
+| mine_b-s019 | 1/1 | 1/1 | 7816 |
+| real-mnb-q4 | 1/1 | 1/1 | 5688 |
+| real-mnb-q5 | 1/1 | 1/1 | 4612 |
+| real-mnb-q6 | 1/1 | 1/1 | 6168 |
+| real-mnb-r4 | 1/1 | 1/1 | 6288 |
+| real-mnb-r5 | 1/1 | 1/1 | 7846 |
+| real-mnb-r6 | 0/1 | 1/1 | 12762 |
+| real-mnb-s5 | 1/1 | 1/1 | 5592 |
+| real-mnb-t4 | 0/1 | 0/1 | 14418 |
+| real-mnb-t5 | 1/1 | 1/1 | 4822 |
+| real-mnb-t6 | 0/1 | 0/1 | 14418 |
