@@ -263,3 +263,49 @@ Files: `rust/aipbot/src/build/job/claim.rs` (`claim`, the candidate scoring and 
 - `task_gross` rerun: `simci-*-5870ebd0-msbb12/`.
 - Frozen runs before the fix (tree `03534467`): `simci-1213-1733-03534467-msbb12/`, `-msbb48/`, `-msbb64/`, and the PC's `simci-1213-165*-661fd28d-msbb{12,64}` on the PC.
 - Proof runs: `simci-1213-1655-0a264f9c-msbb4-rd2ea/` (main) and `simci-1213-1705-03534467-msbb4-rd2ea/` (names).
+
+## The 300-minute run
+
+**Outcome: not finished. The run stopped early (`state=below`) at 15.5 game minutes, with a projected finish at minute 1,425.** That is a valid, reported outcome, not a pass of the check (`state=finished`, `game_min <= 300`).
+
+Run (2026-12-14, PC, one piece, no tuning, main at 8238e215, run id `1214-023932-b12`, checkpoint of that name on the PC):
+
+```bash
+export MS_LITEMATIC=/mnt/data/forgeaip-play/schematics/main-storage/mainstorage-Original-ver1.litematic
+MSBENCH_ON=pc BOTS=12 GAME_MIN=300 GOAL_MIN=300 CAP=240 scripts/sim/msbench.sh
+```
+
+N\* = 12 (the limiter sections above change no crew size: limit-1 and limit-2 improve the output at 12 bots, not the choice of N\*). Result line:
+`MSBENCH bots=12 game_min=15.5 placed=1590 right=7460527 rate=8.57 ... wall_s=438 speed=2.12 state=below steady=17.68 startup_s=480 projected_min=1425.2 ckpt=1214-023932-b12`
+(`rate` and `steady` are per bot). The `[early]` line: `right=7460527/7761177 rate=212.14 projected_min=1425.2: 299060 blocks to place in 284.5 game min at 212.1/min x 1.5`.
+
+**Measured rate.** 212 blocks per game minute for the crew (1,590 placed in the 7.5 game minutes after the first placement at minute 8.0), against the 1,002 the goal needs: a factor of 4.7. Required with the margin 1.5: 1,577 per minute at the stop.
+
+**Crew output over time** (placed, cumulative, from the `[progress]` samples; the survey of the 7.76 M cells took 6 game min, the first placement is at 8.0):
+
+| game min | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 15.5 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| placed | 62 | 234 | 481 | 713 | 993 | 1,209 | 1,469 | 1,590 |
+| per minute | | 172 | 247 | 232 | 280 | 216 | 260 | 242 |
+
+The output rises from about 170 to 250-280 per minute and is still rising when the run stops, so a later steady rate would be somewhat higher than 212, but not four times higher. (Unit-loadcurve measured 180 per minute steady at 12 bots in the 30-minute runs.) 299,060 blocks were still to place (`total - right` of the survey; 291,713 `place` tasks, 3,811 scaffolds, 198 pours). The builder reported no cells as not placeable at the stop (stats `unaccounted`: 17 powered rails; 957 `failed` attempts, 401 temporary blocks removed).
+
+**Speed and wall time.** 438 s wall for 15.5 game minutes = speed 2.12 (the survey minutes are cheap; the build phase is slower). Extrapolated with the loadcurve speed of 1.15 at 12 bots, the 300 minutes would need about 4.3 wall hours, but the rate says the build would not be done before minute 1,425. The early stop ended the run after 7.3 wall minutes of work instead of hours. No piece needed `RESUME`; the judge step (`REGIONS=R4 BOTS_LIST=4 JUDGE=1 scripts/sim/msbench-set.sh run5h-judge`) is only for a finished run and was not run.
+
+**Time table** (bot seconds, 12 bots x 15.5 game min = 11,160 bot s, whole run):
+
+| item | bot s | share |
+| --- | --- | --- |
+| supply_wait (start-up, before the survey ends) | 4,185 | 38 % |
+| trip (supply trips) | 1,544 | 14 % |
+| place | 1,208 | 11 % |
+| idle | 818 | 7 % |
+| walk (up 1,274 and down 77 are parts of the task gross 3,640) | 685 | 6 % |
+| supply_read | 380 | 3 % |
+| spawn | 213 | 2 % |
+| evacuate | 165 | 1 % |
+| untemp, settle, peer, handover, dig, ground | 45, 45, 22, 20, 7, 5 | 1 % |
+
+The largest item overall is the start-up wait for the survey (a one-off, 8 game minutes). After the first placement the largest item is **supply trips**: 1,544 bot s against 1,208 for placing, i.e. a bot spends more time fetching than placing, and `walk`+`idle` add another 1,503. These are the limiters 1 and 2 above.
+
+**Verdict.** With the builder of main 8238e215 the whole main storage cannot be built in 300 game minutes by 12 bots: 212 blocks per minute give a projected finish of about 1,425 game minutes. The next step is to raise the crew output per game minute (supply trips first), not to run longer.
