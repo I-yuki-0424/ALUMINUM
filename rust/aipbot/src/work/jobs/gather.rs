@@ -115,6 +115,19 @@ fn mark_dead(env: &BotEnv, c: [i32; 3]) {
 
 /// gather.js `find(bot, spec, radius, skip)`: candidates, exposed first, then nearest (from the eyes at 1.6).
 pub fn find(env: &BotEnv, spec: &Spec, radius: i64, skip: &[[i32; 3]]) -> Vec<Cand> {
+    find_with(env, spec, radius, radius as i32, 256, skip)
+}
+
+/// [`find`] over `dy` blocks up and down, at most `max` hits (in the scan's order, chunk by chunk: the quarry takes them all within a
+/// flat slab, as the first 256 of a pit's own chunks were all inside its box, unit mineb-last).
+pub fn find_with(
+    env: &BotEnv,
+    spec: &Spec,
+    radius: i64,
+    dy: i32,
+    max: usize,
+    skip: &[[i32; 3]],
+) -> Vec<Cand> {
     let me = env.io.bot().act.body.entity.pos;
     let hits = {
         let b = env.io.bot();
@@ -124,7 +137,7 @@ pub fn find(env: &BotEnv, spec: &Spec, radius: i64, skip: &[[i32; 3]]) -> Vec<Ca
             let n = crate::skills::world::state_name(reg, s);
             want.iter().any(|x| x == n)
         };
-        find_states(&mut w, me, radius as i32, &mut pred, 256, radius as i32)
+        find_states(&mut w, me, radius as i32, &mut pred, max, dy)
     };
     let mut out = Vec::new();
     for p in hits {
@@ -544,8 +557,14 @@ pub async fn gather_away(
                 ]),
             );
         }
-        let mut every = find(env, &spec, radius, &skip);
-        every.retain(|c| !in_away(away, c.c));
+        let every = if away.is_some() {
+            let mut e = find_with(env, &spec, radius, 6, usize::MAX, &skip);
+            e.retain(|c| !in_away(away, c.c));
+            e.truncate(256);
+            e
+        } else {
+            find(env, &spec, radius, &skip)
+        };
         let reach = (via == Via::Obtain).then(|| reach_of(env));
         let all: Vec<Cand> = match &reach {
             Some(r) => {
