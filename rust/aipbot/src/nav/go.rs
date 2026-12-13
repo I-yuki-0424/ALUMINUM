@@ -477,6 +477,18 @@ pub async fn tidy(env: &mut dyn Env, reach: f64) -> Tidied {
             t.remove(&dim, c);
             continue;
         }
+        // unit mineb-24: a movement block with water or lava beside or above it holds that fluid back now (a bridge laid on a lake's
+        // surface: T26 mine_b r6's ring cell -481,62,23 under a lily pad, broken here after the pit's end and the lake ran down the finished
+        // box). It stays, registered, as the pit's own seals do.
+        if [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]
+            .iter()
+            .any(|d| matches!(kind_at(env, [c[0] + d[0], c[1] + d[1], c[2] + d[2]]), K::Water | K::Liquid))
+        {
+            if std::env::var("PIT_TRACE").is_ok_and(|v| v == "1") {
+                eprintln!("[pit-trace] tidy keeps {},{},{} ({}): fluid beside it", c[0], c[1], c[2], r.kind);
+            }
+            continue;
+        }
         let p = env.io().bot().act.body.entity.pos;
         let (x, y, z) = (f64::from(c[0]), f64::from(c[1]), f64::from(c[2]));
         let under = c[1] == f[1] - 1
