@@ -8,7 +8,8 @@
 # same node container as on the VPS, (4) polls it, then brings back the MSBENCH line (stdout, exit code as msbench.sh) and the logs to $AIP_DATA/t26/out/msbench-pc/<job>/.
 # Several benches at once: a bench takes one of THREADS / CI_CPUS slots (flock files on the PC) and waits for a free one. The first bench of a tree builds it (one at a time, under
 # msbench.sh's src.lock); the next ones find the binaries current.
-# Env as msbench.sh (MS_LITEMATIC required: the VPS path; BOTS GAME_MIN REGION CAP BENCH_ENV CI_CPUS CI_MEM MS_VIEW), plus: MSBENCH_PC_THREADS=14 (the PC's budget: threads of all running
+# Env as msbench.sh (MS_LITEMATIC required: the VPS path; BOTS GAME_MIN REGION CAP BENCH_ENV CI_CPUS CI_MEM MS_VIEW RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; the
+# checkpoints stay on the PC, so RESUME a PC run on the PC; its harness.json comes back with the result), plus: MSBENCH_PC_THREADS=14 (the PC's budget: threads of all running
 # benches; the owner's 2026-12-12 limit), MSBENCH_PC_DATA=/root/aip/data (the PC's AIP_DATA), FORGEAIP_PC / FORGEAIP_PC_KEY (pc-lib.sh). Bench time on the PC is counted from its slot, not
 # from the call. stderr: progress; the logs: $OUT/msbench-fixed.log (the test), err (msbench.sh's stderr), outer (this script's remote part).
 set -uo pipefail
