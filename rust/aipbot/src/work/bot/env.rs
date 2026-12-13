@@ -2204,6 +2204,50 @@ impl ScriptEnv for BotEnv {
             Res::of(&crate::work::jobs::gather::gather(self, target, count, radius, via).await)
         }))
     }
+    fn quarry<'a>(&'a mut self, count: i64, radius: i64) -> Option<Step<'a, Res>> {
+        let b = self
+            .within
+            .as_ref()
+            .and_then(|b| crate::work::jobs::pit::PitBox::of(b).ok())?;
+        let via = if self.work.settings.stack_jobs {
+            crate::work::jobs::gather::Via::Command
+        } else {
+            crate::work::jobs::gather::Via::Raw
+        };
+        // never the box's columns (the layers the pit is judged on); dry cells only (gather skips a block beside a fluid)
+        let away = Some((b.x0, b.z0, b.x1, b.z1));
+        Some(Box::pin(async move {
+            // the mine instruction refuses every block past the box's ring of two (`refusal`, outside the work area): for the quarry
+            // the work area reaches as far as it looks; the box's own columns stay out (`away`)
+            let start = self.feet();
+            let old = self.rules.clone();
+            let mut wide = (*old).clone();
+            if let Some(mb) = wide.mine_box.as_mut() {
+                let r = radius as i32;
+                (mb.x0, mb.x1, mb.z0, mb.z1, mb.top) =
+                    (mb.x0 - r, mb.x1 + r, mb.z0 - r, mb.z1 + r, mb.top + 8);
+            }
+            self.rules = Arc::new(wide);
+            let mut last = j::o(vec![]);
+            for t in ["cobblestone", "dirt"] {
+                last =
+                    crate::work::jobs::gather::gather_away(self, t, count, radius, via, away).await;
+                if last.get("ok").bool() == Some(true) {
+                    break;
+                }
+            }
+            self.rules = old;
+            // back where it set out: the unit's stations are near there (from 16 blocks out every walk to them failed and the post
+            // was given up, r6); the server's lift back is refused in survival
+            let o = GoOpts {
+                near: Some(1.0),
+                near_y: Some(1.0),
+                ..GoOpts::default()
+            };
+            let _ = self.travel(Target::cell(start), o).await;
+            Res::of(&last)
+        }))
+    }
     fn leave_pit<'a>(&'a mut self) -> Option<Step<'a, Res>> {
         // exit.js leavePit with the pit job's box (`within`); a script outside a pit job has none ("not in a pit job")
         let b = self

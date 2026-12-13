@@ -246,6 +246,9 @@ pub async fn run_unit(
         fill_dim,
     };
     let res = ur.run(env).await;
+    if ok_of(&res) {
+        lk(st).dug = true;
+    }
     live_objects(res, &ur.r)
 }
 
@@ -306,14 +309,16 @@ impl<'p> UnitRun<'p> {
         }
     }
     fn fail(&self, env: &dyn PitEnv, res: &Json, c: C3, stage: &str) -> Json {
-        let d = detail_with(
-            res,
-            vec![
-                ("cell", xyz(c)),
-                ("block", j::opt_s(env.name(c[0], c[1], c[2]).as_deref())),
-                ("stage", j::s(stage)),
-            ],
-        );
+        let mut more = vec![
+            ("cell", xyz(c)),
+            ("block", j::opt_s(env.name(c[0], c[1], c[2]).as_deref())),
+            ("stage", j::s(stage)),
+        ];
+        // unit mineb-last: a shortage before any unit was dug (the host's fetch script quarries fill blocks only then)
+        if reason_of(res) == Some("missing_item") && !self.st().dug {
+            more.push(("fresh", j::b(true)));
+        }
+        let d = detail_with(res, more);
         let mut o = vec![("ok", j::b(false))];
         o.push(("reason", res.get("reason").clone()));
         if res.get("reason").absent() {
@@ -716,6 +721,11 @@ impl<'p> UnitRun<'p> {
                                             ),
                                         ),
                                         ("fill", xyz(up)),
+                                        // unit mineb-last: what fills (the pit's fetch script takes or quarries these)
+                                        (
+                                            "tried",
+                                            j::a(SEAL_ITEMS.iter().map(|s| j::s(s)).collect()),
+                                        ),
                                     ]),
                                 );
                                 CellRes::Fail(self.fail(env, &res, c, "fill_above"))

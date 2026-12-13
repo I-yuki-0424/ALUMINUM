@@ -843,6 +843,8 @@ pub struct PitState {
     /// TASK-20261213-097 (unit mineb-water): a fill or seal of this job ran out of blocks (`missing_item`); from then on the pit keeps a
     /// larger stock of dug stone to fill water with ([`stone_cap`], the janitor's keep through `Job::upkeep_policy`). Sticky.
     pub short: bool,
+    /// Unit mineb-last: a unit of this job ended ok (before that a fill short of blocks quarries them: nothing dug gives any)
+    pub dug: bool,
 }
 
 /// TASK-20261213-097 (unit mineb-water): how many of a cheap dug block the expert's drop sweep and the janitor keep (`max` = the keep).
