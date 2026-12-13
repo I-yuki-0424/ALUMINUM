@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::time::Instant;
 
 /// The parts. Path search = the four searches (walk A*, walk reach, nav A*, crew search).
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 19] = [
     "walkPlan",
     "walkReach",
     "navSearch",
@@ -21,9 +21,14 @@ pub const NAMES: [&str; 14] = [
     "widen",
     "way",
     "survey",
-    "drive",
-    "jobOther",
-    "spare",
+    "claimPre",
+    "claimKeys",
+    "claimUntemp",
+    "claimScan",
+    "claimDoable",
+    "claimSeeds",
+    "runTurns",
+    "snapshot",
 ];
 pub const WALK_PLAN: usize = 0;
 pub const WALK_REACH: usize = 1;
@@ -36,9 +41,14 @@ pub const CLAIM_NEXT: usize = 7;
 pub const WIDEN: usize = 8;
 pub const WAY: usize = 9;
 pub const SURVEY: usize = 10;
-pub const DRIVE: usize = 11;
-pub const JOB_OTHER: usize = 12;
-pub const SPARE: usize = 13;
+pub const CLAIM_PRE: usize = 11;
+pub const CLAIM_KEYS: usize = 12;
+pub const CLAIM_UNTEMP: usize = 13;
+pub const CLAIM_SCAN: usize = 14;
+pub const CLAIM_DOABLE: usize = 15;
+pub const CLAIM_SEEDS: usize = 16;
+pub const RUN_TURNS: usize = 17;
+pub const SNAPSHOT: usize = 18;
 const N: usize = NAMES.len();
 
 #[cfg(not(target_arch = "wasm32"))]
