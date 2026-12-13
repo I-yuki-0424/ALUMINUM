@@ -35,6 +35,8 @@ No RCON: `players` and `map_refresh` answer 503.
 `players` (N+1 RCON round trips, up to 15 s each), `map_index`, `map_region` (a region decode: tens to hundreds of ms) and `map_refresh` (`save-all flush`
 waits for the disk) run on a worker thread of their own, as the Litematica preview does (`socket.rs`: at most 4 at once, more answer `unavailable`), so the
 console's other requests on the same connection (metrics, views) are not held behind them. `surface` stays inline: one chunk read.
+remote_where.js asks `map_region` one at a time (a promise tail, as maps.js queued its worker decodes), so the Map page's three parallel tile loads
+never use more than one of those slots; a `top` that is no integer (the route's `Number('abc')`) is refused there with 400 as maps.js refused it.
 
 ## Reply size of one region
 

@@ -370,21 +370,74 @@ mod tests {
         .is_ok());
     }
 
-    #[test]
-    fn console_where_surface_arguments() {
-        let cfg = super::super::Config::from_args(&[
+    /// A service on a fresh data dir, with `--world` when given.
+    fn svc_with(tag: &str, world: Option<&str>) -> Arc<Service> {
+        let d = std::env::temp_dir().join(format!("console_where_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("data dir");
+        let mut args: Vec<String> = vec![
             "--socket".into(),
-            "/tmp/x.sock".into(),
+            d.join("h.sock").display().to_string(),
             "--data".into(),
-            std::env::temp_dir()
-                .join("console_where_svc")
-                .display()
-                .to_string(),
+            d.display().to_string(),
             "--server".into(),
             "127.0.0.1:1".into(),
-        ])
-        .expect("config");
-        let svc = Service::new(cfg).expect("service");
+        ];
+        if let Some(w) = world {
+            args.extend(["--world".into(), w.into()]);
+        }
+        let cfg = super::super::Config::from_args(&args).expect("config");
+        Service::new(cfg).expect("service")
+    }
+
+    /// The whole path of a request line (parse, handle, the console methods) with `--world` on the fixture: the reply line of one full region.
+    #[test]
+    fn console_where_region_over_the_socket_path() {
+        let w = format!("{}/tests/fixtures/mca", env!("CARGO_MANIFEST_DIR"));
+        let svc = svc_with("sock", Some(&w));
+        let line = super::super::socket::answer(
+            &svc,
+            r#"{"v":1,"id":7,"m":"map_region","a":{"dim":"overworld","rx":0,"rz":0}}"#,
+        );
+        let v = Json::parse(&line).expect("reply json");
+        assert_eq!(
+            v.get("ok").bool(),
+            Some(true),
+            "{}",
+            &line[..line.len().min(300)]
+        );
+        assert_eq!(v.get("id").int(), Some(7));
+        let r = v.get("r");
+        assert_eq!(
+            crate::proto::json::b64_decode(r.get("idx").str().unwrap())
+                .unwrap()
+                .len(),
+            512 * 512
+        );
+        eprintln!(
+            "console_where: one full region's reply line is {} bytes",
+            line.len()
+        );
+        assert!(
+            line.len() > 600_000 && line.len() < 800_000,
+            "{}",
+            line.len()
+        );
+        let ix = super::super::socket::answer(&svc, r#"{"v":1,"id":8,"m":"map_index","a":{}}"#);
+        assert!(
+            ix.contains(r#""ok":true"#) && ix.contains(r#""regions":[{"rx""#),
+            "{ix}"
+        );
+        let bad = super::super::socket::answer(
+            &svc,
+            r#"{"v":1,"id":9,"m":"map_region","a":{"rx":0,"rz":0,"x":1}}"#,
+        );
+        assert!(bad.contains(r#""ok":false"#), "{bad}");
+    }
+
+    #[test]
+    fn console_where_surface_arguments() {
+        let svc = svc_with("args", None);
         for s in [
             r#"{"x":29999001,"z":0}"#,
             r#"{"x":0.5,"z":0}"#,

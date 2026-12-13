@@ -13,7 +13,7 @@ const IDX = Buffer.alloc(512 * 512, 3), H8 = Buffer.alloc(512 * 512, 70);
 const REGION = { rx: 0, rz: -1, mtime: 1765600000000, chunks: 1024, names: ['minecraft:stone', null], idx: IDX.toString('base64'), h: H8.toString('base64') };
 
 function fakeHost(sock) {
-    const seen = [];
+    const seen = [], maxOpen = { v: 0 }; let open = 0;
     const server = net.createServer((c) => {
         let buf = '';
         c.on('data', (d) => {
@@ -31,14 +31,17 @@ function fakeHost(sock) {
                 ]);
                 else if (q.m === 'surface') { if (!Number.isInteger(a.x)) no('invalid', 'x must be an integer -29999000..29999000', 400); else ok({ y: 62, block: 'stone', from: 'Rem_1' }); }
                 else if (q.m === 'map_index') ok({ dim: a.dim, regions: [{ rx: 0, rz: -1, bytes: 90112, mtime: 1765600000000 }] });
-                else if (q.m === 'map_region') { if (a.rx === 9) ok({ rx: 9, rz: 9, mtime: 0, chunks: 0, names: [], idx: null, h: null }); else ok({ ...REGION, rx: a.rx, rz: a.rz }); }
+                else if (q.m === 'map_region') {
+                    open++; maxOpen.v = Math.max(maxOpen.v, open);
+                    setTimeout(() => { open--; if (a.rx === 9) ok({ rx: 9, rz: 9, mtime: 0, chunks: 0, names: [], idx: null, h: null }); else ok({ ...REGION, rx: a.rx, rz: a.rz }); }, 15);
+                }
                 else if (q.m === 'map_refresh') no('unavailable', 'refreshing the map needs RCON (save-all)', 503);
                 else if (q.m === 'stop') ok({ ok: true });
                 else no('bad_request', `unknown method ${q.m}`, 400);
             }
         });
     });
-    return new Promise((r) => server.listen(sock, () => r({ server, seen })));
+    return new Promise((r) => server.listen(sock, () => r({ server, seen, get maxOpen() { return maxOpen.v; } })));
 }
 
 (async () => {
@@ -75,6 +78,11 @@ function fakeHost(sock) {
     assert.deepStrictEqual(out, { rx: 0, rz: -1, mtime: REGION.mtime, chunks: 1024, names: ['minecraft:stone', null], idx: REGION.idx, h: REGION.h });
     const miss = await route(null, new URL('http://x/api/map/region?rx=9&rz=9'), 'GET', '/api/map/region');
     assert.deepStrictEqual(miss, { rx: 9, rz: 9, mtime: 0, chunks: 0, names: [], idx: null, h: null });
+    await assert.rejects(svc.mapRegion('overworld', 0, 0, NaN), (e) => e.status === 400 && /top/.test(e.message));
+    // regions are asked one after another: three at once reach the host in order, one at a time
+    const n0 = H.seen.length, three = await Promise.all([3, 4, 5].map((rx) => svc.mapRegion('overworld', rx, 0)));
+    assert.deepStrictEqual(three.map((x) => x.rx), [3, 4, 5]); assert.deepStrictEqual(H.seen.slice(n0).map((q) => q.a.rx), [3, 4, 5]);
+    assert.ok(H.maxOpen === 1, `at most one map_region in flight (saw ${H.maxOpen})`);
     await assert.rejects(svc.mapRefresh(), (e) => e.status === 503 && /save-all/.test(e.message));
 
     await svc.stop();
