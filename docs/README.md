@@ -18,7 +18,7 @@ Start of a session: search the knowledge-DB and run `schedule_check` (runtime st
 ## Knowledge-DB
 
 Everything under `docs/` is indexed automatically after each push (search path prefix
-`repos/forge1201-MODED-AIPlayer/`), which makes it searchable from every other repo's sessions. Two
+`repos/ALUMINUM/`), which makes it searchable from every other repo's sessions. Two
 consequences:
 
 1. Give each doc a specific first heading and a one-sentence opening: the index summarises from them.

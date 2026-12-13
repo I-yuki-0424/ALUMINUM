@@ -20,14 +20,14 @@ section; the elaboration below them is the orchestrator's and binds the subagent
 - **Git.** Work in your worktree on a branch `t/<id>-<slug>`. Commit small (`TASK:<id> <type>: <description>`, ending with the
   `Co-Authored-By` line). To land a unit: `git fetch origin && git rebase origin/main`, run `npm test` (docker, node:20-slim), then
   `git push origin HEAD:main` (fast-forward only; on rejection rebase again; never force). The main checkout
-  `/home/coder/projects/forge1201-MODED-AIPlayer` is mounted read-only by the consoles: only the orchestrator pulls it and deploys.
+  `/home/coder/projects/ALUMINUM` is mounted read-only by the consoles: only the orchestrator pulls it and deploys.
 - **Live resources.** Name every container you start and stop it by name (never by image or `pkill -f` on a pattern your own shell matches).
   Keep runs out of 03:00-06:00 JST (reboot window). Register any job longer than a few minutes on the schedule (`schedule_add`, kind `hold`,
   resources `["vps"]`) and close it. The host has 12 cores / 62 GB shared with other services: use only your world slots (below).
   Never touch `forgeaip-play-console`, the Forge play world, or other repos' services.
-- **Records.** Search the knowledge-DB before starting (`repos/forge1201-MODED-AIPlayer/`, `LLM-records/`). Record decisions, results and
+- **Records.** Search the knowledge-DB before starting (`repos/ALUMINUM/`, `LLM-records/`). Record decisions, results and
   failures (`record_memory`, tags `forge1201-moded-aiplayer` and your task id). Before changing a symbol run scip-neo4j `analyze_change_impact`
-  / `get_symbol_dependencies` with `repo=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer` (check `get_index_status`; if it is not
+  / `get_symbol_dependencies` with `repo=https://github.com/I-yuki-0424/ALUMINUM` (check `get_index_status`; if it is not
   active, read the code).
 - **Report.** Your final message to the orchestrator: what is done (commits on main), the evidence (numbers, world, version), what is not done
   and why, anything another task must know (interfaces you changed), and what the orchestrator must deploy.

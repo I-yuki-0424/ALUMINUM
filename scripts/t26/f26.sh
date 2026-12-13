@@ -10,7 +10,7 @@ case $MODE in creative) N=1;; survival-hard) N=2;; survival-op) N=3;; *) echo "u
 F=/mnt/data/fabric26-worlds; HOME_=/mnt/data/forgeaip-play/t26; mkdir -p "$HOME_/out"
 export XDG_RUNTIME_DIR=/run/user/1000 DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/1000/docker.sock}
 . "$F/.env"
-SELF=/home/coder/projects/forge1201-MODED-AIPlayer
+SELF=/home/coder/projects/ALUMINUM
 EXTRA=(); ARGS=(); for a in "$@"; do case "$a" in --*) ARGS+=("$a");; *=*) EXTRA+=(-e "$a");; *) ARGS+=("$a");; esac; done
 exec docker run --rm --name "live-f26-$MODE-$$" --network fabric26-worlds_default --memory 3g -v "${REPO:-$SELF}":/app:ro -v "$SELF/node_modules":/app/node_modules:ro -v "$HOME_/out":/out -w /app \
   -e MC_HOST="$MODE" -e RCON_HOST="$MODE" -e RCON_PASSWORD="$RCON_PASSWORD" -e MC_PLATFORM=fabric -e MC_VERSION="$TW_BOT" -e BOT_REGISTRY=vanilla -e T26_WORLD="$N" "${EXTRA[@]}" \

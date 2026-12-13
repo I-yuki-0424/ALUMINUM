@@ -14,7 +14,7 @@
 #   test-down [N]   stop that console and its bot host (all test consoles without N), unregister the world, let the hub leave the network (else it cannot be removed); the world stays
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
-SELF=${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}     # the checkout the compose files mount (a release of scripts/ops/deploy.sh: AIP_REPO=<release>)
+SELF=${AIP_REPO:-/home/coder/projects/ALUMINUM}     # the checkout the compose files mount (a release of scripts/ops/deploy.sh: AIP_REPO=<release>)
 C=(docker compose -f "$TW_REPO/docker/tw/console.yaml" --project-directory "$TW_REPO/docker/tw")
 HUBENV=/mnt/data/forgeaip-play/console/hub.env
 check() { for _ in $(seq 1 30); do [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://100.77.246.23:3034/api/worlds)" = 200 ] && { curl -s --max-time 8 http://100.77.246.23:3034/api/worlds | python3 -c "import json,sys; d=json.load(sys.stdin); print(' '.join(f\"{w['id']}={'up' if w['up'] else 'down'}\" for w in d['worlds']))"; return 0; }; sleep 2; done; echo "the hub does not answer on 3034" >&2; return 1; }

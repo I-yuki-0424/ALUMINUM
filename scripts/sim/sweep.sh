@@ -37,7 +37,7 @@ PCGEN=/root/aip-sweep/gencache
 # unit fast-gen: JOBS and PC_JOBS are cores; a line takes LINE_CPUS of them
 JOBS=$(( JOBS / LCPU )); [ "$JOBS" -ge 1 ] || JOBS=1; PC_JOBS=$(( PC_JOBS / LCPU ))
 OUTROOT=$AIP_DATA/t26/out; OUT=$OUTROOT/sweep-$LABEL
-SIMCI=$AIP_DATA/simci; SRC=${CI_SRC:-$SIMCI/repo}; CI_HOME=${CI_HOME:-$OUTROOT/simci}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
+SIMCI=$AIP_DATA/simci; SRC=${CI_SRC:-$SIMCI/repo}; CI_HOME=${CI_HOME:-$OUTROOT/simci}; URL=https://github.com/I-yuki-0424/ALUMINUM.git
 CAPTURE=$OUTROOT/simrec/capture-1.21.1.jsonl
 . "$HERE/scripts/sim/pc-lib.sh"; PCROOT=/root/aip/sweep   # HOST, KEY, SSH, PCSH, pc_ship (shared with scripts/sim/msbench-pc.sh)
 NM=${NODE_MODULES:-$HERE/node_modules}

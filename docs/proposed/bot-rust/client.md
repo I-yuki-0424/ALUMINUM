@@ -121,7 +121,7 @@ World packets are not fed (nothing dumped depends on them; the store's parity is
 protodef's `SignedBigInt` (the recording stored plain pairs, which minecraft-protocol's chat plugin cannot subtract from a BigInt).
 
 ```bash
-docker run --rm --name cf-all --network none -v "$PWD":/w -v /home/coder/projects/forge1201-MODED-AIPlayer/node_modules:/w/node_modules:ro \
+docker run --rm --name cf-all --network none -v "$PWD":/w -v /home/coder/projects/ALUMINUM/node_modules:/w/node_modules:ro \
   -v /mnt/data/forgeaip-play/corpus:/corpus:ro -v /mnt/data/forgeaip-play/corpus/client-fixtures:/out -w /w node:20-slim \
   node scripts/bot/client_fixtures.js /corpus /out --every 250 --jobs 3 [run/file.evl.gz ...]      # 43 files in minutes (the iron farm's 8 the longest), 3.3 MB
 scripts/bot/test.sh --test client_l2 -- --nocapture                                                 # both L2 tests (skip without the corpus)

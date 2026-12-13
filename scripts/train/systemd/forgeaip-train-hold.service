@@ -3,4 +3,4 @@ Description=forgeaip RL training: renew the maint-hold lease while the learner r
 
 [Service]
 Type=oneshot
-ExecStart=%h/projects/forge1201-MODED-AIPlayer/scripts/train/hold.sh
+ExecStart=%h/projects/ALUMINUM/scripts/train/hold.sh

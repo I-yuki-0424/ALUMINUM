@@ -2,7 +2,7 @@
 """Guided demonstration of the BOT TODO batch (TASK-20261106-040) for the owner to WATCH in game, driven through the demo console's own API
 (the bots appear in the console page). Narrates in chat (tellraw) and logs what it checked on the server. Throwaway/test code.
 
-  cd /mnt/data/forgeaip-play/demo && python3 /home/coder/projects/forge1201-MODED-AIPlayer/scripts/work/demo_show.py [--watcher Seia_Y]
+  cd /mnt/data/forgeaip-play/demo && python3 /home/coder/projects/ALUMINUM/scripts/work/demo_show.py [--watcher Seia_Y]
 
 Needs the demo server and its console running (./up.sh --console). Scenes: 1 pit with direct pickup, 2 range audit, 3 defence, 4 full inventory
 (discard), 5 problem bot glows and recovers, 6 move_to up a wall.
