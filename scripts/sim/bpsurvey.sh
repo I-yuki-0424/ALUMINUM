@@ -100,13 +100,13 @@ survey_one() {
     if [ "$ON" = pc ]; then
       # one PC start at a time, until it holds a slot (msbench-pc.sh ships the tree once per content: two shipping the same tree at once broke both)
       exec 7>"$OUT/pcstart.lock"; flock 7
-      MSBENCH_ON=pc MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks ${BPS_GOAL:+GOAL_MIN=$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
+      MSBENCH_ON=pc MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks GOAL_MIN=${BPS_GOAL:+$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
       local mp=$!; until grep -q ' min: \|result in' "$R/err.txt" 2>/dev/null || ! kill -0 $mp 2>/dev/null; do sleep 5; done
       flock -u 7; exec 7>&-
       wait $mp; rc=$?
       local pco; pco=$(sed -n 's/^msbench-pc: result in \([^ ]*\) (exit.*/\1/p' "$R/err.txt" | tail -1); [ -n "$pco" ] && [ -f "$pco/msbench-fixed.log" ] && rlog=$pco/msbench-fixed.log
     else
-      MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks ${BPS_GOAL:+GOAL_MIN=$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt"; rc=$?
+      MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks GOAL_MIN=${BPS_GOAL:+$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt"; rc=$?
       rlog=$(sed -n 's/^msbench: log \([^ ]*\) (wall.*/\1/p' "$R/err.txt" | tail -1)
     fi
     rline=$(grep '^MSBENCH ' "$R/line.txt" | tail -1)
