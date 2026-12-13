@@ -84,6 +84,21 @@ impl BuildJob {
         if tk.kind == Kind::Place && self.rail_hold.contains(&tk.k) {
             return false;
         }
+        // rule 1: a sorter's filter is set only after its lower hopper (held before the relaxed shortcut below; parked with it)
+        if tk.kind == Kind::Contents {
+            if let Some(gi) = tk.goal {
+                let open = self.contents_first_open(gi, &|_| false);
+                if !open.is_empty() {
+                    if open.iter().any(|&p| self.parked.has(&self.t.contents[p].k)) {
+                        self.park(tr, "rule 1: the sorter's lower hopper is parked");
+                        if self.live(tr) {
+                            self.del_task(&tk.k);
+                        }
+                    }
+                    return false;
+                }
+            }
+        }
         if tk.kind == Kind::Untemp {
             let up = key(tk.x, tk.y + 1, tk.z);
             if self.task(&up).is_some_and(|u| u.get().kind == Kind::Untemp) {
@@ -667,6 +682,13 @@ impl BuildJob {
         }
         if self.cool.get(&tk.k).copied().unwrap_or(0.0) > now {
             return "cooling".into();
+        }
+        if tk.kind == Kind::Contents
+            && tk
+                .goal
+                .is_some_and(|gi| !self.contents_first_open(gi, &|_| false).is_empty())
+        {
+            return "waits for the sorter's lower hopper (rule 1)".into();
         }
         if tk.stage() != self.stage
             && !tk.after.is_some_and(|a| a.stage() == self.stage)

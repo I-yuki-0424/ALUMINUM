@@ -64,6 +64,8 @@ pub struct Target {
     pub portals: Vec<Portal>,
     pub contents: Vec<ContentsGoal>,
     pub contents_at: HashMap<(i32, i32, i32), Vec<usize>>,
+    /// per contents goal, the goals that must be done first (rule 1 of CIRCUIT-CLASSES-v1: a sorter's lower hopper before its filter)
+    pub contents_first: HashMap<usize, Vec<usize>>,
     pub pistons: Vec<Piston>,
     cycles: OnceLock<CyclesAndSupports>,
     pub(crate) machines: OnceLock<super::machine::Machines>,
@@ -90,6 +92,7 @@ impl Target {
             portals: Vec::new(),
             contents: Vec::new(),
             contents_at: HashMap::new(),
+            contents_first: HashMap::new(),
             pistons: Vec::new(),
             cycles: OnceLock::new(),
             machines: OnceLock::new(),
@@ -213,6 +216,21 @@ impl Target {
         t.items = items;
         for (j, g) in t.contents.iter().enumerate() {
             t.contents_at.entry((g.x, g.y, g.z)).or_default().push(j);
+        }
+        if !t.contents.is_empty() {
+            for (lo, up) in crate::circuits::rules::fill_order(bp) {
+                let w = |c: [i32; 3]| (origin[0] + c[0], origin[1] + c[1], origin[2] + c[2]);
+                let first = t.contents_at.get(&w(lo)).cloned().unwrap_or_default();
+                if first.is_empty() {
+                    continue;
+                }
+                for &gi in t.contents_at.get(&w(up)).map_or(&[][..], |v| v.as_slice()) {
+                    t.contents_first
+                        .entry(gi)
+                        .or_default()
+                        .extend(first.iter().copied());
+                }
+            }
         }
         t.pistons = pistons::pistons_of(&t);
         Ok(t)

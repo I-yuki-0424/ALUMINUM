@@ -57,7 +57,7 @@ const RAW: &str = include_str!("../data/data.json");
 /// The facts of every 1.21.1 block state, row = [id, name, conductor, push, sturdyFull, sturdyCenter, sturdyRigid, signalSource, analog,
 /// randomTicks, replaceable, burnOdds, igniteOdds, ignitedByLava, lightEmission, lightBlock, skyDown, blocksMotion, hasBlockEntity,
 /// useShapeForLightOcclusion, canOcclude, faces] (faces: tools/aipserver-mod Dump.java).
-const FACTS_1211: &str = include_str!("../data/blockfacts-1.21.1.json");
+pub const FACTS_1211: &str = include_str!("../data/blockfacts-1.21.1.json");
 /// One face code of the dump: "0" empty, "f" full, else 64 hex digits, most significant first.
 fn face_bits(c: &str) -> [u64; 4] {
     match c {

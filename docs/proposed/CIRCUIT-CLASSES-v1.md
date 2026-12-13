@@ -68,6 +68,68 @@ orientations and how the circuit splits into units. The intent rules that a blue
 Kept short and explicit, next to the classes (not in model weights), and checked by the planner and the simulation. The first ones come
 with the first labels; the owner writes or confirms each.
 
+### Rule 1 (owner 2026-12-14): sorters, double-speed sorters, and the order of loading their filters
+
+The owner's wording:
+
+- "If a hopper containing a renamed item has a hopper below it, and that lower hopper is locked while one of the comparators is monitoring
+  the signal to the upper hopper, then it is a sorter."
+- "If the lower locked hopper is completely filled with the items to be sorted in all of its slots, then it is a double-speed sorter."
+- "When loading the filters, you must fill the lower hopper first and then fill the upper filter."
+
+How the code reads it (`rust/aipbot/src/circuits/rules.rs`, `detect`), on the blueprint's RAW block states and block entities (the builder's
+`decided_props` drops a hopper's `enabled`, so it cannot see the lock):
+
+- **Upper hopper H1:** a `hopper` whose `Items` hold at least one item with a custom name: 1.21 `components."minecraft:custom_name"`, or
+  the 1.20 `tag.display.Name`. Any other component does not make an item renamed.
+- **Lower hopper H2:** the block directly below H1 (y - 1) is a `hopper` with `enabled=false`, which is what "locked" means. Its facing does
+  not matter.
+- **Comparator reading H1:** a `comparator` at H1 - F with `facing=F`, because DiodeBlock.getInputSignal reads `pos.relative(FACING)`.
+  ComparatorBlock also reads a container one cell further when the cell between is a redstone conductor and has no analog output of its
+  own. So a comparator at H1 - 2F with `facing=F` and a conductor at H1 - F also counts. Both were checked against `diode_input` in
+  `tools/sim/src/redstone.rs`.
+  - Conductors come from the 1.21.1 fact table `tools/sim/data/blockfacts-1.21.1.json` (`forgeaip_sim::data::FACTS_1211`), read by block
+    name. Slabs, the only blocks whose states differ, conduct only as `type=double`.
+  - Glass in between: not read, so not a sorter.
+- **Sorted item:** the one non-renamed item kind in H1. If H1 holds none, or more than one kind, it is the kind that fills H2 (see the next
+  point); otherwise there is none.
+- **Double speed:** H2's slots 0-4 each hold one stack of a single kind K, with no components, at K's full stack size (Item.getMaxStackSize
+  of 1.21.1 from the bot's registry, so 16 for ender pearls). K must be the sorted item whenever H1 has non-renamed items.
+- **Order:** every sorter gives the pair (H2, H1): H2's contents are set before H1's. When H2 holds nothing (a plain sorter), or H1 has no
+  goal, there is nothing to order. The order is applied in four places:
+  - **Builder goals:** `Target::contents_first` (`build/target.rs`) maps each H1 contents goal to H2's goals.
+    `BuildJob::contents_first_open` (`build/job.rs`) lists the ones not yet done.
+  - **Readiness:** `BuildJob::ready` (`build/job/work.rs`) holds an H1 contents task while H2 is open, even in relaxed mode. When H2's goal
+    is parked, H1 is parked with it and leaves the task list, so the job still ends. `revive` tries each again later.
+  - **Stage:** a closed H1 is set at placement (Place stage), so its H2 goals are promoted to the Place stage too (`BuildJob::early_goal`).
+    Otherwise the filter would wait for a Late-stage H2, while `closes_unfilled` held H1's sealing neighbour in Place. `why_not` reports it as "waits for the sorter's
+    lower hopper (rule 1)".
+  - **Placement shortcut:** the fill-at-placement shortcut (`build/drive/work.rs`, stat `contentsAtPlace`) skips H1 while H2 is open. A
+    lower hopper set earlier in the same batch counts as done. Otherwise H1's contents task comes later.
+  - **Planner:** `Model::fill_first` (`build/sequence/edges.rs`) holds the pairs where both hoppers have a fill step, and `base` adds the edge
+    Fill(H2) -> Fill(H1) with the new why `sorter`. The dry-build verifier (`build/sequence/verify.rs`) charges an H1 fill made before H2's
+    fill in the same sequence as the fault kind `FillOrder`.
+- **CLI:** `aipbot circuits rules FILE` prints `sorters N`, `double_speed M`, then one line per sorter.
+- **Counts** (2026-12-14):
+
+  | file | sorters | double speed |
+  | --- | --- | --- |
+  | `main-storage/mainstorage-Original-ver1.litematic` | 129 | 0 |
+  | `owner-20261126/water-base-main-storage.litematic` | 948 | 414 |
+
+  Unit page: `docs/proposed/build-order/unit-rule-sorter.md`.
+
+Questions for the owner (observations only; no rule was added for them):
+
+1. **Filters with no sorted item.** In `mainstorage-Original-ver1`, 128 of the 129 filters hold only the renamed dummies (`"╚═Dummy═╝"`
+   sea pickles in slots 1-4) and nothing in slot 0. Is the sorted item put into slot 0 later, by hand?
+2. **Renamed items.** The builder cannot place renamed items: `contents::from_block_entity` skips every item with components, so a
+   filter's dummies are never filled. Should the crew get renamed items (an anvil step), or is the dummy set left to the owner?
+3. **Reading through a block.** Does a comparator that reads H1 through a solid block count as "monitoring the signal"? The code counts it:
+   820 of the 948 water-base sorters are read that way.
+4. **A sorter with an empty H2.** Should the order also hold for the dummy items of H1 (H1 before anything flows into H2)? Today the rule
+   orders only when H2 has contents to set.
+
 ## 5. The exact baseline classifier (built)
 
 `rust/aipbot/src/circuits/` (Rust):
