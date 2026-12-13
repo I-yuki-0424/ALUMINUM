@@ -67,14 +67,27 @@ parity (`botsInRangeHost`, and a Rust test that holds the same rule); the two ro
 
 ## Changes outside reads.rs / remote_reads.js (needed, small)
 
-- `brain.rs`: `Probe`, `Ctl::probe` and the drain in `after` (additive).
-- `rcon_link.rs`: `tick query` is an allowed form (and its test).
-- `tests/test_work_remote_reads_pure.js`: the JS test over a fake host.
+The brief named `reads.rs`, `remote_reads.js`, its test file, this page and `work/world/dimensions.rs`. Three more files had to change:
+
+- `brain.rs` (additive): `Probe`, `Ctl::probe` and its drain in `SvcBrain::after`. A bot's entities and world live on its own thread, and an order would
+  have replaced the task the bot runs, so a read needed a queue of its own.
+- `rcon_link.rs`: `tick query` is an allowed form (the link's list of forms is closed), and its test.
+- `tests/test_work_remote_pure.js`: it asserted that `checkRange` answers 501 (the scaffold's stub); the line now lists the members that still do.
+
+`work/world/dimensions.rs` needed nothing: `designate`, `profile`, `centre` and `convert` were already ported.
+
+## Left undone
+
+- The Bots page shows **Leave pit** only when the bot's view has `inPit` (public/work/page_bots.js line 45); the host's `view()` (mod.rs) reports `inPit: false`
+  for every bot, so the endpoint works but the button does not appear on the Rust runtime until `inPit` is computed there.
+- `createPit` with `spec.range` is still refused by remote.js (line 387): the range pick for a new pit is the jobs unit's.
+- The probe path (entities, containers, survey) and Leave were not run with a bot online in a world (see Tests).
 
 ## Tests
 
 `scripts/bot/test.sh console_reads` (fmt, clippy, the `console_reads_*` tests of `reads.rs`: the entity rows and their order and cut, the container
 name rule, the number range, the dimension list, the range check and its refusals, the exit outcome, every method over a service without a game
-server). JS: `tests/test_work_remote_reads_pure.js` (in `npm test`).
+server). JS: `tests/test_work_remote_reads_pure.js` (in `npm test`; a fake host: the arguments sent, the refusals before sending, the synchronous bot range, Leave
+waiting for its command, also through a stale view and a replaced command, and the one RCON command).
 Not run on a live server in this unit: the probe path (entities, containers, survey) and Leave need a bot online in a world; they follow the same
 route as the other orders, and the first live check is the Commands page on a console with `BOT_RUNTIME=rust`.

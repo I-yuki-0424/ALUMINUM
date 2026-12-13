@@ -77,6 +77,16 @@ async function main() {
         assert.deepStrictEqual(await s.leavePit('Work3'), { ok: true, how: 'pillar', levels: 7, dug: 2 });
         assert.deepStrictEqual(s.calls[0], ['leave_pit', { name: 'Work3' }]);
     }
+    {   // a stale view clears the mirror's command before the end arrives: the end is still found
+        const s = fake({ leave_pit: (a, svc) => { setTimeout(() => svc._cmd(svc.bots.get(a.name), null), 15); setTimeout(() => svc._cmd(svc.bots.get(a.name), { id: 8, name: 'leave_pit', status: 'ok', since: 1, result: { ok: true, reason: null, detail: '{"how":"walked"}', ms: 5 } }), 40); return { id: 8, cmd: { id: 8, name: 'leave_pit', status: 'running', since: 1, result: null } }; } });
+        addBot(s, 'Work3');
+        assert.deepStrictEqual(await s.leavePit('Work3'), { ok: true, how: 'walked' });
+    }
+    {   // another command took its place
+        const s = fake({ leave_pit: (a, svc) => { setTimeout(() => svc._cmd(svc.bots.get(a.name), { id: 12, name: 'mine', status: 'running', since: 1, result: null }), 15); return { id: 11, cmd: { id: 11, name: 'leave_pit', status: 'running', since: 1, result: null } }; } });
+        addBot(s, 'Work3');
+        assert.deepStrictEqual(await s.leavePit('Work3'), { ok: false, reason: 'replaced' });
+    }
     {   // a failure keeps its reason and detail
         const s = fake({ leave_pit: (a, svc) => { setTimeout(() => svc._cmd(svc.bots.get(a.name), { id: 4, name: 'leave_pit', status: 'failed', since: 1, result: { ok: false, reason: 'unreachable', detail: '{"why":"no ground"}', ms: 5 } }), 20); return { id: 4, cmd: { id: 4, name: 'leave_pit', status: 'running', since: 1, result: null } }; } });
         addBot(s, 'Work3');

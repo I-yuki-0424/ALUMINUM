@@ -53,7 +53,10 @@ const members = {
         const limit = this._leaveMaxMs || LEAVE_MAX_MS, t0 = Date.now();
         while (c.status === 'running') {
             if (rec.removed || this._closed) return { ok: false, reason: 'disconnected' };
-            if (rec.cmd && rec.cmd.id !== c.id) return { ok: false, reason: 'replaced' };
+            // a view built before the host recorded the command clears rec.cmd, the next one makes a new object of the same id: follow the mirror's
+            if (rec.cmd && rec.cmd.id === r.id) c = rec.cmd;
+            else if (rec.cmd) return { ok: false, reason: 'replaced' };
+            if (c.status !== 'running') break;
             if (Date.now() - t0 > limit) { c.cancel.cancelled = true; return { ok: false, reason: 'timeout' }; }
             await new Promise((res) => setTimeout(res, this._leavePollMs || 250));
         }
