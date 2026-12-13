@@ -8,6 +8,7 @@ The verdict is the server's judge (cells and container stacks), never the builde
 Classes (first that holds):
   load_error      the Rust reader refused the file (static exit != 0 with a reader message)
   plan_fault      the static order or its dry build failed to run (static exit != 0 otherwise, verify error)
+  unknown_item    the 1.21.1 server does not know an item of the blueprint (a newer version's block: the stock cannot be made), no judge line
   harness_error   no judge line (the run did not start, crashed, or the harness failed)
   timeout         the wall cap killed the run before the judge (msbench state capped, no judge line)
   built           the job finished, every cell right, every container stack right (slot, item, count, custom name)
@@ -90,7 +91,10 @@ else:
         left = json.loads(leftj) if leftj else {}
     except ValueError:
         left = {}
-    if not jm:
+    unknown = first(r"(Unknown item '[^']*')", log + err)
+    if not jm and unknown:
+        cls, ev = 'unknown_item', unknown + ' (the stock setup: rcon item replace)'
+    elif not jm:
         cls = 'timeout' if kv.get('state') == 'capped' and not crash else 'harness_error'
         ev = crash or (err.strip().splitlines() or ['no judge line'])[-1]
         if cls == 'timeout': ev = f'wall cap {meta.get("cap", "?")} min hit at game_min {gmin}; ' + ev
