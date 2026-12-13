@@ -6,7 +6,7 @@
 # built there, and run in a container. No real server, no world of scripts/t26 is touched.
 # Env:
 #   MSBENCH_ON=pc runs the bench on the owner's PC instead (scripts/sim/msbench-pc.sh: ships the tree, builds and runs there, brings the line and the logs back; MS_LITEMATIC is the VPS path, copied to the PC)
-#   MS_LITEMATIC  REQUIRED  host path of the blueprint (a file of the owner's; NOT in the repository: the repository is public). It is copied to $OUTROOT/msbench/bp/main.litematic.
+#   MS_LITEMATIC  REQUIRED  host path of the blueprint (a file of the owner's; NOT in the repository: the repository is public). It is copied to $OUTROOT/msbench/bp/main-<sha256 12>.litematic.
 #   BOTS=12       crew size (1..64; the real run: 12)
 #   GAME_MIN=30   game minutes the build runs (LIMIT_MIN; the survey and the first trips are part of it)
 #   REGION=       a sub-box of the blueprint, x0,y0,z0,x1,y1,z1 in blueprint cells (inclusive, from the enclosing box's minimum corner; scripts/sim/msb_crop.js), so a run finishes in minutes of
@@ -56,7 +56,9 @@ OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=88088; FLATW=$AIP_DATA/s
   exec 7>"$BENCH/msbench-$KEY.lock"; flock -n 7 || { echo "msbench: a bench run with BOTS=$BOTS REGION=${REGION:-whole} is going" >&2; exit 75; }   # runs with different BOTS may go side by side (one tree: do not edit it meanwhile)
 
 # the blueprint, the superflat world (level.dat of the CI's flat world, no region files: the Rust server generates the flat chunks as they are needed)
-cmp -s "$MS_LITEMATIC" "$BENCH/bp/main.litematic" || cp "$MS_LITEMATIC" "$BENCH/bp/main.litematic" || exit 2
+# keyed by its content (TASK-098): runs of other blueprints on the same host (the PC is shared) no longer overwrite this run's copy
+BPN=main-$(sha256sum "$MS_LITEMATIC" | cut -c1-12).litematic
+cmp -s "$MS_LITEMATIC" "$BENCH/bp/$BPN" || cp "$MS_LITEMATIC" "$BENCH/bp/$BPN" || exit 2
 cp "$FLATW/level.dat" "$BENCH/worlds/$SEED/level.dat"
 printf '{"seed": %s, "spawn": [0, -60, 0], "r": 16, "version": "1.21.1", "made": "msbench"}\n' "$SEED" > "$BENCH/worlds/$SEED/meta.json"
 
@@ -96,7 +98,7 @@ elif [ "${CKPT:-1}" != 0 ]; then
   mkdir -p "$CK/worlds/$SEED" "$CK/data" && cp "$BENCH/worlds/$SEED/level.dat" "$BENCH/worlds/$SEED/meta.json" "$CK/worlds/$SEED/" || exit 2
 fi
 if [ -n "${RESUME:-}" ] || [ "${CKPT:-1}" != 0 ]; then CKARGS="$CKARGS CKPT=/out/msbench/ckpt/$RID SIM_SAVE=/out/msbench/ckpt/$RID/worlds/$SEED AIPBOT_DATA=/out/msbench/ckpt/$RID/data"; else RID=; fi
-ARGS="LITEMATIC=/out/msbench/bp/main.litematic FLAT=1 JUDGE=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$LIMIT WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $CKARGS $BENCH_ENV"
+ARGS="LITEMATIC=/out/msbench/bp/$BPN FLAT=1 JUDGE=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$LIMIT WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $CKARGS $BENCH_ENV"
 if [ -n "$REGION" ]; then ARGS="$ARGS REGION=$REGION"; else ARGS="$ARGS TOOL_VOL=300650"; fi
 case "${MS_PLAN:-}" in '') ;; auto) ARGS="$ARGS BUILD_PLAN=auto" ;;
   *) [ -f "$MS_PLAN" ] || { echo "msbench: MS_PLAN=$MS_PLAN is not a file" >&2; exit 2; }; mkdir -p "$BENCH/plans"; PF=plan-$(md5sum < "$MS_PLAN" | cut -c1-8).txt
