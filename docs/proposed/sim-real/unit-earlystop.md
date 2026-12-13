@@ -72,4 +72,37 @@ with `SWEEP-EARLY reached|unreachable ...` after the usual `SWEEP-OK|SWEEP-INCOM
 
 ## 4. Check
 
-RESULTS
+**Comparable commit.** This branch is based on origin/main, which also contains the K1 keep-access mover change (rust `build/mover/moves.rs`). The reference
+sweep `sweep-mtd-b` ran on 3d3f1a45 (stage-mineb-toodeep), which does not have it. For `[det]` to compare at all, the check ref `stage-es-harness` is
+3d3f1a45 plus this unit's harness commits, cherry-picked (275464da). The PR branch carries the same harness diff on main.
+
+`REF=origin/stage-es-harness SWEEP_PC=0 JOBS=6 LINE_MEM=5g CAP=45 scripts/sim/sweep.sh es-check .../sweep-mtd-b/plan.in` gave the following
+(`$AIP_DATA/t26/out/sweep-es-check/summary.txt`, 2026-12-13; VPS slots cut to 5 for memory):
+
+- **Pass rate:** 23/30, the same 23 passing lines as sweep-mtd-b.
+- **`[det]`, 21 of the 23 passing lines:** the final hash and the game seconds are identical.
+- **`[det]`, s000 and s002:** every periodic `[det] t=` hash is identical (57 and 65 lines). Only the final hash differs, at the stop tail:
+  `[det] a request during a grant at ... ms: Stop`. The service's stop request arrives while a grant runs, so the last few ticks depend on timing. The cause
+  is not this unit: mtd-b's s002 itself logs that line, and two runs of this branch gave two different final hashes for s000 (59b968aa, 83c7d810).
+- **The 7 failing lines:** together 79,024 game s against 100,933 in mtd-b (78 %). On the passing lines, the longest time without progress on the new
+  measure was 17 min (s002, s019; the `idle` field of the progress line), against STALL_MIN 45.
+
+| Failing line | mtd-b game s | es-check game s | How it ended |
+| :-- | --: | --: | :-- |
+| mine_b-s010 | 14,418 | 13,264 | stalled (min 219) |
+| mine_b-s014 | 14,418 | 12,822 | stalled (min 213) |
+| mine_b-s015 | 14,425 | 13,686 | stalled (min 228) |
+| mine_b-s017 | 14,418 | 7,998 | stalled (min 131) |
+| real-mnb-r6 | 14,418 | 5,958 | stalled (min 98) |
+| real-mnb-t4 | 14,418 | 14,418 | timeout: its rescue loop keeps changing the ledger (stuck/pending) |
+| real-mnb-t6 | 14,418 | 10,878 | stalled (min 180) |
+
+The saving is modest. Late in a failing run the bot keeps reaching new lows of the box cells and new `stuck` counts. A rule on the ledger alone would stop the
+lines sooner, but it would also stop lines that are still working (mbl-b6 r6, section 1).
+
+**Resume.** The same plan cut to 8 lines (s001, s005, s010, s014, s017, q5, t5, t6; `sweep-es-resume`). The sweep was killed (SIGTERM) after 2 lines had
+results: 4 lines were killed (rc=137, no result) and 2 had not started. Its own trap killed the containers. Then
+`RESUME=1 ... scripts/sim/sweep.sh es-resume plan` logged `RESUME=1: 2 of 8 lines already have a result, 6 to run` and ended `SWEEP-OK results=8`. For all
+8 lines, its table has the same passed, game s and `[det]` as es-check.
+
+NEED_RESULT
