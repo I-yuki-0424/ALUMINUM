@@ -36,3 +36,19 @@ on b8faecd7 with `AIPBOT_DEBUG_NOTES=1 PIT_TRACE=1` (sweep `mbw-diag1`: s008, s0
 | mbw-fix2 | 74f2e124 (stock once short) | 22/30 | s008 finishes, fails on one dirty cell (the end loop above) |
 | mbw-fix3 | 791086f9 (+ clean after terrain, always) | 22/30 | s008 passes (8136 s); s016 pass -> dirty (a vine regrown at the box top edge -64,64,130) |
 | mbw-final | 4361bfe7 | see below | |
+
+mbw-final (4361bfe7, + move_a): mine_b 22/30; s008 pass (14418 -> 8136 s), s016 pass -> dirty layers (the vine, 9412 -> 8560 s), every other line keeps its
+verdict and game time (s000 6896 -> 6898). The gated clean did not keep s016 (its terrain pass walked too), so both end commits were **reverted**: the branch's
+code is 74f2e124's again, measured in `mbw-fix2`: **22/30, no line changed verdict**, game s median 6978 (before 6976), s008 timeout -> finishes at
+8656 s with one dirty cell, s016 9412 -> 9048 s, r6/s015/s000/s002 other hashes, same verdicts.
+
+move_a (24 lines of `mvmna-32cb`'s plan, in mbw-final on 4361bfe7, whose only difference to the final code is the pit's end, which move_a never runs):
+75/96, all 24 `[det]` hashes equal to `mvmna-32cb`: the worker hook changes nothing outside the pit. mine_a: not run (budget).
+
+## Open
+
+- s008: the end's terrain walk rebuilds a nav bridge in the box (above); the clean after it fixes s008 but changed s016's end, where a vine regrows at
+  the box top edge (-64,64,130) between the end's passes (random ticks). Needs the vine's source (outside the box) cleared, or a last box check after terrain.
+- r6: fill blocks short on the first layer (nothing dug yet): a source of fill blocks is needed (dry cells of the unit dug with collect first).
+- The `fill_above` step reports a deferred `missing_item` as `not_confirmed`: the host cannot tell a stock shortage from a placement failure.
+- t4, s010: `too_deep` fills and `unreachable at expert`; t6: the station walk over a 5-deep hole under the floor (fall reflex x94); s015 as in unit-mineb-timeouts.

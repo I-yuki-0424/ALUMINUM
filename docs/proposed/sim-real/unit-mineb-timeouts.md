@@ -80,6 +80,8 @@ had not flooded when they were mined. Net 21/30, so it was reverted (e675c22e).
 
 ## Open (next causes)
 
+- Continued in [unit-mineb-water](unit-mineb-water.md) (2026-12-13): the s008/r6 loop is a masked `missing_item` (fill stock out); stock fix landed, still 22/30.
+
 - C2, mid-pit water (s008, r6, t4) and s010: units under or in standing water that are parked twice per layer (`fill_above` not_confirmed, rescue fills, `unreachable at expert`).
 - t6: units sent back again and again at y -36..-40 with fall reflexes.
 - s015: a wall cell high over the floor holds back water. It must be mined and its outside cell plugged from the pillar, in one visit.
