@@ -107,6 +107,17 @@ function CommandPanel(o) {
         return r;
     });
 
+    // 'Come to me': `go` with no arguments on the Rust host (its catalog lists go); the JS service's list still has `come`
+    const comeToMe = act(async () => {
+        const t = o.targets().find((x) => x.value === targetSel.value) || o.targets()[0];
+        if (!t || !t.names.length) throw new Error('no bot to send to');
+        const command = (CATALOG || []).some((c) => c.name === 'go') ? 'go' : 'come';
+        const r = await api('POST', '/api/commands', { bots: t.value === 'all' ? 'all' : t.names, command, args: {} });
+        result.replaceChildren(h('div', { class: 'ok-line', text: `Started on ${r.started.length}: ${r.started.join(', ') || '-'}` }), ...r.refused.map((x) => h('div', { class: 'err-line', text: `${x.name}: ${x.why}` })));
+        if (!r.started.length) toast(r.refused[0] ? `${r.refused[0].name}: ${r.refused[0].why}` : 'nothing started', true);
+        return r;
+    });
+
     function syncTargets(keep = true) {
         const prev = targetSel.value, opts = o.targets();
         targetSel.replaceChildren(...opts.map((t) => h('option', { value: t.value, text: t.label })));
@@ -116,7 +127,7 @@ function CommandPanel(o) {
 
     const root = h('div', { class: 'cmdpanel' },
         h('div', { class: 'row' }, o.fixed ? null : field('Send to', targetSel), field('Command', cmdSel),
-            h('span', { class: 'row tight cmd-quick' }, h('button', { class: 'btn', type: 'button', title: 'cancel what the bots are doing', onclick: () => { setCommand('stop'); send(); } }, 'Stop'), h('button', { class: 'btn', type: 'button', title: 'walk to the operator', onclick: () => { setCommand('come'); send(); } }, 'Come to me'))),
+            h('span', { class: 'row tight cmd-quick' }, h('button', { class: 'btn', type: 'button', title: 'cancel what the bots are doing', onclick: () => { setCommand('stop'); send(); } }, 'Stop'), h('button', { class: 'btn', type: 'button', title: 'walk to the operator (from any distance; through a tagged gate into another dimension)', onclick: comeToMe }, 'Come to me'))),
         doc, fields, items, dims,
         h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', onclick: send }, icon('play', 13), ' Send'), h('span', { class: 'muted small', text: 'Bots working on a job refuse commands: pause the job or take them off it.' })), result);
     targetSel.addEventListener('change', () => { if (o.keep) Keep.set(`${o.keep}.target`, targetSel.value); refreshItems(); if (spec && spec.args.some((a) => a.type === 'entity') && single()) entityRefresh && entityRefresh(); });
@@ -124,11 +135,11 @@ function CommandPanel(o) {
 
     loadCatalog().then((c) => {
         const groups = [...new Set(c.map((x) => x.group))];
-        cmdSel.replaceChildren(...groups.map((g) => h('optgroup', { label: g }, c.filter((x) => x.group === g).map((x) => h('option', { value: x.name, text: x.name.replace(/_/g, ' ') })))));
+        cmdSel.replaceChildren(...groups.map((g) => h('optgroup', { label: g }, c.filter((x) => x.group === g).map((x) => h('option', { value: x.name, text: x.label || x.name.replace(/_/g, ' ') })))));
         syncTargets(false);
         const kt = o.keep && Keep.get(`${o.keep}.target`), kc = o.keep && Keep.get(`${o.keep}.command`);          // the target and the command chosen last time
         if (kt && [...targetSel.options].some((x) => x.value === kt)) targetSel.value = kt;
-        setCommand(kc && c.some((x) => x.name === kc) ? kc : 'move_to'); refreshItems();
+        setCommand(kc && c.some((x) => x.name === kc) ? kc : c.some((x) => x.name === 'move_to') ? 'move_to' : 'go'); refreshItems();
     }).catch((e) => toast(e.message, true));
     return { el: root, syncTargets, setCommand, refreshItems };
 }

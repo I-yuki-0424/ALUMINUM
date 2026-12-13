@@ -65,6 +65,11 @@ The simulated CI (`scripts/sim/ci.sh`) is repeatable since 2026-12-06: the same 
 (`git push origin HEAD:refs/heads/stage-<topic>`, `REF=origin/stage-<topic> scripts/sim/ci.sh`; NOT `main-stage`: that branch is the gate's input and goes to `main` when it passes) and run it before anything the bots can feel goes to `main`.
 Exit 75 = another run holds the lock.
 
+T26 tests stop early by default (2026-12-13, `docs/proposed/sim-real/unit-earlystop.md`): a death that the test grades as a failure ends that trial at once, and a trial
+whose own progress measure has not moved for `STALL_MIN` game minutes ends with state `stalled`, graded like a timeout (commands 30, mine_b 45; `EARLY=0` turns both off).
+Seed sweeps: `NEED="mine_b=24" scripts/sim/sweep.sh ...` stops the sweep once that count is reached or can no longer be reached (last line `SWEEP-EARLY ...`), and
+`RESUME=1 scripts/sim/sweep.sh LABEL PLAN` continues a cut sweep on the same commit and plan, rerunning only the lines that have no result.
+
 Work is done as units: one `jobd_agent` per unit in its own worktree with a test command, briefs in `docs/guides/briefs/` (COMMON, DT, WG, EFF), a unit page per
 unit. A blocking `jobd_exec` / `jobd_wait` call is killed after about a minute at the MCP layer: start with `wait: false` and block on
 `scripts/pc/waitany.sh ID...` (590 s). An agent cut off by a usage limit ends as `error` with its commits on its branch: continue it with an agent whose `cwd`

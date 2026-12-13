@@ -90,16 +90,59 @@ function budget(bot, limitMin) {
     };
 }
 
-/** Run a console command on one bot and wait for it (or `limitMin` game minutes, `budget`); returns {result, sec, ticks, timeout}. CONTROL=noop sends nothing (the negative control). */
-async function command(svc, name, cmd, args, limitMin) {
+/**
+ * Early stop (unit es-harness, docs/proposed/sim-real/unit-earlystop.md), on unless EARLY=0: a trial ends as soon as its verdict is decided instead of running to
+ * LIMIT_MIN. (a) A death that the test grades as a failure ends that trial at once (the caller passes its `countDeaths` object; mine_a and mine_b do not grade deaths).
+ * (b) A stall: the test's own progress measure unchanged for STALL_MIN game minutes ends it with state `stalled`, graded like a timeout (the server grades the world as
+ * it is). Game time only: `clock.now()` is the game clock on the simulator (the host's, follow mode) and on a real server; nothing here reads wall time. Every measure
+ * is read from what the harness already holds (the work service's mirror: job views, command state, bot positions) unless a test says otherwise.
+ */
+const EARLY = process.env.EARLY !== '0';
+/** STALL_MIN for a test: the env (0 = no stall rule) or the test's calibrated default (command tests 30, mine_b 45: the unit page's replay over recorded sweeps). */
+const stallMin = (dflt) => { const v = Number(process.env.STALL_MIN ?? dflt); return Number.isFinite(v) && v > 0 ? v : 0; };
+/**
+ * A stall watch over one trial: `min(key, v)` / `max(key, v)` count a new best of a number as progress, `same(key, v)` any change of a value, `moved(key, p)` a move of
+ * more than `tol` blocks away from where the last move ended. `stalled()` = EARLY and `limitMin` game minutes since the last progress.
+ */
+function stallWatch(limitMin, { tol = 1 } = {}) {
+    const best = new Map(); let last = clock.now();
+    const hit = () => { last = clock.now(); };
+    return {
+        min(k, v) { if (v === null || v === undefined || !Number.isFinite(v)) return; const b = best.get(k); if (b === undefined || v < b) { best.set(k, v); hit(); } },
+        max(k, v) { if (v === null || v === undefined || !Number.isFinite(v)) return; const b = best.get(k); if (b === undefined || v > b) { best.set(k, v); hit(); } },
+        same(k, v) { const s = JSON.stringify(v === undefined ? null : v); if (best.has(k) && best.get(k) === s) return; best.set(k, s); hit(); },
+        moved(k, p) {
+            if (!p || !Number.isFinite(p.x)) return; const a = best.get(k);
+            if (!a || Math.max(Math.abs(p.x - a.x), Math.abs(p.y - a.y), Math.abs(p.z - a.z)) > tol) { best.set(k, { x: p.x, y: p.y, z: p.z }); hit(); }
+        },
+        idleMin: () => (clock.now() - last) / 60000,
+        stalled: () => EARLY && limitMin > 0 && clock.now() - last >= limitMin * 60000,
+    };
+}
+
+/**
+ * Run a console command on one bot and wait for it (or `limitMin` game minutes, `budget`); returns {result, sec, ticks, timeout, early}. CONTROL=noop sends nothing (the negative control).
+ * Early stop (above): `o.deaths` = the test's countDeaths object when a death fails the trial (the command is cancelled at the first death: early 'death'); the stall rule
+ * (`o.stall`: opt-in per caller; STALL_MIN, default 30 game minutes) watches the command's own progress and the bot's position (more than one block): neither changed -> cancelled, early 'stalled'.
+ */
+async function command(svc, name, cmd, args, limitMin, o = {}) {
     const t0 = Date.now(), rec = svc.bots.get(name), b = budget(() => (svc.bots.get(name) || {}).bot, limitMin);
     if (CONTROL === 'noop') { await clock.sleep(5000); return { result: null, sec: 5, control: true }; }
     const r = await svc.runCommand({ bots: [name], command: cmd, args });
     if (!r.started || !r.started.length) return { result: { ok: false, refused: r }, sec: 0 };
-    while (!b.over() && rec.cmd && rec.cmd.status === 'running') await clock.sleep(1000);
-    const timeout = !!(rec.cmd && rec.cmd.status === 'running');
-    if (timeout) { rec.cmd.cancel.cancelled = true; await clock.sleep(3000); }
-    return { result: rec.cmd && rec.cmd.result, sec: Math.round((Date.now() - t0) / 1000), ticks: b.ticks(), timeout };
+    const w = stallWatch(o.stall ? o.stallMin ?? stallMin(30) : 0);   // opt-in per caller (o.stall): the T26 tests of the unit page, no other script
+    let early = null;
+    while (!b.over() && rec.cmd && rec.cmd.status === 'running') {
+        if (EARLY && o.deaths && o.deaths[name] > 0) { early = 'death'; break; }
+        const bot = (svc.bots.get(name) || {}).bot;
+        w.moved('pos', bot && bot.entity && bot.entity.position); w.same('progress', rec.cmd.progress);
+        if (w.stalled()) { early = 'stalled'; break; }
+        await clock.sleep(1000);
+    }
+    const running = !!(rec.cmd && rec.cmd.status === 'running'), timeout = running && !early;
+    if (early) console.log(`[early] ${name} ${cmd}: ${early === 'death' ? 'died' : `no progress for ${Math.round(w.idleMin())} game min (STALL_MIN)`}: ended`);
+    if (running) { rec.cmd.cancel.cancelled = true; await clock.sleep(3000); }
+    return { result: rec.cmd && rec.cmd.result, sec: Math.round((Date.now() - t0) / 1000), ticks: b.ticks(), timeout, ...(early ? { early, stalled: early === 'stalled' } : {}) };
 }
 
 /** The test's report: trials [{bot, ok, detail}], written to /out/<RUN>/<test>-w<WORLD>.json; the suite (suite.js) adds the worlds up. */
@@ -239,4 +282,4 @@ function tempTable(rs) {
     return t;
 }
 
-module.exports = { ...L, ...require('./reads'), serverHas, replaySettled, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems, tempTable };
+module.exports = { ...L, ...require('./reads'), serverHas, replaySettled, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, EARLY, stallMin, stallWatch, reporter, say, open, toolItems, tempTable };

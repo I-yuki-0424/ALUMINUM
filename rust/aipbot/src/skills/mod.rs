@@ -79,13 +79,13 @@ pub const COMMANDS: [&str; 17] = [
 ];
 
 /// A command's argument schema: the fields (name, type, optional), the `oneOf` groups, the `allOrNone` group.
-type Schema = (
+pub(crate) type Schema = (
     Vec<(&'static str, &'static str, bool)>,
     Vec<Vec<&'static str>>,
     Vec<&'static str>,
 );
 
-fn schema(name: &str) -> Option<Schema> {
+pub(crate) fn schema(name: &str) -> Option<Schema> {
     let xyz = vec![
         ("x", "int", false),
         ("y", "int", false),

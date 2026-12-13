@@ -4,7 +4,8 @@
 //! One thread owns the connection (connected on first use, again after an error); a command is handed over with a channel and its reply
 //! comes back on one, so a bot's task waits for it tick by tick without blocking the worker that drives the other bots. Only the command
 //! forms the work env writes are sent (closed validation: `tp <bot> <x> <y> <z>`, the `execute in <dim> if block ... run tp ...` of rejoin,
-//! the `execute in <dim> run tp ...` of the server jump, `clear <bot> <item>[{Damage:N}] <n>`); anything else is refused before it reaches the server. The password comes from the environment
+//! the `execute in <dim> run tp ...` of the server jump, `clear <bot> <item>[{Damage:N}] <n>`; the console's `list`, `data get entity <name> Pos|Dimension`
+//! and `save-all flush`); anything else is refused before it reaches the server. The password comes from the environment
 //! (`AIPBOT_RCON_PASSWORD`), never from the command line.
 
 use crate::rl::rcon::Rcon;
@@ -79,10 +80,12 @@ pub fn allowed(cmd: &str) -> bool {
         ["execute", "in", d, "run", "tp", b, x, y, z] => {
             dim_id(d) && bot_name(b) && coord(x) && int(y) && coord(z)
         }
-        // bed.js `spawnOf`
+        // bed.js `spawnOf`; the console's player list (players.rs: operator.js `players`)
         ["data", "get", "entity", b, k] => {
-            bot_name(b) && matches!(*k, "SpawnX" | "SpawnY" | "SpawnZ")
+            bot_name(b) && matches!(*k, "SpawnX" | "SpawnY" | "SpawnZ" | "Pos" | "Dimension")
         }
+        // the console's player list and map refresh (players.rs, world_view.rs: operator.js `players`, world.js `mapRefresh`)
+        ["list"] | ["save-all", "flush"] => true,
         ["clear", b, it, n] => {
             let it_ok = match it.split_once('{') {
                 Some((i, rest)) => {
@@ -140,8 +143,14 @@ impl RconLink {
 
     /// Sends `cmd` (refused at once when it is not one of the allowed forms); the reply comes on the receiver.
     pub fn command(&self, cmd: &str) -> Receiver<Reply> {
+        self.command_if(cmd, allowed)
+    }
+
+    /// [`RconLink::command`] with the caller's own closed list of forms instead of the work env's (the console's inventory commands,
+    /// `host::service::inventory::console_allowed`); a command the list refuses never reaches the server.
+    pub fn command_if(&self, cmd: &str, ok: fn(&str) -> bool) -> Receiver<Reply> {
         let (tx, rx) = channel();
-        if !allowed(cmd) {
+        if !ok(cmd) {
             let _ = tx.send(Err(format!(
                 "rcon: command refused by the host ({})",
                 cmd.split(' ').next().unwrap_or("")
@@ -175,6 +184,10 @@ mod tests {
             "execute in twilightforest:twilight_forest run tp Pit1 -3.5 70 12.5",
             "data get entity Pit1 SpawnY",
             "tick query",
+            "list",
+            "data get entity Seia_Y Pos",
+            "data get entity Seia_Y Dimension",
+            "save-all flush",
         ] {
             assert!(allowed(ok), "{ok}");
         }
@@ -195,7 +208,33 @@ mod tests {
             "tick rate 1",
             "tick freeze",
             "tick query now",
+            "data get entity @a Pos",
+            "list uuids",
+            "save-all",
+            "save-off",
             "",
+        ] {
+            assert!(!allowed(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn console_where_rcon_forms() {
+        for ok in [
+            "list",
+            "data get entity A_b Pos",
+            "data get entity A_b Dimension",
+            "save-all flush",
+        ] {
+            assert!(allowed(ok), "{ok}");
+        }
+        for bad in [
+            "list uuids",
+            "data get entity @p Pos",
+            "data get entity a;b Pos",
+            "data get entity Seventeen_chars_x Pos",
+            "data get entity A Pos extra",
+            "save-all flush now",
         ] {
             assert!(!allowed(bad), "{bad:?}");
         }

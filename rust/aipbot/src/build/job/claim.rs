@@ -336,7 +336,9 @@ impl BuildJob {
         }
         let fx = f;
         cand.sort_by(|a, b| {
-            let (a, b) = (a.get().clone(), b.get().clone());
+            // one task lock at a time: the sort compares the pivot with itself (the same TaskRef), and two guards of one
+            // mutex in one statement deadlocked the host (unit loadcurve: 12 bots froze at 19.7 game minutes on the main storage)
+            let (a, b) = (a.snap(), b.snap());
             let d = (a.y - b.y) as f64;
             if d != 0.0 {
                 return js_cmp(d);
@@ -1675,7 +1677,10 @@ impl BuildJob {
                     })
                     .cloned()
                     .collect();
-                low.sort_by(|a, b| js_cmp((a.get().y - b.get().y) as f64));
+                low.sort_by(|a, b| {
+                    let ay = a.get().y; // one task lock at a time (see `widen`)
+                    js_cmp((ay - b.get().y) as f64)
+                });
                 low.truncate(5);
                 let parts: Vec<String> = low
                     .iter()
@@ -1832,7 +1837,10 @@ impl BuildJob {
         let (bf, mut cand, _, bd) = best?;
         let mut over = self.world_over(None, None);
         let mut batch: Vec<Claimed<B::Way, B::Click>> = Vec::new();
-        cand.sort_by(|a, b| js_cmp((a.get().y - b.get().y) as f64));
+        cand.sort_by(|a, b| {
+            let ay = a.get().y; // one task lock at a time (see `widen`)
+            js_cmp((ay - b.get().y) as f64)
+        });
         for tr in &cand {
             if batch.len() >= BATCH {
                 break;
