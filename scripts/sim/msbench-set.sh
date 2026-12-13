@@ -10,7 +10,7 @@
 # Regions (box = x0,y0,z0,x1,y1,z1 in blueprint cells, msbench.sh's REGION; found offline by scripts/sim/msb_regions.py, content in the unit page):
 #   R1 plain blocks (glass, quartz slabs and stairs, soul soil, concrete)   R2 high cells over open air (29-40 up)   R3 powered/activator rails, parallel and ascending
 #   R4 a sorter row (hoppers, comparators, repeaters, chests, barrels)      R5 a piston / observer / slime / honey machine   R6 water cells with their walls
-# Env: REGIONS="R1 R2 ..." (all six), BOTS_LIST="1 4 12", GAME_MIN=30, CAP=45 (wall minutes per run: the PC is shared), PAR=6 (runs at once; the PC's slots: MSBENCH_PC_THREADS = 2 x PAR),
+# Env: REGIONS="R1 R2 ..." (all six), BOTS_LIST="1 4 12", GAME_MIN=30, CAP=45 (wall minutes per run: the PC is shared), PAR=6 (runs at once; the PC's slots: MSBENCH_PC_THREADS = 2 x PAR unless set: a set with PAR=1 then takes any free slot of the shared PC),
 # JUDGE=1 (also run build_t's judge: columns judged / wrong; minutes more per run; off by default), BENCH_ENV="A=b C=d" (more NAME=value settings for build_t.js and the host, e.g.
 # BUILD_PLAN=line SIM_FAST=1; a BUILD_PLAN in the environment is passed on too), MS_LITEMATIC (the VPS path of the blueprint; default the owner's copy), STAGGER=45 (seconds between run starts: the
 # first one ships and builds the tree), MSBENCH_SH (the bench script; default the one next to this file), FORCE=1.
@@ -68,7 +68,7 @@ run_one() {   # run_one LABEL REGION BOTS: one msbench run; writes runs/<region>
   [ -s "$d/$tag.line" ] && [ "${FORCE:-0}" != 1 ] && { echo "[set] $tag: have a line, skipped" >&2; return 0; }
   rm -f "$d/$tag".{line,err,log,rc}
   echo "[set] $tag: start (box ${BOX[$r]})" >&2
-  BOTS=$bots REGION=${BOX[$r]} GAME_MIN=$GAME_MIN CAP=$CAP BENCH_ENV="$BENCH_ENV" MS_LITEMATIC=$MS_LITEMATIC MSBENCH_ON=pc MSBENCH_PC_THREADS=$((PAR * 2)) CI_CPUS=2 \
+  BOTS=$bots REGION=${BOX[$r]} GAME_MIN=$GAME_MIN CAP=$CAP BENCH_ENV="$BENCH_ENV" MS_LITEMATIC=$MS_LITEMATIC MSBENCH_ON=pc MSBENCH_PC_THREADS=${MSBENCH_PC_THREADS:-$((PAR * 2))} CI_CPUS=2 \
     bash "$MSBENCH_SH" > "$d/$tag.line.tmp" 2> "$d/$tag.err"
   local rc=$?; echo "$rc" > "$d/$tag.rc"
   grep '^MSBENCH ' "$d/$tag.line.tmp" | tail -1 > "$d/$tag.line"; rm -f "$d/$tag.line.tmp"
