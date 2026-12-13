@@ -2318,6 +2318,22 @@ impl<H: MoverHooks> Mover<H> {
         r
     }
 
+    /// (K1) What every walk did before it planned: powder snow aside, back onto its pillar's top and the bridge dug, its pillar dug down.
+    async fn undo_access(&mut self, to: Option<[i32; 3]>, g: &mut Goal, cancel: &Cancel) {
+        let f = self.feet();
+        if !self.goal_at(g, f) {
+            self.walk_back(cancel).await;
+        }
+        self.unpillar(to, g, cancel, false).await;
+    }
+
+    /// (K1) Standing on a column of its own with the goal lower than a drop takes: only digging it down leads there.
+    fn must_come_down(&self, to: [i32; 3], max_drop: Option<f64>) -> bool {
+        let f = self.feet();
+        self.own_floor(Some(f))
+            && f64::from(f[1] - to[1]) > max_drop.unwrap_or_else(|| self.max_drop_default())
+    }
+
     async fn goto_in(&mut self, to: [i32; 3], o: GotoOpts<'_>) -> GotoResult {
         let GotoOpts {
             goal,
@@ -2338,13 +2354,14 @@ impl<H: MoverHooks> Mover<H> {
         let mut steps = 0usize;
         let mut last: Option<String> = None;
         self.unsink().await;
-        {
-            let f = self.feet();
-            if !self.goal_at(g, f) {
-                self.walk_back(&cancel).await;
-            }
+        // (TASK-097 K1) the bot's own access is no longer dug before every walk: the plan starts from it. It is dug (walked back, unpillared:
+        // what every walk did before) only when the way leads down off a column the bot cannot step down from, and when the plan finds no
+        // route from it.
+        let mut undone = false;
+        if self.must_come_down(to, md) {
+            undone = true;
+            self.undo_access(Some(to), g, &cancel).await;
         }
-        self.unpillar(Some(to), g, &cancel, false).await;
         let mut t = 0;
         while t < tries && !cancel.is_set() {
             let try_no = t;
@@ -2387,6 +2404,13 @@ impl<H: MoverHooks> Mover<H> {
             };
             let route = match planned {
                 Ok(r) => r,
+                Err(_) if !undone && self.own_floor(Some(start)) => {
+                    // no route from the kept access: the bot's own blocks go (the old prologue), then the same try again
+                    undone = true;
+                    t -= 1;
+                    self.undo_access(Some(to), g, &cancel).await;
+                    continue;
+                }
                 Err(l) => {
                     match self
                         .no_plan(
