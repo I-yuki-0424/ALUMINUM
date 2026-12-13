@@ -15,6 +15,8 @@
 #      MS_SRC=$AIP_DATA/simci/repo-bpsurvey the VPS runs' own bench clone (msbench.sh MS_SRC: cloned from this checkout's repository, so an old clone's `origin` is never used); NO_BUILD=1 load and dry build only; AIPBOT=<binary> (default rust/aipbot/bin/aipbot, scripts/bot/ensure.sh builds it);
 #      DRY_S=600 time limit of each dry-build step (s); CAP_MAX=200 wall-minute cap of one build; GMIN_MAX=120 the most game minutes of one build;
 #      GOAL=1 also the early stop `below` (msbench GOAL_MIN = the run's GAME_MIN: after WARM_MIN=15 game minutes a build that cannot finish by then at its steady rate x 1.5 stops);
+#      LIST=<file> the relative paths to survey (one per line) instead of every file under DIR; PC_MAX=3 VPS_MAX=2 bench runs of this checkout at once (counted
+#      over every survey that runs, also another one started with another TAGP);
 #      TAGP=s the msbench tag prefix (<TAGP>p1.. on the PC, <TAGP>v1.. on the VPS: two surveys at once need different ones).
 # --table LABEL prints the results as an aligned table (and the class counts); --reclass LABEL recomputes every verdict from the run dirs (scripts/sim/bp_verdict.py).
 set -uo pipefail
@@ -72,7 +74,7 @@ while IFS= read -r -d '' f; do
   if [ "${FORCE:-0}" != 1 ] && awk -F'\t' -v f="$rel" '$1 == f {found = 1} END {exit !found}' "$RES"; then continue; fi
   n=$(python3 -I "$HERE/scripts/sim/bp_stats.py" "$f" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("blocks", 0))' 2>/dev/null)
   printf '%s\t%s\n' "${n:-0}" "$rel" >> "$OUT/sizes.tmp"
-done < <(find "$DIR" -type f -name '*.litematic' -print0)
+done < <(if [ -n "${LIST:-}" ]; then while IFS= read -r l; do [ -n "$l" ] && printf '%s\0' "$DIR/$l"; done < "$LIST"; else find "$DIR" -type f -name '*.litematic' -print0; fi)
 sort -n -k1,1 "$OUT/sizes.tmp" | cut -f2- > "$QUEUE"; rm -f "$OUT/sizes.tmp"
 log "$(wc -l < "$QUEUE") blueprints to survey -> $RES"
 
@@ -96,17 +98,22 @@ survey_one() {
   # (3) the build
   rline=; rlog=; rc=-
   if [ $src -eq 0 ] && [ "${NO_BUILD:-0}" != 1 ]; then
-    [ "$ON" = vps ] && until awk -v m="$VPS_LOAD" '{exit !($1 < m)}' /proc/loadavg; do sleep 30; done      # a VPS build waits while the VPS is loaded
+    if [ "$ON" = vps ]; then      # a VPS build waits while the VPS is loaded or VPS_MAX of this checkout's benches run
+      exec 7>"$OUT/vpsstart.lock"; flock 7
+      until awk -v m="$VPS_LOAD" '{exit !($1 < m)}' /proc/loadavg && [ "$(pgrep -fxc "bash $HERE/scripts/sim/msbench.sh")" -lt "${VPS_MAX:-2}" ]; do sleep 30; done
+    fi
     if [ "$ON" = pc ]; then
       # one PC start at a time, until it holds a slot (msbench-pc.sh ships the tree once per content: two shipping the same tree at once broke both)
       exec 7>"$OUT/pcstart.lock"; flock 7
+      while [ "$(pgrep -fxc "bash $HERE/scripts/sim/msbench-pc.sh")" -ge "${PC_MAX:-3}" ]; do sleep 20; done
       MSBENCH_ON=pc MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks GOAL_MIN=${BPS_GOAL:+$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
       local mp=$!; until grep -q ' min: \|result in' "$R/err.txt" 2>/dev/null || ! kill -0 $mp 2>/dev/null; do sleep 5; done
       flock -u 7; exec 7>&-
       wait $mp; rc=$?
       local pco; pco=$(sed -n 's/^msbench-pc: result in \([^ ]*\) (exit.*/\1/p' "$R/err.txt" | tail -1); [ -n "$pco" ] && [ -f "$pco/msbench-fixed.log" ] && rlog=$pco/msbench-fixed.log
     else
-      MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks GOAL_MIN=${BPS_GOAL:+$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt"; rc=$?
+      MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks GOAL_MIN=${BPS_GOAL:+$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
+      local vp=$!; sleep 10; flock -u 7; exec 7>&-; wait $vp; rc=$?
       rlog=$(sed -n 's/^msbench: log \([^ ]*\) (wall.*/\1/p' "$R/err.txt" | tail -1)
     fi
     rline=$(grep '^MSBENCH ' "$R/line.txt" | tail -1)
