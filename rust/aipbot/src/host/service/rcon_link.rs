@@ -138,8 +138,14 @@ impl RconLink {
 
     /// Sends `cmd` (refused at once when it is not one of the allowed forms); the reply comes on the receiver.
     pub fn command(&self, cmd: &str) -> Receiver<Reply> {
+        self.command_if(cmd, allowed)
+    }
+
+    /// [`RconLink::command`] with the caller's own closed list of forms instead of the work env's (the console's inventory commands,
+    /// `host::service::inventory::console_allowed`); a command the list refuses never reaches the server.
+    pub fn command_if(&self, cmd: &str, ok: fn(&str) -> bool) -> Receiver<Reply> {
         let (tx, rx) = channel();
-        if !allowed(cmd) {
+        if !ok(cmd) {
             let _ = tx.send(Err(format!(
                 "rcon: command refused by the host ({})",
                 cmd.split(' ').next().unwrap_or("")
