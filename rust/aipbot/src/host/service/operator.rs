@@ -211,6 +211,15 @@ pub fn list_names(reply: &str) -> Vec<String> {
         .collect()
 }
 
+/// The dimension of `data get entity NAME Dimension` (`NAME has the following entity data: "minecraft:the_nether"`), without the namespace.
+pub fn dim_of(reply: &str) -> Option<String> {
+    let t = plain(reply);
+    let a = t.find('"')?;
+    let b = a + 1 + t[a + 1..].find('"')?;
+    let d = t[a + 1..b].strip_prefix("minecraft:")?;
+    (!d.is_empty() && d.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')).then(|| d.to_string())
+}
+
 /// operator.js: `/\[(-?[\d.]+)d, (-?[\d.]+)d, (-?[\d.]+)d\]/` over `data get entity NAME Pos`, floored.
 pub fn pos_of(reply: &str) -> Option<[i32; 3]> {
     let t = plain(reply);
@@ -578,6 +587,18 @@ mod tests {
 
     fn a(s: &str) -> Json {
         Json::parse(s).unwrap_or(Json::Null)
+    }
+
+    #[test]
+    fn console_scaffold_dim_of() {
+        let r = "Seia_Y has the following entity data: \"minecraft:the_nether\"";
+        assert_eq!(dim_of(r).as_deref(), Some("the_nether"));
+        assert_eq!(
+            dim_of("x: \"minecraft:overworld\"").as_deref(),
+            Some("overworld")
+        );
+        assert_eq!(dim_of("No entity was found"), None);
+        assert_eq!(dim_of("x: \"mod:thing\""), None);
     }
 
     #[test]

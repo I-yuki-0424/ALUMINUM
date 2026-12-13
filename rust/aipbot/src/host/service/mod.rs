@@ -13,17 +13,22 @@
 pub mod brain;
 mod build_admin;
 pub mod builder;
+mod catalog;
 pub mod clock;
 pub mod construct;
+mod inventory;
 pub mod litematica;
 pub mod operator;
 pub mod pit;
+mod players;
 pub mod proto;
 pub mod rcon_link;
+mod reads;
 pub mod resume;
 pub mod scripts;
 pub mod socket;
 pub mod state;
+mod world_view;
 
 use crate::bot::{Kit, Link, Options};
 use crate::client::Shared;
@@ -82,6 +87,8 @@ pub struct Config {
     pub view_ms: u64,
     /// the game server's RCON, host:port (`--rcon`; the password from AIPBOT_RCON_PASSWORD): the work env's server moves and clears
     pub rcon: Option<(String, u16)>,
+    /// the game server's world folder (`--world`, absolute): the map methods read region files there; absent = they answer 503
+    pub world: Option<PathBuf>,
 }
 
 fn host_ok(h: &str) -> bool {
@@ -92,7 +99,7 @@ fn host_ok(h: &str) -> bool {
 }
 
 impl Config {
-    /// `--socket P --data D --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N] [--rcon host:port]`
+    /// `--socket P --data D --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N] [--rcon host:port] [--world DIR]`
     pub fn from_args(a: &[String]) -> Result<Config, String> {
         let mut c = Config {
             socket: PathBuf::new(),
@@ -103,6 +110,7 @@ impl Config {
             workers: 1,
             view_ms: 100,
             rcon: None,
+            world: None,
         };
         let mut i = 0;
         while i < a.len() {
@@ -135,6 +143,13 @@ impl Config {
                         Ok(p) if host_ok(h) && p > 0 => c.rcon = Some((h.to_string(), p)),
                         _ => return Err("--rcon host:port".into()),
                     }
+                }
+                "--world" => {
+                    let w = PathBuf::from(v);
+                    if !w.is_absolute() {
+                        return Err("--world: an absolute path".into());
+                    }
+                    c.world = Some(w);
                 }
                 o => return Err(format!("unknown option {o}")),
             }
@@ -1642,6 +1657,32 @@ impl Service {
         ])
     }
 
+    /// The console-port methods: one function per method in its module (all stubs answering `not_ported` for now).
+    fn console(self: &Arc<Self>, method: &str, a: &Json) -> Result<Json, Error> {
+        match method {
+            "players" => players::players(self, a),
+            "surface" => world_view::surface(self, a),
+            "map_index" => world_view::map_index(self, a),
+            "map_region" => world_view::map_region(self, a),
+            "map_refresh" => world_view::map_refresh(self, a),
+            "catalog" => catalog::catalog(self, a),
+            "inventory" => inventory::inventory(self, a),
+            "move_stack" => inventory::move_stack(self, a),
+            "move_all_stacks" => inventory::move_all_stacks(self, a),
+            "ender_storage" => inventory::ender_storage(self, a),
+            "kit_bot" => inventory::kit_bot(self, a),
+            "nearby_entities" => reads::nearby_entities(self, a),
+            "containers_near" => reads::containers_near(self, a),
+            "survey" => reads::survey(self, a),
+            "dimensions_list" => reads::dimensions_list(self, a),
+            "check_range" => reads::check_range(self, a),
+            "bots_in_range" => reads::bots_in_range(self, a),
+            "leave_pit" => reads::leave_pit(self, a),
+            "tick_query" => reads::tick_query(self, a),
+            _ => Err(Error::new("not_ported", format!("{method}: unknown"))),
+        }
+    }
+
     /// One request; the answer line.
     pub fn handle(self: &Arc<Self>, m: Method) -> Result<Json, Error> {
         if self.stopping.load(Ordering::SeqCst) && m != Method::Stop {
@@ -1799,6 +1840,7 @@ impl Service {
             Method::Assign { id, bots } => self.assign(&id, &bots),
             Method::Unassign { id, bots } => self.unassign(&id, &bots),
             Method::ResumeBot { name } => self.resume_bot(&name),
+            Method::Console { method, args, .. } => self.console(method, &args),
             Method::NotPorted { method, port } => Err(Error::new(
                 "not_ported",
                 format!("{method} is not ported to BOT_RUNTIME=rust yet ({port})"),
