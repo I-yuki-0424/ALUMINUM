@@ -270,7 +270,10 @@ mod tests {
         assert_eq!(covered, 6);
         assert_eq!(
             l,
-            vec![("sticky_piston".to_string(), 3.0), ("stone".to_string(), 1.0)]
+            vec![
+                ("sticky_piston".to_string(), 3.0),
+                ("stone".to_string(), 1.0)
+            ]
         );
         // everything held: nothing asked
         let all = |_: &str| 64.0;
