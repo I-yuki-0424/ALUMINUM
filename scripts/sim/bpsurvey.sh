@@ -92,8 +92,8 @@ survey_one() {
   timeout "$DRY_S" "$AIPBOT" sequence static "$f" --bots "$bots" --out "$R/plan.txt" > "$R/static.txt" 2>&1; local src=$?
   dry=-
   if [ $src -eq 0 ] && [ -s "$R/plan.txt" ]; then
-    timeout "$DRY_S" "$AIPBOT" sequence verify "$f" "$R/plan.txt" --whole --faults-out "$R/faults" > "$R/dry.txt" 2>&1
-    dry=$(sed -n 's/^VERIFY .* faults=\([0-9]*\) by_kind=\({[^}]*}\).*/\1 \2/p' "$R/dry.txt" | head -1 | tr -d ' "'); [ -n "$dry" ] || dry=verify_error
+    timeout "$DRY_S" "$AIPBOT" sequence verify "$f" "$R/plan.txt" --whole --faults-out "$R/faults" > "$R/dry.txt" 2>&1; local vrc=$?
+    dry=$(sed -n 's/^VERIFY .* faults=\([0-9]*\) by_kind=\({[^}]*}\).*/\1 \2/p' "$R/dry.txt" | head -1 | tr -d ' "'); [ -n "$dry" ] || { [ $vrc = 124 ] && dry=verify_timeout || dry=verify_error; }
   fi
   # (3) the build
   rline=; rlog=; rc=-

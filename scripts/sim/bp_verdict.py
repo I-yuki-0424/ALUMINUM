@@ -7,7 +7,7 @@ line.txt (the MSBENCH line), err.txt, build.log (build_t.js's log: the server's 
 The verdict is the server's judge (cells and container stacks), never the builder's own `placed`.
 Classes (first that holds):
   load_error      the Rust reader refused the file (static exit != 0 with a reader message)
-  plan_fault      the static order or its dry build failed to run (static exit != 0 otherwise, verify error)
+  plan_fault      the static order or its dry build failed to run (static exit != 0 otherwise; a verify error or timeout with no build)
   unknown_item    the 1.21.1 server does not know an item of the blueprint (a newer version's block: the stock cannot be made), no judge line
   harness_error   no judge line (the run did not start, crashed, or the harness failed)
   timeout         the wall cap killed the run before the judge (msbench state capped, no judge line)
@@ -66,7 +66,7 @@ def bucket(why):
 if src != '0':
     cls = 'load_error' if re.search(r'bad size|not a litematic|region |NBT|enclosing box|BlockStat|palette', static) else 'plan_fault'
     ev = (static.strip().splitlines() or ['static: exit ' + src])[-1]
-elif dry == 'verify_error':
+elif dry in ('verify_error', 'verify_timeout') and not log:
     cls, ev = 'plan_fault', (rd('dry.txt').strip().splitlines() or ['verify failed'])[-1]
 elif os.environ.get('NO_BUILD') == '1' and not log:
     cls, ev = 'dry_only', 'NO_BUILD=1'
@@ -86,6 +86,7 @@ else:
     if jm: judged, wrong = jm.group(1), jm.group(2)
     contents = f'{sm.group(1)}/{sm.group(2)}' if sm else ('0/0' if jm else '-')
     crash = first(r'^(\[work\] error.*|.*panicked at.*|.*bot host exited.*)$', log)
+    if re.search(r'OOMErrorHandler|heap out of memory', log): crash = 'node out of memory in build_t.js (the harness: Target / judge of the whole box)'
     leftj = first(r'^\[left\] \d+ tasks: (\{.*\})$', log)
     try:
         left = json.loads(leftj) if leftj else {}
