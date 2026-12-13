@@ -4,7 +4,7 @@
 # RUNTIME rust: scripts/bot/sim_run.sh with the Rust host (rust/aipbot/bin/aipbot of this checkout: scripts/bot/build.sh first); js: the JS bot on scripts/sim/front.js.
 # The same containers, environment and grading as ci.sh's `one()`. Logs and the summary in /mnt/data/forgeaip-play/t26/out/wsimci-<label>-<runtime>/.
 set -uo pipefail
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd); MAIN=/home/coder/projects/forge1201-MODED-AIPlayer
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd); MAIN=/home/coder/projects/ALUMINUM
 LABEL=${1:?label}; RT=${2:?rust|js}; shift 2
 [[ $LABEL =~ ^[a-z0-9-]{1,24}$ && $RT =~ ^(rust|js)$ ]] || { echo "bad LABEL or RUNTIME" >&2; exit 2; }
 OUTROOT=/mnt/data/forgeaip-play/t26/out; WORLDS=/mnt/data/forgeaip-play/sim/worlds; JOBS=${JOBS:-3}; SPEED=${SIM_SPEED:-20}

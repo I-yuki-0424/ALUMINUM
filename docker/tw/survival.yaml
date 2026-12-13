@@ -89,7 +89,7 @@ services:
       AIPBOT_SHARED: "1"
     volumes:
       - survival_data:/world:ro
-      - ${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}:/app:ro
+      - ${AIP_REPO:-/home/coder/projects/ALUMINUM}:/app:ro
       - /mnt/data/forgeaip-play/survival121/console-data/survival:/work
       - /mnt/data/forgeaip/mc-assets:/mc-assets:ro
       - /mnt/data/forgeaip-play/t26/out/stuck:/stuck:ro
@@ -119,7 +119,7 @@ services:
       AIPBOT_MODELS: /app/models/experts
     volumes:
       - survival_data:/world:ro         # the world folder for the map and the saved-world surface (--world; host/service/world_view.rs)
-      - ${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}:/app:ro
+      - ${AIP_REPO:-/home/coder/projects/ALUMINUM}:/app:ro
       - /mnt/data/forgeaip-play/survival121/console-data/survival:/work
 
 volumes:

@@ -4,7 +4,7 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
 tw_names "${1:?world}"; ACT=${2:-start}
-SELF=/home/coder/projects/forge1201-MODED-AIPlayer
+SELF=/home/coder/projects/ALUMINUM
 case $ACT in
 stop) docker kill "$TW_DEV" >/dev/null 2>&1 || true
   # --rm removes the container a moment AFTER the kill: until then it still holds the world volume, and an `up.sh --new` right after found "the old volume is still there"

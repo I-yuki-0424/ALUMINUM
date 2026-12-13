@@ -8,7 +8,7 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
 H=/mnt/data/forgeaip-play/survival121; S=fabric121-survival-hard; V=fabric121-worlds_survival_hard_data; mkdir -p "$H/console-data/survival"
-NM=${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}/node_modules   # prismarine-nbt for the level.dat edit (worktrees may have none)
+NM=${AIP_REPO:-/home/coder/projects/ALUMINUM}/node_modules   # prismarine-nbt for the level.dat edit (worktrees may have none)
 [ -f "$H/.env" ] || { umask 077; echo "RCON_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 24)" > "$H/.env"; }
 . "$H/.env"; export RCON_PASSWORD
 C=(docker compose -f "$TW_REPO/docker/tw/survival.yaml" --project-directory "$H")

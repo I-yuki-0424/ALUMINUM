@@ -12,7 +12,7 @@ NM=${NODE_MODULES:-$HERE/node_modules}
 [ -n "${NODE_MODULES:-}" ] || [ -d "$NM/mineflayer" ] || NM=$(git -C "$HERE" worktree list --porcelain | awk 'NR==1{print $2}')/node_modules
 [ -d "$NM/mineflayer" ] || { echo "no usable node_modules at $NM (npm ci in the main checkout, or NODE_MODULES=)" >&2; exit 2; }
 GENC=${SIM_GEN_CACHE_DIR-$AIP_DATA/sim/gencache}; OUTROOT=$AIP_DATA/t26/out; CI_HOME=${CI_HOME:-$OUTROOT/simci}; WORLDS=${SIM_WORLDS:-$AIP_DATA/sim/worlds}
-SRC=${CI_SRC:-$AIP_DATA/simci/repo}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
+SRC=${CI_SRC:-$AIP_DATA/simci/repo}; URL=https://github.com/I-yuki-0424/ALUMINUM.git
 REF=${REF:-origin/main}; LABEL=${LABEL:-}; JOBS=${JOBS:-3}; SPEED=${SIM_SPEED:-20}; NAME=${NAME:-}; WHY=${WHY:-manual}
 [[ $REF =~ ^[A-Za-z0-9._/-]{1,80}$ ]] || { echo "bad REF" >&2; exit 2; }
 [[ $LABEL =~ ^[a-z0-9-]{0,24}$ ]] || { echo "bad LABEL" >&2; exit 2; }

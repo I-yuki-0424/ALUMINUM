@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 SLOT=${1:?slot}; SEED=${2:-20261202}
 tw_names "$SLOT"
 BIN=$HERE/rust/aipbot/bin/aipbot; [ -x "$BIN" ] || { echo "no $BIN: run scripts/bot/build.sh" >&2; exit 2; }
-NM=${NODE_MODULES:-/home/coder/projects/forge1201-MODED-AIPlayer/node_modules}
+NM=${NODE_MODULES:-/home/coder/projects/ALUMINUM/node_modules}
 X=/mnt/data/forgeaip-play/tmp/rl-ep-$SLOT${TAG:-}; rm -rf "$X"; mkdir -p "$X/js" "$X/rs" "$X/sk"
 SPEED=1 "$HERE/scripts/t26/up.sh" "$SLOT" --new --seed "$SEED" || exit 1
 . "$TW_HOME/.env"

@@ -16,7 +16,7 @@ import urllib.request
 import zipfile
 
 LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'forgeaip-create.lock.json')
-UA = 'forgeaip/1.0 (github.com/I-yuki-0424/forge1201-MODED-AIPlayer)'
+UA = 'forgeaip/1.0 (github.com/I-yuki-0424/ALUMINUM)'
 
 
 def load():
