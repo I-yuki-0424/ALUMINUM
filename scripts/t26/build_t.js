@@ -31,7 +31,7 @@ const PROGRESS_MS = Math.max(5000, Number(process.env.PROGRESS_MS || 60000));
 //     state.json copied to <dir>/state.json, and <dir>/harness.json (the box, the chest, the job, game ms, placed, right, stats) written last
 //   RESUME_FROM=<dir>: a checkpoint to continue from (the world and the host's state are already that checkpoint's: msbench.sh): no stock, no inventories cleared, no site choice,
 //     no control; the restored (paused) job is started again; game ms, placed and the time and stats counters go on from the checkpoint's
-//   EARLY=1: the run ends with state `stalled` when `placed` has not changed for STALL_MIN game minutes (default 5) after this run's first placement, and with state `below` when,
+//   EARLY=1: the run ends with state `stalled` when `placed` has not changed for STALL_MIN game minutes (default 5) after the build's first placement (a resumed run: from its start), and with state `below` when,
 //     after WARM_MIN game minutes (default 15), the blocks still to place (total - right of the last survey - placed since it) cannot be placed by GOAL_MIN (game minutes of the whole build; unset: no `below`) at the
 //     steady rate so far (placed since the build's first placement per game minute) times MARGIN (default 1.5)
 const CKPT = process.env.CKPT || '', CKPT_MIN = Math.max(1, Number(process.env.CKPT_MIN || 5));
@@ -277,11 +277,11 @@ async function main() {
             else job = await svc.createConstruct({ file, placement: { pos, rotation: 'NONE', mirror: 'NONE' }, name: parsed.meta.name, bots: names, start: true, dim: NETHER ? 'nether' : 'overworld' });
             let last = 0, lastCk = Date.now(); const limit = T.budget(bot0, LIMIT_MIN);                  // game minutes (lib.js budget: the same game time at every tick rate)
             // game ms of the whole build (a resumed run goes on from its checkpoint's), the build's first placement, this run's last change of `placed`
-            const G0 = RES ? RES.gameMs : 0, P0 = RES ? RES.placed : 0; let first = RES ? RES.first || null : null, moved = null, smp = null, seen = null;
+            const G0 = RES ? RES.gameMs : 0; let first = RES ? RES.first || null : null, moved = null, smp = null, seen = null;
             const progress = async () => { const b = await B({ reset: true, sinceMs: 60000 }), s0 = b.status, gNow = G0 + Date.now() - t0;
                 const s = { ...s0, stats: addNum(RES && RES.stats, s0.stats), time: addNum(RES && RES.time, s0.time) }, placed = Number(s.stats.placed || 0);
                 if (!first && placed > 0) first = { gameMs: gNow, placed };
-                if (!moved || placed !== moved.placed) moved = { gameMs: gNow, placed, real: placed > P0 };
+                if (!moved || placed !== moved.placed) moved = { gameMs: gNow, placed, real: placed > 0 };          // (a resumed build has had its first placement: its stall clock runs from the resume)
                 // the blocks still to place: `right` is the last survey's count (the job surveys at its start), so what was placed since that survey comes off it
                 if (!seen || s.right !== seen.right) seen = { right: s.right, placed };
                 const rate = first && gNow > first.gameMs ? (placed - first.placed) / ((gNow - first.gameMs) / 60000) : 0, todo = Math.max(0, s.total - s.right - (placed - seen.placed));
