@@ -2214,19 +2214,28 @@ impl ScriptEnv for BotEnv {
         } else {
             crate::work::jobs::gather::Via::Raw
         };
-        // never the box's columns (the layers the pit is judged on); the mine instruction refuses everything past its ring of two
-        // (`refusal`: outside the work area), so the quarry digs that ring, dry cells only (gather skips a block beside a fluid)
+        // never the box's columns (the layers the pit is judged on); dry cells only (gather skips a block beside a fluid)
         let away = Some((b.x0, b.z0, b.x1, b.z1));
         Some(Box::pin(async move {
+            // the mine instruction refuses every block past the box's ring of two (`refusal`, outside the work area): for the quarry
+            // the work area reaches as far as it looks; the box's own columns stay out (`away`)
+            let old = self.rules.clone();
+            let mut wide = (*old).clone();
+            if let Some(mb) = wide.mine_box.as_mut() {
+                let r = radius as i32;
+                (mb.x0, mb.x1, mb.z0, mb.z1, mb.top) =
+                    (mb.x0 - r, mb.x1 + r, mb.z0 - r, mb.z1 + r, mb.top + 8);
+            }
+            self.rules = Arc::new(wide);
             let mut last = j::o(vec![]);
             for t in ["cobblestone", "dirt"] {
-                let r =
+                last =
                     crate::work::jobs::gather::gather_away(self, t, count, radius, via, away).await;
-                if r.get("ok").bool() == Some(true) {
-                    return Res::of(&r);
+                if last.get("ok").bool() == Some(true) {
+                    break;
                 }
-                last = r;
             }
+            self.rules = old;
             Res::of(&last)
         }))
     }

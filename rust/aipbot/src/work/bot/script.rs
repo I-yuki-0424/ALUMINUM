@@ -1014,12 +1014,13 @@ fn block<'a>(list: Vec<Json>, env: &'a mut dyn ScriptEnv, st: &'a mut St) -> Ste
                     ),
                 };
                 st.note(&format!(
-                    "quarry: {}",
+                    "quarry: {} (got {})",
                     if res.ok {
                         "ok".into()
                     } else {
                         res.reason_text()
-                    }
+                    },
+                    res.detail.get("got").int().unwrap_or(0)
                 ));
             } else if has("make_planks") {
                 let log = env
