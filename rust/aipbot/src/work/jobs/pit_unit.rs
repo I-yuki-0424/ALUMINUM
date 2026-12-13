@@ -716,6 +716,11 @@ impl<'p> UnitRun<'p> {
                                             ),
                                         ),
                                         ("fill", xyz(up)),
+                                        // unit mineb-last: what fills (the pit's fetch script takes or quarries these)
+                                        (
+                                            "tried",
+                                            j::a(SEAL_ITEMS.iter().map(|s| j::s(s)).collect()),
+                                        ),
                                     ]),
                                 );
                                 CellRes::Fail(self.fail(env, &res, c, "fill_above"))

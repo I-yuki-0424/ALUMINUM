@@ -454,6 +454,25 @@ fn detail_of(o: &Outcome) -> Json {
 
 /// gather.js `gather(bot, {target, count, radius}, {cancel, execute, onProgress, reach})`: `{ok, reason, detail}`.
 pub async fn gather(env: &mut BotEnv, target: &str, count: i64, radius: i64, via: Via) -> Json {
+    gather_away(env, target, count, radius, via, None).await
+}
+
+/// Unit mineb-last: a column zone (x0, z0, x1, z1) gather never mines in nor tunnels through (a pit's box and its rim: the judged layers).
+pub type Away = (i32, i32, i32, i32);
+
+fn in_away(a: Option<Away>, c: [i32; 3]) -> bool {
+    a.is_some_and(|(x0, z0, x1, z1)| c[0] >= x0 && c[0] <= x1 && c[2] >= z0 && c[2] <= z1)
+}
+
+/// [`gather`] with the blocks of the `away` columns left alone (the pit's quarry step).
+pub async fn gather_away(
+    env: &mut BotEnv,
+    target: &str,
+    count: i64,
+    radius: i64,
+    via: Via,
+    away: Option<Away>,
+) -> Json {
     let spec = {
         let b = env.io.bot();
         resolve(&b.kit.reg, target)
@@ -525,7 +544,8 @@ pub async fn gather(env: &mut BotEnv, target: &str, count: i64, radius: i64, via
                 ]),
             );
         }
-        let every = find(env, &spec, radius, &skip);
+        let mut every = find(env, &spec, radius, &skip);
+        every.retain(|c| !in_away(away, c.c));
         let reach = (via == Via::Obtain).then(|| reach_of(env));
         let all: Vec<Cand> = match &reach {
             Some(r) => {
@@ -549,7 +569,7 @@ pub async fn gather(env: &mut BotEnv, target: &str, count: i64, radius: i64, via
                     dig_path(&mut kind, c.c, MAX_DIG_IN)
                         .and_then(|core| with_headroom(&mut kind, &core, c.c))
                 };
-                let Some(path) = path else {
+                let Some(path) = path.filter(|p| !p.iter().any(|q| in_away(away, *q))) else {
                     skip.push(c.c);
                     continue;
                 };

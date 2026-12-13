@@ -2204,6 +2204,31 @@ impl ScriptEnv for BotEnv {
             Res::of(&crate::work::jobs::gather::gather(self, target, count, radius, via).await)
         }))
     }
+    fn quarry<'a>(&'a mut self, count: i64, radius: i64) -> Option<Step<'a, Res>> {
+        let b = self
+            .within
+            .as_ref()
+            .and_then(|b| crate::work::jobs::pit::PitBox::of(b).ok())?;
+        let via = if self.work.settings.stack_jobs {
+            crate::work::jobs::gather::Via::Command
+        } else {
+            crate::work::jobs::gather::Via::Raw
+        };
+        // the box and a rim of two: the layers the pit is judged on stay as the dig leaves them
+        let away = Some((b.x0 - 2, b.z0 - 2, b.x1 + 2, b.z1 + 2));
+        Some(Box::pin(async move {
+            let mut last = j::o(vec![]);
+            for t in ["cobblestone", "dirt"] {
+                let r =
+                    crate::work::jobs::gather::gather_away(self, t, count, radius, via, away).await;
+                if r.get("ok").bool() == Some(true) {
+                    return Res::of(&r);
+                }
+                last = r;
+            }
+            Res::of(&last)
+        }))
+    }
     fn leave_pit<'a>(&'a mut self) -> Option<Step<'a, Res>> {
         // exit.js leavePit with the pit job's box (`within`); a script outside a pit job has none ("not in a pit job")
         let b = self

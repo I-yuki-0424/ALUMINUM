@@ -151,6 +151,43 @@ pub fn fetch_script(detail: &Json) -> Option<Json> {
     .ok()
 }
 
+/// Unit mineb-last: the pit's `missing_item` script. A fill or seal short of blocks (`tried` holds cobblestone) that no container gives
+/// quarries them: low-value blocks dug from the natural terrain near the bot, outside the box and its rim (the script's `quarry` step,
+/// a remedy of the job's router, never inside the atomic fill). T26 mine_b real-mnb-r6: a first-layer lake needs ~300 blocks before
+/// anything is dug, and nothing gave them.
+pub fn pit_fetch_script(detail: &Json) -> Option<Json> {
+    let sc = fetch_script(detail)?;
+    let fill = detail
+        .get("tried")
+        .items()
+        .iter()
+        .any(|v| v.str() == Some("cobblestone"));
+    if !fill {
+        return Some(sc);
+    }
+    let mut steps: Vec<Json> = sc.get("steps").items().to_vec();
+    let last = steps.pop();
+    steps.push(j::o(vec![
+        (
+            "quarry",
+            j::o(vec![("count", j::i(128)), ("radius", j::i(24))]),
+        ),
+        ("optional", j::b(true)),
+    ]));
+    for n in ["cobblestone", "dirt"] {
+        steps.push(j::o(vec![
+            ("if", j::o(vec![("has", j::s(n))])),
+            ("then", j::a(vec![j::o(vec![("return", j::s("ok"))])])),
+        ]));
+    }
+    steps.extend(last);
+    crate::work::bot::script::validate(&j::o(vec![
+        ("name", j::s("fetch-item")),
+        ("steps", j::a(steps)),
+    ]))
+    .ok()
+}
+
 /// The unit's stop (env.js `unitCancel`: the operator's cancel, the wrap-up's `__stopUnit`, an attack while `defend` is on, drowning),
 /// evaluated at every physics tick, as the JS getter is read at the runner's checks. Not sticky: a cause that passes lets the next
 /// command run (the JS getter reads false again).
@@ -1128,7 +1165,8 @@ impl Service {
                         ),
                         (
                             "missing_item".into(),
-                            Box::new(|r: &Json| fetch_script(r.get("detail"))) as worker::Handler,
+                            Box::new(|r: &Json| pit_fetch_script(r.get("detail")))
+                                as worker::Handler,
                         ),
                     ]
                 } else {
@@ -2548,7 +2586,7 @@ impl crate::build::drive::run::PitWork for HostPitWork {
                     ),
                     (
                         "missing_item".into(),
-                        Box::new(|r: &Json| fetch_script(r.get("detail"))) as worker::Handler,
+                        Box::new(|r: &Json| pit_fetch_script(r.get("detail"))) as worker::Handler,
                     ),
                 ]
             } else {
@@ -2716,5 +2754,20 @@ mod tests {
         assert_eq!(st[2].get("take").get("item").str(), Some("dirt"));
         assert_eq!(st[4].get("return").str(), Some("fail"));
         assert!(fetch_script(&Json::parse("{}").unwrap_or(Json::Null)).is_none());
+    }
+
+    /// Unit mineb-last: a fill shortage (cobblestone tried) quarries before it fails; another shortage is fetch_script's.
+    #[test]
+    fn mineb_last_fill_shortage_quarries() {
+        let d =
+            Json::parse(r#"{"why":"no block to seal water with","tried":["cobblestone","dirt"]}"#)
+                .unwrap_or(Json::Null);
+        let sc = pit_fetch_script(&d).unwrap_or(Json::Null);
+        let st = sc.get("steps").items();
+        assert_eq!(st.len(), 8);
+        assert_eq!(st[4].get("quarry").get("count").int(), Some(128));
+        assert_eq!(st[7].get("return").str(), Some("fail"));
+        let d = Json::parse(r#"{"item":"torch"}"#).unwrap_or(Json::Null);
+        assert_eq!(pit_fetch_script(&d), fetch_script(&d));
     }
 }

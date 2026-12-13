@@ -12,8 +12,9 @@ pub const MAX_STEPS: usize = 200;
 pub const MAX_DEPTH: usize = 8;
 /// script.js TIERS / CLASSES
 pub const CLASSES: [&str; 5] = ["pickaxe", "axe", "shovel", "sword", "hoe"];
-const STEP_KEYS: [&str; 20] = [
+const STEP_KEYS: [&str; 21] = [
     "go_back",
+    "quarry",
     "cmd",
     "args",
     "at",
@@ -274,6 +275,13 @@ fn validate_steps(list: &Json, depth: usize, n: &mut usize, commands: &[&str]) -
             if !ok {
                 return Err("gather: {target, count?: 1..64, radius?: 4..64}".into());
             }
+        } else if has("quarry") {
+            let g = s.get("quarry");
+            let ok = (g.get("count").absent() || int_in(g.get("count"), 1, 192))
+                && (g.get("radius").absent() || int_in(g.get("radius"), 4, 64));
+            if !ok {
+                return Err("quarry: {count?: 1..192, radius?: 4..64}".into());
+            }
         } else if has("make_planks") {
             if !int_in(s.get("make_planks"), 1, 16) {
                 return Err("make_planks: 1..16 (planks to make from the logs in the pack)".into());
@@ -402,6 +410,11 @@ pub trait ScriptEnv: Send {
     /// `put_away`: janitor.maintain with the env's policy (Res ok when the env has no policy)
     fn put_away<'a>(&'a mut self) -> Step<'a, Res>;
     fn gather<'a>(&'a mut self, target: &'a str, count: i64, radius: i64) -> Option<Step<'a, Res>>;
+    /// Unit mineb-last: low-value blocks to fill water with, dug from the natural terrain near the bot outside the pit's box and its rim
+    /// (None: no pit box, the step fails `invalid_args`)
+    fn quarry<'a>(&'a mut self, _count: i64, _radius: i64) -> Option<Step<'a, Res>> {
+        None
+    }
     fn leave_pit<'a>(&'a mut self) -> Option<Step<'a, Res>>;
     fn lift_out<'a>(&'a mut self) -> Option<Step<'a, Res>>;
     fn back<'a>(&'a mut self, to: [i32; 3]) -> Option<Step<'a, Res>>;
@@ -981,6 +994,27 @@ fn block<'a>(list: Vec<Json>, env: &'a mut dyn ScriptEnv, st: &'a mut St) -> Ste
                 };
                 st.note(&format!(
                     "gather {target}: {}",
+                    if res.ok {
+                        "ok".into()
+                    } else {
+                        res.reason_text()
+                    }
+                ));
+            } else if has("quarry") {
+                let g = s.get("quarry");
+                let (count, radius) = (
+                    g.get("count").int().unwrap_or(64),
+                    g.get("radius").int().unwrap_or(24),
+                );
+                res = match env.quarry(count, radius) {
+                    Some(f) => f.await,
+                    None => Res::fail(
+                        "invalid_args",
+                        j::o(vec![("why", j::s("no pit box to quarry around"))]),
+                    ),
+                };
+                st.note(&format!(
+                    "quarry: {}",
                     if res.ok {
                         "ok".into()
                     } else {
