@@ -175,6 +175,11 @@ pub fn pit_fetch_script(detail: &Json) -> Option<Json> {
         ),
         ("optional", j::b(true)),
     ])];
+    // back to where it set out (the unit's stations are near it; from far out every walk to them failed and the post was given up, r6)
+    steps.push(j::o(vec![
+        ("go_back", j::b(true)),
+        ("optional", j::b(true)),
+    ]));
     for n in ["cobblestone", "dirt"] {
         steps.push(j::o(vec![
             ("if", j::o(vec![("has", j::s(n))])),
@@ -2766,9 +2771,9 @@ mod tests {
         .unwrap_or(Json::Null);
         let sc = pit_fetch_script(&d).unwrap_or(Json::Null);
         let st = sc.get("steps").items();
-        assert_eq!(st.len(), 8);
+        assert_eq!(st.len(), 9);
         assert_eq!(st[0].get("quarry").get("count").int(), Some(128));
-        assert_eq!(st[7].get("return").str(), Some("fail"));
+        assert_eq!(st[8].get("return").str(), Some("fail"));
         let d = Json::parse(r#"{"item":"torch"}"#).unwrap_or(Json::Null);
         assert_eq!(pit_fetch_script(&d), fetch_script(&d));
         // once a unit was dug the stock comes from the dig: no quarry
