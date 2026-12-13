@@ -558,8 +558,11 @@ pub async fn gather_away(
             );
         }
         let every = if away.is_some() {
+            // only blocks open to the air from the bot's feet up to its head and over (no tunnel, nothing under the feet): a quarry
+            // that dug into the rock left the bot in a pocket of its own 16 blocks out, every walk back to the box failing (r6)
+            let fy = env.feet()[1];
             let mut e = find_with(env, &spec, radius, 6, usize::MAX, &skip);
-            e.retain(|c| !in_away(away, c.c));
+            e.retain(|c| !in_away(away, c.c) && c.exposed && c.c[1] >= fy && c.c[1] <= fy + 3);
             e.truncate(256);
             e
         } else {
