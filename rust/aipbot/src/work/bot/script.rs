@@ -1001,10 +1001,6 @@ fn block<'a>(list: Vec<Json>, env: &'a mut dyn ScriptEnv, st: &'a mut St) -> Ste
                     }
                 ));
             } else if has("quarry") {
-                // a later `go_back` returns to where the quarry set out from
-                if st.origin.is_none() {
-                    st.origin = Some(env.here());
-                }
                 let g = s.get("quarry");
                 let (count, radius) = (
                     g.get("count").int().unwrap_or(64),
