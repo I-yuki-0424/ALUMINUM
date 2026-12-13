@@ -11,7 +11,8 @@
 #       harness_error). The verdict is the server's judge (cells and stacks), never the builder's own `placed`.
 # A file that has a line already is skipped (FORCE=1 redoes them). The blueprints are the owner's files: never copy them into the repository (it is public).
 # Env: PAR_PC=3 runs at once on the owner's PC (MSBENCH_ON=pc), PAR_VPS=2 on this VPS (a VPS run starts only while the 1-minute load is below VPS_LOAD=20; PAR_VPS=0: PC only);
-#      ONLY=<regex> only the files whose path matches; NO_BUILD=1 load and dry build only; AIPBOT=<binary> (default rust/aipbot/bin/aipbot, scripts/bot/ensure.sh builds it);
+#      ONLY=<regex> only the files whose path (relative to DIR) matches; EXCLUDE=<regex> not those (e.g. EXCLUDE='^main-storage/');
+#      MS_SRC=$AIP_DATA/simci/repo-bpsurvey the VPS runs' own bench clone (msbench.sh MS_SRC: cloned from this checkout's repository, so an old clone's `origin` is never used); NO_BUILD=1 load and dry build only; AIPBOT=<binary> (default rust/aipbot/bin/aipbot, scripts/bot/ensure.sh builds it);
 #      DRY_S=600 time limit of each dry-build step (s); CAP_MAX=200 wall-minute cap of one build.
 # --table LABEL prints the results as an aligned table (and the class counts).
 set -uo pipefail
@@ -42,6 +43,7 @@ OUT=$ROOT/$LABEL; mkdir -p "$OUT/runs"; RES=$OUT/results.tsv
 [ -s "$RES" ] || printf 'file\tblocks\tbox\tbots\tstate\tjudged\twrong\tcontents\tgame_min\tbpm\tdry_faults\tclass\tevidence\ton\tlog\n' > "$RES"
 AIPBOT=${AIPBOT:-$HERE/rust/aipbot/bin/aipbot}; [ -x "$AIPBOT" ] || "$HERE/scripts/bot/ensure.sh" || { echo "bpsurvey: no aipbot binary" >&2; exit 2; }
 PAR_PC=${PAR_PC:-3}; PAR_VPS=${PAR_VPS:-2}; VPS_LOAD=${VPS_LOAD:-20}; DRY_S=${DRY_S:-600}; CAP_MAX=${CAP_MAX:-200}
+export MS_SRC=${MS_SRC:-$AIP_DATA/simci/repo-bpsurvey}
 log() { echo "bpsurvey: $(date +%H:%M:%S) $*" >&2; }
 
 # the queue: relative paths, smallest first (by the stats' block count), without the ones that have a line
@@ -49,6 +51,7 @@ QUEUE=$OUT/queue.txt; : > "$OUT/sizes.tmp"
 while IFS= read -r -d '' f; do
   rel=${f#"$DIR"/}
   [ -n "${ONLY:-}" ] && ! [[ $rel =~ $ONLY ]] && continue
+  [ -n "${EXCLUDE:-}" ] && [[ $rel =~ $EXCLUDE ]] && continue
   if [ "${FORCE:-0}" != 1 ] && awk -F'\t' -v f="$rel" '$1 == f {found = 1} END {exit !found}' "$RES"; then continue; fi
   n=$(python3 -I "$HERE/scripts/sim/bp_stats.py" "$f" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("blocks", 0))' 2>/dev/null)
   printf '%s\t%s\n' "${n:-0}" "$rel" >> "$OUT/sizes.tmp"
@@ -78,7 +81,12 @@ survey_one() {
   if [ $src -eq 0 ] && [ "${NO_BUILD:-0}" != 1 ]; then
     [ "$ON" = vps ] && until awk -v m="$VPS_LOAD" '{exit !($1 < m)}' /proc/loadavg; do sleep 30; done      # a VPS build waits while the VPS is loaded
     if [ "$ON" = pc ]; then
-      MSBENCH_ON=pc MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt"; rc=$?
+      # one PC start at a time, until it holds a slot (msbench-pc.sh ships the tree once per content: two shipping the same tree at once broke both)
+      exec 7>"$OUT/pcstart.lock"; flock 7
+      MSBENCH_ON=pc MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
+      local mp=$!; until grep -q ' min: \|result in' "$R/err.txt" 2>/dev/null || ! kill -0 $mp 2>/dev/null; do sleep 5; done
+      flock -u 7; exec 7>&-
+      wait $mp; rc=$?
       local pco; pco=$(sed -n 's/^msbench-pc: result in \([^ ]*\) (exit.*/\1/p' "$R/err.txt" | tail -1); [ -n "$pco" ] && [ -f "$pco/msbench-fixed.log" ] && rlog=$pco/msbench-fixed.log
     else
       MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt"; rc=$?
