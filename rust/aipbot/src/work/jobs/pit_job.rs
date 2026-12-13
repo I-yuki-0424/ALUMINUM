@@ -620,6 +620,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
                     max: 120,
                     max_ms: 240000.0,
                     kinds: movement.clone(),
+                    cells: None,
                 },
             )
             .await;
@@ -645,6 +646,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
                 max: 60,
                 max_ms: 300000.0,
                 kinds: movement,
+                cells: None,
             },
         )
         .await;
@@ -660,6 +662,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
                 max: 400,
                 max_ms: 900000.0,
                 kinds: vec!["seal", "rescue", "lake"],
+                cells: None,
             },
         )
         .await;
@@ -682,6 +685,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
                     max: 60,
                     max_ms: 300000.0,
                     kinds: movement2,
+                    cells: None,
                 },
             )
             .await;
@@ -689,7 +693,29 @@ impl<L: PitCrew + 'static> PitJob<L> {
         };
         let box_n = box_left(&self.plan, super::pit_env::wv(env), 256).len();
         end_trace(&self.plan, env, "leftover");
-        let terrain = to_terrain(env, &b, 120000.0).await;
+        let before = box_movement_temps(env, &b);
+        let mut terrain = to_terrain(env, &b, 120000.0).await;
+        // TASK-20261213-097 (unit mineb-toodeep): the terrain pass walks to the ring's blocks and its walk may bridge over the box (T26 mine_b
+        // s008: a `bridge` block at the box corner 143,10,16 placed again in every end round, the one dirty cell of the run). Only the movement
+        // blocks this walk placed inside the box go; nothing else is touched (breaking every movement block after the pass changed s016's end).
+        let placed = new_cells(&before, &box_movement_temps(env, &b));
+        if !placed.is_empty() {
+            let movement3: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
+            let after_terrain = clean_temps(
+                env,
+                &CleanOpts {
+                    box_: Some(b),
+                    reach: true,
+                    max: 60,
+                    max_ms: 300000.0,
+                    kinds: movement3,
+                    cells: Some(placed),
+                },
+            )
+            .await;
+            terrain = j::merge(terrain, j::o(vec![("afterTerrain", after_terrain)]));
+            end_trace(&self.plan, env, "terrain");
+        }
         let mut st = lk(&self.st);
         st.end_report = j::o(vec![
             ("trees", trees),
@@ -800,6 +826,29 @@ impl<L: PitCrew + 'static> PitJob<L> {
             }
         }
     }
+}
+
+/// The registered movement blocks (bridges, pillars ...) strictly inside the box, the cells the grader reads.
+fn box_movement_temps(env: &BotEnv, b: &PitBox) -> Vec<C3> {
+    let Some(ws) = env.work.ws.clone() else {
+        return Vec::new();
+    };
+    let dim = env.dimension();
+    let v: Vec<C3> = read(&ws.temps)
+        .list(|r| *r.dim == *dim && !holds_back(&r.kind) && in_pit_box(b, [r.x, r.y, r.z]))
+        .into_iter()
+        .map(|r| [r.x, r.y, r.z])
+        .collect();
+    v
+}
+
+/// The cells of `after` that were not in `before` (what a pass placed), in `after`'s order.
+pub fn new_cells(before: &[C3], after: &[C3]) -> Vec<C3> {
+    after
+        .iter()
+        .copied()
+        .filter(|c| !before.contains(c))
+        .collect()
 }
 
 /// PIT_TRACE=1 (diagnostics, unit b2mbwater): the end's passes print each block they break with the kinds of its six neighbours to stderr
@@ -943,6 +992,8 @@ pub struct CleanOpts {
     pub max: u32,
     pub max_ms: f64,
     pub kinds: Vec<&'static str>,
+    /// Only these cells (None = every registered block the other options select).
+    pub cells: Option<Vec<C3>>,
 }
 
 /// temps.js `cleanTemps(env, o)`: break the registered blocks that are safe to break (the pit's end: o.reach, with a NAV trip and the cluster
@@ -980,6 +1031,9 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
         .list(|r| {
             *r.dim == *dim
                 && o.kinds.contains(&&*r.kind)
+                && o.cells
+                    .as_ref()
+                    .is_none_or(|v| v.contains(&[r.x, r.y, r.z]))
                 && in_box([r.x, r.y, r.z], &r.kind, r.by.as_deref())
                 && (o.box_.is_some()
                     || hypot([f64::from(f0[0] - r.x), f64::from(f0[2] - r.z)]) <= 12.0)
@@ -1995,5 +2049,21 @@ mod tests {
         drop(l);
         job.wrap_up();
         assert!(Ledger::finished(&*lock(&job.ledger)), "wrapped: finished");
+    }
+
+    /// TASK-20261213-097 (unit mineb-toodeep): the clean after the terrain pass takes only what that pass placed (s008's bridge), never the
+    /// movement blocks that were there before it (a no-op for s016, whose terrain pass placed nothing).
+    #[test]
+    fn mineb_toodeep_new_cells() {
+        let before = vec![[1, 2, 3], [4, 5, 6]];
+        assert_eq!(
+            new_cells(&before, &[[4, 5, 6], [1, 2, 3]]),
+            Vec::<C3>::new()
+        );
+        assert_eq!(
+            new_cells(&before, &[[1, 2, 3], [143, 10, 16]]),
+            vec![[143, 10, 16]]
+        );
+        assert_eq!(new_cells(&[], &[]), Vec::<C3>::new());
     }
 }
