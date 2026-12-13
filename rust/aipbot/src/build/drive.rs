@@ -450,6 +450,12 @@ impl Dx {
     pub fn now(&self) -> f64 {
         self.io.bot().act.at.wall
     }
+    /// (diagnostics, unit loadcurve) the game ms since `t0` into the job's time table under `k`: names the bot time
+    /// the table missed (supply read, survey waits, settling, hand-overs ...). Read by nothing but the status line.
+    pub fn time_since(&self, k: &str, t0: f64) {
+        let t = self.now();
+        time_add(&mut self.crew.job(), k, t - t0);
+    }
     pub fn say(&self, m: &str) {
         self.crew.say(m)
     }
