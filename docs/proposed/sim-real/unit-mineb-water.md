@@ -148,3 +148,34 @@ Before = sweep `mtd-b` (23/30, the same 30 lines and seeds, plan `mtd-b`'s plan.
 - Only r6 reaches the quarry. In `mbl-s1` and `mbl-s2` no other line logged a quarry, so the other 29 lines are unchanged.
 
 ### C, D: not addressed (budget)
+
+## Unit mineb-24 (2026-12-13, branch mineb-24 = main + mineb-last's quarry)
+
+Single r6 lines (`m24-r6a`..`m24-r6g`, one-line plan, `PIT_TRACE=1`), then the 30 lines of `mtd-b`'s plan.in (sweep `m24-full1`).
+
+### r6: what floods the finished box
+
+- **Not the leftover pass's mines.** With the end's leftover cells and every block the tree/leftover pass mines traced (`m24-r6a`), the
+  pass mined only -465,62,29 (no leak path). The box held 2 cells and no fluid after the seal pass, and 185 fluid cells after the leftover pass.
+- **The way in.** `PIT_WATCH` (new diagnostic: every state change the bot's world store applies in a box) on the ring around the column:
+  the dirt at the ring cell -481,62,23 goes (dirt -> air) right after the seal pass, and the lake's water follows into the box
+  column -480,*,23 within a tick. That dirt is the lake fill's own block (placed at about 75 min, `temp lake`, under a lily pad).
+- **Not the bot.** `PIT_WATCH` also prints each command the bot starts near the box and each dig into it (`m24-r6e`). Nothing was started
+  or dug there when the dirt went. It is night (`day=19376`): the block was taken off the world, most likely by an enderman (dirt is
+  `#enderman_holdable`; the Rust server ports the enderman's take-block goal).
+- **Tried and reverted:**
+  - A lake fill of the entry cell (`fill_lake` from -481,62,23). It filled the box's own water as part of that body: boxLeft 2 -> 745.
+  - `nav::go::tidy` keeping movement blocks with fluid beside them. It is not the breaker, and it kept a bridge in the box (-480,58,22).
+
+### Fix (kept): the end plugs water that runs into the finished box
+
+`pit_job::seal_inflow`, called in the end after the seal pass and again after the leftover pass:
+- the box's fluid cells (the grader's scan);
+- the fluid cells outside the box beside them, sides and above (`inflow_cells`);
+- one dug block placed into each such entry (`seal_leaks`, the end's leak seal: `SEAL_ITEMS`, never the temporary block);
+- then a wait of up to 45 s for the flow left in the box to drain.
+
+Nothing happens when the box holds no water. r6 (`m24-r6g`) now passes: the end saw 185 wet cells with one entry, sealed it, and the
+box drained (wetAfter 0). The box was then clean after two more end rounds (boxLeft 0), at 213 game min.
+
+Code outside the pit is diagnostics only and is off unless `PIT_WATCH` is set (`world/store.rs`, `skills/mod.rs`, `bot.rs`).
