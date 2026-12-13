@@ -35,4 +35,6 @@ function normalizeBox(b, dim = 'overworld', limits = null) {
 }
 
 const overlap = (a, b) => a.x0 <= b.x1 && b.x0 <= a.x1 && a.z0 <= b.z1 && b.z0 <= a.z1 && a.y0 <= b.y1 && b.y0 <= a.y1;
-module.exports = { Problem, need, int, normalizeBox, overlap, BOT_NAME, STRUCT_NAME, ITEM_ID, PLAYER_NAME, COORD, MIN_Y, MAX_Y, MAX_SIDE, MAX_CHUNKS, MAX_DEPTH, ACTIVE, PIT_LEDGER, DEFAULT_KIT };
+const notPorted = (what, doc = 'docs/proposed/bot-rust/service.md section 6') => new Problem(`${what} is not ported to BOT_RUNTIME=rust yet (${doc})`, 501);
+
+module.exports = { notPorted, Problem, need, int, normalizeBox, overlap, BOT_NAME, STRUCT_NAME, ITEM_ID, PLAYER_NAME, COORD, MIN_Y, MAX_Y, MAX_SIDE, MAX_CHUNKS, MAX_DEPTH, ACTIVE, PIT_LEDGER, DEFAULT_KIT };

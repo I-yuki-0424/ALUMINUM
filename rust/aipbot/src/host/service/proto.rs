@@ -47,7 +47,7 @@ pub const COORD: i64 = 29_999_000;
 pub const MAX_Y: i64 = 4096;
 
 /// Every method the host knows (closed). `not_ported` ones are answered with that error and say where they will plug in.
-pub const METHODS: [&str; 48] = [
+pub const METHODS: [&str; 65] = [
     "hello",
     "restore",
     "status",
@@ -102,10 +102,56 @@ pub const METHODS: [&str; 48] = [
     "assign",
     "unassign",
     "resume_bot",
+    // the console's maps, players, inventories and reads: stubs of the console port (CONSOLE below)
+    "players",
+    "surface",
+    "map_index",
+    "map_region",
+    "map_refresh",
+    "catalog",
+    "inventory",
+    "move_stack",
+    "move_all_stacks",
+    "ender_storage",
+    "nearby_entities",
+    "containers_near",
+    "survey",
+    "dimensions_list",
+    "check_range",
+    "bots_in_range",
+    "tick_query",
+];
+
+/// The console-port methods: closed argument keys and the module that will implement each (all answer `not_ported` until then).
+/// The module validates the value types itself (the helpers `args_of`, `get`, `dim_arg`, `name_arg`, `int_in` are pub(crate)).
+pub const CONSOLE: [(&str, &[&str], &str); 19] = [
+    ("players", &[], "world_view/players: players.rs"),
+    ("surface", &["x", "z", "dim"], "world_view.rs"),
+    ("map_index", &["dim"], "world_view.rs"),
+    ("map_region", &["dim", "rx", "rz", "top"], "world_view.rs"),
+    ("map_refresh", &[], "world_view.rs"),
+    ("catalog", &[], "catalog.rs"),
+    ("inventory", &["target"], "inventory.rs"),
+    (
+        "move_stack",
+        &["src", "srcSlot", "dst", "dstSlot"],
+        "inventory.rs",
+    ),
+    ("move_all_stacks", &["src", "dst"], "inventory.rs"),
+    ("ender_storage", &[], "inventory.rs"),
+    ("kit_bot", &["name"], "inventory.rs"),
+    ("nearby_entities", &["name", "radius"], "reads.rs"),
+    ("containers_near", &["name", "radius"], "reads.rs"),
+    ("survey", &["name", "target", "radius"], "reads.rs"),
+    ("dimensions_list", &[], "reads.rs"),
+    ("check_range", &["range"], "reads.rs"),
+    ("bots_in_range", &["from", "to"], "reads.rs"),
+    ("leave_pit", &["name"], "reads.rs"),
+    ("tick_query", &[], "reads.rs"),
 ];
 
 /// The methods of the work layer that are not ported, each with the module of src/ the port replaces (and where it plugs in on the host).
-pub const NOT_PORTED: [(&str, &str); 5] = [
+pub const NOT_PORTED: [(&str, &str); 3] = [
     (
         "create_build",
         "src/work/jobs/build.js + builder/ (host: service::jobs)",
@@ -117,11 +163,6 @@ pub const NOT_PORTED: [(&str, &str); 5] = [
     (
         "stage_materials",
         "service/litematic.js (host: service::jobs)",
-    ),
-    ("leave_pit", "src/work/bot/exit.js (host: the work bot)"),
-    (
-        "kit_bot",
-        "service/operator.js (RCON stays with the console; host: not needed)",
     ),
 ];
 
@@ -442,6 +483,12 @@ pub enum Method {
     ResumeBot {
         name: String,
     },
+    /// a console-port method (CONSOLE): the keys are checked, the module checks the values
+    Console {
+        method: &'static str,
+        module: &'static str,
+        args: Json,
+    },
 }
 
 /// The checked arguments of `build_from`.
@@ -501,7 +548,7 @@ fn job_name_arg(v: &Json) -> Result<Option<String>, Error> {
         )),
     }
 }
-fn dim_arg(v: &Json) -> Result<Option<String>, Error> {
+pub(crate) fn dim_arg(v: &Json) -> Result<Option<String>, Error> {
     match v {
         Json::Null => Ok(None),
         Json::Str(s)
@@ -938,7 +985,7 @@ fn need(c: bool, msg: &str) -> Result<(), Error> {
 }
 
 /// The argument object of a method: only `keys` may appear.
-fn args_of<'a>(a: &'a Json, keys: &[&str]) -> Result<&'a [(String, Json)], Error> {
+pub(crate) fn args_of<'a>(a: &'a Json, keys: &[&str]) -> Result<&'a [(String, Json)], Error> {
     let o = match a {
         Json::Null => return Ok(&[]),
         Json::Obj(o) => o.as_slice(),
@@ -955,12 +1002,12 @@ fn args_of<'a>(a: &'a Json, keys: &[&str]) -> Result<&'a [(String, Json)], Error
     Ok(o)
 }
 
-fn get<'a>(o: &'a [(String, Json)], k: &str) -> &'a Json {
+pub(crate) fn get<'a>(o: &'a [(String, Json)], k: &str) -> &'a Json {
     static NULL: Json = Json::Null;
     o.iter().find(|(x, _)| x == k).map_or(&NULL, |(_, v)| v)
 }
 
-fn name_arg(o: &[(String, Json)]) -> Result<String, Error> {
+pub(crate) fn name_arg(o: &[(String, Json)]) -> Result<String, Error> {
     match get(o, "name").str() {
         Some(s) if bot_name_ok(s) => Ok(s.to_string()),
         _ => Err(Error::invalid("bot name: 3-16 letters, digits or _")),
@@ -1122,6 +1169,14 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
     if let Some((_, port)) = NOT_PORTED.iter().find(|(n, _)| *n == m) {
         // the shape is not checked: nothing runs
         return Ok(Method::NotPorted { method: m, port });
+    }
+    if let Some((_, keys, module)) = CONSOLE.iter().find(|(n, _, _)| *n == m) {
+        args_of(a, keys)?;
+        return Ok(Method::Console {
+            method: m,
+            module,
+            args: a.clone(),
+        });
     }
     Ok(match m {
         "hello" => {
@@ -1573,6 +1628,29 @@ mod tests {
     }
 
     #[test]
+    fn console_scaffold_methods_have_closed_keys() {
+        for (m, _, _) in CONSOLE {
+            assert!(METHODS.contains(&m), "{m}");
+            let r = parse(&req(m, "{}"));
+            assert!(
+                matches!(
+                    r,
+                    Ok(Request {
+                        m: Method::Console { .. },
+                        ..
+                    })
+                ),
+                "{m}"
+            );
+            assert!(parse(&req(m, r#"{"zzz":1}"#)).is_err(), "{m}");
+        }
+        assert!(!NOT_PORTED
+            .iter()
+            .any(|(n, _)| *n == "kit_bot" || *n == "leave_pit"));
+        assert!(parse(&req("surface", r#"{"x":1,"z":2,"y":3}"#)).is_err());
+    }
+
+    #[test]
     fn every_method_parses_and_the_rest_is_refused() {
         let ok = [
             ("hello", r#"{"v":1,"client":"remote.js"}"#),
@@ -1668,6 +1746,28 @@ mod tests {
                 "start_routine",
                 r#"{"name":"Bot_1","script":"s","pauseMs":1000}"#,
             ),
+            ("players", r#"{}"#),
+            ("surface", r#"{"x":1,"z":2,"dim":"nether"}"#),
+            ("map_index", r#"{}"#),
+            ("map_region", r#"{"dim":"end","rx":0,"rz":-1,"top":true}"#),
+            ("map_refresh", r#"{}"#),
+            ("catalog", r#"{}"#),
+            ("inventory", r#"{"target":"Bot_1"}"#),
+            (
+                "move_stack",
+                r#"{"src":"a","srcSlot":1,"dst":"b","dstSlot":2}"#,
+            ),
+            ("move_all_stacks", r#"{"src":"a","dst":"b"}"#),
+            ("ender_storage", r#"{}"#),
+            ("kit_bot", r#"{"name":"Bot_1"}"#),
+            ("nearby_entities", r#"{"name":"Bot_1","radius":8}"#),
+            ("containers_near", r#"{"name":"Bot_1"}"#),
+            ("survey", r#"{"name":"Bot_1","target":"x","radius":4}"#),
+            ("dimensions_list", r#"{}"#),
+            ("check_range", r#"{"range":5}"#),
+            ("bots_in_range", r#"{"from":"a","to":"b"}"#),
+            ("leave_pit", r#"{"name":"Bot_1"}"#),
+            ("tick_query", r#"{}"#),
         ];
         for (m, a) in ok {
             let r = parse(&req(m, a));
