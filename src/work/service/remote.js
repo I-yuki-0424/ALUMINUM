@@ -437,7 +437,8 @@ class RemoteWorkService extends EventEmitter {
     /** `wrapJob(id)`: the build's wrap-up (only the temporary blocks are work from now on). */
     wrapJob(id) { return this._call('wrap_job', { id: String(id) }); }
     botDetail(name) { return this._call('bot_detail', { name }); }
-    catalog() { return require('../operator/catalog').catalog(); }
+    /** The console's command list, served by the host (rust/aipbot/src/host/service/catalog.rs; unit-console-commands). */
+    catalog() { return this._call('catalog', {}); }
 
     /** As WorkService.runCommand: {started, refused, via?}; the started commands are in the mirror (rec.cmd running) when it resolves. */
     async runCommand({ bots, command, args = {} }) {
