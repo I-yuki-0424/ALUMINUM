@@ -25,7 +25,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub const REACH: f64 = 4.4;
-pub const WINDOW: i32 = 10;
+pub const WINDOW: i32 = 7;
+/// (unit limit-2) the window for a crew of CREW_WINDOW_MIN bots or more: more ready work per tour area, so larger claims do not run
+/// their areas dry (main storage, 12 bots: +34 % with the seed change); with 4 bots it cost up to 25 % in the regions, so small crews keep WINDOW
+pub const WINDOW_CREW: i32 = 10;
+pub const CREW_WINDOW_MIN: usize = 8;
 pub const MAX_FAILS: f64 = 8.0;
 pub const BATCH: usize = 64;
 pub const ROUNDS: u32 = 3;
@@ -1026,10 +1030,20 @@ impl BuildJob {
             }
         }
         self.bots.set(name.to_string(), r);
+        self.crew_window();
     }
     pub fn bot_del(&mut self, name: &str) {
         self.f.bots.remove(name);
         self.bots.delete(&name.to_string());
+        self.crew_window();
+    }
+    /// (unit limit-2) the place window follows the crew size: WINDOW_CREW from CREW_WINDOW_MIN bots on, else WINDOW.
+    fn crew_window(&mut self) {
+        self.o.window = if self.bots.len() >= CREW_WINDOW_MIN {
+            WINDOW_CREW
+        } else {
+            WINDOW
+        };
     }
     fn push_bucket(&mut self, tr: &TaskRef) {
         let bk = {
