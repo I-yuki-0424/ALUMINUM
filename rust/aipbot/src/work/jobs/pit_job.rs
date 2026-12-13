@@ -675,6 +675,10 @@ impl<L: PitCrew + 'static> PitJob<L> {
         let (leftover, after) = if left0.is_empty() {
             (Json::Null, Json::Null)
         } else {
+            if pit_trace() {
+                let lk: Vec<(C3, Vec<C3>)> = left0.iter().map(|&c| (c, leaks(env, Some(b), c))).collect();
+                eprintln!("[pit-trace] t={:.0} end leftover cells {:?}", env.now(), lk);
+            }
             let l = leftover_at(env, &b, &left0, true).await;
             // B2 (unit b2mineb): the leftover pass pillars and bridges with movement blocks; they go before the box is graded
             let a = clean_temps(
@@ -881,7 +885,7 @@ fn end_trace(plan: &Plan, env: &mut BotEnv, pass: &str) {
     );
 }
 
-fn trace_break(env: &dyn PitEnv, what: &str, c: C3) {
+pub(super) fn trace_break(env: &dyn PitEnv, what: &str, c: C3) {
     if !pit_trace() {
         return;
     }
