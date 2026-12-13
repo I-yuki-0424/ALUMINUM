@@ -215,7 +215,7 @@ fn every_method_over_the_socket() {
     c.err(
         "run_command",
         r#"{"bots":["Svc_1"],"command":"trades","args":{}}"#,
-        "not_ported",
+        "invalid",
     );
     c.err(
         "run_command",

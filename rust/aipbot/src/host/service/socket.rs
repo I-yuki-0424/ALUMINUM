@@ -2,7 +2,8 @@
 //! longer line closes the connection) and a writer thread fed by a bounded queue (a client that does not read is dropped, it never
 //! blocks the host). At most [`MAX_CLIENTS`] at once. A request that takes long and needs no service state (the Litematica preview, a
 //! pure function of a file) is answered from a worker thread of its own through the same writer queue, so the requests behind it on
-//! the connection (the console's metrics poll) are answered meanwhile; replies carry the request's `id`, the client matches by it.
+//! the connection (the console's metrics poll) are answered meanwhile; replies carry the request's `id`, the client matches by it. The
+//! console's player list and map reads (RCON round trips, region decodes: players.rs, world_view.rs) run the same way.
 
 use super::proto;
 use super::Service;
@@ -19,6 +20,12 @@ pub const MAX_CLIENTS: usize = 4;
 /// Previews computed at once (each is a thread running for seconds): more are refused as `unavailable`.
 pub const MAX_PREVIEWS: usize = 4;
 static PREVIEWS: AtomicUsize = AtomicUsize::new(0);
+/// Player lists and map reads answered at once off the reader thread (RCON waits, region decodes); more are refused as `unavailable`.
+pub const MAX_READS: usize = 4;
+static READS: AtomicUsize = AtomicUsize::new(0);
+
+/// The console methods that wait on RCON or decode a region file (players.rs, world_view.rs).
+const SLOW_CONSOLE: [&str; 4] = ["players", "map_index", "map_region", "map_refresh"];
 
 /// Lines queued for one client before it counts as gone.
 pub const QUEUE: usize = 4096;
@@ -199,38 +206,47 @@ fn dispatch(svc: &Arc<Service>, line: &str, out: &Out) -> Option<String> {
         Err(reply) => return Some(reply),
         Ok(r) => r,
     };
-    if !matches!(
-        r.m,
-        proto::Method::Litematica(super::litematica::Req::Preview { .. })
-    ) {
-        return Some(run(svc, r));
-    }
+    let (count, max, label, busy): (&'static AtomicUsize, usize, &str, &str) = match &r.m {
+        proto::Method::Litematica(super::litematica::Req::Preview { .. }) => (
+            &PREVIEWS,
+            MAX_PREVIEWS,
+            "preview",
+            "too many previews running: try again",
+        ),
+        proto::Method::Console { method, .. } if SLOW_CONSOLE.contains(method) => (
+            &READS,
+            MAX_READS,
+            "console-read",
+            "too many player or map reads running: try again",
+        ),
+        _ => return Some(run(svc, r)),
+    };
     let id = r.id;
-    if PREVIEWS.fetch_add(1, Ordering::SeqCst) >= MAX_PREVIEWS {
-        PREVIEWS.fetch_sub(1, Ordering::SeqCst);
-        let e = proto::Error::new("unavailable", "too many previews running: try again");
+    if count.fetch_add(1, Ordering::SeqCst) >= max {
+        count.fetch_sub(1, Ordering::SeqCst);
+        let e = proto::Error::new("unavailable", busy);
         return Some(proto::refuse(id, &e));
     }
     /// Gives the slot back when the worker ends, however it ends.
-    struct Slot;
+    struct Slot(&'static AtomicUsize);
     impl Drop for Slot {
         fn drop(&mut self) {
-            PREVIEWS.fetch_sub(1, Ordering::SeqCst);
+            self.0.fetch_sub(1, Ordering::SeqCst);
         }
     }
     let (svc2, out2) = (svc.clone(), out.clone());
     let spawned = std::thread::Builder::new()
-        .name("preview".into())
+        .name(label.into())
         .spawn(move || {
-            let _slot = Slot;
+            let _slot = Slot(count);
             let reply = run(&svc2, r);
             out2.send(&reply);
         });
     match spawned {
         Ok(_) => None,
         Err(e) => {
-            PREVIEWS.fetch_sub(1, Ordering::SeqCst);
-            let e = proto::Error::new("internal", format!("preview thread: {e}"));
+            count.fetch_sub(1, Ordering::SeqCst);
+            let e = proto::Error::new("internal", format!("{label} thread: {e}"));
             Some(proto::refuse(id, &e))
         }
     }

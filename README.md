@@ -76,8 +76,9 @@ The blueprint-free builder regression test is the `build_ci` line of `scripts/ci
 | Where real bot time went (the run above, 12 bots) | share of counted bot time | supply trips 35 %, idle 29 %, walking 32 %, placing 0.9 % | design notes of 12-12, summarised in `PLAN-20261212.md` |
 | Static order planner | dry-build faults on a small CI blueprint packed with circuit components and the like (8 areas) | 58, not clean; rails are the main open class | `docs/proposed/build-order/unit-plan.md` |
 | Static order planner, main storage (64 areas) | plan time; dry build | plan 6.6 s; dry build not passed (a 12-area sample gave 15,474 raw faults, most of them rails) | same page |
-| T26 tests on the Rust server (before -> after the second B2 pass of 2026-12-11, same seeds, 152 lines) | success rate | move_a 78 -> 82 %, move_b 83 -> 83 %, mine_a 89 -> 90 %, mine_b 47 -> 57 %, place_a 100 -> 100 %, place_b 88 -> 100 % | `REMAINING-WORK-20261206.md` B2 |
-| T26 acceptance (owner 2026-12-12) | each test about 80 %, with a run that gets through to the end | mine_b is below it and is not being chased for now | `PLAN-20261212.md` |
+
+| T26 acceptance (owner 2026-12-12) | each test about 80 %, with a run that gets through to the end | mine_b reached it on 2026-12-13: 24/30 = 80 % on an equal-seed Rust-server sweep (was 23/30); the one real run is still to do | `PLAN-20261212.md` section 6, `docs/proposed/sim-real/unit-mineb-water.md` |
+| Builder after 2026-12-14, whole blueprint, 12 bots (the crew size the Rust server runs in real time) | crew blocks per game minute, steady | 246 (main before: 184); 1,002 are needed for 5 hours, so 4.1x short; the 300-minute run was stopped early at 15.5 game minutes, projected finish minute 1,425 | `docs/proposed/sim-real/unit-loadcurve.md`, `docs/proposed/build-order/unit-limit-2.md` |
 | Same verdict simulated and real | B4 | 6 of 11 | `docs/proposed/sim-real/B4-RESULT.md` |
 | Server speed | game time per wall time on 12 move_a/mine_a lines | exact 2.72x, `SIM_FAST=1` 2.97x | `docs/proposed/sim-real/unit-fast-measure.md` |
 | Memory of the survey | one 163 x 72 x 339 box | 301 MB -> 15 MB | landed 2026-12-12 |

@@ -395,6 +395,7 @@ pub async fn clear_trees(
                 break;
             }
             if ok_of(&m) || look.gone(env, c) {
+                super::pit_job::trace_break(env, "trees low", c);
                 p.res.add("mined", 1.0);
                 p.res.add("direct", 1.0);
             } else {
@@ -498,6 +499,7 @@ pub async fn clear_trees(
                         return p.finish(env, look);
                     }
                     if ok_of(&m) || look.gone(env, c) {
+                        super::pit_job::trace_break(env, "trees column", c);
                         p.res.add("mined", 1.0);
                         progress = true;
                     } else {

@@ -26,6 +26,19 @@ const PZ = require('../../src/build/pauses');
 const FLAT = process.env.FLAT === '1', SITE_DY = Number(process.env.SITE_DY || 0);
 // PROGRESS_MS: wall ms between [progress] lines (default 60000; a long recorded build samples them more often)
 const PROGRESS_MS = Math.max(5000, Number(process.env.PROGRESS_MS || 60000));
+// Checkpoints and early stop (scripts/sim/msbench.sh, docs/proposed/sim-real/unit-msbench.md "Early stop, checkpoint and resume"); all off unless set:
+//   CKPT=<dir>: a checkpoint every CKPT_MIN game minutes (default 5) and when the time is up or the run stops early: the server's `save-all flush` (its SIM_SAVE folder), the host's
+//     state.json copied to <dir>/state.json, and <dir>/harness.json (the box, the chest, the job, game ms, placed, right, stats) written last
+//   RESUME_FROM=<dir>: a checkpoint to continue from (the world and the host's state are already that checkpoint's: msbench.sh): no stock, no inventories cleared, no site choice,
+//     no control; the restored (paused) job is started again; game ms, placed and the time and stats counters go on from the checkpoint's
+//   EARLY=1: the run ends with state `stalled` when `placed` has not changed for STALL_MIN game minutes (default 5) after the build's first placement (a resumed run: from its start), and with state `below` when,
+//     after WARM_MIN game minutes (default 15), the blocks still to place (total - right of the last survey - placed since it) cannot be placed by GOAL_MIN (game minutes of the whole build; unset: no `below`) at the
+//     steady rate so far (placed since the build's first placement per game minute) times MARGIN (default 1.5)
+const CKPT = process.env.CKPT || '', CKPT_MIN = Math.max(1, Number(process.env.CKPT_MIN || 5));
+const RES = process.env.RESUME_FROM ? JSON.parse(fs.readFileSync(`${process.env.RESUME_FROM}/harness.json`, 'utf8')) : null;
+const EARLY = process.env.EARLY === '1', STALL_MIN = Number(process.env.STALL_MIN || 5), WARM_MIN = Number(process.env.WARM_MIN || 15), MARGIN = Number(process.env.MARGIN || 1.5), GOAL_MIN = Number(process.env.GOAL_MIN || 0);
+/** `a` + `b` key by key where both are numbers (the counters of a resumed run on top of its checkpoint's); `b`'s other keys as they are. */
+const addNum = (a, b) => { const o = { ...(b || {}) }; for (const [k, v] of Object.entries(a || {})) if (typeof v === 'number' && typeof o[k] === 'number') o[k] = v + o[k]; return o; };
 const NETHER = (process.env.DIM || 'overworld') === 'nether', BOTS = Math.min(64, Math.max(1, Number(process.env.BOTS || 8))), LIMIT_MIN = Number(process.env.LIMIT_MIN || 120);
 const FILE = process.env.LITEMATIC || '/app/tests/fixtures/iron-farm-34.litematic';
 // CREW=k (0..3): several crews build at once on one world, each its own site far from the others (sample efficiency, owner 2026-11-23 list 4 problem 9)
@@ -50,7 +63,7 @@ async function main() {
         if (!all.length || !M0) return bot0(); const d = (b) => Math.hypot(b.entity.position.x - M0.x, b.entity.position.z - M0.z); return all.sort((a, b) => d(a) - d(b))[0]; };
     let M0 = null;
     await S0.cmd('gamerule keep_inventory false');
-    for (const n of names) { await S0.must(`gamemode survival ${n}`); await S0.cmd(`clear ${n}`); }
+    for (const n of names) { await S0.must(`gamemode survival ${n}`); if (!RES) await S0.cmd(`clear ${n}`); }          // (a resumed run keeps the inventories of its checkpoint)
     // REGION=x0,y0,z0,x1,y1,z1 (blueprint cells, inclusive): only that box of the blueprint is built (scripts/sim/msb_crop.js; the MS bench's short runs)
     const file = process.env.REGION ? require('../sim/msb_crop').crop(fs.readFileSync(FILE), process.env.REGION) : fs.readFileSync(FILE), parsed = lit.parse(file);
     const placed0 = lit.place(parsed, { pos: { x: 0, y: 0, z: 0 }, rotation: 'NONE', mirror: 'NONE' }, { keepAir: true });
@@ -60,7 +73,7 @@ async function main() {
     // The site choice reads the world through the work service (await, scripts/t26/reads.js: whole columns of the scout's own chunks, read again after every wait that lets chunks load: rd.fresh()),
     // never through the bot object: a Rust bot has no world to read (docs/proposed/bot-rust/test-reads.md). Choosing only: the judge below asks the server.
     const rd = T.reader(svc, { bot: names[0] });
-    await S0.must(`gamemode spectator ${names[0]}`);                                                   // the site is looked at from above (setup only: no fall)
+    if (!RES) await S0.must(`gamemode spectator ${names[0]}`);          // (a resumed run: every bot stays where its playerdata put it)                                                 // the site is looked at from above (setup only: no fall)
     const at = (x, y, z) => rd.at(x, y, z);
     // a site on land (Overworld: a farm is not built in the sea; at most a tenth of the footprint's surface water), up to twelve draws
     let cx, cz, dry = false, nY = null, y0;
@@ -90,8 +103,8 @@ async function main() {
         if (mm) around = { x: Number(mm[1]), z: Number(mm[2]) };
     }
     // SITE_BOX=x,y,z: the box's corner given (the same situation again: a run's world seed with `up.sh N --new --seed S` and its box from the log's 'box' line); no draws
-    const FIXED = /^-?\d+,-?\d+,-?\d+$/.test(process.env.SITE_BOX || '') ? process.env.SITE_BOX.split(',').map(Number) : null;
-    if (FIXED) { cx = FIXED[0] + Math.floor(sx / 2); cz = FIXED[2] + Math.floor(sz / 2); await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); rd.fresh(); dry = true; console.log(`[build_t] site given: box corner ${FIXED.join(' ')}`); }
+    const FIXED = RES ? [RES.box.x, RES.box.y, RES.box.z] : /^-?\d+,-?\d+,-?\d+$/.test(process.env.SITE_BOX || '') ? process.env.SITE_BOX.split(',').map(Number) : null;          // (a resumed run: its checkpoint's box)
+    if (FIXED) { cx = FIXED[0] + Math.floor(sx / 2); cz = FIXED[2] + Math.floor(sz / 2); if (!RES) { await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); } rd.fresh(); dry = true; console.log(`[build_t] site given: box corner ${FIXED.join(' ')}`); }
     else if (FLAT) {
         if (NETHER) throw new Error('FLAT=1 is for the Overworld');
         cx = ((Math.floor(sp.x) >> 4) + 2) * 16 + Math.floor(sx / 2); cz = (Math.floor(sp.z) >> 4) * 16 + Math.floor(sz / 2);
@@ -157,7 +170,7 @@ async function main() {
         await svc.stop(); process.exit(0);
     }
     // ---- the chest: on solid ground beside the box, its own cell and two cells over it free (a bot stands on it: a two-high gap wedged the crew's heads in the rock, live 2026-11-22 sF2 w5) ----
-    let C = null;
+    let C = RES ? RES.chest : null;          // (a resumed run: its checkpoint's chest, the stock stands)
     const noLava = async (x, y, z) => { for (let dx = -2; dx <= 3; dx++) for (let dy = -2; dy <= 3; dy++) for (let dz = -2; dz <= 2; dz++) if (/lava/.test((await at(x + dx, y + dy, z + dz)) || '')) return false; return true; };
     const spot = async (x, y, z) => { const n = await at(x, y, z), n2 = await at(x + 1, y, z); if (!(n && n2 && !GROUNDLESS.test(n) && !GROUNDLESS.test(n2))) return false; for (const q of [[0, 1, 0], [0, 2, 0], [0, 3, 0], [1, 1, 0], [1, 2, 0], [1, 3, 0]]) if (!/^(cave_)?air$|^chest$/.test((await at(x + q[0], y + q[1], z + q[2])) || '')) return false; return noLava(x, y, z); };      // the chest not beside lava (bots stand there)
     for (let wait = 0; wait < 4 && !C; wait++) {
@@ -209,6 +222,7 @@ async function main() {
     await srv.cmd(`forceload add ${rect.x0 - 2} ${rect.z0 - 2} ${rect.x1 + 2} ${rect.z1 + 2}`); await T.clock.sleep(3000);
     // (a restart on the same world: the old stock is cleared, never built on: the site choice above treats chests as air; a row of the earlier harness, 2 cells wide along z, goes too,
     // chests only, and only where it cannot run through the box)
+    if (!RES) {          // (a resumed run: the stock of its checkpoint stands, as the crew left it)
     if (!alongX) await srv.cmd(`fill ${C.x} ${C.y} ${C.z} ${C.x + 1} ${C.y + 2} ${C.z + 260} minecraft:air replace minecraft:chest`);
     // (a fill that changes nothing is an error answer on the real server: never `must`; an unloaded position is reported)
     const fillAll = async (x0, y0, z0, x1, y1, z1, what) => { const per = Math.max(1, Math.floor(30000 / ((x1 - x0 + 1) * (y1 - y0 + 1)))); for (let z = z0; z <= z1; z += per) { const o = strip(await srv.cmd(`fill ${x0} ${y0} ${z} ${x1} ${y1} ${Math.min(z1, z + per - 1)} ${what}`)); if (/not loaded|Unknown|Incorrect|Expected|Invalid/i.test(o)) console.log(`[build_t] fill ${what}: ${o.slice(0, 100)}`); } };
@@ -217,25 +231,26 @@ async function main() {
     for (const c of SK.chestCommands(chests)) await srv.must(c);
     const tmp = { x: C.x, y: C.y + 3, z: C.z };
     for (const c of SK.slotCommands(chests, chestSlots, tmp)) await srv.must(c);
+    }
     console.log(`[build_t] stock: ${nCh} chests in ${cols} columns x ${Math.ceil(nCh / cols)} rows (${side} side, ${BPC} of 54 slots used per chest, chest 0: ${cap0}), ${chestSlots.reduce((a, c) => a + c.length, 0)} slots, ${boxes.length} boxes of one kind each, block ${rect.x0},${rect.z0} .. ${rect.x1},${rect.z1}`);
     if (process.env.STOCK_LOG === '1') { console.log(`[stock] expected ${JSON.stringify(Object.fromEntries(items))}`); for (const [ci, ch] of chests.entries()) console.log(`[stock] chest ${ci} at ${ch.x} ${ch.y} ${ch.z}: ${chestSlots[ci].length} slots, ${[...new Set(chestSlots[ci].map((sl) => sl.it))].join(',')}`); }
     console.log(`[build_t] chest at ${C.x} ${C.y} ${C.z}: ${boxes.length} shulker boxes, ${stacks} stacks, ${items.size} item types`);
     // ---- the Nether's way back (round 4 of TASK-081): a lit portal pair set up by commands as part of the site, tagged as twins for the console's routes. A bot that respawns in
     // the Overworld (the respawn anchor out of charges: b081x5, one bot left the crew for good, 'no tagged portal leads from overworld to nether') walks to the Overworld gate
     // and through it, survival moves only; vanilla links the gate at 8x to the one beside the chest ----
-    let gates = null; if (NETHER) { try { gates = await gatePair(srv, S0, names[0], at, groundYAt, rd, C, M, [sx, sy, sz], chests); } catch (e) { console.log(`[build_t] portal pair failed: ${e.message}`); } }
+    let gates = null; if (NETHER && !RES) { try { gates = await gatePair(srv, S0, names[0], at, groundYAt, rd, C, M, [sx, sy, sz], chests); } catch (e) { console.log(`[build_t] portal pair failed: ${e.message}`); } }
     if (gates) console.log(`[build_t] portal pair: nether ${gates.n.x} ${gates.n.y} ${gates.n.z}, overworld ${gates.o.x} ${gates.o.y} ${gates.o.z}`);
     else if (NETHER) console.log('[build_t] portal pair: no place for the Nether gate beside the chest (a bot that respawns in the Overworld stays there)');
     // ---- the crew: beside the chest, survival; the materials chest tagged for the console ----
-    for (const [i, n] of names.entries()) await srv.must(`tp ${n} ${C.x + 0.3 + (i % 2) * 0.9} ${C.y + 1} ${C.z + 0.5}`);
+    if (!RES) for (const [i, n] of names.entries()) await srv.must(`tp ${n} ${C.x + 0.3 + (i % 2) * 0.9} ${C.y + 1} ${C.z + 0.5}`);
     await S0.must(`gamemode survival ${names[0]}`);          // on top of the chest (two cells of air were checked there); players do not collide
     await T.clock.sleep(5000);
-    for (const [i, ch] of chests.entries()) svc.addSite({ name: `mats${i}`, x: ch.x, y: ch.y, z: ch.z, purpose: 'materials', ...(NETHER ? { dim: 'nether' } : {}) });
+    if (!RES) for (const [i, ch] of chests.entries()) svc.addSite({ name: `mats${i}`, x: ch.x, y: ch.y, z: ch.z, purpose: 'materials', ...(NETHER ? { dim: 'nether' } : {}) });
     if (gates) { svc.addSite({ name: 'gate_n', ...gates.n, purpose: 'portal', dim: 'nether', leads: 'overworld', twin: 'gate_ow' }); svc.addSite({ name: 'gate_ow', ...gates.o, purpose: 'portal', dim: 'overworld', leads: 'nether', twin: 'gate_n' }); }
     // JUDGE=0: a smoke run (the temporary-block scan only): no cell-by-cell judge before or after (each takes minutes on a 48 x 60 x 48 box); such a trial never passes
     const NOJUDGE = process.env.JUDGE === '0', skip = { wrong: [], dynamic: [], phase: [], checked: 0 };
-    const control = NOJUDGE ? { wrong: [{}] } : await judge(srv, target), controlFails = control.wrong.length > 0;
-    console.log(`[build_t] negative control: the untouched site has ${control.wrong.length} wrong cells`);
+    const control = NOJUDGE || RES ? { wrong: [{}] } : await judge(srv, target), controlFails = control.wrong.length > 0;
+    console.log(RES ? `[build_t] negative control: not judged (resumed from ${process.env.RESUME_FROM})` : `[build_t] negative control: the untouched site has ${control.wrong.length} wrong cells`);
     await T.say(S0, `build_t: ${BOTS} bots build ${parsed.meta.name} at ${M.x} ${M.y} ${M.z}${NETHER ? ' (nether)' : ''}`);
     // WAIT_FOR=<player>: everything is set up (site, chest, bots); the build starts when that player is on the server, so it can be watched from its first block
     if (process.env.WAIT_FOR) {
@@ -258,16 +273,54 @@ async function main() {
     const jobState = async () => (await svc.jobDetail(job.id)).state;
     if (!T.CONTROL) {
         try {
-            job = await svc.createConstruct({ file, placement: { pos, rotation: 'NONE', mirror: 'NONE' }, name: parsed.meta.name, bots: names, start: true, dim: NETHER ? 'nether' : 'overworld' });
-            let last = 0; const limit = T.budget(bot0, LIMIT_MIN);                  // game minutes (lib.js budget: the same game time at every tick rate)
-            const progress = async () => { const b = await B({ reset: true, sinceMs: 60000 }), s = b.status; const lagMs = (lag.max / 1e6).toFixed(0), lagP = (lag.percentile(99) / 1e6).toFixed(0); lag.reset(); console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] lag max ${lagMs} ms p99 ${lagP} ms stage ${s.stage} right ${s.right}/${s.total} work ${JSON.stringify(s.work)} claimed ${s.claimed} parked ${s.parked} frontier ${s.frontier} time ${JSON.stringify(s.time)} stats ${JSON.stringify(s.stats)} temps ${tempsLine(b.temps)}${b.pit ? ` pit ${JSON.stringify(b.pit)}` : ''} survey ${surveyLine(b.history)} gameMs ${Date.now() - t0}`); console.log(`[pauses ${Math.round((Date.now() - t0) / 60000)} min] ${JSON.stringify(b.pauses)}`); };          // gameMs (game milliseconds since the job started) is the exact minute count scripts/sim/msbench.sh divides by
+            if (RES) { job = { id: RES.job }; await svc.startJob(RES.job); console.log(`[resume] job ${RES.job} started again from ${process.env.RESUME_FROM}: at the stop game min ${(RES.gameMs / 60000).toFixed(1)} placed ${RES.placed} right ${RES.right}/${RES.total}; game_ms=${RES.gameMs} first_ms=${RES.first ? RES.first.gameMs : -1} first_placed=${RES.first ? RES.first.placed : 0}`); }
+            else job = await svc.createConstruct({ file, placement: { pos, rotation: 'NONE', mirror: 'NONE' }, name: parsed.meta.name, bots: names, start: true, dim: NETHER ? 'nether' : 'overworld' });
+            let last = 0, lastCk = Date.now(); const limit = T.budget(bot0, LIMIT_MIN);                  // game minutes (lib.js budget: the same game time at every tick rate)
+            // game ms of the whole build (a resumed run goes on from its checkpoint's), the build's first placement, this run's last change of `placed`
+            const G0 = RES ? RES.gameMs : 0; let first = RES ? RES.first || null : null, smp = null, seen = null;
+            // (a resumed run: its stall clock starts at the resume plus the build's own start-up, the game ms to its first placement: the survey and the first supply trip come again)
+            let moved = RES ? { gameMs: G0 + (first ? first.gameMs : 0), placed: RES.placed, real: true } : null;
+            const progress = async () => { const b = await B({ reset: true, sinceMs: 60000 }), s0 = b.status, gNow = G0 + Date.now() - t0;
+                const s = { ...s0, stats: addNum(RES && RES.stats, s0.stats), time: addNum(RES && RES.time, s0.time) }, placed = Number(s.stats.placed || 0);
+                if (!first && placed > 0) first = { gameMs: gNow, placed };
+                if (!moved || placed !== moved.placed) moved = { gameMs: gNow, placed, real: placed > 0 };          // (a resumed build has had its first placement: its stall clock runs from the resume)
+                // the blocks still to place: `right` is the last survey's count (the job surveys at its start), so what was placed since that survey comes off it
+                if (!seen || s.right !== seen.right) seen = { right: s.right, placed };
+                const rate = first && gNow > first.gameMs ? (placed - first.placed) / ((gNow - first.gameMs) / 60000) : 0, todo = Math.max(0, s.total - s.right - (placed - seen.placed));
+                const projected = rate > 0 ? gNow / 60000 + todo / rate : null;
+                smp = { gameMs: gNow, placed, right: s.right, total: s.total, stats: s.stats, time: s.time, rate, todo, projected }; const lagMs = (lag.max / 1e6).toFixed(0), lagP = (lag.percentile(99) / 1e6).toFixed(0); lag.reset(); console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] lag max ${lagMs} ms p99 ${lagP} ms stage ${s.stage} right ${s.right}/${s.total} work ${JSON.stringify(s.work)} claimed ${s.claimed} parked ${s.parked} frontier ${s.frontier} time ${JSON.stringify(s.time)} stats ${JSON.stringify(s.stats)} temps ${tempsLine(b.temps)}${b.pit ? ` pit ${JSON.stringify(b.pit)}` : ''} survey ${surveyLine(b.history)} gameMs ${gNow}${projected !== null ? ` projected ${projected.toFixed(1)}` : ''}`); console.log(`[pauses ${Math.round((Date.now() - t0) / 60000)} min] ${JSON.stringify(b.pauses)}`); return smp; };
+            // the checkpoint (CKPT): the world saved by the server, the host's state.json kept beside it, harness.json last (msbench.sh reads it on RESUME)
+            const ckpt = async (why) => {
+                if (!CKPT || !smp) return;
+                try {
+                    const o = strip(await S0.cmd('save-all flush')); await svc.save();
+                    if (fs.existsSync(`${CKPT}/data/state.json`)) fs.copyFileSync(`${CKPT}/data/state.json`, `${CKPT}/state.json`);
+                    const h = { v: 1, why, run: require('path').basename(CKPT), from: RES ? RES.run : null, job: job.id, box: M, chest: C, size: [sx, sy, sz], bots: names, region: process.env.REGION || '', seed, first, ...smp };
+                    fs.writeFileSync(`${CKPT}/harness.json.tmp`, JSON.stringify(h)); fs.renameSync(`${CKPT}/harness.json.tmp`, `${CKPT}/harness.json`);
+                    console.log(`[ckpt] ${why}: game min ${(smp.gameMs / 60000).toFixed(1)} placed ${smp.placed} right ${smp.right}/${smp.total} -> ${CKPT} (${o.replace(/\s+/g, ' ').slice(0, 80)})`);
+                } catch (e) { console.log(`[ckpt] ${why}: failed: ${e.message}`); }
+            };
+            // EARLY=1: stalled (no change of `placed` for STALL_MIN after this run's first placement) or below (the rest cannot be placed by GOAL_MIN at the steady rate x MARGIN)
+            const early = () => {
+                if (!EARLY || !smp) return null;
+                if (moved && moved.real && smp.gameMs - moved.gameMs >= STALL_MIN * 60000) return { state: 'stalled', why: `placed ${smp.placed} unchanged for ${((smp.gameMs - moved.gameMs) / 60000).toFixed(1)} game min` };
+                const left = GOAL_MIN - smp.gameMs / 60000;
+                if (GOAL_MIN > 0 && smp.gameMs >= WARM_MIN * 60000 && first && smp.rate * MARGIN * left < smp.todo) return { state: 'below', why: `${smp.todo} blocks to place in ${left.toFixed(1)} game min at ${smp.rate.toFixed(1)}/min x ${MARGIN}` };
+                return null;
+            };          // gameMs (game milliseconds since the job started) is the exact minute count scripts/sim/msbench.sh divides by
             while (!limit.over()) {
                 const js = await jobState();
                 if (js === 'finished' || js === 'cancelled') { state = js; break; }
-                if (Date.now() - last > PROGRESS_MS) { last = Date.now(); await progress(); }
+                if (Date.now() - last > PROGRESS_MS) {
+                    last = Date.now(); await progress();
+                    const e = early(); if (e) { state = e.state; console.log(`[early] state=${e.state} game_min=${(smp.gameMs / 60000).toFixed(1)} placed=${smp.placed} right=${smp.right}/${smp.total} rate=${smp.rate.toFixed(2)} projected_min=${smp.projected === null ? 'none' : smp.projected.toFixed(1)}: ${e.why}`); break; }
+                    if (CKPT && Date.now() - lastCk >= CKPT_MIN * 60000) { lastCk = Date.now(); await ckpt('periodic'); }
+                }
                 await T.clock.sleep(2000);
             }
-            if (process.env.MSBENCH === '1') await progress();          // the last [progress] line carries the final numbers (scripts/sim/msbench.sh)
+            if (process.env.MSBENCH === '1' || CKPT) await progress();          // the last [progress] line carries the final numbers (scripts/sim/msbench.sh)
+            // the last checkpoint at the numbers of that line, then no more saves (the crew works on while the judge reads: the checkpoint stays as it was)
+            if (CKPT) { await ckpt(state === 'control' ? 'limit' : state); await S0.cmd('save-off').catch(() => {}); }
             if (state === 'control') state = 'timeout';
             // the time is over before the build: the crew takes its temporary blocks away first (WRAP_MIN, default 10; owner list 5 Large 1: a clean site at the end of every run)
             if (state === 'timeout' && Number(process.env.WRAP_MIN ?? 10) > 0) {

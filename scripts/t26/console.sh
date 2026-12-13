@@ -49,10 +49,10 @@ test)
   if [ "$RT" = rust ]; then
     "$TW_REPO/scripts/bot/ensure.sh" >&2
     rm -rf "$BD"; mkdir -p "$BD"; chmod 700 "$BD"
-    docker run -d --name "fabric121-aipbot-test-$N" --restart no --network "$TW_NET" --memory 1g --cpus 1 -w /work -v "$TW_REPO":/app:ro -v "$BD":/work \
+    docker run -d --name "fabric121-aipbot-test-$N" --restart no --network "$TW_NET" --memory 1g --cpus 1 -w /work -v "$TW_REPO":/app:ro -v "$BD":/work -v "$TW_VOL":/world:ro \
       --label ai.forgeaip.world="test$N" --label ai.forgeaip.role=bothost --label ai.forgeaip.kind=test --label ai.forgeaip.slot="$N" \
       -e "AIPBOT_RCON_PASSWORD=$RCON_PASSWORD" -e AIPBOT_MODELS=/app/models/experts --entrypoint /app/rust/aipbot/bin/aipbot "$NODE_IMG" \
-      serve --socket /work/aipbot.sock --data /work --server mc:25565 --rcon mc:25575 --max-bots 24 >/dev/null
+      serve --socket /work/aipbot.sock --data /work --server mc:25565 --rcon mc:25575 --max-bots 24 --world /world/world >/dev/null
     WORKV=(-v "$BD":/work); RTE=(-e BOT_RUNTIME=rust -e AIPBOT_SOCKET=/work/aipbot.sock -e AIPBOT_SHARED=1)
   fi
   docker run -d --name "$CN" --restart no --network "$TW_NET" --memory 1g --cpus 1 --entrypoint node -w /app "${WORKV[@]}" "${RTE[@]}" \

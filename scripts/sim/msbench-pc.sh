@@ -8,7 +8,8 @@
 # same node container as on the VPS, (4) polls it, then brings back the MSBENCH line (stdout, exit code as msbench.sh) and the logs to $AIP_DATA/t26/out/msbench-pc/<job>/.
 # Several benches at once: a bench takes one of THREADS / CI_CPUS slots (flock files on the PC) and waits for a free one. The first bench of a tree builds it (one at a time, under
 # msbench.sh's src.lock); the next ones find the binaries current.
-# Env as msbench.sh (MS_LITEMATIC required: the VPS path; BOTS GAME_MIN REGION CAP BENCH_ENV CI_CPUS CI_MEM MS_VIEW), plus: MSBENCH_PC_THREADS=14 (the PC's budget: threads of all running
+# Env as msbench.sh (MS_LITEMATIC required: the VPS path; BOTS GAME_MIN REGION CAP BENCH_ENV CI_CPUS CI_MEM MS_VIEW RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; the
+# checkpoints stay on the PC, so RESUME a PC run on the PC; its harness.json comes back with the result), plus: MSBENCH_PC_THREADS=14 (the PC's budget: threads of all running
 # benches; the owner's 2026-12-12 limit), MSBENCH_PC_DATA=/root/aip/data (the PC's AIP_DATA), FORGEAIP_PC / FORGEAIP_PC_KEY (pc-lib.sh). Bench time on the PC is counted from its slot, not
 # from the call. stderr: progress; the logs: $OUT/msbench-fixed.log (the test), err (msbench.sh's stderr), outer (this script's remote part).
 set -uo pipefail
@@ -38,13 +39,14 @@ if [ "${1:-}" = --on-pc ]; then
   for (( ; ; )); do for i in $(seq 1 "$n"); do exec 5>"$PCDATA/msb/slots/$i"; flock -n 5 && break 2; done; sleep 15; done
   echo "slot $i of $n" > "$J/slot"; date +%s > "$J/started"
   export AIP_DATA=$PCDATA AIP_NATIVE=0 NODE_MODULES=$NM MS_LITEMATIC=$BP CI_CPUS GIT_LFS_SKIP_SMUDGE=1
-  export BOTS GAME_MIN CAP CI_CPUS; [ -n "$REGION" ] && export REGION; [ -n "$MS_VIEW" ] && export MS_VIEW; [ -n "$CI_MEM" ] && export CI_MEM; [ -n "$BENCH_ENV" ] && export BENCH_ENV
+  export BOTS GAME_MIN CAP CI_CPUS; [ -n "$REGION" ] && export REGION; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; do [ -n "${!v}" ] && export "$v"; done; [ -n "$MS_VIEW" ] && export MS_VIEW; [ -n "$CI_MEM" ] && export CI_MEM; [ -n "$BENCH_ENV" ] && export BENCH_ENV
   unset MSBENCH_ON
   # the PC's 1-minute load average every 30 s while the bench runs (other jobs share the box: the wall-time numbers (speed=) must be read with it)
   ( while :; do cut -d' ' -f1 /proc/loadavg >> "$J/load"; sleep 30; done ) & LP=$!
   nice -n 10 bash scripts/sim/msbench.sh > "$J/line" 2> "$J/err"; rc=$?
   kill "$LP" 2>/dev/null
   LOG=$(sed -n 's/^msbench: log \([^ ]*\) (wall.*/\1/p' "$J/err" | tail -1)
+  CK=$(sed -n 's/.* ckpt=\([^ ]*\).*/\1/p' "$J/line" | tail -1); [ -n "$CK" ] && cp "$PCDATA/t26/out/msbench/ckpt/$CK/harness.json" "$J/" 2>/dev/null   # (the checkpoint itself stays on the PC: RESUME=<id> with MSBENCH_ON=pc)
   if [ -n "$LOG" ] && [ -f "$LOG" ]; then cp "$LOG" "$J/msbench-fixed.log"; cp "$(dirname "$LOG")/tests.txt" "$(dirname "$LOG")/run.env" "$J/" 2>/dev/null; fi
   echo "$rc" > "$J/rc"; exit "$rc"
 fi
@@ -55,6 +57,9 @@ fi
 . "$HERE/scripts/t26/profile.sh"      # NODE_IMG
 [ -n "${MS_LITEMATIC:-}" ] && [ -f "$MS_LITEMATIC" ] || { echo "msbench-pc: MS_LITEMATIC must be the VPS path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
 BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; BENCH_ENV=${BENCH_ENV:-}; CI_CPUS=${CI_CPUS:-2}; CI_MEM=${CI_MEM:-}; MS_VIEW=${MS_VIEW:-}
+RESUME=${RESUME:-}; EARLY=${EARLY:-}; STALL_MIN=${STALL_MIN:-}; WARM_MIN=${WARM_MIN:-}; MARGIN=${MARGIN:-}; GOAL_MIN=${GOAL_MIN:-}; CKPT=${CKPT:-}; CKPT_MIN=${CKPT_MIN:-}
+[[ $RESUME =~ ^([0-9]{4}-[0-9]{6}-[a-z0-9-]+)?$ ]] || { echo "msbench-pc: bad RESUME" >&2; exit 2; }
+for v in EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; do [[ ${!v} =~ ^([0-9]{1,4}(\.[0-9]{1,3})?)?$ ]] || { echo "msbench-pc: bad $v" >&2; exit 2; }; done
 THREADS=${MSBENCH_PC_THREADS:-14}; PCDATA=${MSBENCH_PC_DATA:-/root/aip/data}; PCROOT=/root/aip/sweep
 [[ $BOTS =~ ^[0-9]{1,2}$ && $BOTS -ge 1 && $BOTS -le 64 && $GAME_MIN =~ ^[0-9]{1,4}$ && $CAP =~ ^[0-9]{1,4}$ && $CI_CPUS =~ ^[1-8]$ && $THREADS =~ ^[0-9]{1,2}$ ]] || { echo "msbench-pc: bad BOTS, GAME_MIN, CAP, CI_CPUS or MSBENCH_PC_THREADS" >&2; exit 2; }
 [[ $REGION =~ ^([0-9]+(,[0-9]+){5})?$ && $CI_MEM =~ ^([0-9]{1,3}[gm])?$ && $MS_VIEW =~ ^([0-9]{1,2})?$ && $PCDATA =~ ^(/[A-Za-z0-9_.-]+){1,6}$ ]] || { echo "msbench-pc: bad REGION, CI_MEM, MS_VIEW or MSBENCH_PC_DATA" >&2; exit 2; }
@@ -90,7 +95,7 @@ pc_ship "$PCROOT/cap" "$(dirname "$CAPFILE")" "$(basename "$CAPFILE")" || { echo
 
 # 3. start it on the PC, detached (the ssh session of a 40-minute run is not kept open: polled below)
 { echo "T=$T"; echo "PCDATA=$PCDATA"; echo "NODE_IMG=$NODE_IMG"; echo "THREADS=$THREADS"; echo "CI_CPUS=$CI_CPUS"; echo "BOTS=$BOTS"; echo "GAME_MIN=$GAME_MIN"; echo "CAP=$CAP"
-  echo "REGION=$REGION"; echo "MS_VIEW=$MS_VIEW"; echo "CI_MEM=$CI_MEM"; echo "BENCH_ENV='$BENCH_ENV'"
+  echo "REGION=$REGION"; echo "MS_VIEW=$MS_VIEW"; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; do echo "$v=${!v}"; done; echo "CI_MEM=$CI_MEM"; echo "BENCH_ENV='$BENCH_ENV'"
   echo "BP=$BPDIR/$(basename "$MS_LITEMATIC")"; echo "FLAT=$FLDIR"; echo "NM=$PCROOT/nm-$NMH/node_modules"; echo "CAPTURE=$PCROOT/cap/$(basename "$CAPFILE")"; } > "$OUT/env"
 J=$PCDATA/msb/jobs/$JOB
 { echo "cat > $J/env <<'ENV'"; cat "$OUT/env"; echo ENV

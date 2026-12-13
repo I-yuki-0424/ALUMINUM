@@ -987,6 +987,18 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         ls.host(),
         Some(service::rcon_link::RconLink::direct(host_rcon_tx)),
     )?;
+    // AIPBOT_RESTORE=1 (scripts/sim/msbench.sh RESUME, docs/proposed/sim-real/unit-msbench.md): the data dir's state.json of a checkpoint back
+    // before any bot is added: sites, temporary blocks and jobs (paused: the harness starts the job once its bots are online), no roster
+    if std::env::var("AIPBOT_RESTORE").is_ok_and(|v| v == "1") {
+        let r = svc
+            .restore_with(false, true)
+            .map_err(|e| format!("restore: {}", e.msg))?;
+        println!(
+            "[host] simulated: restored from {}: {}",
+            svc.cfg.data.display(),
+            r
+        );
+    }
     // RCON commands and grant wake-ups reach the simulation thread on one channel, also inside its pacing wait (serve_pacing)
     let (rcon_tx, rcon_rx) = channel::<SimReq>();
     {

@@ -110,6 +110,17 @@ pub(crate) struct Col {
 }
 
 #[inline]
+/// PIT_WATCH=x0,y0,z0,x1,y1,z1 (diagnostics, unit mineb-24): every state change the store applies inside that box goes to stderr with the
+/// time and the old and new state id. Off by default; nothing is decided from it.
+pub fn watch() -> Option<[i32; 6]> {
+    static V: std::sync::OnceLock<Option<[i32; 6]>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let s = std::env::var("PIT_WATCH").ok()?;
+        let v: Vec<i32> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        <[i32; 6]>::try_from(v).ok()
+    })
+}
+
 pub(crate) fn key(cx: i32, cz: i32) -> u64 {
     (cx as u32 as u64) << 32 | cz as u32 as u64
 }
@@ -452,6 +463,15 @@ impl World {
         };
         if st.secs[s].states.get(i) == Some(v) {
             return; // prismarine's set of the same value changes nothing (no palette entry, no growth)
+        }
+        if let Some(w) = watch() {
+            if (w[0]..=w[3]).contains(&x) && (w[1]..=w[4]).contains(&y) && (w[2]..=w[5]).contains(&z) {
+                eprintln!(
+                    "[watch] t={:.0} {x},{y},{z} {:?} -> {v}",
+                    self.now(),
+                    st.secs[s].states.get(i)
+                );
+            }
         }
         let direct = self.dim.widths.state_bits;
         let version = self.tick();
