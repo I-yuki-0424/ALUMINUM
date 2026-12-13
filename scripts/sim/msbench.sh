@@ -77,6 +77,7 @@ SHORT=$(git -C "$SRC" rev-parse --short=8 refs/msb/snap)
 # build_t.js arguments: the real run's (RESTART.cmd: FLAT=1 JUDGE=0 TOURS=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 TOOL_VOL=<non-air cells>) (the bench leaves TOURS at its default, on: the builder as shipped), a time limit in game minutes, no wrap-up, no judge
 # the checkpoint of this run (CKPT, RESUME; docs/proposed/sim-real/unit-msbench.md "Early stop, checkpoint and resume"): the server reads its world from WSRC (the flat world, or the
 # resumed checkpoint's) and saves into the run's own copy, the host keeps its data dir there; game minutes only (no wall clock on the simulated path)
+find "$BENCH/ckpt" -mindepth 1 -maxdepth 1 -type d -mtime +"${CKPT_KEEP_DAYS:-7}" -exec rm -rf {} + 2>/dev/null   # checkpoints older than CKPT_KEEP_DAYS (7) go (a world copy each; disk)
 RID=$(date +%m%d-%H%M%S)-$KEY; CK=$BENCH/ckpt/$RID; WSRC=$BENCH/worlds; LIMIT=$GAME_MIN; CKARGS=
 EARLY=${EARLY:-1}; for v in EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT_MIN; do [[ ${!v:-0} =~ ^[0-9]{1,4}(\.[0-9]{1,3})?$ ]] || { echo "msbench: bad $v" >&2; exit 2; }; done
 CKARGS="EARLY=$EARLY${STALL_MIN:+ STALL_MIN=$STALL_MIN}${WARM_MIN:+ WARM_MIN=$WARM_MIN}${MARGIN:+ MARGIN=$MARGIN}${GOAL_MIN:+ GOAL_MIN=$GOAL_MIN}${CKPT_MIN:+ CKPT_MIN=$CKPT_MIN}"
@@ -141,6 +142,10 @@ rate = placed / (bots * gmin) if gmin > 0 else 0.0
 # [progress] lines (PROGRESS_MS apart, some printed twice); the first with placed > 0 ends the start-up, the steady rate counts what was placed after it
 samples = sorted({int(g.group(1)): int(js(x, 'stats').get('placed', 0)) for x in lines for g in [re.search(r' gameMs (\d+)', x)] if g}.items())
 first = next(((t, n) for t, n in samples if n > 0), None)
+# a resumed run (RESUME): its log starts at the checkpoint's game ms; the build's first placement and the game ms done before come from the [resume] line
+rs = re.search(r'^\[resume\] .* game_ms=(\d+) first_ms=(-?\d+) first_placed=(\d+)', text, re.M)
+g0 = int(rs.group(1)) if rs else 0
+if rs and int(rs.group(2)) >= 0: first = (int(rs.group(2)), int(rs.group(3)))
 startup_s = first[0] / 1000.0 if first else gms / 1000.0
 steady = (placed - first[1]) / (bots * (gms - first[0]) / 60000.0) if first and gms > first[0] else 0.0
 temps_pb = int(js(l, 'temps').get('placed', 0)) / placed if placed else 0.0
@@ -149,7 +154,7 @@ em = re.search(r'^\[early\] state=(\w+)', text, re.M); early = em.group(1) if em
 pm = re.search(r' projected ([\d.]+)$', l); projected = pm.group(1) if pm else 'none'
 line = (f"MSBENCH bots={bots} game_min={gmin:.1f} placed={placed} right={right} rate={rate:.2f} trip_s={tm.get('trip', 0):.0f} idle_s={tm.get('idle', 0):.0f} "
         f"walk_s={tm.get('walk', 0) + tm.get('walk_down', 0):.0f} climb_s={tm.get('walk_up', 0):.0f} place_s={tm.get('place', 0):.0f} wall_s={wall} "
-        f"speed={(gmin / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'done' if final else 'finished' if finished else early if early else 'ended'} "
+        f"speed={((gms - g0) / 60000.0 / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'done' if final else 'finished' if finished else early if early else 'ended'} "
         f"steady={steady:.2f} startup_s={startup_s:.0f} temps_per_block={temps_pb:.2f} projected_min={projected}" + (f" ckpt={rid}" if rid else ""))
 if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={int(st.get('lineNoWay', 0)) + int(st.get('lineNoStock', 0))}"   # the line executor (MS_PLAN): temporary blocks set, steps skipped
 print(line)

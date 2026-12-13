@@ -73,7 +73,7 @@ async function main() {
     // The site choice reads the world through the work service (await, scripts/t26/reads.js: whole columns of the scout's own chunks, read again after every wait that lets chunks load: rd.fresh()),
     // never through the bot object: a Rust bot has no world to read (docs/proposed/bot-rust/test-reads.md). Choosing only: the judge below asks the server.
     const rd = T.reader(svc, { bot: names[0] });
-    await S0.must(`gamemode spectator ${names[0]}`);                                                   // the site is looked at from above (setup only: no fall)
+    if (!RES) await S0.must(`gamemode spectator ${names[0]}`);          // (a resumed run: every bot stays where its playerdata put it)                                                 // the site is looked at from above (setup only: no fall)
     const at = (x, y, z) => rd.at(x, y, z);
     // a site on land (Overworld: a farm is not built in the sea; at most a tenth of the footprint's surface water), up to twelve draws
     let cx, cz, dry = false, nY = null, y0;
@@ -104,7 +104,7 @@ async function main() {
     }
     // SITE_BOX=x,y,z: the box's corner given (the same situation again: a run's world seed with `up.sh N --new --seed S` and its box from the log's 'box' line); no draws
     const FIXED = RES ? [RES.box.x, RES.box.y, RES.box.z] : /^-?\d+,-?\d+,-?\d+$/.test(process.env.SITE_BOX || '') ? process.env.SITE_BOX.split(',').map(Number) : null;          // (a resumed run: its checkpoint's box)
-    if (FIXED) { cx = FIXED[0] + Math.floor(sx / 2); cz = FIXED[2] + Math.floor(sz / 2); await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); rd.fresh(); dry = true; console.log(`[build_t] site given: box corner ${FIXED.join(' ')}`); }
+    if (FIXED) { cx = FIXED[0] + Math.floor(sx / 2); cz = FIXED[2] + Math.floor(sz / 2); if (!RES) { await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); } rd.fresh(); dry = true; console.log(`[build_t] site given: box corner ${FIXED.join(' ')}`); }
     else if (FLAT) {
         if (NETHER) throw new Error('FLAT=1 is for the Overworld');
         cx = ((Math.floor(sp.x) >> 4) + 2) * 16 + Math.floor(sx / 2); cz = (Math.floor(sp.z) >> 4) * 16 + Math.floor(sz / 2);
@@ -242,7 +242,7 @@ async function main() {
     if (gates) console.log(`[build_t] portal pair: nether ${gates.n.x} ${gates.n.y} ${gates.n.z}, overworld ${gates.o.x} ${gates.o.y} ${gates.o.z}`);
     else if (NETHER) console.log('[build_t] portal pair: no place for the Nether gate beside the chest (a bot that respawns in the Overworld stays there)');
     // ---- the crew: beside the chest, survival; the materials chest tagged for the console ----
-    for (const [i, n] of names.entries()) await srv.must(`tp ${n} ${C.x + 0.3 + (i % 2) * 0.9} ${C.y + 1} ${C.z + 0.5}`);
+    if (!RES) for (const [i, n] of names.entries()) await srv.must(`tp ${n} ${C.x + 0.3 + (i % 2) * 0.9} ${C.y + 1} ${C.z + 0.5}`);
     await S0.must(`gamemode survival ${names[0]}`);          // on top of the chest (two cells of air were checked there); players do not collide
     await T.clock.sleep(5000);
     if (!RES) for (const [i, ch] of chests.entries()) svc.addSite({ name: `mats${i}`, x: ch.x, y: ch.y, z: ch.z, purpose: 'materials', ...(NETHER ? { dim: 'nether' } : {}) });
@@ -273,11 +273,13 @@ async function main() {
     const jobState = async () => (await svc.jobDetail(job.id)).state;
     if (!T.CONTROL) {
         try {
-            if (RES) { job = { id: RES.job }; await svc.startJob(RES.job); console.log(`[resume] job ${RES.job} started again from ${process.env.RESUME_FROM}: at the stop game min ${(RES.gameMs / 60000).toFixed(1)} placed ${RES.placed} right ${RES.right}/${RES.total}`); }
+            if (RES) { job = { id: RES.job }; await svc.startJob(RES.job); console.log(`[resume] job ${RES.job} started again from ${process.env.RESUME_FROM}: at the stop game min ${(RES.gameMs / 60000).toFixed(1)} placed ${RES.placed} right ${RES.right}/${RES.total}; game_ms=${RES.gameMs} first_ms=${RES.first ? RES.first.gameMs : -1} first_placed=${RES.first ? RES.first.placed : 0}`); }
             else job = await svc.createConstruct({ file, placement: { pos, rotation: 'NONE', mirror: 'NONE' }, name: parsed.meta.name, bots: names, start: true, dim: NETHER ? 'nether' : 'overworld' });
             let last = 0, lastCk = Date.now(); const limit = T.budget(bot0, LIMIT_MIN);                  // game minutes (lib.js budget: the same game time at every tick rate)
             // game ms of the whole build (a resumed run goes on from its checkpoint's), the build's first placement, this run's last change of `placed`
-            const G0 = RES ? RES.gameMs : 0; let first = RES ? RES.first || null : null, moved = null, smp = null, seen = null;
+            const G0 = RES ? RES.gameMs : 0; let first = RES ? RES.first || null : null, smp = null, seen = null;
+            // (a resumed run: its stall clock starts at the resume plus the build's own start-up, the game ms to its first placement: the survey and the first supply trip come again)
+            let moved = RES ? { gameMs: G0 + (first ? first.gameMs : 0), placed: RES.placed, real: true } : null;
             const progress = async () => { const b = await B({ reset: true, sinceMs: 60000 }), s0 = b.status, gNow = G0 + Date.now() - t0;
                 const s = { ...s0, stats: addNum(RES && RES.stats, s0.stats), time: addNum(RES && RES.time, s0.time) }, placed = Number(s.stats.placed || 0);
                 if (!first && placed > 0) first = { gameMs: gNow, placed };
