@@ -343,7 +343,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 let free = if busy {
                     None
                 } else {
-                    ds.supply_parts.iter().position(|p| p.read.is_none() && p.reader.is_none())
+                    ds.supply_parts
+                        .iter()
+                        .position(|p| p.read.is_none() && p.reader.is_none() && !p.tried.contains(&name))
                 };
                 if let Some(i) = free {
                     ds.supply_parts[i].reader = Some(name.clone());
@@ -362,11 +364,17 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     supply::read_supply(&dx.hands, &sites, &mut rm, &*log).await
                 };
                 {
+                    let job_bots: Vec<String> = dx.crew.job().bots.keys().cloned().collect();
                     let mut ds = dx.crew.ds();
                     if let Some(p) = ds.supply_parts.get_mut(i) {
                         if p.reader.as_ref() == Some(&name) {
-                            p.read = Some(s);
                             p.reader = None;
+                            p.tried.push(name.clone());
+                            // a slice this bot could not read at all goes to a bot that has not tried it (the old `supplyTried`)
+                            let others = job_bots.iter().any(|n| !p.tried.contains(n));
+                            if !s.read.is_empty() || p.sites.is_empty() || !others {
+                                p.read = Some(s);
+                            }
                         }
                     }
                 }

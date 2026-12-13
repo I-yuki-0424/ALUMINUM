@@ -195,6 +195,8 @@ pub struct SupplyPart {
     pub reader: Option<String>,
     /// its read, once done
     pub read: Option<crate::build::supply::SupplyRead>,
+    /// the bots that read it and got nothing
+    pub tried: Vec<String>,
 }
 #[derive(Default)]
 pub struct DriveShared {
