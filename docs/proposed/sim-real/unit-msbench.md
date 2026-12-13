@@ -240,7 +240,8 @@ GAME_MIN=300 GOAL_MIN=300 scripts/sim/msbench.sh                     # the whole
 ```
 
 **Early stop** (`EARLY=1` by default in msbench; `EARLY=0` turns it off; build_t.js `EARLY`, off for every other caller). The run is judged at each `[progress]` sample (30 game s):
-- `state=stalled`: `placed` has not changed for `STALL_MIN` (5) game minutes after the build's first placement. A resumed run starts its stall clock when it starts.
+- `state=stalled`: `placed` has not changed for `STALL_MIN` (5) game minutes after the build's first placement. A resumed run starts its stall clock at the resume plus the build's own
+  start-up (the game ms to its first placement: its new survey and first supply trip come again). So a piece of the whole blueprint (start-up 300+ s) is not called stalled in its survey.
 - `state=below`: needs `GOAL_MIN`, and is checked only after `WARM_MIN` (15) game minutes of the whole build. The run ends when the blocks still to place cannot be placed by `GOAL_MIN` at the
   steady rate so far times `MARGIN` (1.5). The blocks still to place are `total - right` of the last survey, less what was placed since that survey (`right` is counted by surveys only).
   The steady rate is the placements since the build's first one, per game minute.
@@ -267,35 +268,43 @@ there with `MSBENCH_ON=pc`; `harness.json` comes back with the result.
 - Setup: msbench copies the checkpoint (world, data, state.json) to the new run's own checkpoint dir. The server reads the old world (read-only) and saves into the copy, where the bots'
   playerdata already is. The host starts with `AIPBOT_RESTORE=1`: `Service::restore_with(false, true)` (rust/aipbot `host/service/mod.rs`, called by `host/sim.rs` before any bot) restores
   settings, sites, temporary blocks and the construct job without the saved roster, with the job `paused`.
-- build_t.js (`RESUME_FROM`) skips the site choice (the checkpoint's box), the stock (the chests stand as the crew left them), the inventory clearing and the negative control. It adds the
-  bots as always and, once they are online, starts the restored job (`start_job`: `construct_start`, a new survey: the world is the truth). Game ms, `placed` and the time and stats counters
+- build_t.js (`RESUME_FROM`) skips the site choice (the checkpoint's box), the stock (the chests stand as the crew left them), the inventory clearing, every teleport and gamemode change of
+  the setup (each bot stays where its playerdata put it) and the negative control. It adds the bots as always and, once they are online, starts the restored job (`start_job`: `construct_start`, a new survey: the world is the truth). Game ms, `placed` and the time and stats counters
   continue from harness.json.
-- The old checkpoint is never changed, so one checkpoint can be resumed many times.
+- The old checkpoint is never changed, so one checkpoint can be resumed many times. Checkpoints older than `CKPT_KEEP_DAYS` (7) are deleted at the next run's start (a world copy each).
+- The MSBENCH line of a resumed piece: `speed` counts only this piece's game minutes; `startup_s` and `steady` use the build's first placement (the `[resume]` line).
 
-### Check (region R4, BOTS=4, on the PC, tree 6cc59dcf, 2026-12-13)
+### Check (region R4, BOTS=4, on the PC, 2026-12-13)
 
-| run | game min | placed | right (survey) | MSBENCH line |
-|---|---|---|---|---|
-| A: GAME_MIN=20, uninterrupted | 20.0 | **1196** | 2488 | rate 14.95, steady 17.24, wall 99 s, ckpt 1213-170919-b4-r4412 |
-| B1: GAME_MIN=10 | 10.0 | 829 | 2488 | rate 20.73, ckpt 1213-170107-b4-r4412 |
-| B2: RESUME=1213-170107-b4-r4412 GAME_MIN=20 | 20.0 | **1123** | 3356 | rate 14.04, state done, ckpt 1213-170740-b4-r4412 |
+| run | tree | game min | placed | right (survey) | MSBENCH line |
+|---|---|---|---|---|---|
+| A: GAME_MIN=20, uninterrupted | 6cc59dcf | 20.0 | **1196** | 2488 | rate 14.95, steady 17.24, wall 99 s, ckpt 1213-170919-b4-r4412 |
+| A with CKPT=0 (no save folder, no checkpoint) | a56b75c0 | 20.0 | 1196 | 2488 | rate 14.95, steady 17.24: identical to A |
+| B1: GAME_MIN=10 | 6cc59dcf | 10.0 | 829 | 2488 | rate 20.73, ckpt 1213-170107-b4-r4412 |
+| B2: RESUME=1213-170107-b4-r4412 GAME_MIN=20 | a56b75c0 | 20.0 | **1219** | 3356 | rate 15.24, steady 17.57, state done, speed 16.22, ckpt 1213-175003-b4-r4412 |
+| (B2 on the first tree, bots moved to the chest at the resume) | 6cc59dcf | 20.0 | 1123 | 3356 | rate 14.04: the teleport cost 96 blocks; fixed |
 
-- B's final `placed` is **93.9 %** of A's (1123 / 1196), so the 90 % bar is met.
-- B2 started from B1's blocks. The restored job's first survey found **3356 right**, where B1's stop had 2488 (its start survey) + 829 placed + 51 cleared = 3368. Its first progress line
-  carries placed 829, B1's value at the stop.
+- B's final `placed` is **101.9 %** of A's (1219 / 1196), so the 90 % bar is met. (The first tree moved every bot onto the chest at the resume and reached 93.9 %.)
+- Checkpointing does not change the run: CKPT=0 gives A's numbers exactly.
+- B2 started from B1's blocks:
+  - The restored job's first survey found **3356 right**, where B1's stop had 2488 (its start survey) + 829 placed + 51 cleared = 3368.
+  - The 12 missing are about the 11 temporary blocks B1 left inside the box (`[temps] inBox 11`: packed_mud in cells that should be air).
+  - Its first progress line carries placed 829, B1's value at the stop.
 - The run is repeatable up to the checkpoint: A and B1 both had 418 placed at the 5.3-minute checkpoint.
-- B2 placed only 294 in its 10 minutes. A placed 309 between minutes 10.7 and 20, so the gap is mostly the build's own slowing: this region's rate falls from about 90 to about 20 blocks a
-  game minute. On top of that, the resume adds a new survey and a supply trip.
+- The kill path: `CAP=1 GAME_MIN=40` was killed by its wall cap at game minute 20.3 (exit 4, `state=capped`, ckpt 1213-175132-b4-r4412). Its last periodic checkpoint was at 16.0
+  (placed 1068). `RESUME=1213-175132-b4-r4412 GAME_MIN=20` went on from there: "resuming at 16 game minutes: 4.0 more", placed 1070 at minute 20.
 
 ### Examples of early stops
 
 - **below**, GAME_MIN=30 GOAL_MIN=30 WARM_MIN=10: ended at game minute 12.8, `state=below placed=953 projected_min=40.5 ckpt=1213-173323-b4-r4412` (steady rate x 1.5 cannot place the rest by 30).
-- **stalled**, `RESUME=1213-170919-b4-r4412` (A's checkpoint at 20 minutes) with GAME_MIN=60 and the default STALL_MIN=5: ended at game minute 25.3,
-  `state=stalled placed=1196 right=3725` (ckpt 1213-173816-b4-r4412).
+- **stalled**, `RESUME=1213-170919-b4-r4412` (A's checkpoint at 20 minutes) with the default STALL_MIN=5. Tree c093e612 (bots moved at the resume): GAME_MIN=60 ended at game minute 25.3,
+  `state=stalled placed=1196 right=3725` (ckpt 1213-173816-b4-r4412). Tree a56b75c0 (bots kept in place, start-up grace): GAME_MIN=40 ended at 28.0, `state=stalled placed=1196`
+  (ckpt 1213-174647-b4-r4412).
   - The resumed job's prepare stage starts a clearing pit ("4 cells to dig in 34..47 x 4..7, y -57..-50"). The crew deadlocks in it: `pit l1 u9 precondition_failed: another player stands on it`
     on white_concrete at 42,-54,5, `standing on a container`, `pit worker ended unhealthy`.
   - Before the stall rule was fixed (it counted only from the resumed run's own first placement), the same run went 37 game minutes without a placement.
-  - The same build uninterrupted to 40 minutes does not stall (placed 1808, `ckpt=1213-173918-b4-r4412`), and the resume from minute 10 did not either.
+  - The same build uninterrupted to 40 minutes does not stall (placed 1808, `ckpt=1213-173918-b4-r4412`), and the resume from minute 10 did not either. Keeping the bots in place does not
+    change it, so it is the restarted job's start-up, not the harness's setup.
 
 **Open** (left for the builder, not this unit):
 - A construct job restarted on a half-built site can deadlock in its start-up clearing pit (the stalled example above). This is the console restart path too.
