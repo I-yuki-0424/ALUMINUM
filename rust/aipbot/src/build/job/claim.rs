@@ -45,6 +45,9 @@ fn claim_diag() -> bool {
 /// Stances whose batches are built and compared per seed (the first with a way to the seed was taken before).
 const EVAL: usize = 4;
 
+/// (unit limit-2) a place claim of this many cells or fewer waits for the later seeds' stances: a larger batch among them is taken first.
+const SMALL_BATCH: usize = 2;
+
 /// `w.replace(/ \d.*$/, '')`.
 /// BUILD_CLIMB (default on): scaffolding is climbed (mover/plan.rs PlanOpts.climb reads the same switch).
 fn climb_on() -> bool {
@@ -1029,9 +1032,32 @@ impl BuildJob {
         } else {
             doable.iter().take(12).cloned().collect()
         };
-        for seed_r in seeds {
-            if self.ms() - t0 > 250.0 {
+        // (unit limit-2) a place seed whose best stance clicks SMALL_BATCH cells or fewer is set aside while a later seed (same tour
+        // side) gives a larger batch: most cells in reach of such a stance hang in the air (no side to click against), so the bot
+        // walked for 2-3 blocks; the largest small one is taken when no later seed does better
+        let tour0 = seeds.first().map(in_tour);
+        let mut oi = 0usize;
+        let mut small: Option<(usize, TaskRef)> = None;
+        let mut forced = false;
+        loop {
+            let seed_r = if oi < seeds.len() {
+                oi += 1;
+                seeds[oi - 1].clone()
+            } else if let Some((_, s)) = small.take() {
+                forced = true;
+                s
+            } else {
                 break;
+            };
+            if !forced && self.ms() - t0 > 250.0 {
+                if small.is_none() {
+                    break;
+                }
+                oi = seeds.len();
+                continue;
+            }
+            if small.is_some() && !forced && Some(in_tour(&seed_r)) != tour0 {
+                continue;
             }
             let seed = seed_r.snap();
             let mut best: Option<Best<B::Way, B::Click>> = None;
@@ -1468,6 +1494,9 @@ impl BuildJob {
                 }
             }
             let Some(best) = best else {
+                if small.is_some() && !forced {
+                    continue;
+                }
                 let pl: Vec<f64> = self
                     .probe_log
                     .get(&name.to_string())
@@ -1569,6 +1598,16 @@ impl BuildJob {
                 }
                 continue;
             };
+            if !forced
+                && seed.kind == Kind::Place
+                && best.batch.len() <= SMALL_BATCH
+                && oi < seeds.len()
+            {
+                if small.as_ref().is_none_or(|(n, _)| best.batch.len() > *n) {
+                    small = Some((best.batch.len(), seed_r.clone()));
+                }
+                continue;
+            }
             let si = doable
                 .iter()
                 .position(|t| t.ptr_eq(&seed_r))
