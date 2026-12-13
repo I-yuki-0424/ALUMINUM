@@ -697,7 +697,24 @@ impl<'p> UnitRun<'p> {
                         self.r.add("fillAbove", 1.0);
                         return match fr {
                             CellRes::Fail(f) => CellRes::Fail(f),
-                            _ => {
+                            // TASK-20261213-097 (unit mineb-toodeep): the fill block's cell was deferred because no block was left to seal it
+                            // with; the host must learn the shortage (`missing_item`), not a placement that did not show (`not_confirmed`)
+                            CellRes::Defer => {
+                                let res = failed(
+                                    "missing_item",
+                                    j::o(vec![
+                                        (
+                                            "why",
+                                            j::s(
+                                                "no block left to seal the fill block's cell with",
+                                            ),
+                                        ),
+                                        ("fill", xyz(up)),
+                                    ]),
+                                );
+                                CellRes::Fail(self.fail(env, &res, c, "fill_above"))
+                            }
+                            CellRes::Ok => {
                                 let res = failed(
                                     "not_confirmed",
                                     j::o(vec![
