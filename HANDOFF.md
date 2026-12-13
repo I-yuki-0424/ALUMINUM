@@ -1,5 +1,11 @@
 # HANDOFF: current session state (TASK-20261211-095 on top of TASK-20261208-094, updated 2026-12-11 18:00 JST)
 
+## 2026-12-14: jobd plan p1213-1637 (PRs 71-83, all on main): START HERE
+Instruction (owner 2026-12-13): main storage within 5 hours with a suitable crew; early stop as the standard for test runs, resumable; win B2 mine_b.
+- **mine_b: done on the Rust server.** 24/30 = 80 % (sweep `m24-full1`, r6 won, none lost; `docs/proposed/sim-real/unit-mineb-water.md`). Left: B2's one real run; a move_a regression sweep of that branch was not run.
+- **Early stop and resume: done.** `EARLY=0` turns it off; `STALL_MIN`, sweep `NEED=` and `RESUME=1` (`unit-earlystop.md`; two of 23 passing lines end with another `[det]` hash); msbench `GOAL_MIN`, `state=stalled|below`, `RESUME=<run id>` (`unit-msbench.md`).
+- **5 hours: NOT met.** Needed 1,002 blocks per game minute. N* = 12 bots (real-time speed); steady 184 -> 246 after limit-2 (`docs/proposed/build-order/unit-limit-2.md`); limit-1 lost and was removed (`unit-limit-1.md`). The one 300-minute run stopped early at 15.5 game minutes, projected finish minute 1,425 (`unit-loadcurve.md`). Next: walking and climbing (31 % of bot time), host speed above 12 bots (output peaks at 32 bots, 369 per minute).
+
 Goal (owner 2026-12-08): make the Rust server the place where bot behaviour is debugged at realistic conditions, so real-server testing drops to
 at most one run per large task; then resume B2 (docs/proposed/REMAINING-WORK-20261206.md). Schedule task `sch_pMx1I1BGT9ovpIPd`, VPS hold `sch_helof5h2leXMzDew`.
 
