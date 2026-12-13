@@ -32,6 +32,14 @@ struct Best<W, C> {
     no_way: i64,
     /// the batch weighed against the stance's pillar (TASK-092): batch length - tall / 4
     worth: f64,
+    /// `CLAIM_DIAG=1` (unit limit-2): the reach cells left out of the batch by reason: chain, noface, room, noclick near/far, other
+    diag: [f64; 6],
+}
+
+/// `CLAIM_DIAG=1`: count why the chosen stance's reach cells are not in its batch (unit limit-2; a log line a minute, no behaviour change).
+fn claim_diag() -> bool {
+    static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *D.get_or_init(|| std::env::var("CLAIM_DIAG").is_ok_and(|v| v == "1"))
 }
 
 /// Stances whose batches are built and compared per seed (the first with a way to the seed was taken before).
@@ -277,6 +285,61 @@ impl BuildJob {
                 bot.clickable(over, tk_c(tk), f, false).map(Way::Contents)
             }
         }
+    }
+
+    /// `CLAIM_DIAG=1` (unit limit-2): why each of `reach` (a stance's doable cells in reach) is not in `batch`; `over` is the world as
+    /// `widen` left it (the batch's full blocks in).
+    fn diag_reach<B: JobBot>(
+        &self,
+        bot: &mut B,
+        over: &Over,
+        f: Cell,
+        reach: &[TaskRef],
+        batch: &[Claimed<B::Way, B::Click>],
+    ) -> [f64; 6] {
+        let mut d = [0.0; 6];
+        let inb: HashSet<&str> = batch.iter().map(|t| t.tk.k.as_str()).collect();
+        let eye = eye_of([f.0 as f64 + 0.5, f.1 as f64, f.2 as f64 + 0.5], false);
+        for tr in reach {
+            let tk = tr.snap();
+            if inb.contains(tk.k.as_str()) {
+                continue;
+            }
+            if tk.kind != Kind::Place {
+                d[5] += 1.0;
+                continue;
+            }
+            if self.way(bot, over, &tk, Stance::at(f), false).is_some() {
+                d[0] += 1.0;
+                continue;
+            }
+            let face = [
+                [0, 1, 0],
+                [0, -1, 0],
+                [1, 0, 0],
+                [-1, 0, 0],
+                [0, 0, 1],
+                [0, 0, -1],
+            ]
+            .iter()
+            .any(|[dx, dy, dz]| {
+                bot.block(over, tk.x + dx, tk.y + dy, tk.z + dz)
+                    .is_some_and(|b| {
+                        let n = S::bare(&b.name);
+                        !(S::is_air(n) || n == "water" || n == "lava")
+                    })
+            });
+            if !face {
+                d[1] += 1.0;
+            } else if self.recipe(&tk).is_none_or(|r| r.room.is_some()) {
+                d[2] += 1.0;
+            } else if box_dist(eye, tk_c(&tk)) <= 3.5 {
+                d[3] += 1.0;
+            } else {
+                d[4] += 1.0;
+            }
+        }
+        d
     }
 
     /// `_widen(bot, world, f, batch, has, now)`: every block in reach whose supports stand or are in the claim before it.
@@ -1041,6 +1104,7 @@ impl BuildJob {
                             reach: 0,
                             no_way: 0,
                             worth: 1.0,
+                            diag: [0.0; 6],
                         });
                     }
                 }
@@ -1359,12 +1423,18 @@ impl BuildJob {
                     // (TASK-092: weighing the pillar here, batch - tall / 4, made build_ci worse in both arms: 1202 / 1043 vs 910 / 961)
                     let worth = batch.len() as f64;
                     if best.as_ref().is_none_or(|b| worth > b.worth) {
+                        let diag = if claim_diag() {
+                            self.diag_reach(bot, &over, c.f, &c.reach, &batch)
+                        } else {
+                            [0.0; 6]
+                        };
                         best = Some(Best {
                             f: c.f,
                             batch,
                             reach: c.reach.len(),
                             no_way: nw,
                             worth,
+                            diag,
                         });
                     }
                     if c.reach.len() < 2 {
@@ -1393,6 +1463,7 @@ impl BuildJob {
                         reach: 0,
                         no_way: 0,
                         worth: 1.0,
+                        diag: [0.0; 6],
                     });
                 }
             }
@@ -1517,6 +1588,35 @@ impl BuildJob {
                 q.batch += best.batch.len() as f64;
                 q.reach += best.reach as f64;
                 q.no_way += best.no_way.max(0) as f64;
+                if claim_diag() {
+                    let l = &mut self.l2;
+                    l.n += 1.0;
+                    l.reach += best.reach as f64;
+                    l.batch += best.batch.len() as f64;
+                    l.chain += best.diag[0];
+                    l.noface += best.diag[1];
+                    l.room += best.diag[2];
+                    l.noclick_near += best.diag[3];
+                    l.noclick_far += best.diag[4];
+                    l.other += best.diag[5];
+                    if now - l.at >= 60000.0 {
+                        let l = std::mem::take(&mut self.l2);
+                        let a = |v: f64| crate::build::mover::to_fixed(v / l.n, 1);
+                        self.say(&format!(
+                            "[l2] place claims {}: reach {}, batch {}; left out: chain {}, noface {}, room {}, noclick near {}, far {}, other {}",
+                            js::num_str(l.n),
+                            a(l.reach),
+                            a(l.batch),
+                            a(l.chain),
+                            a(l.noface),
+                            a(l.room),
+                            a(l.noclick_near),
+                            a(l.noclick_far),
+                            a(l.other)
+                        ));
+                        self.l2.at = now;
+                    }
+                }
             }
             let bf = best.f;
             let mut tasks: Vec<Claimed<B::Way, B::Click>> = best
