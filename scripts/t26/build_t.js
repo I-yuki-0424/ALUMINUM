@@ -32,7 +32,7 @@ const PROGRESS_MS = Math.max(5000, Number(process.env.PROGRESS_MS || 60000));
 //   RESUME_FROM=<dir>: a checkpoint to continue from (the world and the host's state are already that checkpoint's: msbench.sh): no stock, no inventories cleared, no site choice,
 //     no control; the restored (paused) job is started again; game ms, placed and the time and stats counters go on from the checkpoint's
 //   EARLY=1: the run ends with state `stalled` when `placed` has not changed for STALL_MIN game minutes (default 5) after this run's first placement, and with state `below` when,
-//     after WARM_MIN game minutes (default 15), the blocks still to place (total - right) cannot be placed by GOAL_MIN (game minutes of the whole build; unset: no `below`) at the
+//     after WARM_MIN game minutes (default 15), the blocks still to place (total - right of the last survey - placed since it) cannot be placed by GOAL_MIN (game minutes of the whole build; unset: no `below`) at the
 //     steady rate so far (placed since the build's first placement per game minute) times MARGIN (default 1.5)
 const CKPT = process.env.CKPT || '', CKPT_MIN = Math.max(1, Number(process.env.CKPT_MIN || 5));
 const RES = process.env.RESUME_FROM ? JSON.parse(fs.readFileSync(`${process.env.RESUME_FROM}/harness.json`, 'utf8')) : null;
@@ -277,12 +277,14 @@ async function main() {
             else job = await svc.createConstruct({ file, placement: { pos, rotation: 'NONE', mirror: 'NONE' }, name: parsed.meta.name, bots: names, start: true, dim: NETHER ? 'nether' : 'overworld' });
             let last = 0, lastCk = Date.now(); const limit = T.budget(bot0, LIMIT_MIN);                  // game minutes (lib.js budget: the same game time at every tick rate)
             // game ms of the whole build (a resumed run goes on from its checkpoint's), the build's first placement, this run's last change of `placed`
-            const G0 = RES ? RES.gameMs : 0, P0 = RES ? RES.placed : 0; let first = RES ? RES.first || null : null, moved = null, smp = null;
+            const G0 = RES ? RES.gameMs : 0, P0 = RES ? RES.placed : 0; let first = RES ? RES.first || null : null, moved = null, smp = null, seen = null;
             const progress = async () => { const b = await B({ reset: true, sinceMs: 60000 }), s0 = b.status, gNow = G0 + Date.now() - t0;
                 const s = { ...s0, stats: addNum(RES && RES.stats, s0.stats), time: addNum(RES && RES.time, s0.time) }, placed = Number(s.stats.placed || 0);
                 if (!first && placed > 0) first = { gameMs: gNow, placed };
                 if (!moved || placed !== moved.placed) moved = { gameMs: gNow, placed, real: placed > P0 };
-                const rate = first && gNow > first.gameMs ? (placed - first.placed) / ((gNow - first.gameMs) / 60000) : 0, todo = Math.max(0, s.total - s.right);
+                // the blocks still to place: `right` is the last survey's count (the job surveys at its start), so what was placed since that survey comes off it
+                if (!seen || s.right !== seen.right) seen = { right: s.right, placed };
+                const rate = first && gNow > first.gameMs ? (placed - first.placed) / ((gNow - first.gameMs) / 60000) : 0, todo = Math.max(0, s.total - s.right - (placed - seen.placed));
                 const projected = rate > 0 ? gNow / 60000 + todo / rate : null;
                 smp = { gameMs: gNow, placed, right: s.right, total: s.total, stats: s.stats, time: s.time, rate, todo, projected }; const lagMs = (lag.max / 1e6).toFixed(0), lagP = (lag.percentile(99) / 1e6).toFixed(0); lag.reset(); console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] lag max ${lagMs} ms p99 ${lagP} ms stage ${s.stage} right ${s.right}/${s.total} work ${JSON.stringify(s.work)} claimed ${s.claimed} parked ${s.parked} frontier ${s.frontier} time ${JSON.stringify(s.time)} stats ${JSON.stringify(s.stats)} temps ${tempsLine(b.temps)}${b.pit ? ` pit ${JSON.stringify(b.pit)}` : ''} survey ${surveyLine(b.history)} gameMs ${gNow}${projected !== null ? ` projected ${projected.toFixed(1)}` : ''}`); console.log(`[pauses ${Math.round((Date.now() - t0) / 60000)} min] ${JSON.stringify(b.pauses)}`); return smp; };
             // the checkpoint (CKPT): the world saved by the server, the host's state.json kept beside it, harness.json last (msbench.sh reads it on RESUME)
