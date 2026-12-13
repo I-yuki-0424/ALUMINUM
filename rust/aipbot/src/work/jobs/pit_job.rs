@@ -669,6 +669,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
         // B2 (unit b2mineb): a seal broken above can still let water in a few seconds later (sweep b2mineb-2: q6's ring seal 16,6,0 let
         // water down the box wall from y 6 to -9 after the box scan). The cells broken that hold fluid now are filled again, then the flow drains.
         let resealed = reseal(&self.plan, &self.st, env, &seals).await;
+        let inflow0 = seal_inflow(&self.plan, &self.st, env).await;
         end_trace(&self.plan, env, "seals+reseal");
         let left0 = box_left(&self.plan, super::pit_env::wv(env), 256);
         let movement2: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
@@ -695,6 +696,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
             .await;
             (l, a)
         };
+        let inflow1 = seal_inflow(&self.plan, &self.st, env).await;
         let box_n = box_left(&self.plan, super::pit_env::wv(env), 256).len();
         end_trace(&self.plan, env, "leftover");
         let before = box_movement_temps(env, &b);
@@ -727,6 +729,8 @@ impl<L: PitCrew + 'static> PitJob<L> {
             ("hanging", hanging),
             ("seals", seals),
             ("resealed", resealed),
+            ("inflow", inflow0),
+            ("inflowAfterLeftover", inflow1),
             ("leftover", leftover),
             ("afterLeftover", after),
             ("boxLeft", j::i(box_n as i64)),
@@ -1684,6 +1688,71 @@ async fn reseal(plan: &Plan, st: &Shared, env: &mut BotEnv, seals: &Json) -> Jso
     ])
 }
 
+/// Unit mineb-24: the fluid cells outside the box beside a fluid cell of the box (its four sides and above): where water runs into the
+/// finished box. Sorted, without repeats.
+pub fn inflow_cells(fluid_in_box: &[C3], in_box: &dyn Fn(C3) -> bool, wet: &dyn Fn(C3) -> bool) -> Vec<C3> {
+    let mut out: Vec<C3> = Vec::new();
+    for c in fluid_in_box {
+        for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]] {
+            let q = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+            if !in_box(q) && wet(q) && !out.contains(&q) {
+                out.push(q);
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Unit mineb-24: water that runs into the finished box from outside (T26 mine_b r6: the lake beside the box came in through the ring cell
+/// -481,62,23 during the leftover pass and filled 185 cells down the wall; the end's range check sent 48 units back) is filled where it
+/// enters (the lake fill's rule), then the flow in the box drains. Null when no water is in the box or none comes from outside.
+async fn seal_inflow(plan: &Plan, st: &Shared, env: &mut BotEnv) -> Json {
+    let b = plan.box_;
+    let wet_in_box: Vec<C3> = {
+        let w = super::pit_env::wv(env);
+        box_left(plan, w, 4096)
+            .into_iter()
+            .filter(|c| is_fluid(w, c[0], c[1], c[2]))
+            .collect()
+    };
+    if wet_in_box.is_empty() {
+        return Json::Null;
+    }
+    let entry = {
+        let w = super::pit_env::wv(env);
+        inflow_cells(
+            &wet_in_box,
+            &|q| in_pit_box(&b, q),
+            &|q| is_fluid(w, q[0], q[1], q[2]),
+        )
+    };
+    if pit_trace() {
+        eprintln!(
+            "[pit-trace] t={:.0} end inflow: {} fluid cells in the box, entries {:?}",
+            env.now(),
+            wet_in_box.len(),
+            entry
+        );
+    }
+    if entry.is_empty() {
+        return Json::Null;
+    }
+    let r = fill_lake(env, &mut MoveTo, &LakeOpts::of(b), &entry).await;
+    for q in placed_of(&r) {
+        lk(st).lake_add(q);
+    }
+    env.sleep_ms(RESEAL_WAIT_MS).await;
+    end_trace(plan, env, "inflow");
+    j::o(vec![
+        ("wet", j::i(wet_in_box.len() as i64)),
+        ("entries", j::i(entry.len() as i64)),
+        ("filled", r.get("filled").clone()),
+        ("left", r.get("left").clone()),
+        ("reason", r.get("reason").clone()),
+    ])
+}
+
 /// B2 (unit b2mineb): how long the end waits for a leak to show, and for the flow to drain after the fill (game ms).
 const RESEAL_WAIT_MS: f64 = 6000.0;
 
@@ -1949,6 +2018,17 @@ pub fn within_json(b: &PitBox) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Unit mineb-24: the water outside the box beside the box's wet cells (sides and above, never below), each once.
+    #[test]
+    fn mineb24_inflow_cells_are_the_wet_cells_outside_the_box() {
+        let in_box = |c: C3| c[0] >= 0 && c[0] <= 3;
+        let wet = |c: C3| matches!(c, [-1, 62, 23] | [0, 62, 23] | [0, 61, 23] | [-1, 60, 23] | [0, 63, 23] | [-1, 61, 22]);
+        let got = inflow_cells(&[[0, 62, 23], [0, 61, 23]], &in_box, &wet);
+        // [-1,60,23] is below a wet cell's side only diagonally; [0,63,23] is in the box; [-1,61,22] is not beside either.
+        assert_eq!(got, vec![[-1, 62, 23]]);
+        assert!(inflow_cells(&[], &in_box, &wet).is_empty());
+    }
 
     /// B2 (unit b2pittwo): the end's own scan of the box finds what the grader would, in every band, and nothing outside the box.
     #[test]
