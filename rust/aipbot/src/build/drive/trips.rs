@@ -340,13 +340,10 @@ fn site_back(dx: &Dx, s: &supply::Site) {
 }
 
 /// The pack slots a trip leaves free beside its bill: `fetch` stops at one free slot for loose stacks and opens a box only with three
-/// (it takes the box out of the chest first); one more so the next trip still has room for a kind the bill did not hold (TASK-097, limiter 1).
-const FETCH_SLACK: f64 = 4.0;
+/// (it takes the box out of the chest first).
+const FETCH_SLACK: f64 = 3.0;
 
-/// (TASK-097, limiter 1) A bill adds a kind only when one of the bot's next `HORIZON` upcoming place entries uses it: kinds for cells far
-/// ahead filled the packs (unit-loadcurve "Limiter 1"), and a trip that finds the pack full puts back first the kinds used furthest ahead.
-const HORIZON: usize = 1024;
-/// The free slots a trip makes room for when it starts with [`FULL`] or fewer.
+/// (TASK-097, limiter 1) The free slots a trip makes room for when it starts with [`FULL`] or fewer.
 const ROOM: f64 = 4.0;
 /// A pack with this many free slots or fewer is full for a trip: `fetch` takes no box out of a chest with two.
 const FULL: f64 = 2.0;
@@ -366,7 +363,8 @@ fn upcoming_of(dx: &Dx) -> Vec<(String, f64)> {
 }
 
 /// (TASK-097, limiter 1) The building materials the bot carries that a trip may put back, the first to go first, with the pack slots each
-/// takes: kinds the next upcoming entries do not use, then the one whose first use is furthest ahead. Never the claim's `need`, the
+/// takes: kinds the bot's upcoming entries do not use, then the one whose first use is furthest ahead (unit-loadcurve "Limiter 1": bills
+/// for cells far ahead filled the packs, and a full pack made empty trips over and over). Never the claim's `need`, the
 /// temporary block, scaffolding, tools or boxes.
 fn spare_kinds(dx: &Dx, need: &Counts, up: &[(String, f64)]) -> Vec<(String, f64)> {
     let temp = dx.crew.job().temp_item.clone();
@@ -467,12 +465,10 @@ fn trip_bill(dx: &Dx, need: &Counts, back: &[String]) -> Counts {
     let held = super::ground::stocked(dx);
     let skip = |it: &str| held.as_ref().is_some_and(|h| !h.contains(it));
     let first: Vec<(String, f64)> = need.to_vec();
-    let up = upcoming_of(dx);
-    // (limiter 1) only kinds the next HORIZON entries use, none put back on this trip
-    let near: HashSet<String> = up.iter().take(HORIZON).map(|e| e.0.clone()).collect();
-    let mut it = up
+    // (limiter 1) none of the kinds this trip put back
+    let mut it = upcoming_of(dx)
         .into_iter()
-        .filter(|e| near.contains(&e.0) && !back.contains(&e.0));
+        .filter(|e| !back.contains(&e.0));
     pure::pack_bill(&first, &mut it, &have, &stack, slots, &skip)
 }
 
