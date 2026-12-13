@@ -146,6 +146,11 @@ pub async fn goto_near(
 /// spread over the chests (the temporary block and the tools in one, the items in others): after a leg that brought something, the next
 /// leg goes to the nearest chest not visited yet that holds something still wanted (at most 3 legs, while the pack has room).
 pub async fn supply_trip(dx: &Dx, mv: &mut Mover<DriveHooks>, need: &Counts, cancel: &Tok) -> bool {
+    // (TASK-097, limiter 1) a pack `fetch` cannot add to and with nothing the trip could put back or drop: no walk to the chest
+    if dx.hands.free_slots() <= 1.0 && !may_free(dx, need) {
+        stat_add(&mut dx.crew.job(), "tripsFull", 1.0);
+        return false;
+    }
     let mut seen: Vec<Cell> = Vec::new();
     let mut got = false;
     for leg in 0..3 {
@@ -228,7 +233,7 @@ async fn supply_leg(
         }
         // the wait for the turn can be long: the bots ahead of it may have emptied this chest. The index (their reads) is asked again
         // with the turn in hand; a chest that holds nothing wanted any more gives the turn back and the trip goes to the one that does.
-        let w = needs_for(dx, &trip_bill(dx, need));
+        let w = needs_for(dx, &trip_bill(dx, need, &[]));
         if turns >= 3 || chest_may_hold(dx, sc, &w) {
             break;
         }
@@ -335,15 +340,123 @@ fn site_back(dx: &Dx, s: &supply::Site) {
 }
 
 /// The pack slots a trip leaves free beside its bill: `fetch` stops at one free slot for loose stacks and opens a box only with three
-/// (it takes the box out of the chest first).
-const FETCH_SLACK: f64 = 3.0;
+/// (it takes the box out of the chest first); one more so the next trip still has room for a kind the bill did not hold (TASK-097, limiter 1).
+const FETCH_SLACK: f64 = 4.0;
+
+/// (TASK-097, limiter 1) A bill adds a kind only when one of the bot's next `HORIZON` upcoming place entries uses it: kinds for cells far
+/// ahead filled the packs (unit-loadcurve "Limiter 1"), and a trip that finds the pack full puts back first the kinds used furthest ahead.
+const HORIZON: usize = 1024;
+/// The free slots a trip makes room for when it starts with [`FULL`] or fewer.
+const ROOM: f64 = 4.0;
+/// A pack with this many free slots or fewer is full for a trip: `fetch` takes no box out of a chest with two.
+const FULL: f64 = 2.0;
+
+/// The bot's upcoming place entries in claim order (none while the pit phase runs), as the bill reads them.
+fn upcoming_of(dx: &Dx) -> Vec<(String, f64)> {
+    let from = {
+        let f = B::feet(&dx.io.bot());
+        (f.0, f.2)
+    };
+    let mut job = dx.crew.job();
+    if job.pit_phase.as_ref().is_some_and(|p| !p.done) {
+        Vec::new()
+    } else {
+        job.upcoming(&dx.name, from, 4096)
+    }
+}
+
+/// (TASK-097, limiter 1) The building materials the bot carries that a trip may put back, the first to go first, with the pack slots each
+/// takes: kinds the next upcoming entries do not use, then the one whose first use is furthest ahead. Never the claim's `need`, the
+/// temporary block, scaffolding, tools or boxes.
+fn spare_kinds(dx: &Dx, need: &Counts, up: &[(String, f64)]) -> Vec<(String, f64)> {
+    let temp = dx.crew.job().temp_item.clone();
+    let temps = dx.crew.temp_kinds();
+    let mut out: Vec<(String, f64, usize)> = Vec::new();
+    for it in dx.hands.pack() {
+        let n = &it.name;
+        if get_count(need, n) > 0.0
+            || temp.as_deref() == Some(n.as_str())
+            || temps.contains(n)
+            || n == "scaffolding"
+            || supply::sup_toolish(n)
+            || !dx.crew.items.contains(n)
+        {
+            continue;
+        }
+        match out.iter_mut().find(|e| &e.0 == n) {
+            Some(e) => e.1 += 1.0,
+            None => {
+                let first = up.iter().position(|e| &e.0 == n).unwrap_or(usize::MAX);
+                out.push((n.clone(), 1.0, first));
+            }
+        }
+    }
+    out.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.total_cmp(&a.1)));
+    out.into_iter().map(|e| (e.0, e.1)).collect()
+}
+
+/// A full pack can get room at the chest: a kind to put back, a supply box to return, or rubble to drop.
+fn may_free(dx: &Dx, need: &Counts) -> bool {
+    let build = dx.crew.items.clone();
+    let pack = dx.hands.pack();
+    if !supply::supply_boxes(&pack, Some(&build)).is_empty() {
+        return true;
+    }
+    let mut kr = keep_rubble(dx);
+    if pack.iter().any(|it| {
+        !(kr.keep(&it.name, it.count) || supply::is_tool(&it.name) || supply::is_shulker(&it.name))
+    }) {
+        return true;
+    }
+    !spare_kinds(dx, need, &upcoming_of(dx)).is_empty()
+}
+
+/// (TASK-097, limiter 1) At the chest with a full pack: the spare kinds ([`spare_kinds`]) go back into it until [`ROOM`] slots are free.
+/// Returns the kinds put back (this trip's bill leaves them out, so the fetch does not take them again).
+async fn free_room(dx: &Dx, need: &Counts, sc: Cell) -> Vec<String> {
+    let free0 = dx.hands.free_slots();
+    if free0 > FULL {
+        return Vec::new();
+    }
+    let up = upcoming_of(dx);
+    let mut kinds: Vec<String> = Vec::new();
+    let mut room = free0;
+    for (k, slots) in spare_kinds(dx, need, &up) {
+        if room >= ROOM {
+            break;
+        }
+        room += slots;
+        kinds.push(k);
+    }
+    if kinds.is_empty() {
+        return kinds;
+    }
+    let mut s = site_of(dx, sc);
+    let r = supply::deposit(&dx.hands, &mut s, &kinds).await;
+    site_back(dx, &s);
+    let free1 = dx.hands.free_slots();
+    stat_add(&mut dx.crew.job(), "putBack", 1.0);
+    dx.say(&format!(
+        "{}: pack full ({} free slots): put back {} at chest {},{},{}; {} free now",
+        dx.name,
+        js::num_str(free0),
+        match &r {
+            Ok(c) => super::work::head(&pure::counts_str(c), 200),
+            Err(e) => format!("nothing ({e})"),
+        },
+        sc.0,
+        sc.1,
+        sc.2,
+        js::num_str(free1)
+    ));
+    kinds
+}
 
 /// (TASK-097, U3a) What this trip asks for: the claim's `need`, then the bot's own upcoming place tasks in claim order
 /// ([`BuildJob::kit_bill`]), as much as the pack can hold: the free slots less the slots of the temporary block and the tools (their
 /// wants come with the bill, `needs_for`) and [`FETCH_SLACK`]. The bill never exceeds what fits, so a trip cannot fill the pack with one
 /// material and leave `fetch` no room for the rest, and nothing has to be put back first.
-fn trip_bill(dx: &Dx, need: &Counts) -> Counts {
-    let name = dx.name.clone();
+fn trip_bill(dx: &Dx, need: &Counts, back: &[String]) -> Counts {
     let have = dx.hands.carried();
     let stack = |it: &str| supply::stack_of_bot(&dx.io.bot(), it);
     let reserve: f64 = needs_for(dx, &Counts::new())
@@ -353,20 +466,13 @@ fn trip_bill(dx: &Dx, need: &Counts) -> Counts {
     let slots = aipcore::jsmath::max(dx.hands.free_slots() - reserve - FETCH_SLACK, 1.0);
     let held = super::ground::stocked(dx);
     let skip = |it: &str| held.as_ref().is_some_and(|h| !h.contains(it));
-    let from = {
-        let f = B::feet(&dx.io.bot());
-        (f.0, f.2)
-    };
     let first: Vec<(String, f64)> = need.to_vec();
-    let up: Vec<(String, f64)> = {
-        let mut job = dx.crew.job();
-        if job.pit_phase.as_ref().is_some_and(|p| !p.done) {
-            Vec::new()
-        } else {
-            job.upcoming(&name, from, 4096)
-        }
-    };
-    let mut it = up.into_iter();
+    let up = upcoming_of(dx);
+    // (limiter 1) only kinds the next HORIZON entries use, none put back on this trip
+    let near: HashSet<String> = up.iter().take(HORIZON).map(|e| e.0.clone()).collect();
+    let mut it = up
+        .into_iter()
+        .filter(|e| near.contains(&e.0) && !back.contains(&e.0));
     pure::pack_bill(&first, &mut it, &have, &stack, slots, &skip)
 }
 
@@ -420,7 +526,8 @@ async fn supply_trip_in(
         let mut kr = keep_rubble(dx);
         supply::drop_rubble(&dx.hands, &mut |n, c| kr.keep(n, c), 12.0).await;
     }
-    let wants = needs_for(dx, &trip_bill(dx, need));
+    let back = free_room(dx, need, sc).await;
+    let wants = needs_for(dx, &trip_bill(dx, need, &back));
     {
         let found: Vec<DepotBox> = {
             let bot = dx.io.bot();
