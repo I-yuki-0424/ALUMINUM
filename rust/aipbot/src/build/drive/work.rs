@@ -397,7 +397,6 @@ pub async fn work(
     }
     let here = B::feet(&dx.io.bot());
     let mut done: Vec<Task> = Vec::new();
-    let mut fix: Vec<(Task, St, bool)> = Vec::new();
     let mut nears: HashMap<String, Near> = HashMap::new();
     let mut beds: HashMap<String, BedInfo> = HashMap::new();
     let pcx = PoolCx::new(dx);
@@ -763,28 +762,6 @@ pub async fn work(
                 results.push(skipped(tk));
                 continue;
             }
-            // (TASK-098) the closes-in and shut-in checks read the world: the batch's earlier clicks within 2 cells must have come back from
-            // the server first (at most 120 ms, the old per-click wait), so a click never walls a bot in on a block not yet seen
-            {
-                let mut waited = 0.0;
-                while waited < 120.0 {
-                    let pending = {
-                        let bot = dx.io.bot();
-                        fix.iter().any(|(p, pw, _)| {
-                            (p.x - tk.x).abs() <= 2
-                                && (p.y - tk.y).abs() <= 2
-                                && (p.z - tk.z).abs() <= 2
-                                && !B::seen(&bot, (p.x, p.y, p.z))
-                                    .is_some_and(|now| S::bare(&now.name) == S::bare(&pw.name))
-                        })
-                    };
-                    if !pending {
-                        break;
-                    }
-                    dx.sleep(50.0, "server: block update of a click next to this one").await;
-                    waited += 50.0;
-                }
-            }
             let closes = dx.pz_sync("closes-in flood", || {
                 let t0 = dx.now();
                 let r = closes_in(dx, (tk.x, tk.y, tk.z));
@@ -974,33 +951,11 @@ pub async fn work(
                     crate::work::ordmap::bump(&mut dx.crew.ds().ledger_shapes_late, kk, n as f64);
                 }
             }
-            // (TASK-098, unit-waits) no wait here: the next click goes out while this one awaits its block update; the update is
-            // awaited, and the extra clicks it calls for are made, once after the batch (`fix` below)
-            fix.push((tk.clone(), want.clone(), way.under));
-            done.push(tk.clone());
-        }
-    }
-    if !fix.is_empty() {
-        // every click's block update from the server, at most 120 ms after the last click (the old per-click wait), then the extra clicks
-        let mut waited = 0.0;
-        while waited < 120.0 {
-            let all = {
-                let bot = dx.io.bot();
-                fix.iter().all(|(tk, want, _)| {
-                    B::seen(&bot, (tk.x, tk.y, tk.z)).is_some_and(|now| S::bare(&now.name) == S::bare(&want.name))
-                })
-            };
-            if all {
-                break;
-            }
-            dx.sleep(50.0, "server: block updates after the batch's clicks").await;
-            waited += 50.0;
-        }
-        for (tk, want, under) in &fix {
+            dx.sleep(120.0, "server: block update after a click").await;
             let fx = {
                 let bot = dx.io.bot();
                 B::seen(&bot, (tk.x, tk.y, tk.z))
-                    .and_then(|now| crate::build::survey::clicks_for(want, &now))
+                    .and_then(|now| crate::build::survey::clicks_for(&want, &now))
             };
             if let Some(fx) = fx {
                 let c = {
@@ -1013,7 +968,7 @@ pub async fn work(
                     place::clickable(&w, tk.cell(), [ff.0, ff.1, ff.2], place::REACH, None)
                         .map(|c| (c.face, c.hit))
                         .or_else(|| {
-                            (*under && ff.0 == tk.x && ff.2 == tk.z && ff.1 == tk.y + 2).then(
+                            (way.under && ff.0 == tk.x && ff.2 == tk.z && ff.1 == tk.y + 2).then(
                                 || {
                                     (
                                         "up",
@@ -1036,23 +991,10 @@ pub async fn work(
                     }
                 }
             }
+            done.push(tk.clone());
         }
     }
-    // the read back: every cell confirmed by the server's updates, at most 250 ms (a cell that did not take is retried as before)
-    let mut waited = 0.0;
-    while waited < 250.0 {
-        let all = {
-            let bot = dx.io.bot();
-            let job = dx.crew.job();
-            // only placements end the wait early (a dig's air is the bot's own prediction until the server says so)
-            done.iter().all(|tk| tk.kind == Kind::Place && holds(&job, &bot, tk).0)
-        };
-        if all {
-            break;
-        }
-        dx.sleep(50.0, "server: read back").await;
-        waited += 50.0;
-    }
+    dx.sleep(250.0, "server: read back").await;
     for tk in &done {
         let hr = {
             let bot = dx.io.bot();
