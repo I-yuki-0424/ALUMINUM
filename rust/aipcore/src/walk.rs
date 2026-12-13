@@ -630,6 +630,7 @@ impl<W: World, R: Rules> Plan<W, R> {
 
     /// Run until finished or one slice of expansions is done.
     pub fn step(&mut self) -> Step<PlanOut> {
+        let _p = crate::prof::span(crate::prof::WALK_PLAN);
         if self.none {
             return Step::Done(None);
         }
@@ -807,6 +808,7 @@ impl<W: World, R: Rules> Reach<W, R> {
     }
 
     pub fn step(&mut self) -> Step<ReachOut> {
+        let _p = crate::prof::span(crate::prof::WALK_REACH);
         while !self.heap.is_empty() && (self.cells.len() as f64) < self.max_nodes {
             let (cf, c) = match self.heap.pop() {
                 Some((f, i)) => (f, self.pend[i as usize]),

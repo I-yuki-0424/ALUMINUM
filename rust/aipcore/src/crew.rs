@@ -727,6 +727,7 @@ impl<W: World, R: Rules> Search<W, R> {
 
     /// Run until the goal, the end, or a yield point (every 32 nodes, `now() - slice_start > 25`), as plan0's loop.
     pub fn run(&mut self, slice_start: f64, now: &mut dyn FnMut() -> f64) -> Status {
+        let _p = crate::prof::span(crate::prof::CREW_SEARCH);
         self.view.new_slice();
         loop {
             if !self.pending {

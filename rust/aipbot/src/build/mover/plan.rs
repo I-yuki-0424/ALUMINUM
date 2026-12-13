@@ -415,6 +415,7 @@ impl PlanRun {
         rules: &mut dyn Rules,
         now: &mut dyn FnMut() -> f64,
     ) -> Sliced {
+        let _p = aipcore::prof::span(aipcore::prof::MOVER_SLICE);
         let r = DynRules(rules);
         let mut s = match self.parked.take() {
             Some(p) => p.resume(Dyn(world), r),

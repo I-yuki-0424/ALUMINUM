@@ -211,6 +211,7 @@ impl BuildJob {
         f: Stance,
         no_under: bool,
     ) -> Option<Way<B::Way, B::Click>> {
+        let _p = aipcore::prof::span(aipcore::prof::WAY);
         match tk.kind {
             Kind::Clear | Kind::Untemp => bot.clickable(over, tk_c(tk), f, false).map(Way::Dig),
             Kind::Fix => bot.clickable(over, tk_c(tk), f, false).map(Way::Fix),
@@ -356,6 +357,7 @@ impl BuildJob {
         has: &dyn Fn(&str) -> f64,
         now: f64,
     ) -> usize {
+        let _p = aipcore::prof::span(aipcore::prof::WIDEN);
         let mut in_b: HashSet<String> = batch.iter().map(|t| t.tk.k.clone()).collect();
         let eye = eye_of([f.0 as f64 + 0.5, f.1 as f64, f.2 as f64 + 0.5], false);
         let cube = |job: &BuildJob, over: &mut Over, tk: &Task| {
@@ -496,6 +498,7 @@ impl BuildJob {
         has: &dyn Fn(&str) -> f64,
         skip: &dyn Fn(&str) -> bool,
     ) -> Option<Claim<B::Way, B::Click>> {
+        let _p = aipcore::prof::span(aipcore::prof::CLAIM);
         let me = bot.feet();
         let others: Vec<Cell> = self
             .bots
@@ -1887,6 +1890,7 @@ impl BuildJob {
         has: &dyn Fn(&str) -> f64,
         now: f64,
     ) -> Option<Claim<B::Way, B::Click>> {
+        let _p = aipcore::prof::span(aipcore::prof::CLAIM_NEXT);
         if self.wrapping
             || self.relaxed
             || matches!(self.stage, Stage::Survey | Stage::Settle)

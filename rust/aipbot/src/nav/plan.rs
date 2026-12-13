@@ -394,6 +394,7 @@ impl NavRun {
 
     /// One slice on the view `w` with the rules `r` (both as they are now).
     pub fn slice(&mut self, w: &mut Wv, r: &mut NavRules) -> Sliced {
+        let _p = aipcore::prof::span(aipcore::prof::NAV_PLAN);
         loop {
             let (weight, max_nodes, o) = match self.phase {
                 Phase::Foot => (
