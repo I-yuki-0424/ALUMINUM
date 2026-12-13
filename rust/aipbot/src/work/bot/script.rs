@@ -410,7 +410,7 @@ pub trait ScriptEnv: Send {
     /// `put_away`: janitor.maintain with the env's policy (Res ok when the env has no policy)
     fn put_away<'a>(&'a mut self) -> Step<'a, Res>;
     fn gather<'a>(&'a mut self, target: &'a str, count: i64, radius: i64) -> Option<Step<'a, Res>>;
-    /// Unit mineb-last: low-value blocks to fill water with, dug from the natural terrain near the bot outside the pit's box and its rim
+    /// Unit mineb-last: low-value blocks to fill water with, dug from the natural terrain near the bot outside the pit's box (in its ring)
     /// (None: no pit box, the step fails `invalid_args`)
     fn quarry<'a>(&'a mut self, _count: i64, _radius: i64) -> Option<Step<'a, Res>> {
         None

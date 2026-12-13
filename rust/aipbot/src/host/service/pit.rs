@@ -153,7 +153,7 @@ pub fn fetch_script(detail: &Json) -> Option<Json> {
 
 /// Unit mineb-last: the pit's `missing_item` script. A fill or seal short of blocks (`tried` holds cobblestone) before any unit of the job
 /// was dug (`fresh`) that no container gives
-/// quarries them: low-value blocks dug from the natural terrain near the bot, outside the box and its rim (the script's `quarry` step,
+/// quarries them: low-value blocks dug from the natural terrain near the bot, outside the box (its ring of two, the work area) (the script's `quarry` step,
 /// a remedy of the job's router, never inside the atomic fill). T26 mine_b real-mnb-r6: a first-layer lake needs ~300 blocks before
 /// anything is dug, and nothing gave them.
 pub fn pit_fetch_script(detail: &Json) -> Option<Json> {

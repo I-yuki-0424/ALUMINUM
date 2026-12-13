@@ -2214,8 +2214,9 @@ impl ScriptEnv for BotEnv {
         } else {
             crate::work::jobs::gather::Via::Raw
         };
-        // the box and a rim of two: the layers the pit is judged on stay as the dig leaves them
-        let away = Some((b.x0 - 2, b.z0 - 2, b.x1 + 2, b.z1 + 2));
+        // never the box's columns (the layers the pit is judged on); the mine instruction refuses everything past its ring of two
+        // (`refusal`: outside the work area), so the quarry digs that ring, dry cells only (gather skips a block beside a fluid)
+        let away = Some((b.x0, b.z0, b.x1, b.z1));
         Some(Box::pin(async move {
             let mut last = j::o(vec![]);
             for t in ["cobblestone", "dirt"] {

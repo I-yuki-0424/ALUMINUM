@@ -470,7 +470,7 @@ pub async fn gather(env: &mut BotEnv, target: &str, count: i64, radius: i64, via
     gather_away(env, target, count, radius, via, None).await
 }
 
-/// Unit mineb-last: a column zone (x0, z0, x1, z1) gather never mines in nor tunnels through (a pit's box and its rim: the judged layers).
+/// Unit mineb-last: a column zone (x0, z0, x1, z1) gather never mines in nor tunnels through (a pit's box: the judged layers).
 pub type Away = (i32, i32, i32, i32);
 
 fn in_away(a: Option<Away>, c: [i32; 3]) -> bool {
