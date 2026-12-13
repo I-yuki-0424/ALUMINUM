@@ -167,22 +167,21 @@ pub fn pit_fetch_script(detail: &Json) -> Option<Json> {
     if !fill {
         return Some(sc);
     }
-    let mut steps: Vec<Json> = sc.get("steps").items().to_vec();
-    let last = steps.pop();
-    steps.push(j::o(vec![
+    // the quarry first: the terrain beside the bot is nearer than any container (r6: every take walked to the chests and failed)
+    let mut steps: Vec<Json> = vec![j::o(vec![
         (
             "quarry",
             j::o(vec![("count", j::i(128)), ("radius", j::i(24))]),
         ),
         ("optional", j::b(true)),
-    ]));
+    ])];
     for n in ["cobblestone", "dirt"] {
         steps.push(j::o(vec![
             ("if", j::o(vec![("has", j::s(n))])),
             ("then", j::a(vec![j::o(vec![("return", j::s("ok"))])])),
         ]));
     }
-    steps.extend(last);
+    steps.extend(sc.get("steps").items().iter().cloned());
     crate::work::bot::script::validate(&j::o(vec![
         ("name", j::s("fetch-item")),
         ("steps", j::a(steps)),
@@ -2768,7 +2767,7 @@ mod tests {
         let sc = pit_fetch_script(&d).unwrap_or(Json::Null);
         let st = sc.get("steps").items();
         assert_eq!(st.len(), 8);
-        assert_eq!(st[4].get("quarry").get("count").int(), Some(128));
+        assert_eq!(st[0].get("quarry").get("count").int(), Some(128));
         assert_eq!(st[7].get("return").str(), Some("fail"));
         let d = Json::parse(r#"{"item":"torch"}"#).unwrap_or(Json::Null);
         assert_eq!(pit_fetch_script(&d), fetch_script(&d));
