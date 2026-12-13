@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 
-/// The hash of the key index (TASK-20261214-098, docs/proposed/sim-real/unit-host-cpu.md): std's SipHash of the job's 'x,y,z' keys was about
-/// 8 % of the host's cpu on the main storage. The index is only looked up, never iterated (the order is `order`'s), so the hash
-/// decides nothing but speed. Eight bytes per round; deterministic.
+/// The hash of the key index (TASK-20261214-098, docs/proposed/sim-real/unit-host-cpu.md): std's SipHash of `String` keys (the job's 'x,y,z'
+/// keys among them, through this map and others) was about 7 % of the host's cpu on the main storage. The index is only looked up, never
+/// iterated (the order is `order`'s), so the hash decides nothing but speed. Eight bytes per round; deterministic.
 #[derive(Default, Clone, Copy)]
 pub struct KeyHash(u64);
 

@@ -48,15 +48,15 @@ From the `[prof]` lines of `1214-040509` (`SIM_PROF=1`), differences over the wi
 | survey | 0 | 0 % | once, at the start (11 s) |
 | **driver code outside every span** (`runTurns` self: build/drive, supply, job bookkeeping) | 0.453 | **35.3 %** | 534,768 bot turns |
 | bot snapshot, poll, physics, brain | 0.017 | 1.3 % | |
-| **server tick** (`srvTick`) | 0.237 | **18.5 %** | `next` (block ticks) 7.1 %, `spawn` 5.9 %, `w10` 1.3 %, `gen` 1.2 % |
+| **server tick** (`srvTick`) | 0.237 | **18.5 %** | `next` (`level::next`, the level's step iterator) 7.1 %, `spawn` 5.9 %, `w10` 1.3 %, `gen` 1.2 % |
 | network codec and exchange (exchange, pump, deliver) | 0.049 | 3.8 % | |
 | world store | (inside poll / runTurns) | < 1 % as leaves | `World::col` 0.5 % of perf samples |
 
-The flat perf profile (leaf functions, the same run at about game minute 9) names what the unnamed 35 % is made of:
+The flat perf profile (a second run of the same tree, about game minute 9) counts leaf functions over the whole process, with no callers. So it does not split the 35 % by itself: `frontier_now`, for one, is also reached through `top_at` inside claim's spans. `addr2line` without `-i` names the innermost inlined function, so small leaves (`min`, `abs`, `get`, `atomic_compare_exchange`) belong to outer functions.
 
 | leaf | share of samples |
 | --- | --- |
-| libc `malloc` / `free` (all callers) | 17.0 % |
+| libc, all of it (malloc, free, memcpy, ...) | 17.0 %; malloc and free with their callees about 10 % (4.9 % each) |
 | `Mover::plan` closure (the crew search inlined) | 5.9 % |
 | `BuildJob::frontier_now` (+ inlined min/max/abs, about 4 % more) | 5.8 % |
 | SipHash on `String` keys (`Hasher::write`, `hash_one<&String>`, `make_hash`, `finish`) | about 7 % |
@@ -70,7 +70,7 @@ The flat perf profile (leaf functions, the same run at about game minute 9) name
 - **Size:** the crew search is about 10 % of the host's time at 32 bots: 0.13 cpu s per game s, about 2.8 µs per node. It is not the cost that holds speed under 1.0.
 - **Where the time goes:**
   - the builder's own bookkeeping: the stance search in `claim` and the driver code;
-  - allocation and String hashing everywhere in it: malloc/free 17 %, SipHash about 7 %;
+  - allocation and String hashing everywhere in it: malloc and free about 10 %, SipHash about 7 %;
   - full scans of all ~300,000 tasks (`frontier_now`, `tour_left`);
   - the server tick, 19 %.
 
@@ -98,6 +98,14 @@ The flat perf profile (leaf functions, the same run at about game minute 9) name
 | 12 | VPS (load 4-8) | 0.813 / 1.21 | 0.773 / 1.28 | -5 % |
 | 32 | PC (load 2.4-4.0) | 1.127 / 0.80 and 1.150 / 0.78 (two runs) | 0.991 / 0.91 | -12 % |
 | 48 | PC (load 2.6-2.7) | 0.953 / 0.95 | 1.036 / 0.87 | +9 % |
+
+The steady windows differ a little: 12 bots 522-887 vs 529-836 game s, 32 bots 499-933 vs 518-902, 48 bots 494-893 vs 494-913. The cost rises with game time, so here is also the host cpu of the whole run, over the identical 18,686 ticks:
+
+| bots | before: host cpu s | after: host cpu s |
+| --- | --- | --- |
+| 12 | 499.7 | 464.9 |
+| 32 | 649.1 and 661.0 | 583.0 |
+| 48 | 596.2 | 626.6 |
 
 **Reading:** the change is smaller than the run-to-run noise of a host shared with other agents' benches.
 - The two 32-bot "before" runs alone differ by 2 %, and the 48-bot pair moved the other way.

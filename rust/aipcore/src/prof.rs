@@ -49,6 +49,7 @@ pub const CLAIM_DOABLE: usize = 15;
 pub const CLAIM_SEEDS: usize = 16;
 pub const RUN_TURNS: usize = 17;
 pub const SNAPSHOT: usize = 18;
+#[cfg(not(target_arch = "wasm32"))]
 const N: usize = NAMES.len();
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -82,11 +83,14 @@ pub fn on() -> bool {
 }
 
 /// An open span; it closes when dropped.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Span(bool);
 
 /// Opens part `k` (a no-op when off).
 #[inline]
 pub fn span(k: usize) -> Span {
+    #[cfg(target_arch = "wasm32")]
+    let _ = k;
     if !on() {
         return Span(false);
     }
@@ -110,11 +114,8 @@ pub fn span(k: usize) -> Span {
 
 impl Drop for Span {
     fn drop(&mut self) {
-        if !self.0 {
-            return;
-        }
         #[cfg(not(target_arch = "wasm32"))]
-        {
+        if self.0 {
             // wall: profiling only (SIM_PROF)
             let now = Instant::now();
             ACC.with(|a| {
