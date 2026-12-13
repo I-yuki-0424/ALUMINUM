@@ -159,7 +159,7 @@ async function main() {
     const pos = { x: M.x - placed0.origin.x, y: M.y - placed0.origin.y, z: M.z - placed0.origin.z };
     // READS_CROSSCHECK=1 (JS runtime): every cell the site and chest choices read (the footprint and the ring round it, y -60..200) from the bot's own chunks and from the service, at this quiet moment
     if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, names[0], { x0: M.x - 26, x1: M.x + sx + 25, y0: NETHER ? 0 : -60, y1: NETHER ? 200 : 200, z0: M.z - 26, z1: M.z + sz + 25 }, 'the site columns');
-    const target = new Target(lit.place(parsed, { pos, rotation: 'NONE', mirror: 'NONE' }, { keepAir: true }).bp, M);
+    const placedBp = lit.place(parsed, { pos, rotation: 'NONE', mirror: 'NONE' }, { keepAir: true }).bp, target = new Target(placedBp, M);
     console.log(`[build_t] seed ${seed} ${NETHER ? 'nether' : 'overworld'} box ${M.x} ${M.y} ${M.z} size ${sx}x${sy}x${sz}; ${[...target.items.values()].reduce((a, b) => a + b, 0)} items, ${target.portals.length} portals`);
     // JUDGE_ONLY=1 with SITE_BOX: the server's judge of what stands there now (a finished run's world, again), nothing built
     if (process.env.JUDGE_ONLY === '1' && FIXED) {
@@ -364,9 +364,12 @@ async function main() {
     // the containers' contents (the blueprint's block-entity Items, owner addendum 3): each goal container holds exactly its slots, read from the server
     const CJ = NOJUDGE || !target.contents.length ? { checked: 0, wrong: [] } : await judgeContents(srv, target);
     if (CJ.checked) { console.log(`[judge] contents: ${CJ.checked} containers checked; WRONG ${CJ.wrong.length}`); for (const w of CJ.wrong.slice(0, 20)) console.log(`  contents ${w.at} want ${w.want} has ${w.has}`); }
+    // every stack of every container the blueprint fills, renamed ones included (the goals above skip items with components): slot, item, count and custom name, per cell, from the server
+    const SJ = NOJUDGE ? null : await judgeStacks(srv, placedBp, M);
+    if (SJ && SJ.total) { console.log(`[judge] stacks: right ${SJ.right}/${SJ.total} renamed ${SJ.renamedRight}/${SJ.renamed} containers ${SJ.cells}`); for (const w of SJ.wrong.slice(0, 20)) console.log(`  stack ${w.at} slot ${w.slot} want ${w.want} has ${w.has}`); }
     const pass = !NOJUDGE && controlFails && state === 'finished' && wrong.length === 0 && CJ.wrong.length === 0;
     const bEnd = job ? await B({ leftover: true }) : null;
-    rep.trial(`${parsed.meta.name}${NETHER ? '@nether' : ''}`, pass, { state, err, minutes: Math.round((Date.now() - t0) / 6000) / 10, strict, wrong: wrong.length, wrongBy, wrongHas, wrongCells: wrong.slice(0, Number(process.env.WRONG_LIST || 80)), dynamic: dynamic.length, dynamicBy: dynBy, dynamicCells: dynamic.slice(0, 40), phaseCells: J.phase.length, contents: { checked: CJ.checked, wrong: CJ.wrong.length, cells: CJ.wrong.slice(0, 40) }, controlFails, box: M, size: [sx, sy, sz], chest: C, boxes: boxes.length, result: res, status: st, history: bEnd ? bEnd.history : null, temps: { ...temps.summary, cells: temps.cells.slice(0, 200) }, pauses: bEnd ? bEnd.pauses : PZ.table(), leftover: bEnd ? bEnd.leftover : null, seed });
+    rep.trial(`${parsed.meta.name}${NETHER ? '@nether' : ''}`, pass, { state, err, minutes: Math.round((Date.now() - t0) / 6000) / 10, strict, wrong: wrong.length, wrongBy, wrongHas, wrongCells: wrong.slice(0, Number(process.env.WRONG_LIST || 80)), dynamic: dynamic.length, dynamicBy: dynBy, dynamicCells: dynamic.slice(0, 40), phaseCells: J.phase.length, contents: { checked: CJ.checked, wrong: CJ.wrong.length, cells: CJ.wrong.slice(0, 40) }, stacks: SJ ? { total: SJ.total, right: SJ.right, renamed: SJ.renamed, renamedRight: SJ.renamedRight, cells: SJ.cells } : null, controlFails, box: M, size: [sx, sy, sz], chest: C, boxes: boxes.length, result: res, status: st, history: bEnd ? bEnd.history : null, temps: { ...temps.summary, cells: temps.cells.slice(0, 200) }, pauses: bEnd ? bEnd.pauses : PZ.table(), leftover: bEnd ? bEnd.leftover : null, seed });
     rep.write({ seed, file: FILE, required: '100 %' });
     await srv.cmd(`forceload remove ${M.x - 16} ${M.z - 16} ${M.x + sx + 16} ${M.z + sz + 16}`);
     await svc.stop(); process.exit(pass ? 0 : 1);
@@ -470,6 +473,56 @@ async function gatePair(srv, S0, scout, at, groundYAt, rd, C, M, [sx, sy, sz], c
     await OW(`fill ${ox - 2} ${gy} ${oz - 2} ${ox + 5} ${gy} ${oz + 2} minecraft:stone`);
     await frame(OW, ox, gy, oz);
     return { n: { x: G.x + 1, y: G.y, z: G.z }, o: { x: ox + 1, y: gy + 1, z: oz } };
+}
+
+/** The text of a custom name as a blueprint or the server stores it: a JSON text component (string, {text, extra}) or a bare string. */
+function nameText(v) {
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'object') return (v.text !== undefined ? String(v.text) : '') + (Array.isArray(v.extra) ? v.extra.map(nameText).join('') : '');
+    const t = String(v); try { return nameText(JSON.parse(t)); } catch { return t; }
+}
+/** The top-level compounds of an SNBT list `[{..}, {..}]` (nested braces and quoted strings kept whole). */
+function snbtItems(o) {
+    const out = []; let depth = 0, q = null, start = -1;
+    for (let i = o.indexOf('['); i >= 0 && i < o.length; i++) {
+        const ch = o[i];
+        if (q) { if (ch === '\\') i++; else if (ch === q) q = null; continue; }
+        if (ch === '"' || ch === "'") q = ch;
+        else if (ch === '{') { if (depth++ === 0) start = i; }
+        else if (ch === '}') { if (--depth === 0) out.push(o.slice(start, i + 1)); }
+        else if (ch === ']' && depth === 0) break;
+    }
+    return out;
+}
+/** One server item compound: slot, item, count (top level, outside its components) and the custom name's text. */
+function snbtStack(c) {
+    let top = '', d = 0; for (const ch of c) { if (ch === '{') d++; if (d <= 1) top += ch; if (ch === '}') d--; }
+    const slot = /Slot: ?(-?\d+)b/.exec(top), id = /id: ?"(?:minecraft:)?([^"]+)"/.exec(top), n = /count: ?(\d+)/.exec(top);
+    const nm = /"minecraft:custom_name": ?(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(c);
+    const raw = nm ? (nm[1] !== undefined ? nm[1] : nm[2]).replace(/\\(.)/g, '$1') : null;
+    return slot && id ? { slot: Number(slot[1]), item: id[1], count: n ? Number(n[1]) : 1, name: raw === null ? '' : nameText(raw) } : null;
+}
+/** The blueprint survey's contents verdict (TASK-20261214-098): every stack the placed blueprint's block entities hold (renamed items included), against the server's `data get block`. */
+async function judgeStacks(srv, bp, M) {
+    const r = { cells: 0, total: 0, right: 0, renamed: 0, renamedRight: 0, wrong: [] };
+    for (const b of bp.blocks || []) {
+        if (!b.nbt) continue;
+        const be = b.nbt.type ? require('prismarine-nbt').simplify(b.nbt) : b.nbt, items = Array.isArray(be.Items) ? be.Items : [];
+        if (!items.length) continue;
+        const x = M.x + b.x, y = M.y + b.y, z = M.z + b.z, at = `${x},${y},${z}`;
+        const has = new Map(); for (const c of snbtItems(strip(await srv.cmd(`data get block ${x} ${y} ${z} Items`)))) { const s = snbtStack(c); if (s) has.set(s.slot, s); }
+        r.cells++;
+        for (const it of items) {
+            if (!it || !it.id) continue;
+            const slot = Number(it.Slot), item = String(it.id).replace(/^minecraft:/, ''), count = Number(it.count ?? it.Count ?? 1);
+            const comp = it.components || {}, tag = it.tag || {};
+            const name = nameText(comp['minecraft:custom_name'] ?? (tag.display ? tag.display.Name : undefined));
+            const h = has.get(slot), ok = !!h && h.item === item && h.count === count && h.name === name;
+            r.total++; if (name) r.renamed++; if (ok) { r.right++; if (name) r.renamedRight++; }
+            else r.wrong.push({ at, slot, want: `${item}x${count}${name ? ` "${name}"` : ''}`, has: h ? `${h.item}x${h.count}${h.name ? ` "${h.name}"` : ''}` : '-' });
+        }
+    }
+    return r;
 }
 
 /** Every goal container's Items as the server reports them (`data get block`), against the blueprint's slots exactly. */

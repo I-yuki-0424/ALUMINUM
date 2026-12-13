@@ -26,6 +26,10 @@
 #   RESUME=<run id>   continue that checkpoint's build (BOTS and REGION as it had): the server on a copy of its world, the host restores its state (the job comes back paused and
 #                 is started when the bots are online), no stock, no cleared inventories; GAME_MIN is the TOTAL (this run gets GAME_MIN minus the checkpoint's game minutes) and
 #                 placed, game_min and the time counters go on from the checkpoint's. The run is a checkpoint of its own (its id in the line: ckpt=)
+#   MS_TAG=       (the blueprint survey, scripts/sim/bpsurvey.sh) a tag [a-z0-9]{1,8} in the run's key and its blueprint copy (bp/main-<tag>.litematic): runs of other blueprints with the same BOTS
+#                 may go side by side without overwriting each other's file; unset = as before
+#   JUDGE=0       JUDGE=1: build_t.js's server judge before (the negative control) and after the build: every cell, the containers' contents (the survey's verdict); MS_TOOL_VOL=300650 the
+#                 non-air cells of the blueprint for the kit's tools (TOOL_VOL; the main storage's count by default; ignored with REGION)
 #   BENCH_ENV="A=b C=d"   more NAME=value settings for build_t.js (e.g. SIM_FAST=1; PROGRESS_MS=15000 samples the progress lines more often)
 # Output: ONE last line
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<placed per bot-minute> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
@@ -48,15 +52,18 @@ BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; 
 [[ $BOTS =~ ^[0-9]{1,2}$ && $BOTS -ge 1 && $BOTS -le 64 ]] || { echo "msbench: BOTS must be 1..64" >&2; exit 2; }
 [[ $GAME_MIN =~ ^[0-9]{1,4}$ && $GAME_MIN -ge 1 && $CAP =~ ^[0-9]{1,4}$ && $CAP -ge 1 ]] || { echo "msbench: bad GAME_MIN or CAP" >&2; exit 2; }
 [[ $REGION =~ ^([0-9]+(,[0-9]+){5})?$ ]] || { echo "msbench: REGION must be x0,y0,z0,x1,y1,z1" >&2; exit 2; }
+MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-0}; MS_TOOL_VOL=${MS_TOOL_VOL:-300650}
+[[ $MS_TAG =~ ^[a-z0-9]{0,8}$ && $JUDGE =~ ^[01]$ && $MS_TOOL_VOL =~ ^[0-9]{1,8}$ ]] || { echo "msbench: bad MS_TAG, JUDGE or MS_TOOL_VOL" >&2; exit 2; }
 for a in $BENCH_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{0,100}$ ]] || { echo "msbench: bad BENCH_ENV entry $a" >&2; exit 2; }; done
 OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=88088; FLATW=$AIP_DATA/sim/worlds/$SEED
 [ -f "$FLATW/level.dat" ] || { echo "msbench: no superflat level.dat at $FLATW (the build_ci world of scripts/ci/plan.txt)" >&2; exit 2; }
-  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}${MS_PLAN:+-p}          # one run per (BOTS, REGION, line or old) at a time
+  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}${MS_PLAN:+-p}${MS_TAG:+-$MS_TAG}          # one run per (BOTS, REGION, line or old) at a time
   mkdir -p "$BENCH/bp" "$BENCH/worlds/$SEED/region" "$BENCH/ci-$KEY"
   exec 7>"$BENCH/msbench-$KEY.lock"; flock -n 7 || { echo "msbench: a bench run with BOTS=$BOTS REGION=${REGION:-whole} is going" >&2; exit 75; }   # runs with different BOTS may go side by side (one tree: do not edit it meanwhile)
 
 # the blueprint, the superflat world (level.dat of the CI's flat world, no region files: the Rust server generates the flat chunks as they are needed)
-cmp -s "$MS_LITEMATIC" "$BENCH/bp/main.litematic" || cp "$MS_LITEMATIC" "$BENCH/bp/main.litematic" || exit 2
+BPF=main${MS_TAG:+-$MS_TAG}.litematic
+cmp -s "$MS_LITEMATIC" "$BENCH/bp/$BPF" || cp "$MS_LITEMATIC" "$BENCH/bp/$BPF" || exit 2
 cp "$FLATW/level.dat" "$BENCH/worlds/$SEED/level.dat"
 printf '{"seed": %s, "spawn": [0, -60, 0], "r": 16, "version": "1.21.1", "made": "msbench"}\n' "$SEED" > "$BENCH/worlds/$SEED/meta.json"
 
@@ -96,8 +103,8 @@ elif [ "${CKPT:-1}" != 0 ]; then
   mkdir -p "$CK/worlds/$SEED" "$CK/data" && cp "$BENCH/worlds/$SEED/level.dat" "$BENCH/worlds/$SEED/meta.json" "$CK/worlds/$SEED/" || exit 2
 fi
 if [ -n "${RESUME:-}" ] || [ "${CKPT:-1}" != 0 ]; then CKARGS="$CKARGS CKPT=/out/msbench/ckpt/$RID SIM_SAVE=/out/msbench/ckpt/$RID/worlds/$SEED AIPBOT_DATA=/out/msbench/ckpt/$RID/data"; else RID=; fi
-ARGS="LITEMATIC=/out/msbench/bp/main.litematic FLAT=1 JUDGE=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$LIMIT WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $CKARGS $BENCH_ENV"
-if [ -n "$REGION" ]; then ARGS="$ARGS REGION=$REGION"; else ARGS="$ARGS TOOL_VOL=300650"; fi
+ARGS="LITEMATIC=/out/msbench/bp/$BPF FLAT=1 JUDGE=$JUDGE TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$LIMIT WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $CKARGS $BENCH_ENV"
+if [ -n "$REGION" ]; then ARGS="$ARGS REGION=$REGION"; else ARGS="$ARGS TOOL_VOL=$MS_TOOL_VOL"; fi
 case "${MS_PLAN:-}" in '') ;; auto) ARGS="$ARGS BUILD_PLAN=auto" ;;
   *) [ -f "$MS_PLAN" ] || { echo "msbench: MS_PLAN=$MS_PLAN is not a file" >&2; exit 2; }; mkdir -p "$BENCH/plans"; PF=plan-$(md5sum < "$MS_PLAN" | cut -c1-8).txt
      cp "$MS_PLAN" "$BENCH/plans/$PF" || exit 2; ARGS="$ARGS BUILD_PLAN=/out/msbench/plans/$PF" ;; esac
