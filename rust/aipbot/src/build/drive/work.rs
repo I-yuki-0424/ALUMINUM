@@ -763,6 +763,28 @@ pub async fn work(
                 results.push(skipped(tk));
                 continue;
             }
+            // (TASK-098) the closes-in and shut-in checks read the world: the batch's earlier clicks within 2 cells must have come back from
+            // the server first (at most 120 ms, the old per-click wait), so a click never walls a bot in on a block not yet seen
+            {
+                let mut waited = 0.0;
+                while waited < 120.0 {
+                    let pending = {
+                        let bot = dx.io.bot();
+                        fix.iter().any(|(p, pw, _)| {
+                            (p.x - tk.x).abs() <= 2
+                                && (p.y - tk.y).abs() <= 2
+                                && (p.z - tk.z).abs() <= 2
+                                && !B::seen(&bot, (p.x, p.y, p.z))
+                                    .is_some_and(|now| S::bare(&now.name) == S::bare(&pw.name))
+                        })
+                    };
+                    if !pending {
+                        break;
+                    }
+                    dx.sleep(50.0, "server: block update of a click next to this one").await;
+                    waited += 50.0;
+                }
+            }
             let closes = dx.pz_sync("closes-in flood", || {
                 let t0 = dx.now();
                 let r = closes_in(dx, (tk.x, tk.y, tk.z));
@@ -1022,7 +1044,8 @@ pub async fn work(
         let all = {
             let bot = dx.io.bot();
             let job = dx.crew.job();
-            done.iter().all(|tk| holds(&job, &bot, tk).0)
+            // only placements end the wait early (a dig's air is the bot's own prediction until the server says so)
+            done.iter().all(|tk| tk.kind == Kind::Place && holds(&job, &bot, tk).0)
         };
         if all {
             break;
