@@ -182,8 +182,8 @@ Console port scaffold (task TASK:20261213-098): these methods are in the closed 
 
 | Host methods | Host module (`host/service/`) | JS members (RemoteWorkService) | Lands in task |
 |---|---|---|---|
-| `players` | `players.rs` | `players` (remote_where.js) | where |
-| `surface`, `map_index`, `map_region`, `map_refresh` | `world_view.rs` | `surface`, `mapIndex`, `mapRegion`, `mapRefresh` (remote_where.js) | where |
+| `players` | `players.rs` | `players` (remote_where.js) | where: ported (unit-console-where.md) |
+| `surface`, `map_index`, `map_region`, `map_refresh` | `world_view.rs` | `surface`, `mapIndex`, `mapRegion`, `mapRefresh` (remote_where.js) | where: ported (unit-console-where.md) |
 | `inventory`, `move_stack`, `move_all_stacks`, `ender_storage`, `kit_bot` | `inventory.rs` | same names in camelCase (remote_inventory.js) | inventory |
 | `nearby_entities`, `containers_near`, `survey`, `dimensions_list`, `check_range`, `bots_in_range`, `leave_pit`, `tick_query` | `reads.rs` | same names in camelCase, and `rcon` (remote_reads.js) | reads |
 | `catalog` | `catalog.rs` | `catalog()`, `runCommand` (remote.js, unchanged) | commands |

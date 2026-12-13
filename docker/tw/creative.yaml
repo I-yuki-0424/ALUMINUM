@@ -109,13 +109,14 @@ services:
     mem_limit: 2g
     cpus: 2
     working_dir: /work
-    entrypoint: ["/app/rust/aipbot/bin/aipbot", "serve", "--socket", "/work/aipbot.sock", "--data", "/work", "--server", "creative:25565", "--rcon", "creative:25575", "--max-bots", "24"]
+    entrypoint: ["/app/rust/aipbot/bin/aipbot", "serve", "--socket", "/work/aipbot.sock", "--data", "/work", "--server", "creative:25565", "--rcon", "creative:25575", "--max-bots", "24", "--world", "/world/world"]
     depends_on:
       creative: { condition: service_healthy }
     environment:
       AIPBOT_RCON_PASSWORD: ${RCON_PASSWORD:?missing .env}
       AIPBOT_MODELS: /app/models/experts
     volumes:
+      - creative_data:/world:ro         # the world folder for the map and the saved-world surface (--world; host/service/world_view.rs)
       - ${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}:/app:ro
       - /mnt/data/forgeaip-play/creative121/console-data/creative:/work
 

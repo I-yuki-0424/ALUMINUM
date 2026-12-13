@@ -243,6 +243,8 @@ pub struct Service {
     syncs: litematica::Syncs,
     /// the running routines (scripts.rs)
     routines: scripts::Book,
+    /// the region maps of the world folder (`--world`; world_view.rs): maps.js's cache
+    maps: crate::work::world::maps::MapStore,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -338,6 +340,7 @@ impl Service {
             }
             _ => None,
         };
+        let maps = crate::work::world::maps::MapStore::new(cfg.world.clone(), 48);
         let reg = Arc::new(Registry::try_vanilla()?);
         let kit = Arc::new(Kit::new(reg.clone())?);
         let shared = Arc::new(Shared::with_vanilla(reg));
@@ -448,6 +451,7 @@ impl Service {
             pits: Mutex::new(pit::Registry::default()),
             syncs: litematica::Syncs::default(),
             routines: scripts::Book::default(),
+            maps,
         }))
     }
 
@@ -1667,7 +1671,7 @@ impl Service {
         ])
     }
 
-    /// The console-port methods: one function per method in its module (all stubs answering `not_ported` for now).
+    /// The console-port methods: one function per method in its module.
     fn console(self: &Arc<Self>, method: &str, a: &Json) -> Result<Json, Error> {
         match method {
             "players" => players::players(self, a),
