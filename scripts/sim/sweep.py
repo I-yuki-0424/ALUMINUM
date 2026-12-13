@@ -2,6 +2,8 @@
 
   expand TREE PLAN SWEEP_SEED X,Z CAP [force]   the plan -> one line per run: `name script seed x,z cap pin [NAME=value ...]` (pin any|vps|pc); `force` = CAP was given explicitly: it beats the CI plan's per-test cap
   report OUT                            OUT/lines/*/{status,host,log,out/sweep/*.json} -> the summary (stdout), last line SWEEP-OK|SWEEP-INCOMPLETE
+  need OUT test=k[,test=k]              NEED of sweep.sh: `reached ...`, `unreachable ...` or nothing (undecided)
+  done OUT                              the names of the lines that have a status with rc= and a result JSON (RESUME=1 skips them)
 """
 import glob, hashlib, json, math, os, re, statistics, sys
 
@@ -128,13 +130,15 @@ def classes(det, deaths_of):
         out.append(f"{said.get('reason') or 'failed'}" + (f': {re.sub(r"[0-9]+", "N", str(why))[:60]}' if why else ''))
     for st in det.get('steps') or []:
         if isinstance(st, dict) and st.get('ok') is False:
-            out.append(f"step {st.get('item', '?')}: {st.get('reason') or ('timeout' if st.get('timeout') else 'failed')}")
+            out.append(f"step {st.get('item', '?')}: {st.get('reason') or ('timeout' if st.get('timeout') else 'stalled' if st.get('early') == 'stalled' else 'failed')}")
             break
     state = det.get('state')
     if state and state not in ('finished', 'done', 'ok'):
         out.append(f'state {state}')
     if det.get('timeout') is True:
         out.append('timeout')
+    if det.get('early') in ('stalled', 'death'):   # early stop (unit earlystop): the trial was ended before its limit
+        out.append(f"early: {det['early']}")
     if (det.get('tempScanLeft') or 0) > 0 or (det.get('registeredTempsLeft') or 0) > 0:
         out.append('dirty: temp blocks left')
     if (det.get('dirtyLayers') or 0) > 0:
@@ -263,9 +267,58 @@ def report(out):
     P(f"{'SWEEP-INCOMPLETE' if missing else 'SWEEP-OK'} results={res} vps={hosts['vps']} pc={hosts['pc']} wall_s={wall}" + (f' missing={missing}' if missing else ''))
 
 
+def line_done(d):
+    """a line counts as run: a status with rc= and a result JSON (what RESUME=1 skips)"""
+    try:
+        st = open(os.path.join(d, 'status')).read()
+    except OSError:
+        return False
+    return 'rc=' in st and bool(glob.glob(os.path.join(d, 'out', 'sweep', '*.json')))
+
+
+def need(out, spec):
+    """NEED=test=k[,test=k]: prints `reached ...` when every test has k passing trials, `unreachable ...` when one cannot get there any more (its lines
+    still to run counted with the most trials a finished line of that test had, 1 if none), else nothing. Lines whose name is in OUT/claimed and that
+    have no status yet are running; a line with a status and no result passed nothing."""
+    want = {}
+    for part in spec.split(','):
+        t, _, k = part.partition('=')
+        if not re.fullmatch(r'[A-Za-z0-9_./-]{1,60}', t) or not k.isdigit():
+            raise SystemExit(f'sweep: bad NEED part {part!r} (test=count)')
+        want[t] = int(k)
+    lines = [l.split() for l in open(os.path.join(out, 'lines.txt')) if l.strip()]
+    st = {t: {'k': 0, 'n': 0, 'left': 0, 'per': 1} for t in want}
+    for f in lines:
+        test = f[1].split('/')[-1].removesuffix('.js')
+        if test not in st:
+            continue
+        d = os.path.join(out, 'lines', f[0])
+        S = st[test]
+        if os.path.exists(os.path.join(d, 'status')):
+            res = sorted(glob.glob(os.path.join(d, 'out', 'sweep', '*.json')))
+            try:
+                trials = json.load(open(res[0])).get('trials') or [] if res else []
+            except ValueError:
+                trials = []
+            S['k'] += sum(1 for t in trials if t.get('ok')); S['n'] += len(trials); S['per'] = max(S['per'], len(trials))
+        else:
+            S['left'] += 1
+    for t, k in want.items():
+        S = st[t]
+        if S['k'] + S['left'] * S['per'] < k:
+            print(f"unreachable {t}={k}: {S['k']} passed of {S['n']} trials, at most {S['left'] * S['per']} more from {S['left']} lines")
+            return
+    if all(st[t]['k'] >= k for t, k in want.items()):
+        print('reached ' + ' '.join(f"{t}={k}: {st[t]['k']} passed of {st[t]['n']} trials, {st[t]['left']} lines not run" for t, k in want.items()))
+
+
 if __name__ == '__main__':
     if len(sys.argv) in (7, 8) and sys.argv[1] == 'expand' and sys.argv[7:] in ([], ['force']):
         expand(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]), sys.argv[7:] == ['force'])
+    elif len(sys.argv) == 4 and sys.argv[1] == 'need':
+        need(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[1] == 'done':
+        print('\n'.join(l.split()[0] for l in open(os.path.join(sys.argv[2], 'lines.txt')) if l.strip() and line_done(os.path.join(sys.argv[2], 'lines', l.split()[0]))))
     elif len(sys.argv) == 3 and sys.argv[1] == 'report':
         report(sys.argv[2])
     else:
