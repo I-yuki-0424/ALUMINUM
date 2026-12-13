@@ -64,6 +64,8 @@ pub fn allowed(cmd: &str) -> bool {
     match w.as_slice() {
         // operator.js `_pollDifficulty`: the query, no argument (the walkers' night rule)
         ["difficulty"] => true,
+        // the console's Brain page (routes/brain.js): the server's tick load, no argument
+        ["tick", "query"] => true,
         ["tp", b, x, y, z] => bot_name(b) && coord(x) && int(y) && coord(z),
         ["execute", "in", d, "if", "block", x1, y1, z1, "minecraft:air", "if", "block", x2, y2, z2, "minecraft:air", "run", "tp", b, x, y, z] => {
             dim_id(d)
@@ -172,6 +174,7 @@ mod tests {
             "clear Pit1 minecraft:cobblestone 64",
             "execute in twilightforest:twilight_forest run tp Pit1 -3.5 70 12.5",
             "data get entity Pit1 SpawnY",
+            "tick query",
         ] {
             assert!(allowed(ok), "{ok}");
         }
@@ -189,6 +192,9 @@ mod tests {
             "tp Pit1 0 0 0\nop Pit1",
             "say hi",
             "data get entity Pit1 Inventory",
+            "tick rate 1",
+            "tick freeze",
+            "tick query now",
             "",
         ] {
             assert!(!allowed(bad), "{bad:?}");

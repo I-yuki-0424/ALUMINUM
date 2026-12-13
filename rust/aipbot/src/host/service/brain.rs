@@ -358,7 +358,12 @@ pub struct Ctl {
     notes: Mutex<Vec<(&'static str, String)>>,
     /// server moves made (env.js `moved(m)`), for the service's `moved` event
     moves: Mutex<Vec<Json>>,
+    /// reads that run on the bot's own thread beside its task (reads.rs: the entity list, containers, survey)
+    probes: Mutex<Vec<Probe>>,
 }
+
+/// A read of the bot's own state, run once at the bot's next pass with its world rules; it never touches the running task.
+pub type Probe = Box<dyn FnOnce(&mut Bot, &Arc<Rules>) + Send>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -376,7 +381,12 @@ impl Ctl {
             world: Mutex::new(None),
             notes: Mutex::new(Vec::new()),
             moves: Mutex::new(Vec::new()),
+            probes: Mutex::new(Vec::new()),
         })
+    }
+    /// Queues a read for the bot's next pass (reads.rs).
+    pub fn probe(&self, p: Probe) {
+        lock(&self.probes).push(p);
     }
     /// A server move made (env.js `moved(m)`).
     pub fn moved(&self, m: Json) {
@@ -888,6 +898,13 @@ impl Brain for SvcBrain {
         let orders = std::mem::take(&mut *lock(&self.ctl.orders));
         for o in orders {
             self.start(bot, o);
+        }
+        let probes = std::mem::take(&mut *lock(&self.ctl.probes));
+        if !probes.is_empty() {
+            let rules = lock(&self.rules).clone();
+            for p in probes {
+                p(bot, &rules);
+            }
         }
         // the JS resumes a command after the tick's position update and after each batch of packets: one resume per pass, with the
         // event-loop turns it asks for
