@@ -1,0 +1,75 @@
+# Unit es-harness: T26 tests stop early, seed sweeps stop at a decided count and resume
+
+`TASK-20261213-097`, plan "Main storage in 5 h, early-stop and resumable test runs, mine_b to 24/30", task t1. Before this unit a T26 test always ran to its
+`LIMIT_MIN`, even after its result was already settled: a failing mine_b line ran to 14,418 game s (240 min), while a passing one ends at 4,600-9,700 s. A
+sweep always started again from nothing (`rm -rf "$OUT"`). Everything below is harness code (`scripts/t26`, `scripts/sim`). Nothing on the simulated path
+reads wall time, and the bot body is unchanged.
+
+## 1. Line level: a test ends once its verdict is decided (on by default, `EARLY=0` turns it off)
+
+| Rule | Where | What ends the trial |
+| :-- | :-- | :-- |
+| (a) death | `T.command(..., { deaths })` (move_a, move_b, place_a), place_b's job loop | The first death the test already grades as a failure. The command is cancelled at once (`early: 'death'` in the trial detail); place_b pauses its job (state `died`). mine_a and mine_b do not grade deaths, so they do not use this rule. |
+| (b) stall, commands | `T.command` (move_a, move_b, mine_a, place_a) | Neither the command's own progress (`rec.cmd.progress`, any change) nor the bot's position (a move of more than one block) changed for `STALL_MIN` game minutes (default 30). The command is cancelled and the detail gets `early: 'stalled'`; the grade is the server's view of the world, as after a timeout. |
+| (b) stall, place_b | its job loop | The job view's progress and the bot's position, as above (30). The job is paused and the state is `stalled`. |
+| (b) stall, mine_b | its job loop | Default 45 min. Progress is any of: the ledger's counts change (`done`, `total`, `stuck`, `pending`, `finished`, `regionsDone`, so a new ledger after the end check counts; `leased` flips while a bot idles and does not count); a new low of the box cells still holding a block or fluid; a new low of the box's fluid cells alone (a lake fill turns water into blocks without changing the first count). The cell counts are read from the bot's chunks every 2 game minutes. The state is `stalled`, and the same wrap-up as `timeout` runs before grading. |
+
+- **Game time only.** The stall clock is `T.clock.now()`: the host's game clock on the simulator, and the world-age clock on a real server.
+  `scripts/sim/wallclock_lint.sh` checks Rust only, and this unit adds no Rust. It already fails on main, in Rust files of other units (`build/sequence/*.rs`,
+  `litematica.rs`); that failure is not this unit's.
+- **No new requests in the command poll.** It reads only the mirror (command state, bot position, death events). The one new request is mine_b's box read every
+  2 game minutes. A host request runs while the game stands still (`scripts/sim/front/follow.js`, unit SIMDET), so it cannot change a line's `[det]`. The
+  check below confirms this.
+- **Code.** `T.EARLY`, `T.stallMin(default)` (the `STALL_MIN` env, `0` = no stall rule) and `T.stallWatch(min)` are in `scripts/t26/lib.js`.
+  `scripts/sim/seed_probe.js` prints `early=` on its `[probe] done` line. `scripts/sim/sweep.py` classes add `early: stalled|death` and `step <item>: stalled`.
+
+### Calibration (replayed over recorded logs before any live run)
+
+**mine_b.** The replay uses the `[mine_b w0] N min {progress}` lines (every 2 game min) of `sweep-mtd-b` (30 lines, commit 3d3f1a45) and `sweep-mbl-b6` (r6,
+PIT_TRACE). "Gap" is the longest time with no change of the ledger key (the cell counts were not logged, so they can only add progress events and shorten gaps).
+
+| Lines | Longest gap without a ledger change |
+| :-- | :-- |
+| 23 passing lines of mtd-b | 0-22 min (22 = the end pass after `finished`: s002, s011) |
+| mbl-b6 r6 (0 -> 61/62 units, still working at 195 min) | 39 min (min 0-41 with `done` 0; then lake fills, seen in its PIT_TRACE: water cells -> blocks, i.e. the fluid count) |
+| 7 failing lines of mtd-b | final gaps 53-199 min (s010 64, s014 70, s015 55, s017 152, r6 199, t4 53 from 146, t6 109) |
+
+A rule on `done` alone does not work: it stops mbl-b6 r6 at minute 41, and r6 still has to go from 0 to 61 units. `STALL_MIN` 45 lies above every line
+that must not stop (39 at the most, before the fluid count is added) and below the final gaps of every failing line.
+
+**Command tests.** A bot's server position from the `[probe]` lines (every 60 game s) while its command runs, in `sweep-mtd-mvmna` (60 move_a/mine_a lines)
+and the `sweep-b2mbfall-*` sweeps:
+
+| Trials | Longest time standing still (one block) while a command runs |
+| :-- | :-- |
+| move_a passing (97) | 9 min at the most (night shelter) |
+| mine_a passing (120) | 5 min at the most |
+| mine_a failing (12) | up to 88 min |
+
+`STALL_MIN` 30 for commands is three times the longest still time of a passing trial. `rec.cmd.progress` is not in the logs: any change of it counts as
+progress, which can only delay a stop. move_b (`LIMIT_MIN` 20), place_a (15) and place_b (30) are shorter than 30, so for them only the death rule matters.
+
+## 2. Sweep level: `NEED` (opt-in)
+
+`NEED="mine_b=24" scripts/sim/sweep.sh LABEL PLAN` (several: `mine_b=24,move_a=90`) checks after every finished line (`sweep.py need OUT SPEC`):
+
+- **Reached:** every named test has k passing trials.
+- **Unreachable:** some test cannot reach k any more. Its lines still to run are counted with the most trials a finished line of that test had, or 1 if none
+  has finished.
+
+When either holds, no further line is claimed, the sweep's running containers are killed by their exact names (the existing `cleanup`), and `summary.txt` ends
+with `SWEEP-EARLY reached|unreachable ...` after the usual `SWEEP-OK|SWEEP-INCOMPLETE` line. The lines that were cut appear as `NO_RESULT`.
+
+## 3. Resume: `RESUME=1`
+
+`RESUME=1 scripts/sim/sweep.sh LABEL PLAN` works on the existing `OUT`:
+
+- **Checks:** it refuses unless `OUT/plan.in` equals PLAN, the commit `REF` gives equals `OUT/sha`, and the plan expands to the same `lines.txt`.
+- **Leftovers:** it kills the earlier run's leftover containers by name.
+- **Lines run:** it claims in advance every line that has a `status` with `rc=` and a result JSON (`sweep.py done OUT`). Every other line runs from its start
+  (`sweep_line.sh` empties its folder). Lines are deterministic, so a cut line rerun gives the line it would have been.
+- **Output:** it rebuilds `summary.txt` over all lines. `wall_s` adds the runs up.
+
+## 4. Check
+
+RESULTS
