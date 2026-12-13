@@ -39,7 +39,7 @@ if [ "${1:-}" = --on-pc ]; then
   for (( ; ; )); do for i in $(seq 1 "$n"); do exec 5>"$PCDATA/msb/slots/$i"; flock -n 5 && break 2; done; sleep 15; done
   echo "slot $i of $n" > "$J/slot"; date +%s > "$J/started"
   export AIP_DATA=$PCDATA AIP_NATIVE=0 NODE_MODULES=$NM MS_LITEMATIC=$BP CI_CPUS GIT_LFS_SKIP_SMUDGE=1
-  export BOTS GAME_MIN CAP CI_CPUS; [ -n "$REGION" ] && export REGION; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; do [ -n "${!v}" ] && export "$v"; done; [ -n "$MS_VIEW" ] && export MS_VIEW; [ -n "$CI_MEM" ] && export CI_MEM; [ -n "$BENCH_ENV" ] && export BENCH_ENV
+  export BOTS GAME_MIN CAP CI_CPUS; [ -n "$REGION" ] && export REGION; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN MS_TAG JUDGE MS_TOOL_VOL; do [ -n "${!v}" ] && export "$v"; done; [ -n "$MS_VIEW" ] && export MS_VIEW; [ -n "$CI_MEM" ] && export CI_MEM; [ -n "$BENCH_ENV" ] && export BENCH_ENV
   unset MSBENCH_ON
   # the PC's 1-minute load average every 30 s while the bench runs (other jobs share the box: the wall-time numbers (speed=) must be read with it)
   ( while :; do cut -d' ' -f1 /proc/loadavg >> "$J/load"; sleep 30; done ) & LP=$!
@@ -57,6 +57,8 @@ fi
 . "$HERE/scripts/t26/profile.sh"      # NODE_IMG
 [ -n "${MS_LITEMATIC:-}" ] && [ -f "$MS_LITEMATIC" ] || { echo "msbench-pc: MS_LITEMATIC must be the VPS path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
 BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; BENCH_ENV=${BENCH_ENV:-}; CI_CPUS=${CI_CPUS:-2}; CI_MEM=${CI_MEM:-}; MS_VIEW=${MS_VIEW:-}
+MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-}; MS_TOOL_VOL=${MS_TOOL_VOL:-}
+[[ $MS_TAG =~ ^[a-z0-9]{0,8}$ && $JUDGE =~ ^[01]?$ && $MS_TOOL_VOL =~ ^[0-9]{0,8}$ ]] || { echo "msbench-pc: bad MS_TAG, JUDGE or MS_TOOL_VOL" >&2; exit 2; }
 RESUME=${RESUME:-}; EARLY=${EARLY:-}; STALL_MIN=${STALL_MIN:-}; WARM_MIN=${WARM_MIN:-}; MARGIN=${MARGIN:-}; GOAL_MIN=${GOAL_MIN:-}; CKPT=${CKPT:-}; CKPT_MIN=${CKPT_MIN:-}
 [[ $RESUME =~ ^([0-9]{4}-[0-9]{6}-[a-z0-9-]+)?$ ]] || { echo "msbench-pc: bad RESUME" >&2; exit 2; }
 for v in EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; do [[ ${!v} =~ ^([0-9]{1,4}(\.[0-9]{1,3})?)?$ ]] || { echo "msbench-pc: bad $v" >&2; exit 2; }; done
@@ -75,7 +77,7 @@ log() { echo "msbench-pc: $*" >&2; }
 TMPIDX=$(mktemp -u "${TMPDIR:-/tmp}/msbpc-idx.XXXXXX")
 TREE=$(GIT_INDEX_FILE=$TMPIDX git -C "$HERE" read-tree HEAD && GIT_INDEX_FILE=$TMPIDX git -C "$HERE" add -A && GIT_INDEX_FILE=$TMPIDX git -C "$HERE" write-tree) || { rm -f "$TMPIDX"; exit 2; }
 rm -f "$TMPIDX"; T=${TREE:0:12}
-JOB=$(date +%m%d-%H%M%S)-b$BOTS-$T${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}; OUT=$OUTROOT/msbench-pc/$JOB; mkdir -p "$OUT"
+JOB=$(date +%m%d-%H%M%S)-b$BOTS${MS_TAG:+-$MS_TAG}-$T${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}; OUT=$OUTROOT/msbench-pc/$JOB; mkdir -p "$OUT"
 echo 'echo pc-ok' | timeout 60 "${PCSH[@]}" 2>/dev/null | tr -d '\r' | grep -q pc-ok || { echo "msbench-pc: the PC cannot be reached (ssh $HOST)" >&2; exit 2; }
 BPH=$(sha256sum "$MS_LITEMATIC" | cut -c1-12); FLH=$(sha256sum "$FLATW/level.dat" | cut -c1-12); NMH=$(sha256sum "$NM/.package-lock.json" | cut -c1-16)
 log "job $JOB tree $T blueprint $BPH on the PC (${HOST#*@}), $((THREADS / CI_CPUS)) slots of $CI_CPUS cpus"
@@ -95,14 +97,14 @@ pc_ship "$PCROOT/cap" "$(dirname "$CAPFILE")" "$(basename "$CAPFILE")" || { echo
 
 # 3. start it on the PC, detached (the ssh session of a 40-minute run is not kept open: polled below)
 { echo "T=$T"; echo "PCDATA=$PCDATA"; echo "NODE_IMG=$NODE_IMG"; echo "THREADS=$THREADS"; echo "CI_CPUS=$CI_CPUS"; echo "BOTS=$BOTS"; echo "GAME_MIN=$GAME_MIN"; echo "CAP=$CAP"
-  echo "REGION=$REGION"; echo "MS_VIEW=$MS_VIEW"; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; do echo "$v=${!v}"; done; echo "CI_MEM=$CI_MEM"; echo "BENCH_ENV='$BENCH_ENV'"
+  echo "REGION=$REGION"; echo "MS_VIEW=$MS_VIEW"; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN MS_TAG JUDGE MS_TOOL_VOL; do echo "$v=${!v}"; done; echo "CI_MEM=$CI_MEM"; echo "BENCH_ENV='$BENCH_ENV'"
   echo "BP=$BPDIR/$(basename "$MS_LITEMATIC")"; echo "FLAT=$FLDIR"; echo "NM=$PCROOT/nm-$NMH/node_modules"; echo "CAPTURE=$PCROOT/cap/$(basename "$CAPFILE")"; } > "$OUT/env"
 J=$PCDATA/msb/jobs/$JOB
 { echo "cat > $J/env <<'ENV'"; cat "$OUT/env"; echo ENV
   echo "cd $PCDATA/msb/trees/$T; setsid nohup bash scripts/sim/msbench-pc.sh --on-pc $J > $J/outer 2>&1 < /dev/null & echo \$! > $J/pid; sleep 1; echo started"
 } | timeout 120 "${PCSH[@]}" 2>/dev/null | tr -d '\r' | grep -q started || { echo "msbench-pc: could not start the job on the PC" >&2; exit 2; }
 cancel() {   # the bench's process group and its container (named sim-ci-<id>-msbb<BOTS>[-r<hash>]-msbench by ci.sh) on the PC
-  printf '%s\n' "kill -- -\$(cat $J/pid) 2>/dev/null; docker ps --format '{{.Names}}' | grep -E -- '-msbb$BOTS(-r[0-9a-f]{4})?-msbench\$' | xargs -r docker kill >/dev/null 2>&1; echo 130 > $J/rc" | timeout 60 "${PCSH[@]}" >/dev/null 2>&1
+  printf '%s\n' "kill -- -\$(cat $J/pid) 2>/dev/null; docker ps --format '{{.Names}}' | grep -E -- '-msbb$BOTS(-r[0-9a-f]{4})?${MS_TAG:+-$MS_TAG}-msbench\$' | xargs -r docker kill >/dev/null 2>&1; echo 130 > $J/rc" | timeout 60 "${PCSH[@]}" >/dev/null 2>&1
   exit 130
 }
 trap 'cancel' INT TERM HUP
