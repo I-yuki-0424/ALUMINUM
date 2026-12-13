@@ -136,12 +136,35 @@ pub fn choose_station(
     here: C3,
     skip: &dyn Fn(C3) -> bool,
 ) -> Option<(C3, usize, f64)> {
+    choose_station_dy(w, fillable, here, skip, 0..=5)
+}
+
+/// Unit mineb-last: the standing places BELOW the water (1-3 blocks: the cell at head height or just over it), tried only when no
+/// place at or over the water reaches it. A pool left on a ledge of the box wall once the layer under it is dug (T26 mine_b s010: the
+/// corner 14..15,-29,14 of a given-up band) has no floor at its height any more; the floor of the band under it reaches it, and the pool
+/// sealed there does not fall down the wall into every later layer.
+pub fn choose_station_below(
+    w: &dyn PitWorld,
+    fillable: &[C3],
+    here: C3,
+    skip: &dyn Fn(C3) -> bool,
+) -> Option<(C3, usize, f64)> {
+    choose_station_dy(w, fillable, here, skip, -3..=-1)
+}
+
+fn choose_station_dy(
+    w: &dyn PitWorld,
+    fillable: &[C3],
+    here: C3,
+    skip: &dyn Fn(C3) -> bool,
+    dys: std::ops::RangeInclusive<i32>,
+) -> Option<(C3, usize, f64)> {
     let mut cand: Vec<(C3, bool)> = Vec::new();
     let mut seen: HashSet<C3> = HashSet::new();
     for f in fillable {
         for dx in -4..=4 {
             for dz in -4..=4 {
-                for dy in 0..=5 {
+                for dy in dys.clone() {
                     let s = [f[0] + dx, f[1] + dy, f[2] + dz];
                     if seen.contains(&s) || skip(s) {
                         continue;
@@ -426,7 +449,8 @@ pub async fn fill_lake(
             );
         }
         let here = env.here();
-        let st = choose_station(wv(env), &fillable, here, &|k| banned.contains(&k));
+        let st = choose_station(wv(env), &fillable, here, &|k| banned.contains(&k))
+            .or_else(|| choose_station_below(wv(env), &fillable, here, &|k| banned.contains(&k)));
         let Some((s, _, _)) = st else {
             let mut deep = 0;
             for f in &cells {
@@ -704,5 +728,33 @@ mod tests {
             SealChoice::Harvest
         );
         assert_eq!(seal_choice(&pumpkins, 1.0, false, true), SealChoice::Temp);
+    }
+
+    #[test]
+    fn mineb_last_station_below_a_ledge_pool() {
+        use crate::skills::world::K;
+        // a band floor at y 9 (solid at y 9, air over it), the pool cell 4,11,4 on a solid block 4,10,4 left on the wall; the cells
+        // next to the pool at y 10 are dug (air): no place stands at y 11 or over it
+        struct W;
+        impl PitWorld for W {
+            fn kind(&self, x: i32, y: i32, z: i32) -> K {
+                if [x, y, z] == [4, 11, 4] {
+                    K::Water
+                } else if y <= 9 || [x, y, z] == [4, 10, 4] || x > 5 {
+                    K::Solid
+                } else {
+                    K::Air
+                }
+            }
+            fn name(&self, _: i32, _: i32, _: i32) -> Option<String> {
+                None
+            }
+        }
+        let f = [[4, 11, 4]];
+        assert!(choose_station(&W, &f, [2, 10, 2], &|_| false).is_none());
+        let (s, gain, _) = choose_station_below(&W, &f, [2, 10, 2], &|_| false)
+            .expect("a station on the band floor");
+        assert_eq!((s[1], gain), (10, 1));
+        assert!(!(s[0] == 4 && s[2] == 4));
     }
 }
