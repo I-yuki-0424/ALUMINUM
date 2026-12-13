@@ -2,11 +2,64 @@
 //! iterate their entries in this order (which block a cleanup takes first, which entry the size cap drops), so the order is part of parity.
 
 use std::collections::{BTreeMap, HashMap};
-use std::hash::Hash;
+use std::hash::{BuildHasherDefault, Hash, Hasher};
+
+/// The hash of the key index (TASK-20261214-098, docs/proposed/sim-real/unit-host-cpu.md): std's SipHash of the job's 'x,y,z' keys was about
+/// 8 % of the host's cpu on the main storage. The index is only looked up, never iterated (the order is `order`'s), so the hash
+/// decides nothing but speed. Eight bytes per round; deterministic.
+#[derive(Default, Clone, Copy)]
+pub struct KeyHash(u64);
+
+impl KeyHash {
+    #[inline]
+    fn add(&mut self, w: u64) {
+        self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
+impl Hasher for KeyHash {
+    #[inline]
+    fn finish(&self) -> u64 {
+        // the product's high bits depend on the whole key; the table indexes by the low bits
+        self.0.rotate_left(26)
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, r) = bytes.as_chunks::<8>();
+        for w in words {
+            self.add(u64::from_le_bytes(*w));
+        }
+        if !r.is_empty() {
+            let mut a = [0u8; 8];
+            a[..r.len()].copy_from_slice(r);
+            self.add(u64::from_le_bytes(a) ^ ((r.len() as u64) << 59));
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.add(i as u64 | 0x100);
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.add(i as u64);
+    }
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.add(i as u32 as u64);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.add(i);
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.add(i as u64);
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct OrdMap<K: Eq + Hash + Clone, V> {
-    at: HashMap<K, u64>,
+    at: HashMap<K, u64, BuildHasherDefault<KeyHash>>,
     order: BTreeMap<u64, (K, V)>,
     seq: u64,
 }
@@ -14,7 +67,7 @@ pub struct OrdMap<K: Eq + Hash + Clone, V> {
 impl<K: Eq + Hash + Clone, V> Default for OrdMap<K, V> {
     fn default() -> Self {
         OrdMap {
-            at: HashMap::new(),
+            at: HashMap::default(),
             order: BTreeMap::new(),
             seq: 0,
         }

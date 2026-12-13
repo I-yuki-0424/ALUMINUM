@@ -536,7 +536,10 @@ impl BuildJob {
         for tr in self.tasks.values() {
             let tk = tr.get();
             // (a planned rail waiting for its step is built by its group's order, not by the layers: job/rails.rs)
-            if self.parked.has(&tk.k) || self.rail_hold.contains(&tk.k) {
+            // (the emptiness checks skip the key's hash: the same answers)
+            if (!self.parked.is_empty() && self.parked.has(&tk.k))
+                || (!self.rail_hold.is_empty() && self.rail_hold.contains(&tk.k))
+            {
                 continue;
             }
             let placing = tk.kind.placing();
@@ -559,7 +562,10 @@ impl BuildJob {
             if placing && y < f_all {
                 f_all = y;
             }
-            if let Some(ns) = self.no_stance.get(&tk.k) {
+            if let Some(ns) = (!self.no_stance.is_empty())
+                .then(|| self.no_stance.get(&tk.k))
+                .flatten()
+            {
                 if *ns != 0.0 && now - ns > 15000.0 && placing {
                     continue;
                 }
