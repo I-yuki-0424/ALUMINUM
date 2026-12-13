@@ -16,6 +16,11 @@
 # does (the PC: $PCGEN = /root/aip-sweep/gencache in WSL). The PC (WSL2, docker) gets the tree with its prebuilt binaries, node_modules and the capture once per commit
 # (never builds); when it cannot be reached everything runs on the VPS and summary.txt says so. Result: OUT/summary.txt, last line
 # `SWEEP-OK results=<lines with a result> vps=<n> pc=<n> wall_s=<n>` (SWEEP-INCOMPLETE when a line did not run at all).
+# Early stop and resume (docs/proposed/sim-real/unit-earlystop.md): every line's test stops early by itself (EARLY=0 as a plan line argument turns it off).
+# NEED="test=k[,test=k]" (opt-in): once every named test has k passing trials, or one of them can no longer get there, no further line starts, this sweep's running
+# containers are killed (by name) and the summary ends with `SWEEP-EARLY reached|unreachable ...` after the SWEEP-OK/INCOMPLETE line.
+# RESUME=1: OUT is kept (it must exist with the same commit in OUT/sha and the same plan in OUT/plan.in); every line with a status holding rc= and a result JSON is
+# skipped, the rest runs from its start (lines are deterministic), and summary.txt is rebuilt over all lines; wall_s adds the runs up.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$HERE/scripts/env.sh"
@@ -39,7 +44,20 @@ NM=${NODE_MODULES:-$HERE/node_modules}
 [ -n "${NODE_MODULES:-}" ] || [ -d "$NM/mineflayer" ] || NM=$(git -C "$HERE" worktree list --porcelain | awk 'NR==1{print $2}')/node_modules
 [ -d "$NM/mineflayer" ] || { echo "no usable node_modules at $NM" >&2; exit 2; }
 T0=$(date +%s)
-rm -rf "$OUT"; mkdir -p "$OUT/lines"; cp "$PLANF" "$OUT/plan.in"
+NEED=${NEED:-}; [[ $NEED =~ ^([A-Za-z0-9_./-]{1,60}=[0-9]{1,4}(,|$))*$ ]] || { echo "bad NEED (test=count[,test=count])" >&2; exit 2; }
+RESUME=${RESUME:-0}; [[ $RESUME =~ ^[01]$ ]] || { echo "bad RESUME (0 or 1)" >&2; exit 2; }
+WALL0=0
+if [ "$RESUME" = 1 ]; then
+  [ -f "$OUT/sha" ] && [ -f "$OUT/plan.in" ] && [ -f "$OUT/lines.txt" ] || { echo "RESUME=1: no earlier sweep $OUT (sha, plan.in, lines.txt)" >&2; exit 2; }
+  cmp -s "$PLANF" "$OUT/plan.in" || { echo "RESUME=1: $PLANF is not the plan of $OUT (plan.in)" >&2; exit 2; }
+  OLDSHA=$(cat "$OUT/sha")
+  # the earlier run's containers, if it was killed without its cleanup: by their exact names (the next run reuses them)
+  [ -f "$OUT/containers" ] && docker ps --format '{{.Names}}' | grep -xF -f "$OUT/containers" | xargs -r docker kill >/dev/null 2>&1
+  WALL0=$(cat "$OUT/wall_s" 2>/dev/null || echo 0); [[ $WALL0 =~ ^[0-9]{1,9}$ ]] || WALL0=0
+  echo "[sweep $(date +%H:%M:%S)] RESUME of $OUT (commit ${OLDSHA:0:8})" >> "$OUT/sweep.log"
+else
+  rm -rf "$OUT"; mkdir -p "$OUT/lines"; cp "$PLANF" "$OUT/plan.in"
+fi
 log() { echo "[sweep $(date +%H:%M:%S)] $*" | tee -a "$OUT/sweep.log" >&2; }
 
 # 1. the commit: fetched, checked out and built in the simulated CI's clone under its lock (as ci.sh), then copied to SIMCI/sweep/<sha> (no .git, the release binaries only)
@@ -61,8 +79,9 @@ mkdir -p "$CI_HOME" "$SIMCI/sweep"
   # seed_run.sh's ci.sh runs take another lock (their own CI_HOME) on the same clone: the copy counts only if the clone did not move under it
   [ "$(git -C "$SRC" rev-parse HEAD)" = "$sha" ] && "$SRC/scripts/bot/ensure.sh" --check >/dev/null || { echo "the clone changed during the copy (another CI run): try again" >&2; rm -rf "$B"; exit 1; }
   touch "$B/.ok"
-) 9>"$CI_HOME/lock" || { log "the commit could not be prepared"; echo "SWEEP-FAIL prepare" > "$OUT/summary.txt"; exit 1; }
+) 9>"$CI_HOME/lock" || { log "the commit could not be prepared"; if [ "$RESUME" = 1 ]; then echo "$OLDSHA" > "$OUT/sha"; else echo "SWEEP-FAIL prepare" > "$OUT/summary.txt"; fi; exit 1; }
 SHA=$(cat "$OUT/sha"); B=$SIMCI/sweep/$SHA
+if [ "$RESUME" = 1 ] && [ "$SHA" != "$OLDSHA" ]; then echo "$OLDSHA" > "$OUT/sha"; log "RESUME=1: $REF is ${SHA:0:8}, the sweep ran ${OLDSHA:0:8}: refused"; exit 2; fi
 find "$SIMCI/sweep" -mindepth 1 -maxdepth 1 -type d -mtime +3 ! -name "$SHA" -exec rm -rf {} + 2>/dev/null
 touch "$B"
 # the base dir of a host: tree/, nm/, capture.jsonl, env.list (identical everywhere); on the VPS ($B/vps) and the PC nm and the capture are links
@@ -93,7 +112,12 @@ SIM_GAME_PORT=127.0.0.1:25565
 EOF
 cp "$HERE/scripts/sim/sweep_line.sh" "$B/sweep_line.sh"
 # 2. the plan, expanded: name script seed x,z cap pin args...
-python3 -I "$HERE/scripts/sim/sweep.py" expand "$B/tree" "$OUT/plan.in" "${SWEEP_SEED:-1}" "${SWEEP_XZ:-auto}" "${CAP:-9}" ${CAP:+force} > "$OUT/lines.txt" || { echo "SWEEP-FAIL plan" > "$OUT/summary.txt"; exit 2; }
+python3 -I "$HERE/scripts/sim/sweep.py" expand "$B/tree" "$OUT/plan.in" "${SWEEP_SEED:-1}" "${SWEEP_XZ:-auto}" "${CAP:-9}" ${CAP:+force} > "$OUT/lines.new" || { [ "$RESUME" = 1 ] || echo "SWEEP-FAIL plan" > "$OUT/summary.txt"; exit 2; }
+if [ "$RESUME" = 1 ]; then
+  cmp -s "$OUT/lines.new" "$OUT/lines.txt" || { rm -f "$OUT/lines.new"; log "RESUME=1: the plan expands to other lines than before (SWEEP_SEED, SWEEP_XZ or CAP changed?): refused"; exit 2; }
+  rm -f "$OUT/stop" "$OUT/early" "$OUT/summary.txt" "$OUT/wall_s"   # the checks passed: the earlier run's end markers go
+fi
+mv "$OUT/lines.new" "$OUT/lines.txt"
 NL=$(wc -l < "$OUT/lines.txt")
 # memory: a line's container gets linemem <script> (LINE_MEM, else 4g for move_a and mine_a, else 2g); no more slots than the mean line fits above the floor now (each VPS start checks again, with its own)
 mem_gb() { awk -v m="$1" 'BEGIN { n = m + 0; print (m ~ /m$/ ? n / 1024 : n) }'; }
@@ -104,6 +128,8 @@ MEMJ=$(awk -v f="$FLOOR" -v m="$MEAN_GB" '/^MemAvailable:/ { j = int(($2 / 10485
 awk '{print "sweep-'"$LABEL"'-" $1}' "$OUT/lines.txt" > "$OUT/containers"
 log "commit ${SHA:0:8} ($REF), $NL lines (mean $MEAN_GB GB each), VPS $JOBS jobs, PC ${PC_JOBS} jobs (SWEEP_PC=$USE_PC), $LCPU cpu(s) per line"
 : > "$OUT/claimed"; echo pending > "$OUT/pc.state"
+# RESUME=1: the lines already run are claimed from the start (never run again)
+if [ "$RESUME" = 1 ]; then python3 -I "$HERE/scripts/sim/sweep.py" done "$OUT" > "$OUT/claimed"; log "RESUME=1: $(grep -c . "$OUT/claimed") of $NL lines already have a result, $(( NL - $(grep -c . "$OUT/claimed") )) to run"; fi
 
 # 3. the PC: reachable? image, tree, node_modules, capture once per commit / lock hash
 pc_setup() {
@@ -166,6 +192,13 @@ run_pc() {   # run_pc <line>: one ssh per line; the line dir comes back as a bas
   # one such line at a time on the VPS (beyond its JOBS slots)
   log "line $name: no answer from the PC, run on the VPS instead"; ( flock 7; run_vps "$1" ) 7>"$OUT/fallback.lock"; echo "vps (PC failed)" > "$d/host"
 }
+needcheck() {   # NEED: decided -> OUT/early (first writer), stop file, this sweep's containers killed by name
+  [ -n "$NEED" ] && [ ! -e "$OUT/early" ] || return 0
+  local v; v=$(python3 -I "$HERE/scripts/sim/sweep.py" need "$OUT" "$NEED" 2>/dev/null) || return 0
+  [ -n "$v" ] || return 0
+  ( flock 8; [ -e "$OUT/early" ] && exit 1; echo "$v" > "$OUT/early"; touch "$OUT/stop" ) 8>"$OUT/queue.lock" || return 0
+  log "NEED $NEED: $v: no further line, the running ones are killed"; cleanup
+}
 slot() {   # slot <host> <index>
   local host=$1 i=$2 l rc
   [ "$host" = pc ] && sleep $((i * 2))
@@ -174,6 +207,7 @@ slot() {   # slot <host> <index>
     if [ -z "$l" ]; then [ $rc = 3 ] && { sleep 10; continue; }; return 0; fi
     if [ "$host" = vps ]; then run_vps "$l"; else run_pc "$l"; fi
     log "$host: ${l%% *} $(cat "$OUT/lines/${l%% *}/status" 2>/dev/null)"
+    needcheck
   done
 }
 cleanup() {   # this sweep's containers, by their exact names (never a prefix: sweep `b2` must not end sweep `b2-night`)
@@ -186,6 +220,7 @@ trap 'touch "$OUT/stop"; cleanup; exit 143' INT TERM HUP
 # the VPS base: the real paths (docker binds them)
 mkdir -p "$B/vps"; ln -sfn "$B/tree" "$B/vps/tree"; ln -sfn "$(readlink -f "$NM")" "$B/vps/nm"; ln -sfn "$(readlink -f "$CAPTURE")" "$B/vps/capture.jsonl"; cp "$B/env.list" "$B/vps/"
 pids=()
+needcheck   # RESUME=1 with NEED: maybe decided already
 if [ "$USE_PC" = 1 ] && [ "$PC_JOBS" -ge 1 ]; then
   ( pc_setup; log "PC: $(cat "$OUT/pc.state")"
     if [ "$(cat "$OUT/pc.state")" = ok ]; then for i in $(seq 1 "$(cat "$OUT/pc.slots")"); do slot pc "$i" & done; wait; fi ) &
@@ -194,6 +229,7 @@ else echo "down: SWEEP_PC=0" > "$OUT/pc.state"; fi
 for i in $(seq 1 "$JOBS"); do slot vps "$i" & pids+=($!); done
 wait "${pids[@]}"
 [ -e "$OUT/stop" ] || cleanup
-echo "$(( $(date +%s) - T0 ))" > "$OUT/wall_s"
+echo "$(( WALL0 + $(date +%s) - T0 ))" > "$OUT/wall_s"
 python3 -I "$HERE/scripts/sim/sweep.py" report "$OUT" > "$OUT/summary.txt"
+[ -e "$OUT/early" ] && echo "SWEEP-EARLY $(cat "$OUT/early")" >> "$OUT/summary.txt"
 cat "$OUT/summary.txt"

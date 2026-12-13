@@ -106,11 +106,29 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
         // KILL_AT_END=1 when the job ends by itself: armed from the worker's own end-pass event (worker.js 'work_end_pass'), so an end shorter than the 3 s poll is hit too
         // (mbc075k w3: the kill never fired); KILL_END_MS (default 300) after the event
         if (process.env.KILL_AT_END === '1') { const b0 = svc.bots.get(name).bot; b0.once('work_end_pass', () => { if (killed) return; killed = true; setTimeout(() => { console.log(`[wrap] killing ${name} during the job's own end (KILL_AT_END, end-pass event)`); S.cmd(`kill ${name}`).catch(() => {}); }, Number(process.env.KILL_END_MS || 300)); }); }
+        // early stop (T.EARLY, STALL_MIN default 45 game minutes, docs/proposed/sim-real/unit-earlystop.md): progress = the job ledger's counts changing (done, total, stuck,
+        // pending + leased, finished, regions done: a new ledger after the end check counts too; a unit going from pending to leased and back while a bot idles does not) or, read every 2 game minutes
+        // from the bot's chunks, a new low of the box's cells still holding a block or fluid, or of its fluid cells alone (a lake fill turns water into blocks)
+        const watch = T.stallWatch(T.stallMin(45)); let lastCells = -Infinity, cellsNow = null;
+        const boxCells = async () => {
+            const reg = await T.region(svc, { x0, x1, z0, z1, y0: bottom, y1: top }, { bot: name }); let n = 0, wet = 0;
+            for (let y = bottom; y <= top; y++) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+                const c = reg.at(x, y, z); if (!c || c.name === 'air' || c.name === 'cave_air' || c.name === 'void_air') continue;
+                n++; if (/water|lava|bubble_column|kelp|seagrass/.test(c.name) || c.getProperties().waterlogged === true) wet++;
+            }
+            return { n, wet };
+        };
         for (const limit = T.budget(() => (svc.bots.get(name) || {}).bot, LIMIT_MIN); !limit.over();) {
             const j = svc.jobs.get(pit.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; }
+            if (T.EARLY) {
+                const pg = svc._jobView(j).progress || {};
+                watch.same('ledger', [pg.done, pg.total, pg.stuck, (pg.pending || 0) + (pg.leased || 0), pg.finished, pg.regionsDone]);
+                if (T.clock.now() - lastCells >= 120000) { lastCells = T.clock.now(); try { const c = await boxCells(); cellsNow = c; watch.min('cells', c.n); watch.min('wet', c.wet); } catch (_) { /* a measure only */ } }
+                if (watch.stalled()) { state = 'stalled'; console.log(`[early] mine_b w${T.WORLD}: no progress for ${Math.round(watch.idleMin())} game min (STALL_MIN): ${JSON.stringify(pg)}`); break; }
+            }
             // KILL_AT_END=1 when the job ends by itself: the ledger is finished and the worker's end pass (cleanup, nav's sweep) is running; the bot is killed in it (mb075k ended before the limit)
             if (process.env.KILL_AT_END === '1' && !killed && j.impl && j.impl.ledger && j.impl.ledger.finished && j.impl.ledger.finished()) { killed = true; await T.clock.sleep(Number(process.env.KILL_AFTER_MS || 4000)); console.log(`[wrap] killing ${name} during the job's own end (KILL_AT_END)`); await S.cmd(`kill ${name}`); }
-            if (Date.now() - last > 120000) { last = Date.now(); const v = svc._jobView(j); const fg = ((svc.bots.get(name) || {}).bot || {}).__fallGuard; console.log(`[mine_b w${T.WORLD}] ${Math.round((Date.now() - t0) / 60000)} min ${JSON.stringify(v.progress || v.summary || {}).slice(0, 200)} temps ${svc.temps.size}${fg ? ` guard ${fg.stops} last ${JSON.stringify(fg.lastStop)}` : ''}${process.env.PLAN_STATS === '1' ? ` plans ${JSON.stringify(((svc.bots.get(name) || {}).bot || {}).__planStats || null)}` : ''}`); if (fg && fg.episodes) { for (const e of fg.episodes) if (e.at > (fg.__printed || 0)) console.log(`[guard w${T.WORLD}] ${e.n} stops from ${e.from} to ${e.to} by ${e.tag} under ${e.under}`); fg.__printed = Date.now(); } const b = (svc.bots.get(name) || {}).bot; if (b && b.entity) { const p = b.entity.position; console.log(`[where w${T.WORLD}] ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)} ground ${b.entity.onGround} ctl ${JSON.stringify(Object.keys(b.controlState || {}).filter((k) => b.controlState[k]))} tag ${JSON.stringify(b.__moveTag || null).slice(0, 300)}`); } }
+            if (Date.now() - last > 120000) { last = Date.now(); const v = svc._jobView(j); const fg = ((svc.bots.get(name) || {}).bot || {}).__fallGuard; console.log(`[mine_b w${T.WORLD}] ${Math.round((Date.now() - t0) / 60000)} min ${JSON.stringify(v.progress || v.summary || {}).slice(0, 200)} temps ${svc.temps.size}${T.EARLY ? ` idle ${Math.round(watch.idleMin())} cells ${cellsNow ? cellsNow.n + '/' + cellsNow.wet : '?'}` : ''}${fg ? ` guard ${fg.stops} last ${JSON.stringify(fg.lastStop)}` : ''}${process.env.PLAN_STATS === '1' ? ` plans ${JSON.stringify(((svc.bots.get(name) || {}).bot || {}).__planStats || null)}` : ''}`); if (fg && fg.episodes) { for (const e of fg.episodes) if (e.at > (fg.__printed || 0)) console.log(`[guard w${T.WORLD}] ${e.n} stops from ${e.from} to ${e.to} by ${e.tag} under ${e.under}`); fg.__printed = Date.now(); } const b = (svc.bots.get(name) || {}).bot; if (b && b.entity) { const p = b.entity.position; console.log(`[where w${T.WORLD}] ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)} ground ${b.entity.onGround} ctl ${JSON.stringify(Object.keys(b.controlState || {}).filter((k) => b.controlState[k]))} tag ${JSON.stringify(b.__moveTag || null).slice(0, 300)}`); } }
             // BOX_DIFF=1 (diagnostics, unit b2mbwater): every 2 game minutes, the box cells that were air (or unloaded) at the last look and hold a block or fluid now (the bot's
             // chunks): bridges left behind, seals, lake fill and water flowing in show up here with their time; nothing is decided from it
             if (process.env.BOX_DIFF === '1' && Date.now() - (T.__bd || 0) > 120000) { T.__bd = Date.now(); try { const reg = await T.region(svc, { x0, x1, z0, z1, y0: bottom, y1: top }, { bot: name }); const now = new Map(); for (let y = bottom; y <= top; y++) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const b = reg.at(x, y, z); if (b && b.name !== 'air' && b.name !== 'cave_air' && b.name !== 'void_air') now.set(`${x},${y},${z}`, b.name); } const prev = T.__bdPrev; if (prev) { const add = []; for (const [k, n] of now) if (!prev.has(k)) add.push(`${k}:${n}`); const fl = [...now.values()].filter((n) => /water|lava/.test(n)).length; console.log(`[boxdiff w${T.WORLD}] ${Math.round((Date.now() - t0) / 60000)} min left ${now.size} fluid ${fl} new ${add.length} ${JSON.stringify(add.slice(0, 40))}`); } T.__bdPrev = now; } catch (e) { console.log(`[boxdiff] ${e.message}`); } }
@@ -118,8 +136,9 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
             if (process.env.WHERE === '1' && Date.now() - (T.__w || 0) > 15000) { T.__w = Date.now(); const rec = svc.bots.get(name), b = rec && rec.bot; const av = rec && svc._actView(rec); if (b && b.entity && av && av.still >= 15) { const p = b.entity.position; console.log(`[still w${T.WORLD}] ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)} ground ${b.entity.onGround} ctl ${JSON.stringify(Object.keys(b.controlState || {}).filter((k) => b.controlState[k]))} tag ${JSON.stringify(b.__moveTag || null).slice(0, 240)} act ${JSON.stringify(av).slice(0, 240)}`); } }
             await T.clock.sleep(3000);
         }
-        if (state === 'control') {
-            state = 'timeout'; const j = svc.jobs.get(pit.id);
+        if (state === 'control' || state === 'stalled') {
+            if (state === 'control') state = 'timeout';
+            const j = svc.jobs.get(pit.id);
             // the time is over before the pit: the crew takes its movement blocks away first (pit.js wrapUp; owner list 5 Large 1: a clean site at the end of every run), WRAP_MIN at most
             if (j && j.impl && j.impl.wrapUp && Number(process.env.WRAP_MIN ?? 5) > 0) {
                 if (svc.wrapJob) svc.wrapJob(pit.id); else j.impl.wrapUp(); const tw = Date.now(), wrapLim = T.clock.limit(Number(process.env.WRAP_MIN ?? 5) * 60000);   // WRAP_MIN: game minutes (T.clock.limit, wall as the guard)
