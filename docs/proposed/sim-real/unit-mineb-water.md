@@ -104,3 +104,47 @@ move_a and mine_a on 45ff25bb (= 3d3f1a45 + trace; sweep `mtd-mvmna`, the 60 lin
   plugging inside the box did not converge.
 - r6: a source of fill blocks for a first-layer lake. t6: the walk at the bottom over the dug lower layer (u60, reflex fall x84).
 - s010: the box corner x 15, z 12-14 left at y -31..-41 and sent back after the finish. s015, s014 (fall), s017 (lava) as before.
+
+## Unit mineb-last (2026-12-13, branch mineb-last on main 0a264f9c)
+
+Before = sweep `mtd-b` (23/30, the same 30 lines and seeds, plan `mtd-b`'s plan.in). Single lines rerun with `PIT_TRACE=1` (sweeps `mbl-a1`, `mbl-b1`..`mbl-b6`).
+
+### A: s010, the box corner sent back after the finish
+
+- **Cause.** In layer 48 (y -29/-30), the lake fill of the corner pool 14..15,-29,13..15 failed with `unreachable` ("no standing place
+  reaches the bottom of the remaining water", column depth 1). `choose_station` only tries places at the water's height or above it.
+  The cells beside the pool at y -30 were dug, so no place stood at y -29. The layer was given up with water in it. That water fell down
+  the wall into every later layer (`keeps filling [15,-30,14]`: water at +y). The pool 14..15 x 13..15 at y -31..-41 then failed every
+  check. When the pit finished (131 min), the range check sent 13 units back. Every lake fill there was `unreachable`, because the floor
+  was 20 blocks below. The water rescues then flooded the box floor.
+- **Tried:** `choose_station_below` (f38f0e4c). When no place at or above the water reaches it, the fill tries places 1-3 blocks below
+  it, with the water at head height. In s010 the corner was then sealed: no send-back after the finish, 61/64 units done. The line then
+  **died in lava** at 11,-56,7 near the floor. In the full sweep `mbl-s1` (with B), s002 (dirty) and s019 (fall death) were lost, s015
+  became a fall death and s014 a timeout: **21/30. Reverted** (f9bcf306).
+
+### B: r6, a first-layer lake with no fill blocks
+
+- **Cause.** The lake surface needs about 300 blocks. The 128 pumpkins (the temporary block) run out. The pit's `missing_item` script
+  only takes from containers, and every take failed (`unreachable`).
+- **Fix** (kept, commits 30b6d1ed..5d845a96). It is a remedy in the job's router, not inside the fill:
+  - **When it applies.** The fill or seal ran short (`tried` holds cobblestone; `fill_above` now names it too) and no unit of the job
+    has ended ok yet (`PitState.dug`; the unit's failure detail carries `fresh`).
+  - **The script.** `pit_fetch_script` puts a `quarry` step before the takes (new script step, `Env::quarry`).
+  - **The quarry.** `gather_away` digs cobblestone, then dirt, from the natural terrain within 24 blocks.
+    - It never digs in the box's columns.
+    - It digs only open blocks from the bot's feet to 3 above them: no tunnels, nothing under the feet.
+    - While it digs, the mine instruction's work area is widened to that radius. Otherwise `refusal` rejects everything past the ring
+      of two.
+    - Afterwards it walks back to where it set out from. The script's `go_back` lifts the bot, and that is refused in survival.
+- **What each step showed** (all on r6):
+  - `find` keeps the first 256 hits in scan order, and those were all in the box. So the quarry scans a slab of ±6 completely.
+  - The ring alone gave nothing.
+  - With tunnels allowed, the bot dug itself into a pocket 16 blocks out and gave up its post.
+- **Result (`mbl-b6`, 5d845a96).** r6 now gets past the first layer: 5 quarries of 128 blocks, then 0 -> 61/62 units by 195 min,
+  where it never did before (0 done in every earlier sweep). The line still fails. When the end clears the in-box lake temps of the top
+  layer, the lake outside the box floods the box, the end's range check sends 48 units back, and the 240 min cap ends it.
+  **r6 is not won.** It needs the end to seal the lake's way into the box through the ring before it breaks the top layer's fill, and
+  it needs the time.
+- Only r6 reaches the quarry. In `mbl-s1` and `mbl-s2` no other line logged a quarry, so the other 29 lines are unchanged.
+
+### C, D: not addressed (budget)
