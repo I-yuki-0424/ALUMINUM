@@ -24,14 +24,14 @@ const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIR
     await T.say(S, `place_a: 4 bots bridge ${LEN} blocks E/W/S/N from the platform at ${c.x} ${Y} ${c.z}`);
     await Promise.all(names.map((n, i) => (async () => {
         const [d, dx, dz] = DIRS[i], e = { x: c.x + dx * (1 + LEN), z: c.z + dz * (1 + LEN) };       // the last bridge cell
-        const r = process.env.CMD === 'bridge' ? await T.command(svc, n, 'bridge', { x: e.x + dx, y: Y + 1, z: e.z + dz, job: 'none' }, LIMIT_MIN)
-            : await T.command(svc, n, 'build_bridge', { dir: { E: 'east', W: 'west', S: 'south', N: 'north' }[d], length: LEN }, LIMIT_MIN);
+        const r = process.env.CMD === 'bridge' ? await T.command(svc, n, 'bridge', { x: e.x + dx, y: Y + 1, z: e.z + dz, job: 'none' }, LIMIT_MIN, { deaths })
+            : await T.command(svc, n, 'build_bridge', { dir: { E: 'east', W: 'west', S: 'south', N: 'north' }[d], length: LEN }, LIMIT_MIN, { deaths });   // a death fails the trial: it ends it (T.EARLY)
         let solid = 0; const gaps = [];
         for (let k = 2; k <= 1 + LEN; k++) { const x = c.x + dx * k, z = c.z + dz * k; if (/^Test passed/.test(T.strip(await S.cmd(`execute unless block ${x} ${Y} ${z} minecraft:air`)))) solid++; else gaps.push(k - 1); }
         const p = await T.posOf(S, n);
         const fell = !p || p.y < Y - 1;
         if (deaths.read) await deaths.read();
-        rep.trial(n, solid === LEN && deaths[n] === 0 && !fell && !moves[n], { dir: d, solid, of: LEN, gaps: gaps.slice(0, 10), at: p && [p.x, p.y, p.z].map(Math.round), fell, deaths: deaths[n], sec: r.sec, timeout: r.timeout, said: r.result });
+        rep.trial(n, solid === LEN && deaths[n] === 0 && !fell && !moves[n], { dir: d, solid, of: LEN, gaps: gaps.slice(0, 10), at: p && [p.x, p.y, p.z].map(Math.round), fell, deaths: deaths[n], sec: r.sec, timeout: r.timeout, early: r.early, said: r.result });
     })()));
     const k = rep.write({ seed, platform: { ...c, y: Y } });
     await svc.stop(); process.exit(k === names.length ? 0 : 1);

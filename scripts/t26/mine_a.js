@@ -21,7 +21,7 @@ const CORNERS = [[0, 0], [2000, 0], [0, 2000], [2000, 2000]], names = CORNERS.ma
         const steps = [];
         for (const [item, count] of GOALS) {
             const r = await T.command(svc, n, 'obtain', { item, count: N_EACH }, LIMIT_MIN);
-            steps.push({ item, ok: r.result && r.result.ok, reason: r.result && r.result.reason, why: r.result && r.result.detail && String(r.result.detail.why || '').slice(0, 120), sec: r.sec, timeout: r.timeout });
+            steps.push({ item, ok: r.result && r.result.ok, reason: r.result && r.result.reason, why: r.result && r.result.detail && String(r.result.detail.why || '').slice(0, 120), sec: r.sec, timeout: r.timeout, ...(r.early ? { early: r.early } : {}) });
             if (T.CONTROL) continue;
         }
         const have = {}; for (const [item, id] of GOALS) have[item] = await T.holds(S, n, id);
