@@ -1143,7 +1143,11 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
         chain = None;
         let w = dx.pz_begin("work");
         let t = dx.within(&dx.cancel, 180000.0);
+        let tw0 = dx.now();
         let res: Vec<Done> = work(dx, mv, station, &tasks, &t).await;
+        // (diagnostics, unit loadcurve) the whole work call, GROSS: walk*, place and most of dig are inside it; task_gross minus
+        // them is the time of a batch the table did not name (holding items, the waits after each click, the read-back)
+        dx.time_since("task_gross", tw0);
         dx.pz_end(w);
         {
             let placed: Vec<Cell> = res
