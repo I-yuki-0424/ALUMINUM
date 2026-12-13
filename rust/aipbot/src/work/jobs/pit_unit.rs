@@ -63,6 +63,12 @@ enum Nav {
     Failed,
 }
 
+/// PIT_TRACE=1 (diagnostics, unit mineb-toodeep): why a unit's lake fill or a cell's seal did not hold. Nothing is decided from it.
+fn unit_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("PIT_TRACE").is_ok_and(|v| v == "1"))
+}
+
 /// What a cell's handling ends in: open (null in the JS), deferred (no block to seal with yet), or the failure.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CellRes {
@@ -954,6 +960,31 @@ impl<'p> UnitRun<'p> {
                 }
             }
             if !self.open(env, c) {
+                if unit_trace() {
+                    let nb: Vec<String> = [
+                        [1, 0, 0],
+                        [-1, 0, 0],
+                        [0, 1, 0],
+                        [0, -1, 0],
+                        [0, 0, 1],
+                        [0, 0, -1],
+                    ]
+                    .iter()
+                    .map(|d| {
+                        let q = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+                        format!(
+                            "{:?}{}",
+                            env.kind(q[0], q[1], q[2]),
+                            if super::pit_lake::in_pit_box(&self.plan.box_, q) {
+                                ""
+                            } else {
+                                "*"
+                            }
+                        )
+                    })
+                    .collect();
+                    eprintln!("[pit-trace] t={:.0} keeps filling {c:?} at {:?} nb(+x,-x,+y,-y,+z,-z; *=outside box) {}", env.now(), env.here(), nb.join(","));
+                }
                 let res = failed(
                     "not_confirmed",
                     j::o(vec![("why", j::s("cell keeps filling"))]),
@@ -1328,6 +1359,17 @@ impl<'p> UnitRun<'p> {
         });
         let res = fill_lake(env, self, &o, &seeds).await;
         self.note_short(&res);
+        if unit_trace() && !ok_of(&res) {
+            eprintln!(
+                "[pit-trace] t={:.0} lake at {c:?} from {:?}: {} filled {} left {} detail {}",
+                env.now(),
+                env.here(),
+                res.get("reason").str().unwrap_or(""),
+                res.get("filled").num().unwrap_or(0.0),
+                res.get("left").num().unwrap_or(0.0),
+                res.get("detail")
+            );
+        }
         let dt = env.now() - t0;
         self.lake_stats(|l| {
             l.add("calls", 1.0);
