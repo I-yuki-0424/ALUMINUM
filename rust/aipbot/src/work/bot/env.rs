@@ -2219,6 +2219,7 @@ impl ScriptEnv for BotEnv {
         Some(Box::pin(async move {
             // the mine instruction refuses every block past the box's ring of two (`refusal`, outside the work area): for the quarry
             // the work area reaches as far as it looks; the box's own columns stay out (`away`)
+            let start = self.feet();
             let old = self.rules.clone();
             let mut wide = (*old).clone();
             if let Some(mb) = wide.mine_box.as_mut() {
@@ -2236,6 +2237,14 @@ impl ScriptEnv for BotEnv {
                 }
             }
             self.rules = old;
+            // back where it set out: the unit's stations are near there (from 16 blocks out every walk to them failed and the post
+            // was given up, r6); the server's lift back is refused in survival
+            let o = GoOpts {
+                near: Some(1.0),
+                near_y: Some(1.0),
+                ..GoOpts::default()
+            };
+            let _ = self.travel(Target::cell(start), o).await;
             Res::of(&last)
         }))
     }
