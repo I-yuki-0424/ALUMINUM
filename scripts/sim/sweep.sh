@@ -16,7 +16,7 @@
 # does (the PC: $PCGEN = /root/aip-sweep/gencache in WSL). The PC (WSL2, docker) gets the tree with its prebuilt binaries, node_modules and the capture once per commit
 # (never builds); when it cannot be reached everything runs on the VPS and summary.txt says so. Result: OUT/summary.txt, last line
 # `SWEEP-OK results=<lines with a result> vps=<n> pc=<n> wall_s=<n>` (SWEEP-INCOMPLETE when a line did not run at all).
-# Early stop and resume (docs/proposed/sim-real/unit-earlystop.md): every line's test stops early by itself (EARLY=0 in the plan line or LINE_ENV turns it off).
+# Early stop and resume (docs/proposed/sim-real/unit-earlystop.md): every line's test stops early by itself (EARLY=0 as a plan line argument turns it off).
 # NEED="test=k[,test=k]" (opt-in): once every named test has k passing trials, or one of them can no longer get there, no further line starts, this sweep's running
 # containers are killed (by name) and the summary ends with `SWEEP-EARLY reached|unreachable ...` after the SWEEP-OK/INCOMPLETE line.
 # RESUME=1: OUT is kept (it must exist with the same commit in OUT/sha and the same plan in OUT/plan.in); every line with a status holding rc= and a result JSON is
@@ -50,11 +50,10 @@ WALL0=0
 if [ "$RESUME" = 1 ]; then
   [ -f "$OUT/sha" ] && [ -f "$OUT/plan.in" ] && [ -f "$OUT/lines.txt" ] || { echo "RESUME=1: no earlier sweep $OUT (sha, plan.in, lines.txt)" >&2; exit 2; }
   cmp -s "$PLANF" "$OUT/plan.in" || { echo "RESUME=1: $PLANF is not the plan of $OUT (plan.in)" >&2; exit 2; }
-  OLDSHA=$(cat "$OUT/sha"); cp "$OUT/lines.txt" "$OUT/lines.prev"
+  OLDSHA=$(cat "$OUT/sha")
   # the earlier run's containers, if it was killed without its cleanup: by their exact names (the next run reuses them)
   [ -f "$OUT/containers" ] && docker ps --format '{{.Names}}' | grep -xF -f "$OUT/containers" | xargs -r docker kill >/dev/null 2>&1
   WALL0=$(cat "$OUT/wall_s" 2>/dev/null || echo 0); [[ $WALL0 =~ ^[0-9]{1,9}$ ]] || WALL0=0
-  rm -f "$OUT/stop" "$OUT/early" "$OUT/summary.txt" "$OUT/wall_s" "$OUT/sha"
   echo "[sweep $(date +%H:%M:%S)] RESUME of $OUT (commit ${OLDSHA:0:8})" >> "$OUT/sweep.log"
 else
   rm -rf "$OUT"; mkdir -p "$OUT/lines"; cp "$PLANF" "$OUT/plan.in"
@@ -80,7 +79,7 @@ mkdir -p "$CI_HOME" "$SIMCI/sweep"
   # seed_run.sh's ci.sh runs take another lock (their own CI_HOME) on the same clone: the copy counts only if the clone did not move under it
   [ "$(git -C "$SRC" rev-parse HEAD)" = "$sha" ] && "$SRC/scripts/bot/ensure.sh" --check >/dev/null || { echo "the clone changed during the copy (another CI run): try again" >&2; rm -rf "$B"; exit 1; }
   touch "$B/.ok"
-) 9>"$CI_HOME/lock" || { log "the commit could not be prepared"; echo "SWEEP-FAIL prepare" > "$OUT/summary.txt"; exit 1; }
+) 9>"$CI_HOME/lock" || { log "the commit could not be prepared"; if [ "$RESUME" = 1 ]; then echo "$OLDSHA" > "$OUT/sha"; else echo "SWEEP-FAIL prepare" > "$OUT/summary.txt"; fi; exit 1; }
 SHA=$(cat "$OUT/sha"); B=$SIMCI/sweep/$SHA
 if [ "$RESUME" = 1 ] && [ "$SHA" != "$OLDSHA" ]; then echo "$OLDSHA" > "$OUT/sha"; log "RESUME=1: $REF is ${SHA:0:8}, the sweep ran ${OLDSHA:0:8}: refused"; exit 2; fi
 find "$SIMCI/sweep" -mindepth 1 -maxdepth 1 -type d -mtime +3 ! -name "$SHA" -exec rm -rf {} + 2>/dev/null
@@ -113,9 +112,13 @@ SIM_GAME_PORT=127.0.0.1:25565
 EOF
 cp "$HERE/scripts/sim/sweep_line.sh" "$B/sweep_line.sh"
 # 2. the plan, expanded: name script seed x,z cap pin args...
-python3 -I "$HERE/scripts/sim/sweep.py" expand "$B/tree" "$OUT/plan.in" "${SWEEP_SEED:-1}" "${SWEEP_XZ:-auto}" "${CAP:-9}" ${CAP:+force} > "$OUT/lines.txt" || { echo "SWEEP-FAIL plan" > "$OUT/summary.txt"; exit 2; }
+python3 -I "$HERE/scripts/sim/sweep.py" expand "$B/tree" "$OUT/plan.in" "${SWEEP_SEED:-1}" "${SWEEP_XZ:-auto}" "${CAP:-9}" ${CAP:+force} > "$OUT/lines.new" || { [ "$RESUME" = 1 ] || echo "SWEEP-FAIL plan" > "$OUT/summary.txt"; exit 2; }
+if [ "$RESUME" = 1 ]; then
+  cmp -s "$OUT/lines.new" "$OUT/lines.txt" || { rm -f "$OUT/lines.new"; log "RESUME=1: the plan expands to other lines than before (SWEEP_SEED, SWEEP_XZ or CAP changed?): refused"; exit 2; }
+  rm -f "$OUT/stop" "$OUT/early" "$OUT/summary.txt" "$OUT/wall_s"   # the checks passed: the earlier run's end markers go
+fi
+mv "$OUT/lines.new" "$OUT/lines.txt"
 NL=$(wc -l < "$OUT/lines.txt")
-if [ "$RESUME" = 1 ] && ! cmp -s "$OUT/lines.txt" "$OUT/lines.prev"; then log "RESUME=1: the plan expands to other lines than before (SWEEP_SEED, SWEEP_XZ or CAP changed?): refused"; exit 2; fi
 # memory: a line's container gets linemem <script> (LINE_MEM, else 4g for move_a and mine_a, else 2g); no more slots than the mean line fits above the floor now (each VPS start checks again, with its own)
 mem_gb() { awk -v m="$1" 'BEGIN { n = m + 0; print (m ~ /m$/ ? n / 1024 : n) }'; }
 linemem() { local s=${1##*/}; s=${s%.js}; if [ -n "${LINE_MEM:-}" ]; then echo "$LINE_MEM"; else case $s in move_a|mine_a) echo 4g;; *) echo 2g;; esac; fi; }

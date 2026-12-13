@@ -20,7 +20,7 @@ const CORNERS = [[0, 0], [2000, 0], [0, 2000], [2000, 2000]], names = CORNERS.ma
     await Promise.all(names.map((n, i) => (async () => {
         const steps = [];
         for (const [item, count] of GOALS) {
-            const r = await T.command(svc, n, 'obtain', { item, count: N_EACH }, LIMIT_MIN);
+            const r = await T.command(svc, n, 'obtain', { item, count: N_EACH }, LIMIT_MIN, { stall: true });   // early stop: stall only (mine_a does not grade deaths)
             steps.push({ item, ok: r.result && r.result.ok, reason: r.result && r.result.reason, why: r.result && r.result.detail && String(r.result.detail.why || '').slice(0, 120), sec: r.sec, timeout: r.timeout, ...(r.early ? { early: r.early } : {}) });
             if (T.CONTROL) continue;
         }

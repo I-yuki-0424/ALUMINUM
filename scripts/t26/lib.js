@@ -123,14 +123,14 @@ function stallWatch(limitMin, { tol = 1 } = {}) {
 /**
  * Run a console command on one bot and wait for it (or `limitMin` game minutes, `budget`); returns {result, sec, ticks, timeout, early}. CONTROL=noop sends nothing (the negative control).
  * Early stop (above): `o.deaths` = the test's countDeaths object when a death fails the trial (the command is cancelled at the first death: early 'death'); the stall rule
- * (STALL_MIN, default 30 game minutes) watches the command's own progress and the bot's position (more than one block): neither changed -> cancelled, early 'stalled'.
+ * (`o.stall`: opt-in per caller; STALL_MIN, default 30 game minutes) watches the command's own progress and the bot's position (more than one block): neither changed -> cancelled, early 'stalled'.
  */
 async function command(svc, name, cmd, args, limitMin, o = {}) {
     const t0 = Date.now(), rec = svc.bots.get(name), b = budget(() => (svc.bots.get(name) || {}).bot, limitMin);
     if (CONTROL === 'noop') { await clock.sleep(5000); return { result: null, sec: 5, control: true }; }
     const r = await svc.runCommand({ bots: [name], command: cmd, args });
     if (!r.started || !r.started.length) return { result: { ok: false, refused: r }, sec: 0 };
-    const w = stallWatch(o.stallMin ?? stallMin(30));
+    const w = stallWatch(o.stall ? o.stallMin ?? stallMin(30) : 0);   // opt-in per caller (o.stall): the T26 tests of the unit page, no other script
     let early = null;
     while (!b.over() && rec.cmd && rec.cmd.status === 'running') {
         if (EARLY && o.deaths && o.deaths[name] > 0) { early = 'death'; break; }

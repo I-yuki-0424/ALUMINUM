@@ -278,7 +278,7 @@ def line_done(d):
 
 def need(out, spec):
     """NEED=test=k[,test=k]: prints `reached ...` when every test has k passing trials, `unreachable ...` when one cannot get there any more (its lines
-    still to run counted with the most trials a finished line of that test had, 1 if none), else nothing. Lines whose name is in OUT/claimed and that
+    still to run counted with the most trials a finished line of that test had; never before one line of it has a result), else nothing. Lines whose name is in OUT/claimed and that
     have no status yet are running; a line with a status and no result passed nothing."""
     want = {}
     for part in spec.split(','):
@@ -300,12 +300,12 @@ def need(out, spec):
                 trials = json.load(open(res[0])).get('trials') or [] if res else []
             except ValueError:
                 trials = []
-            S['k'] += sum(1 for t in trials if t.get('ok')); S['n'] += len(trials); S['per'] = max(S['per'], len(trials))
+            S['k'] += sum(1 for t in trials if t.get('ok')); S['n'] += len(trials); S['per'] = max(S['per'], len(trials)); S['res'] = S.get('res', 0) + bool(res)
         else:
             S['left'] += 1
     for t, k in want.items():
         S = st[t]
-        if S['k'] + S['left'] * S['per'] < k:
+        if S.get('res') and S['k'] + S['left'] * S['per'] < k:   # undecided until one line of the test has a result (its trials per line are known then)
             print(f"unreachable {t}={k}: {S['k']} passed of {S['n']} trials, at most {S['left'] * S['per']} more from {S['left']} lines")
             return
     if all(st[t]['k'] >= k for t, k in want.items()):

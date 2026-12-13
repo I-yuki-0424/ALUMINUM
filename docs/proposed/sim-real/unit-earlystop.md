@@ -10,7 +10,7 @@ reads wall time, and the bot body is unchanged.
 | Rule | Where | What ends the trial |
 | :-- | :-- | :-- |
 | (a) death | `T.command(..., { deaths })` (move_a, move_b, place_a), place_b's job loop | The first death the test already grades as a failure. The command is cancelled at once (`early: 'death'` in the trial detail); place_b pauses its job (state `died`). mine_a and mine_b do not grade deaths, so they do not use this rule. |
-| (b) stall, commands | `T.command` (move_a, move_b, mine_a, place_a) | Neither the command's own progress (`rec.cmd.progress`, any change) nor the bot's position (a move of more than one block) changed for `STALL_MIN` game minutes (default 30). The command is cancelled and the detail gets `early: 'stalled'`; the grade is the server's view of the world, as after a timeout. |
+| (b) stall, commands | `T.command(..., { stall: true })` (move_a, move_b, mine_a, place_a) | Neither the command's own progress (`rec.cmd.progress`, any change) nor the bot's position (a move of more than one block) changed for `STALL_MIN` game minutes (default 30). The command is cancelled and the detail gets `early: 'stalled'`; the grade is the server's view of the world, as after a timeout. |
 | (b) stall, place_b | its job loop | The job view's progress and the bot's position, as above (30). The job is paused and the state is `stalled`. |
 | (b) stall, mine_b | its job loop | Default 45 min. Progress is any of: the ledger's counts change (`done`, `total`, `stuck`, `pending`, `finished`, `regionsDone`, so a new ledger after the end check counts; `leased` flips while a bot idles and does not count); a new low of the box cells still holding a block or fluid; a new low of the box's fluid cells alone (a lake fill turns water into blocks without changing the first count). The cell counts are read from the bot's chunks every 2 game minutes. The state is `stalled`, and the same wrap-up as `timeout` runs before grading. |
 
@@ -74,16 +74,16 @@ with `SWEEP-EARLY reached|unreachable ...` after the usual `SWEEP-OK|SWEEP-INCOM
 
 **Comparable commit.** This branch is based on origin/main, which also contains the K1 keep-access mover change (rust `build/mover/moves.rs`). The reference
 sweep `sweep-mtd-b` ran on 3d3f1a45 (stage-mineb-toodeep), which does not have it. For `[det]` to compare at all, the check ref `stage-es-harness` is
-3d3f1a45 plus this unit's harness commits, cherry-picked (275464da). The PR branch carries the same harness diff on main.
+3d3f1a45 plus this unit's harness commits, cherry-picked (275464da; the later commits change only seed_probe.js, sweep.sh/.py and `T.command`'s opt-in, none of them on mine_b's path). The PR branch carries the same harness diff on main.
 
 `REF=origin/stage-es-harness SWEEP_PC=0 JOBS=6 LINE_MEM=5g CAP=45 scripts/sim/sweep.sh es-check .../sweep-mtd-b/plan.in` gave the following
 (`$AIP_DATA/t26/out/sweep-es-check/summary.txt`, 2026-12-13; VPS slots cut to 5 for memory):
 
 - **Pass rate:** 23/30, the same 23 passing lines as sweep-mtd-b.
 - **`[det]`, 21 of the 23 passing lines:** the final hash and the game seconds are identical.
-- **`[det]`, s000 and s002:** every periodic `[det] t=` hash is identical (57 and 65 lines). Only the final hash differs, at the stop tail:
+- **`[det]`, s000 and s002:** 21 of the 23 final hashes are identical; these two are not. Every periodic `[det] t=` hash is identical (57 and 65 lines). Only the final hash differs, at the stop tail:
   `[det] a request during a grant at ... ms: Stop`. The service's stop request arrives while a grant runs, so the last few ticks depend on timing. The cause
-  is not this unit: mtd-b's s002 itself logs that line, and two runs of this branch gave two different final hashes for s000 (59b968aa, 83c7d810).
+  is not this unit: mtd-b's s002 itself logs that line, two runs of this branch gave two different final hashes for s000 (59b968aa, 83c7d810), and sweeps of ten earlier commits without this unit (mtd-c, mbw-fix1..3, mbl-final, mfix1/2, mbase-918e ...) log the same race on s000.
 - **The 7 failing lines:** together 79,024 game s against 100,933 in mtd-b (78 %). On the passing lines, the longest time without progress on the new
   measure was 17 min (s002, s019; the `idle` field of the progress line), against STALL_MIN 45.
 
@@ -105,4 +105,13 @@ results: 4 lines were killed (rc=137, no result) and 2 had not started. Its own 
 `RESUME=1 ... scripts/sim/sweep.sh es-resume plan` logged `RESUME=1: 2 of 8 lines already have a result, 6 to run` and ended `SWEEP-OK results=8`. For all
 8 lines, its table has the same passed, game s and `[det]` as es-check.
 
-NEED_RESULT
+**NEED.** `NEED=mine_b=1` on three lines (q5, t5, s017; `sweep-es-need`, VPS load 58 at the time). When t5 passed, sweep.log logged
+`NEED mine_b=1: reached mine_b=1: 1 passed of 1 trials, 2 lines not run: no further line, the running ones are killed`, and the other two containers
+ended the same second. The run's final steps (the summary with `SWEEP-EARLY`) then failed with a bash syntax error: sweep.sh had been edited while the run was
+reading it. The script as committed passes `bash -n`. Offline on sweep-mtd-b, `sweep.py need` gives `unreachable ... 23 passed of 30 trials` for
+`mine_b=24` and `reached` for `mine_b=23`. A test stays undecided until one of its lines has a result, because only then is its number of trials per line
+known (move_a has 4). A refused `RESUME=1` (another commit, another plan) now leaves OUT as it was.
+
+**Opt-in for commands.** The stall rule of `T.command` runs only for callers that pass `stall: true` (move_a, move_b, mine_a, place_a). The other
+scripts that call `T.command` (swarm, probes, `scripts/native/*`) are unchanged. `scripts/sim/seed_probe.js` passes the options through, so the death
+rule also works in sweeps.

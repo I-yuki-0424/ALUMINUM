@@ -23,7 +23,7 @@ const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIR
     await T.say(S, `move_a: 4 bots, ${DIST} blocks E/W/S/N of ${sp.x} ${sp.z}`);
     const runs = DIRS.map(([d, dx, dz], i) => (async () => {
         const n = names[i], t = { x: sp.x + dx * DIST, z: sp.z + dz * DIST };
-        const r = await T.command(svc, n, 'journey', t, LIMIT_MIN, { deaths });   // a death fails the trial: it ends it (T.EARLY)
+        const r = await T.command(svc, n, 'journey', t, LIMIT_MIN, { deaths, stall: true });   // a death fails the trial: it ends it (T.EARLY)
         const p = await T.posOf(S, n), off = p ? Math.round(Math.hypot(p.x - t.x - 0.5, p.z - t.z - 0.5)) : null;
         // temporary blocks (pumpkins) the walk left: around where it ended (+-24) by a scan, along the way by the registry (TASK-20261125-075: none may be left)
         const q = p || t, area = { x0: Math.floor(q.x) - 24, x1: Math.floor(q.x) + 24, z0: Math.floor(q.z) - 24, z1: Math.floor(q.z) + 24, y0: Math.floor(q.y || 64) - 16, y1: Math.floor(q.y || 64) + 24 };

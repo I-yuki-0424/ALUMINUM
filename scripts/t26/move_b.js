@@ -33,7 +33,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 20), name = `Cave${T.WORLD}`;
     const area = { x0: cave.x - 24, x1: cave.x + 24, z0: cave.z - 24, z1: cave.z + 24, y0: cave.y - 8, y1: cave.y + 140 };
     const before0 = new Set(T.scanTemps(await T.region(svc, area, { bot: name }), area).cells.map((c) => `${c.x},${c.y},${c.z}`));
     await T.say(S, `move_b: ${name} starts in a cave at ${cave.x} ${cave.y} ${cave.z} (${cave.cells} cells of air)`);
-    const r = await T.command(svc, name, process.env.CMD || 'surface', {}, LIMIT_MIN, { deaths });   // a death fails the trial: it ends it (T.EARLY)
+    const r = await T.command(svc, name, process.env.CMD || 'surface', {}, LIMIT_MIN, { deaths, stall: true });   // a death fails the trial: it ends it (T.EARLY)
     const p = await T.posOf(S, name), f = p && { x: Math.floor(p.x), y: Math.floor(p.y + 0.01), z: Math.floor(p.z) };
     const sky = !!f && await T.seesSky(S, f.x, f.y, f.z);
     if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, name, area, 'the scan area at the end');
