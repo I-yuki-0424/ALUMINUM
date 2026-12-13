@@ -17,14 +17,24 @@
 #   MS_PLAN=      the line executor (rust/aipbot/src/build/line, docs/proposed/build-order/unit-line.md): `auto` = the host runs the order planner on the job's .litematic
 #                 (aipbot sequence static, one area per bot; also with REGION: it plans the cropped file), or a host path of an AIPORDER file (copied to $OUTROOT/msbench/plans/);
 #                 unset = the old builder
+#   EARLY=1       early stop (EARLY=0: off): the run ends with state=stalled when `placed` has not changed for STALL_MIN=5 game minutes after its first placement, and with state=below
+#                 when GOAL_MIN is given (the whole blueprint's goal: GOAL_MIN=300) and, after WARM_MIN=15 game minutes, the blocks still to place cannot be placed by GOAL_MIN at the steady
+#                 rate so far times MARGIN=1.5 (scripts/t26/build_t.js EARLY)
+#   CKPT=1        a checkpoint (CKPT=0: none) in $OUTROOT/msbench/ckpt/<run id>/ every CKPT_MIN=5 game minutes and at the end (time up, early stop): the world as the simulated server
+#                 saves it (worlds/88088: region files, block entities, playerdata = the bots' inventories and places), the host's state.json (data/ and state.json: the job, the
+#                 tagged chests, the temporary-block ledger) and harness.json (box, chest, job, game ms, placed, right); a killed run (CAP, kill) leaves its last periodic one
+#   RESUME=<run id>   continue that checkpoint's build (BOTS and REGION as it had): the server on a copy of its world, the host restores its state (the job comes back paused and
+#                 is started when the bots are online), no stock, no cleared inventories; GAME_MIN is the TOTAL (this run gets GAME_MIN minus the checkpoint's game minutes) and
+#                 placed, game_min and the time counters go on from the checkpoint's. The run is a checkpoint of its own (its id in the line: ckpt=)
 #   BENCH_ENV="A=b C=d"   more NAME=value settings for build_t.js (e.g. SIM_FAST=1; PROGRESS_MS=15000 samples the progress lines more often)
 # Output: ONE last line
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<placed per bot-minute> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
 #       steady=<blocks per bot-minute after the first placement> startup_s=<game s to the first placement, to the sample> temps_per_block=<temporaries placed / placed>   (appended: the start-up is the read and the survey, not builder speed)
+#       projected_min=<game minutes at which the build would be done at the steady rate since its first placement, `none` before one> [ckpt=<run id>]   (states: done, finished, capped, ended, stalled, below)
 # taken from the run's last [progress] line (build_t.js prints one when the time is up: MSBENCH=1). *_s are bot-seconds summed over the crew (walk = level + downhill, climb = uphill).
 # Runs with different BOTS or REGION may go side by side (own lock, CI home, run id); a second run with the same BOTS and REGION exits 75. (They share one clone and one tree: do not edit the tree
 # between their starts; the clone is prepared by one run at a time.)
-# Exit: 0 = the run reached GAME_MIN (or the job finished) | 1 = crashed (host exit, panic, no progress line, build failure) | 2 = bad setup | 4 = the wall cap stopped it (the line has the
+# Exit: 0 = the run reached GAME_MIN (or the job finished, or stopped early: stalled, below) | 1 = crashed (host exit, panic, no progress line, build failure) | 2 = bad setup | 4 = the wall cap stopped it (the line has the
 # game minutes reached) | 75 = a run with this BOTS and REGION is going.
 set -uo pipefail
 # the whole script is one function, called last: bash reads a script while it runs, so an edit of this file during a run (a second checkout, a new snapshot) cannot break a run that is going
@@ -65,7 +75,28 @@ git -C "$SRC" fetch -q "$COMMON" "+refs/msbench/$TAG:refs/msb/snap" || exit 2
 SHORT=$(git -C "$SRC" rev-parse --short=8 refs/msb/snap)
 
 # build_t.js arguments: the real run's (RESTART.cmd: FLAT=1 JUDGE=0 TOURS=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 TOOL_VOL=<non-air cells>) (the bench leaves TOURS at its default, on: the builder as shipped), a time limit in game minutes, no wrap-up, no judge
-ARGS="LITEMATIC=/out/msbench/bp/main.litematic FLAT=1 JUDGE=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$GAME_MIN WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $BENCH_ENV"
+# the checkpoint of this run (CKPT, RESUME; docs/proposed/sim-real/unit-msbench.md "Early stop, checkpoint and resume"): the server reads its world from WSRC (the flat world, or the
+# resumed checkpoint's) and saves into the run's own copy, the host keeps its data dir there; game minutes only (no wall clock on the simulated path)
+find "$BENCH/ckpt" -mindepth 1 -maxdepth 1 -type d -mtime +"${CKPT_KEEP_DAYS:-7}" -exec rm -rf {} + 2>/dev/null   # checkpoints older than CKPT_KEEP_DAYS (7) go (a world copy each; disk)
+RID=$(date +%m%d-%H%M%S)-$KEY; CK=$BENCH/ckpt/$RID; WSRC=$BENCH/worlds; LIMIT=$GAME_MIN; CKARGS=
+EARLY=${EARLY:-1}; for v in EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT_MIN; do [[ ${!v:-0} =~ ^[0-9]{1,4}(\.[0-9]{1,3})?$ ]] || { echo "msbench: bad $v" >&2; exit 2; }; done
+CKARGS="EARLY=$EARLY${STALL_MIN:+ STALL_MIN=$STALL_MIN}${WARM_MIN:+ WARM_MIN=$WARM_MIN}${MARGIN:+ MARGIN=$MARGIN}${GOAL_MIN:+ GOAL_MIN=$GOAL_MIN}${CKPT_MIN:+ CKPT_MIN=$CKPT_MIN}"
+if [ -n "${RESUME:-}" ]; then
+  [[ $RESUME =~ ^[0-9]{4}-[0-9]{6}-[a-z0-9-]+$ ]] && [ -f "$BENCH/ckpt/$RESUME/harness.json" ] && [ -f "$BENCH/ckpt/$RESUME/worlds/$SEED/meta.json" ] || { echo "msbench: RESUME=$RESUME: no checkpoint $BENCH/ckpt/$RESUME/harness.json" >&2; exit 2; }
+  [ "${RESUME#*-*-}" = "$KEY" ] || { echo "msbench: RESUME=$RESUME was a run of ${RESUME#*-*-}, this one is $KEY (BOTS and REGION must be the checkpoint's)" >&2; exit 2; }
+  PREV=$(python3 -I -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["gameMs"]))' "$BENCH/ckpt/$RESUME/harness.json") || exit 2
+  LIMIT=$(python3 -I -c 'import sys; print(round(int(sys.argv[1]) - int(sys.argv[2]) / 60000, 2))' "$GAME_MIN" "$PREV")
+  python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$LIMIT" || { echo "msbench: RESUME=$RESUME is at $((PREV / 60000)) game minutes already: GAME_MIN=$GAME_MIN is the total" >&2; exit 2; }
+  WSRC=$BENCH/ckpt/$RESUME/worlds
+  mkdir -p "$CK" && cp -a "$BENCH/ckpt/$RESUME/worlds" "$CK/worlds" && cp -a "$BENCH/ckpt/$RESUME/data" "$CK/data" || exit 2
+  [ -f "$BENCH/ckpt/$RESUME/state.json" ] && cp "$BENCH/ckpt/$RESUME/state.json" "$CK/data/state.json"      # the host's state at the checkpoint, not at its later stop
+  CKARGS="$CKARGS RESUME_FROM=/out/msbench/ckpt/$RESUME AIPBOT_RESTORE=1"
+  echo "msbench: resuming $RESUME at $((PREV / 60000)) game minutes: $LIMIT more" >&2
+elif [ "${CKPT:-1}" != 0 ]; then
+  mkdir -p "$CK/worlds/$SEED" "$CK/data" && cp "$BENCH/worlds/$SEED/level.dat" "$BENCH/worlds/$SEED/meta.json" "$CK/worlds/$SEED/" || exit 2
+fi
+if [ -n "${RESUME:-}" ] || [ "${CKPT:-1}" != 0 ]; then CKARGS="$CKARGS CKPT=/out/msbench/ckpt/$RID SIM_SAVE=/out/msbench/ckpt/$RID/worlds/$SEED AIPBOT_DATA=/out/msbench/ckpt/$RID/data"; else RID=; fi
+ARGS="LITEMATIC=/out/msbench/bp/main.litematic FLAT=1 JUDGE=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$LIMIT WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $CKARGS $BENCH_ENV"
 if [ -n "$REGION" ]; then ARGS="$ARGS REGION=$REGION"; else ARGS="$ARGS TOOL_VOL=300650"; fi
 case "${MS_PLAN:-}" in '') ;; auto) ARGS="$ARGS BUILD_PLAN=auto" ;;
   *) [ -f "$MS_PLAN" ] || { echo "msbench: MS_PLAN=$MS_PLAN is not a file" >&2; exit 2; }; mkdir -p "$BENCH/plans"; PF=plan-$(md5sum < "$MS_PLAN" | cut -c1-8).txt
@@ -74,7 +105,7 @@ PLAN=$BENCH/plan-$SHORT-$KEY.txt; echo "msbench build_t.js $SEED $CAP $ARGS" > "
 export CI_CPUS=${CI_CPUS:-2}; export CI_MEM=${CI_MEM:-$(( 4 + (BOTS + 3) / 4 ))g}
 RUNLOG=$BENCH/run-$SHORT-$KEY-$(date +%H%M%S).log
 echo "msbench: $SHORT bots=$BOTS game_min=$GAME_MIN region=${REGION:-whole} cap=${CAP}m cpus=$CI_CPUS mem=$CI_MEM" >&2
-CI_SRC=$SRC REF=refs/msb/snap LABEL=msb${KEY//[^a-z0-9-]/} JOBS=1 PLAN=$PLAN SIM_WORLDS=$BENCH/worlds CI_HOME=$BENCH/ci-$KEY WHY=manual "$HERE/scripts/sim/ci.sh" > "$RUNLOG" 2>&1 6>&- &
+CI_SRC=$SRC REF=refs/msb/snap LABEL=msb${KEY//[^a-z0-9-]/} JOBS=1 PLAN=$PLAN SIM_WORLDS=$WSRC CI_HOME=$BENCH/ci-$KEY WHY=manual "$HERE/scripts/sim/ci.sh" > "$RUNLOG" 2>&1 6>&- &
 CIPID=$!
 until grep -q '^simulated CI run' "$RUNLOG" 2>/dev/null || ! kill -0 "$CIPID" 2>/dev/null; do sleep 2; done
 exec 6>&-          # the clone is prepared (or the run failed): the next bench run may prepare it
@@ -86,9 +117,9 @@ LOG=$OUTROOT/simci-$ID/msbench-fixed.log
 WALL=$(awk '$1=="ran" && $2=="msbench" {print $5}' "$OUTROOT/simci-$ID/tests.txt" | tail -1); TRC=$(awk '$1=="ran" && $2=="msbench" {print $6}' "$OUTROOT/simci-$ID/tests.txt" | tail -1)
 echo "msbench: log $LOG (wall ${WALL:-?} s, test exit ${TRC:-?})" >&2
 
-python3 -I - "$LOG" "$BOTS" "$GAME_MIN" "${WALL:-0}" "${TRC:-1}" <<'PY'
+python3 -I - "$LOG" "$BOTS" "$GAME_MIN" "${WALL:-0}" "${TRC:-1}" "$RID" <<'PY'
 import json, re, sys
-log, bots, game_min, wall, trc = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+log, bots, game_min, wall, trc, rid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
 text = open(log, errors='replace').read()
 crash = re.search(r"^\[work\] error.*|panicked at.*|bot host exited.*|^\[build_t\] .*no dry site.*", text, re.M)
 lines = [l for l in text.splitlines() if l.startswith('[progress ')]
@@ -111,17 +142,23 @@ rate = placed / (bots * gmin) if gmin > 0 else 0.0
 # [progress] lines (PROGRESS_MS apart, some printed twice); the first with placed > 0 ends the start-up, the steady rate counts what was placed after it
 samples = sorted({int(g.group(1)): int(js(x, 'stats').get('placed', 0)) for x in lines for g in [re.search(r' gameMs (\d+)', x)] if g}.items())
 first = next(((t, n) for t, n in samples if n > 0), None)
+# a resumed run (RESUME): its log starts at the checkpoint's game ms; the build's first placement and the game ms done before come from the [resume] line
+rs = re.search(r'^\[resume\] .* game_ms=(\d+) first_ms=(-?\d+) first_placed=(\d+)', text, re.M)
+g0 = int(rs.group(1)) if rs else 0
+if rs and int(rs.group(2)) >= 0: first = (int(rs.group(2)), int(rs.group(3)))
 startup_s = first[0] / 1000.0 if first else gms / 1000.0
 steady = (placed - first[1]) / (bots * (gms - first[0]) / 60000.0) if first and gms > first[0] else 0.0
 temps_pb = int(js(l, 'temps').get('placed', 0)) / placed if placed else 0.0
 capped = trc in (124, 137) and not final
+em = re.search(r'^\[early\] state=(\w+)', text, re.M); early = em.group(1) if em else None          # build_t.js EARLY: stalled | below
+pm = re.search(r' projected ([\d.]+)$', l); projected = pm.group(1) if pm else 'none'
 line = (f"MSBENCH bots={bots} game_min={gmin:.1f} placed={placed} right={right} rate={rate:.2f} trip_s={tm.get('trip', 0):.0f} idle_s={tm.get('idle', 0):.0f} "
         f"walk_s={tm.get('walk', 0) + tm.get('walk_down', 0):.0f} climb_s={tm.get('walk_up', 0):.0f} place_s={tm.get('place', 0):.0f} wall_s={wall} "
-        f"speed={(gmin / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'done' if final else 'finished' if finished else 'ended'} "
-        f"steady={steady:.2f} startup_s={startup_s:.0f} temps_per_block={temps_pb:.2f}")
+        f"speed={((gms - g0) / 60000.0 / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'done' if final else 'finished' if finished else early if early else 'ended'} "
+        f"steady={steady:.2f} startup_s={startup_s:.0f} temps_per_block={temps_pb:.2f} projected_min={projected}" + (f" ckpt={rid}" if rid else ""))
 if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={int(st.get('lineNoWay', 0)) + int(st.get('lineNoStock', 0))}"   # the line executor (MS_PLAN): temporary blocks set, steps skipped
 print(line)
-sys.exit(1 if crash and not (final or finished) else 4 if capped or not (final or finished) else 0)
+sys.exit(1 if crash and not (final or finished or early) else 4 if capped or not (final or finished or early) else 0)
 PY
 }
 main "$@"

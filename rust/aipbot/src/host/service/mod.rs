@@ -1536,7 +1536,17 @@ impl Service {
     /// index.js `restore()`: settings, registries and jobs from state.json (construct, build and pit jobs rebuilt: construct.rs, resume.rs),
     /// then the bots, who go back to their jobs when they come online.
     pub fn restore(self: &Arc<Self>) -> Result<Json, Error> {
-        let st = state::load(&self.cfg.data);
+        self.restore_with(true, false)
+    }
+
+    /// `restore()` for a bench that continues from a checkpoint (`aipbot sim serve` with AIPBOT_RESTORE=1, scripts/sim/msbench.sh RESUME,
+    /// docs/proposed/sim-real/unit-msbench.md): settings, sites, temporary blocks and jobs as `restore()`, but every unfinished job comes back
+    /// `paused` (the harness starts it once its bots are online) and with `with_bots` false the saved roster is not added (the harness adds the bots).
+    pub fn restore_with(self: &Arc<Self>, with_bots: bool, paused: bool) -> Result<Json, Error> {
+        let mut st = state::load(&self.cfg.data);
+        if !with_bots {
+            st.bots.clear();
+        }
         {
             let mut g = lock(&self.inner);
             if g.restored || !g.bots.is_empty() {
@@ -1551,7 +1561,7 @@ impl Service {
         }
         // construct jobs are rebuilt from their .litematic and placement (construct.rs), build and pit jobs with their progress (resume.rs);
         // other kinds are kept as they were
-        let resume = st.settings.get("resumeJobs").bool() != Some(false);
+        let resume = !paused && st.settings.get("resumeJobs").bool() != Some(false);
         let kept = self.construct_restore(&st.jobs, resume);
         let kept = self.jobs_restore(kept, resume);
         lock(&self.inner).jobs = kept;
