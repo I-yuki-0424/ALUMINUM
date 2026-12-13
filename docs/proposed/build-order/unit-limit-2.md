@@ -72,7 +72,18 @@ The regression set showed that both changes hurt 4 bots:
 
 ## Regions (regression check): R3, R4, R6 at 4 and 12 bots, 30 game minutes, PC, final commit `ccc4b1e5`
 
-REGION_TABLE
+Placed blocks in 30 game minutes (main = `174d8bda`, labels `l2-main-174d8bda` / `l2-ccc4b1e5`):
+
+| Region x bots | main | `ccc4b1e5` | ratio |
+|---|---|---|---|
+| R3 x 4 | 1,710 | 1,710 | 1.00 |
+| R4 x 4 | 1,471 | 1,471 | 1.00 |
+| R6 x 4 | 2,644 | 2,644 | 1.00 |
+| R3 x 12 | 2,250 | 2,543 | 1.13 |
+| R4 x 12 | 2,122 | 2,368 | 1.12 |
+| R6 x 12 | 2,828 | 2,835 | 1.00 |
+
+Verdict: no row is below main (the 4-bot rows equal main exactly, as below 8 bots the builder is main's); at 12 bots R3 and R4 gain 12-13 % and R6 is level, so the 5 % regression limit holds.
 
 ## Checks
 
