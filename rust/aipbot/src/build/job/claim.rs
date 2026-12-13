@@ -211,6 +211,7 @@ impl BuildJob {
         f: Stance,
         no_under: bool,
     ) -> Option<Way<B::Way, B::Click>> {
+        let _p = aipcore::prof::span(aipcore::prof::WAY);
         match tk.kind {
             Kind::Clear | Kind::Untemp => bot.clickable(over, tk_c(tk), f, false).map(Way::Dig),
             Kind::Fix => bot.clickable(over, tk_c(tk), f, false).map(Way::Fix),
@@ -356,6 +357,7 @@ impl BuildJob {
         has: &dyn Fn(&str) -> f64,
         now: f64,
     ) -> usize {
+        let _p = aipcore::prof::span(aipcore::prof::WIDEN);
         let mut in_b: HashSet<String> = batch.iter().map(|t| t.tk.k.clone()).collect();
         let eye = eye_of([f.0 as f64 + 0.5, f.1 as f64, f.2 as f64 + 0.5], false);
         let cube = |job: &BuildJob, over: &mut Over, tk: &Task| {
@@ -496,6 +498,8 @@ impl BuildJob {
         has: &dyn Fn(&str) -> f64,
         skip: &dyn Fn(&str) -> bool,
     ) -> Option<Claim<B::Way, B::Click>> {
+        let _p = aipcore::prof::span(aipcore::prof::CLAIM);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_PRE);
         let me = bot.feet();
         let others: Vec<Cell> = self
             .bots
@@ -539,6 +543,8 @@ impl BuildJob {
                 counts_json(&why)
             ));
         }
+        drop(ph);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_KEYS);
         let mut keys: Vec<(String, f64)> = self
             .buckets
             .keys()
@@ -564,6 +570,8 @@ impl BuildJob {
             })
             .collect();
         keys.sort_by(|a, b| js_cmp(a.1 - b.1));
+        drop(ph);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_UNTEMP);
         for tr in self.untemps.list() {
             if !self.live(&tr) {
                 self.untemps.delete(&tr);
@@ -619,6 +627,8 @@ impl BuildJob {
         } else {
             (f64::NEG_INFINITY, f64::INFINITY)
         };
+        drop(ph);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_SCAN);
         let t_scan = self.ms();
         for (k, _) in &keys {
             if self.wrapping {
@@ -691,6 +701,8 @@ impl BuildJob {
                 break;
             }
         }
+        drop(ph);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_DOABLE);
         if ready.len() < self.bots.len() && !self.relaxed && self.win_boost < now {
             self.win_boost = now + 20000.0;
         }
@@ -1042,6 +1054,8 @@ impl BuildJob {
         let mut forced = false;
         // (only for a crew: with 4 bots it cost 11 % in the water region R6, with 12 it is what lets the crew window pay)
         let crew = self.bots.len() >= super::CREW_WINDOW_MIN;
+        drop(ph);
+        let _ph = aipcore::prof::span(aipcore::prof::CLAIM_SEEDS);
         loop {
             let seed_r = if oi < seeds.len() {
                 oi += 1;
@@ -1887,6 +1901,7 @@ impl BuildJob {
         has: &dyn Fn(&str) -> f64,
         now: f64,
     ) -> Option<Claim<B::Way, B::Click>> {
+        let _p = aipcore::prof::span(aipcore::prof::CLAIM_NEXT);
         if self.wrapping
             || self.relaxed
             || matches!(self.stage, Stage::Survey | Stage::Settle)

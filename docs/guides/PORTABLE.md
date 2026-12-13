@@ -5,7 +5,7 @@ This guide shows how to go from a clean clone to a passing simulated test with n
 ## Three commands
 
 ```bash
-git clone https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git && cd forge1201-MODED-AIPlayer
+git clone https://github.com/I-yuki-0424/ALUMINUM.git && cd ALUMINUM
 scripts/dev.sh build          # builds the image on first use (about 420 MB), `npm ci`, then aipbot + tools/sim in release mode
 scripts/dev.sh sim move_a     # one test of scripts/ci/plan.txt on the Rust server, all inside the container
 ```

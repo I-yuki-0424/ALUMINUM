@@ -1,4 +1,34 @@
-# HANDOFF: current session state (TASK-20261211-095 on top of TASK-20261208-094, updated 2026-12-11 18:00 JST)
+# HANDOFF: current session state (TASK-20261212-097, updated 2026-12-13 14:15 JST)
+
+## 2026-12-13 14:15 JST: START HERE (project renamed ALUMINUM; repo github.com/I-yuki-0424/ALUMINUM)
+Goal (owner 2026-12-12): main storage blueprint (369x57x369, 300,650 blocks) in 4 h with 50 bots = 25 blocks per bot-minute (crew size may be lowered to where
+load and speed balance); B2 acceptance = every T26 test >= 80 % and runs through; portable dev container; README; debug plan. Schedule: task `sch_5zfANAE18q9_Kpg1`,
+fix queue `sch_zgdfI-oksBlrKAR4`. Plans: `docs/proposed/PLAN-20261212.md`, `docs/proposed/DEBUG-PLAN-20261212.md`. Designs outside the repo: `/mnt/data/forgeaip-play/msbuild/design/`.
+
+State: GitHub main = 555f57e7 (gated, deployed to hub, creative, survival: consoles + bot hosts); main-stage = local main (third mine_b fix, being judged by the gate
+timer). aip-gate.timer and aip-deploy.timer ACTIVE: push work to `refs/heads/main-stage`, the gate (about 2.3 h) fast-forwards main, the deploy follows when a world is idle.
+
+Measure of the builder: `scripts/sim/msbench.sh` (`MSBENCH_ON=pc`), six fixed regions `scripts/sim/msbench-set.sh` (docs/proposed/sim-real/unit-msbench.md).
+- Old builder, whole blueprint, steady blocks per bot-minute: 12 bots 5.44 -> 15.60 after "the mover keeps the bot's access column across walks" (unit-keep-access.md,
+  on main). 24 bots: 2,195 placed in 14.9 game min (per bot about 6). Crew output saturated at about 100 blocks per game minute before that change (load curve in unit-msbench.md).
+- Tried and dropped (do not retry as is): claims gated by the planner's dependency order (BUILD_ORDER=auto, branch order-claim: no gain, temporaries not reduced);
+  keep-access parts 2 and 4 and the column cap (collapse at 12 bots); the seven supply fixes of branch fallback-supply on top of keep-access (whole blueprint 12 bots
+  steady 7.38 vs 15.60: loses; R5 x 12 gains 12 %: bisect was not finished, runs in /mnt/data/forgeaip-play/t26/out/msbench-set/sk-*).
+- New path (opt-in, not working yet): planner `rust/aipbot/src/build/sequence` (AIPORDER 2, areas by dependency depth, difficulty, stances, seams; dry-build faults on the
+  main storage 1,745 = 0.6 %, CI-build 0) and executor `rust/aipbot/src/build/line` (BUILD_PLAN): executor places little (plans send bots to unreachable stances; supply.rs:677
+  takes whole stacks). Planner model: best finish 10.6 h at 50 bots, 23-55 % blocked. Two planner tests are #[ignore]d with their defects named (rails plan_all end cells;
+  CI-build blocked share 25.9 %). Procedure registry + repair (`sequence/procs.rs`, `repair.rs`), ML ranker (`sequence/mlrank.rs`, tools/order-ml: hand rules 91.9 %, model 90.3 %,
+  hand rule + 8 model samples 99.6 %): built, not wired in.
+B2 on the Rust server (30 lines each, plan /mnt/data/forgeaip-play/t26/out/b2plan-1213r.txt; sweeps need LINE_MEM=5g PC_JOBS<=6): place_a 100 %, place_b 100 %, move_b 80 %,
+move_a 81 %, mine_a 90 %, mine_b 23/30 = 77 % (was 63 %; docs/proposed/sim-real/unit-mineb-timeouts.md, unit-mineb-water.md). Running: jobd agent a1213-1210-2ddb0557 (branch
+mineb-last: s010 corner, r6 fill blocks) for the one line still needed.
+Console (work console, all on main): Helper page (debug cheats per world; materials chests, mining/travel kits, "Clear the blueprint's site" = UNTESTED), fast litematic preview,
+job delete for every kind, crew default, job mirror refreshed after a host reconnect, Snapshots page for Rust-server runs (stuck snapshots incl. unreachable/step_failed).
+Open (fix queue): site clearing on natural terrain fails (creative world build never reaches placement; use the helper's clear or fix the pit units); helper site-name fix not
+exercised; `scripts/dev.sh sim` is not the simulated CI; README numbers predate keep-access. The owner's PC may be used unless told otherwise (nice 10, a few threads).
+Never `pkill -f` by pattern (it killed two agents on 12-12); brief agents with file:line, where/what/how.
+
+## Earlier sessions
 
 ## 2026-12-14: jobd plan p1213-1637 (PRs 71-83, all on main): START HERE
 Instruction (owner 2026-12-13): main storage within 5 hours with a suitable crew; early stop as the standard for test runs, resumable; win B2 mine_b.

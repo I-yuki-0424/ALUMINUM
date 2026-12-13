@@ -1077,6 +1077,20 @@ pub async fn work(
         }
         let goals = dx.crew.job().closed_goals(&r.tk);
         for g in goals {
+            // rule 1: a sorter's filter waits for its lower hopper (done before, or set earlier in this batch); its task comes later
+            let set: Vec<String> = results
+                .iter()
+                .filter(|d| d.ok && d.tk.kind == Kind::Contents)
+                .map(|d| d.tk.k.clone())
+                .collect();
+            if !dx
+                .crew
+                .job()
+                .contents_first_open(g, &|k| set.iter().any(|s| s == k))
+                .is_empty()
+            {
+                continue;
+            }
             let ct = dx.crew.job().contents_task(g);
             let c = set_contents(dx, mv, &ct).await;
             if c.ok {

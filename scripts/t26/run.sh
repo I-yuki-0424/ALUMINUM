@@ -7,7 +7,7 @@ set -euo pipefail
 tw_names "${1:?world number}"; shift; SCRIPT=${1:?script}; shift
 mkdir -p "$TW_HOME/out" "$TW_REPLAYS"
 . "$TW_HOME/.env"; tw_bot_env
-SELF=/home/coder/projects/forge1201-MODED-AIPlayer
+SELF=/home/coder/projects/ALUMINUM
 ASSETS=(); [ -d /mnt/data/forgeaip/mc-assets ] && ASSETS=(-v /mnt/data/forgeaip/mc-assets:/mc-assets:ro)          # block textures for the stuck snapshots (src/debug/, TASK-20261127-084)
 GIT_ENV=(); if g=$(git -C "${REPO:-$SELF}" log -1 --format='%H%n%s' 2>/dev/null); then GIT_ENV=(-e "RUN_SHA=$(sed -n 1p <<< "$g")" -e "RUN_SUBJECT=$(sed -n 2p <<< "$g" | cut -c1-200)"); fi          # the console names a run after the script and this commit (src/debug/names.js)
 EXTRA=(); ARGS=(); for a in "$@"; do case "$a" in --*) ARGS+=("$a");; *=*) EXTRA+=(-e "$a");; *) ARGS+=("$a");; esac; done

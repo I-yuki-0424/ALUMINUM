@@ -14,10 +14,10 @@
 # The newest DEPLOY_KEEP (3) releases are kept, and every release a container still mounts or a rollback needs.
 # State and reports: /mnt/data/forgeaip-play/ops/deploy (state.json, last.json, runs/<time>.log).   --prepare: make the release and `current`, restart nothing.
 set -uo pipefail
-URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
+URL=https://github.com/I-yuki-0424/ALUMINUM.git
 DROOT=${DEPLOY_ROOT:-/mnt/data/forgeaip-play/deploy}
 OPS=${DEPLOY_OPS:-/mnt/data/forgeaip-play/ops/deploy}
-DEV=/home/coder/projects/forge1201-MODED-AIPlayer
+DEV=/home/coder/projects/ALUMINUM
 MAX_WAIT=${DEPLOY_MAX_WAIT:-21600}
 KEEP=${DEPLOY_KEEP:-3}
 TAILNET=100.77.246.23

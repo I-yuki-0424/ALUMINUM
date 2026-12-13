@@ -6,7 +6,7 @@ Wants=docker.service
 [Service]
 Type=oneshot
 ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do docker info >/dev/null 2>&1 && exit 0; sleep 5; done; exit 1'
-ExecStart=%h/projects/forge1201-MODED-AIPlayer/scripts/train/scn-vps.sh resume
+ExecStart=%h/projects/ALUMINUM/scripts/train/scn-vps.sh resume
 TimeoutStartSec=600
 
 [Install]

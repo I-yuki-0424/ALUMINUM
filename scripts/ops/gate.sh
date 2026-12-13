@@ -13,8 +13,8 @@
 # State, reports: $GATE_ROOT (/mnt/data/forgeaip-play/ops/gate): state.json, last.json, runs/<time>-<sha8>.{log,json}, repo/ (own clone), wt/ (the worktree),
 # nm/<lock hash>/ (node_modules per package-lock.json), simci/ (the gate's own simulated-CI history), simci-repo/ (ci.sh's clone).
 set -uo pipefail
-URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
-GH_REPO=I-yuki-0424/forge1201-MODED-AIPlayer
+URL=https://github.com/I-yuki-0424/ALUMINUM.git
+GH_REPO=I-yuki-0424/ALUMINUM
 CONTEXT=aip-gate
 NPM_IMG=node:20-slim
 ROOT=${GATE_ROOT:-/mnt/data/forgeaip-play/ops/gate}

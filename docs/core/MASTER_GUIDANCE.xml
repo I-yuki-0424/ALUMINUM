@@ -25,7 +25,7 @@
 
   <boot>
     <rule>Do not read docs/core/ files in full. Read GOAL.md and ARCHITECTURE.md only when the task touches goals or structure, and only the sections the task depends on (grep or ranged Read).</rule>
-    <rule>Search the knowledge-DB (search_knowledge, path_prefix "repos/forge1201-MODED-AIPlayer/" and "LLM-records/") and run schedule_check before starting work. Runtime state is read from there: quote values, never invent them; report missing values as missing.</rule>
+    <rule>Search the knowledge-DB (search_knowledge, path_prefix "repos/ALUMINUM/" and "LLM-records/") and run schedule_check before starting work. Runtime state is read from there: quote values, never invent them; report missing values as missing.</rule>
     <rule>If there are no active tasks in the schedule, enumerate docs/proposed/ and pick the best next task.</rule>
   </boot>
 
@@ -43,9 +43,9 @@
   </safeguards>
 
   <mcp>
-    <knowledge_db>Search before work. Write decisions, results, failures and the basis for security checks (record_memory / update_memory). Repo docs are indexed automatically after each push (repos/forge1201-MODED-AIPlayer/), so keep docs accurate: they are what future sessions will find.</knowledge_db>
+    <knowledge_db>Search before work. Write decisions, results, failures and the basis for security checks (record_memory / update_memory). Repo docs are indexed automatically after each push (repos/ALUMINUM/), so keep docs accurate: they are what future sessions will find.</knowledge_db>
     <schedule>schedule_check at start of a longer task; schedule_add a session for long work; schedule_update as tasks finish or slip. Any job expected to run more than a few minutes (training, soak test, crawl, build, server) must be registered first: schedule_add a hold or session (renew a hold by moving its end), schedule_define_job for recurring ones, schedule_record_run for the result, and make it restart-safe (checkpoint, restart policy), because automatic maintenance restarts stop unregistered jobs (TASK-20261030-014).</schedule>
-    <scip_neo4j>Use when it helps the change at hand (repo = https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer): analyze_change_impact, get_symbol_dependencies, check_symbol_constraints, find_semantic_neighbors. Check get_index_status before relying on results; until the repo shows active, read the code.</scip_neo4j>
+    <scip_neo4j>Use when it helps the change at hand (repo = https://github.com/I-yuki-0424/ALUMINUM): analyze_change_impact, get_symbol_dependencies, check_symbol_constraints, find_semantic_neighbors. Check get_index_status before relying on results; until the repo shows active, read the code.</scip_neo4j>
     <credential_broker>Use it for deployments and for any step that needs more scope than the shell has.</credential_broker>
   </mcp>
 

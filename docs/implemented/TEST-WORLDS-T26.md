@@ -72,14 +72,14 @@ Bot names say what they do: `MvE1` (move A, east, world 1), `Cave2` (move B, wor
 ## Commands (VPS, user `coder`, no elevation)
 
 ```bash
-/home/coder/projects/forge1201-MODED-AIPlayer/scripts/t26/up.sh N [--new] [--seed S]   # start world N (1..9); --new = a new random world; also starts its /dev watcher
-/home/coder/projects/forge1201-MODED-AIPlayer/scripts/t26/down.sh N [--purge]          # stop it (--purge deletes the world)
-/home/coder/projects/forge1201-MODED-AIPlayer/scripts/t26/suite.sh TEST [WORLDS] [NAME=value ...]   # the standard run: WORLDS (default 3) new worlds, TEST on all in parallel, graded
-/home/coder/projects/forge1201-MODED-AIPlayer/scripts/t26/run.sh N TEST.js [NAME=value ...]        # one test on one running world (debugging; not evidence)
-/home/coder/projects/forge1201-MODED-AIPlayer/scripts/t26/rcon.sh N <server command>
-/home/coder/projects/forge1201-MODED-AIPlayer/scripts/t26/rule.sh N <game rule> <value>       # either spelling (keep_inventory / keepInventory)
-TW_PROFILE=fabric-26.1.2 /home/coder/projects/forge1201-MODED-AIPlayer/scripts/t26/up.sh N    # any command on another version (here: a frozen 26.x world)
-/home/coder/projects/forge1201-MODED-AIPlayer/scripts/t26/dev.sh N start|stop|logs      # the /dev watcher of world N
+/home/coder/projects/ALUMINUM/scripts/t26/up.sh N [--new] [--seed S]   # start world N (1..9); --new = a new random world; also starts its /dev watcher
+/home/coder/projects/ALUMINUM/scripts/t26/down.sh N [--purge]          # stop it (--purge deletes the world)
+/home/coder/projects/ALUMINUM/scripts/t26/suite.sh TEST [WORLDS] [NAME=value ...]   # the standard run: WORLDS (default 3) new worlds, TEST on all in parallel, graded
+/home/coder/projects/ALUMINUM/scripts/t26/run.sh N TEST.js [NAME=value ...]        # one test on one running world (debugging; not evidence)
+/home/coder/projects/ALUMINUM/scripts/t26/rcon.sh N <server command>
+/home/coder/projects/ALUMINUM/scripts/t26/rule.sh N <game rule> <value>       # either spelling (keep_inventory / keepInventory)
+TW_PROFILE=fabric-26.1.2 /home/coder/projects/ALUMINUM/scripts/t26/up.sh N    # any command on another version (here: a frozen 26.x world)
+/home/coder/projects/ALUMINUM/scripts/t26/dev.sh N start|stop|logs      # the /dev watcher of world N
 ```
 
 `FIRST=k` puts a suite on worlds k.. (two suites side by side); `KEEP=1` reuses running worlds (debugging only); `CONTROL=noop` sends no command (the negative control: every trial must fail).

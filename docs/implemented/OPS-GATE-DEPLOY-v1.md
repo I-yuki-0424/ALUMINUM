@@ -101,7 +101,7 @@ The other modes: `--dry-run` prints the plan, `--prepare` makes the release and 
 
 ```bash
 ls -t /mnt/data/forgeaip-play/deploy/releases/                 # the kept releases (newest first by .ready)
-R=/mnt/data/forgeaip-play/deploy/releases/<sha>                # or /home/coder/projects/forge1201-MODED-AIPlayer
+R=/mnt/data/forgeaip-play/deploy/releases/<sha>                # or /home/coder/projects/ALUMINUM
 AIP_REPO=$R $R/scripts/t26/creative.sh restart-console         # same for survival.sh; the hub: AIP_REPO=$R $R/scripts/t26/console.sh hub
 systemctl --user stop aip-deploy.timer                          # else the next tick moves it forward again; start it when main is fixed
 ```

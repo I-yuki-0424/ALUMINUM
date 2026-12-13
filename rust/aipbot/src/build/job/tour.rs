@@ -352,7 +352,7 @@ impl BuildJob {
         for t in self.tasks.values() {
             let tk = t.get();
             let w = work_of(tk.kind);
-            if w <= 0.0 || self.parked.has(&tk.k) {
+            if w <= 0.0 || (!self.parked.is_empty() && self.parked.has(&tk.k)) {
                 continue;
             }
             if let Some(i) = self.tour.areas.iter().position(|a| a.has(tk.x, tk.y, tk.z)) {

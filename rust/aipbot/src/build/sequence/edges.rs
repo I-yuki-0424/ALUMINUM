@@ -46,6 +46,8 @@ pub struct Model {
     pub free: HashSet<Cell>,
     /// the block entity holds items: a fill step
     pub items: Vec<bool>,
+    /// rule 1 of CIRCUIT-CLASSES-v1 (owner 2026-12-14): (lower, upper) hoppers of a sorter that both have a fill step: lower first
+    pub fill_first: Vec<(Cell, Cell)>,
 }
 
 fn fluid(n: &str) -> bool {
@@ -64,6 +66,7 @@ impl Model {
             derived: HashMap::new(),
             free: HashSet::new(),
             items: Vec::new(),
+            fill_first: Vec::new(),
         };
         let mut blocks: Vec<&crate::work::jobs::blueprint::BpBlock> = bp.blocks.iter().collect();
         blocks.sort_by_key(|b| (b.y, b.x, b.z));
@@ -129,6 +132,11 @@ impl Model {
             m.props.push(p.props.clone());
             m.items.push(items);
         }
+        let fills = |m: &Model, c: Cell| m.at(c).is_some_and(|i| m.items[i as usize]);
+        m.fill_first = crate::circuits::rules::fill_order(bp)
+            .into_iter()
+            .filter(|(lo, up)| fills(&m, *lo) && fills(&m, *up))
+            .collect();
         m
     }
 
@@ -213,7 +221,9 @@ pub mod why {
     pub const CLICK: u8 = 15;
     pub const TEMP: u8 = 16;
     pub const LOGGED: u8 = 17;
-    pub const NAMES: [&str; 18] = [
+    /// rule 1: a sorter's lower hopper filled before its filter (upper hopper)
+    pub const SORTER: u8 = 18;
+    pub const NAMES: [&str; 19] = [
         "-",
         "support",
         "attached",
@@ -232,6 +242,7 @@ pub mod why {
         "click",
         "temp",
         "logged",
+        "sorter",
     ];
 }
 
@@ -511,6 +522,15 @@ pub fn base(m: &Model) -> Graph {
             .find(|k| !holds.contains(&g.place[*k as usize]));
         if let Some(k) = keep {
             g.edge(f, g.place[k as usize], why::KEEP_OPEN);
+        }
+    }
+    // rule 1 (CIRCUIT-CLASSES-v1 section 4): a sorter's lower hopper is filled before its filter
+    for (lo, up) in &m.fill_first {
+        let (Some(a), Some(b)) = (m.at(*lo), m.at(*up)) else {
+            continue;
+        };
+        if let (Some(&fa), Some(&fb)) = (g.fill.get(&a), g.fill.get(&b)) {
+            g.edge(fa, fb, why::SORTER);
         }
     }
     // cells a temporary block may not take: an observer's watched cell, the free neighbours of redstone parts

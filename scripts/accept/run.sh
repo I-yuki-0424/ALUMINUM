@@ -8,6 +8,6 @@ export XDG_RUNTIME_DIR=/run/user/1000 DOCKER_HOST=${DOCKER_HOST:-unix:///run/use
 . "$HOME_/.env"
 SCRIPT=${1:?script}; shift
 EXTRA=(); ARGS=(); for a in "$@"; do case "$a" in --*) ARGS+=("$a");; *=*) EXTRA+=(-e "$a");; *) ARGS+=("$a");; esac; done
-exec docker run --rm --name "live-accept-$N-$$" --network "forgeaip-accept-${N}_net" -v "${REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}":/app:ro -v /home/coder/projects/forge1201-MODED-AIPlayer/node_modules:/app/node_modules:ro -v "$HOME_/out":/out -w /app \
+exec docker run --rm --name "live-accept-$N-$$" --network "forgeaip-accept-${N}_net" -v "${REPO:-/home/coder/projects/ALUMINUM}":/app:ro -v /home/coder/projects/ALUMINUM/node_modules:/app/node_modules:ro -v "$HOME_/out":/out -w /app \
   -e MC_HOST=accept -e RCON_HOST=accept -e RCON_PASSWORD="$RCON_PASSWORD" -e BOT_REGISTRY=auto "${EXTRA[@]}" \
   node@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 node "scripts/accept/$SCRIPT" "${ARGS[@]}"

@@ -6,7 +6,7 @@
 # Reads only GitHub's public refs (git ls-remote) and the history; state in /mnt/data/forgeaip-play/t26/out/ci/trigger.state.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-CI_HOME=${CI_HOME:-/mnt/data/forgeaip-play/t26/out/ci}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
+CI_HOME=${CI_HOME:-/mnt/data/forgeaip-play/t26/out/ci}; URL=https://github.com/I-yuki-0424/ALUMINUM.git
 DEBOUNCE_MIN=${DEBOUNCE_MIN:-30}; GAP_MIN=${GAP_MIN:-60}
 mkdir -p "$CI_HOME"; ST=$CI_HOME/trigger.state; NOW=$(date +%s); H=$(TZ=Asia/Tokyo date +%-H)
 say() { echo "$*"; [ -n "${KVS_RUN_SUMMARY:-}" ] && echo "$*" > "$KVS_RUN_SUMMARY"; return 0; }

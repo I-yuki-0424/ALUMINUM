@@ -16,8 +16,8 @@
 Regenerate (no Node on the VPS; node_modules from the main checkout):
 
 ```bash
-docker run --rm --network none -v "$PWD":/w -v /home/coder/projects/forge1201-MODED-AIPlayer/node_modules:/w/node_modules:ro -w /w node:20-slim node scripts/bot/gen_data.js
-docker run --rm --network none -v "$PWD":/w -v /home/coder/projects/forge1201-MODED-AIPlayer/node_modules:/w/node_modules:ro -w /w node:20-slim node scripts/bot/data_fixtures.js
+docker run --rm --network none -v "$PWD":/w -v /home/coder/projects/ALUMINUM/node_modules:/w/node_modules:ro -w /w node:20-slim node scripts/bot/gen_data.js
+docker run --rm --network none -v "$PWD":/w -v /home/coder/projects/ALUMINUM/node_modules:/w/node_modules:ro -w /w node:20-slim node scripts/bot/data_fixtures.js
 scripts/bot/test.sh        # fmt, clippy -D warnings, cargo test (all of it, the dig grid takes ~25 s)
 ```
 

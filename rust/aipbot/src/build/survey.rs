@@ -166,6 +166,7 @@ fn rail_steps(t: &Target, have: &Have, over: &mut HashMap<usize, Over>) {
 /// `survey(target, bot, {lit})`: `lit` holds the portals (indexes into `Target::portals`) an ignite task was already made for; the caller
 /// keeps it across surveys as JS does with its Set. Err where JS throws (a piston whose facing is no direction, a recipe error).
 pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Result<Survey, String> {
+    let _p = aipcore::prof::span(aipcore::prof::SURVEY);
     let b = (t.bx, t.size);
     let mut tasks = Vec::new();
     let (mut unknown, mut right, mut dynamic) = (0usize, 0usize, 0usize);

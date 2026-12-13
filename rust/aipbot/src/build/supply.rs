@@ -675,9 +675,15 @@ pub async fn shift(h: &Hands, slot: usize) -> Result<(), String> {
     Ok(())
 }
 /// Take n of stack `it` from the open window: the whole stack by shift-click, part of it by a withdraw (only while less than a quarter of
-/// the stack is wanted). Returns the count taken.
-pub async fn take(h: &Hands, it: &Stack, n: f64) -> Result<f64, String> {
-    if n * 4.0 < it.count && it.count > 4.0 {
+/// the stack is wanted; with `exact` (the line executor's kit, FetchOpts::exact) whenever less than the stack is wanted). Returns the
+/// count taken.
+pub async fn take(h: &Hands, it: &Stack, n: f64, exact: bool) -> Result<f64, String> {
+    let part = if exact {
+        n >= 1.0 && n < it.count
+    } else {
+        n * 4.0 < it.count && it.count > 4.0
+    };
+    if part {
         let c0 = get(&h.carried(), &it.name);
         let w = h.within_begin("server: container");
         let r = h.withdraw(it.type_, n);
@@ -841,6 +847,9 @@ pub struct FetchOpts<'a> {
     pub me: String,
     pub cancel: CancelFn,
     pub build: Option<&'a HashSet<String>>,
+    /// take exactly what is wanted (a part of a stack by a withdraw), not whole stacks: the line executor's kit (unit-line.md); off = the
+    /// old builder's trips, unchanged
+    pub exact: bool,
 }
 /// fetch's result: `{ got, short, absent }`.
 #[derive(Clone, Debug, PartialEq)]
@@ -949,7 +958,7 @@ impl Trip<'_> {
                     continue;
                 }
                 if get(&self.want, &it.name) > 0.0 && (!is_shulker(&it.name) || empty_box(&it)) {
-                    let n = take(self.h, &it, get(&self.want, &it.name)).await?;
+                    let n = take(self.h, &it, get(&self.want, &it.name), self.o.exact).await?;
                     self.took(&it.name, n);
                     if !names.contains(&it.name) {
                         names.push(it.name.clone());
@@ -1169,7 +1178,7 @@ pub async fn fetch(
                         continue;
                     }
                     if empty_box(&it) && get(&t.want, &it.name) > 0.0 {
-                        let n = take(h, &it, get(&t.want, &it.name)).await?;
+                        let n = take(h, &it, get(&t.want, &it.name), o.exact).await?;
                         t.took(&it.name, n);
                         continue;
                     }
@@ -1182,7 +1191,7 @@ pub async fn fetch(
                             useful.push((it.slot, it.holds.clone(), score));
                         }
                     } else if get(&t.want, &it.name) > 0.0 {
-                        let n = take(h, &it, get(&t.want, &it.name)).await?;
+                        let n = take(h, &it, get(&t.want, &it.name), o.exact).await?;
                         t.took(&it.name, n);
                     }
                 }

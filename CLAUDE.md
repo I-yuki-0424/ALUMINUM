@@ -100,7 +100,7 @@ The real-world copy's volumes (`forgeaip-real_pristine`, `forgeaip-real_data`) w
 
 ## Boot Protocol
 
-1. Search the knowledge-DB (`search_knowledge` with `path_prefix` `repos/forge1201-MODED-AIPlayer/` and again `LLM-records/`) and run
+1. Search the knowledge-DB (`search_knowledge` with `path_prefix` `repos/ALUMINUM/` and again `LLM-records/`) and run
    `schedule_check`. **Runtime state (tasks, hazards, `smoke_status`, change history) lives there, not in the repo.** Quote values, never
    invent them, report missing ones as missing. The schedule holds the AIPlayer task entries (006-014); a task's memory record is found by
    searching its id.
@@ -349,6 +349,6 @@ Initialises Mineflayer with pathfinder, collectblock, DynamicRegistryInjector an
 - Docs are indexed into the knowledge-DB after each push: keep them accurate, give each doc a specific first heading and a one-sentence opening (`docs/README.md`).
 - Commit format `TASK:<task-id> <type>: <description>`. Commit in coherent units; they reach `main` only through `main-stage` and the gate (OPS-GATE-DEPLOY-v1); local `main` equals `origin/main` when finished.
 - Docs-only tasks do not modify `src/` or `tests/`.
-- Before changing a symbol run scip-neo4j `analyze_change_impact` / `get_symbol_dependencies` / `check_symbol_constraints` with `repo=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer`; use `get_index_status` to confirm the index is active, else read the code.
+- Before changing a symbol run scip-neo4j `analyze_change_impact` / `get_symbol_dependencies` / `check_symbol_constraints` with `repo=https://github.com/I-yuki-0424/ALUMINUM`; use `get_index_status` to confirm the index is active, else read the code.
 - Do not track `node_modules`, build output, logs, runtime `data/*.json`, JDKs. Git LFS: archives only (`docs/LESSONS.md` L1).
 - Security: WebUI/debug WS are unauthenticated and must stay on loopback (L3). Dependency advisories: `TASK-20261030-004`.

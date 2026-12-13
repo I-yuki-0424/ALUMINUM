@@ -1,4 +1,4 @@
-# Working on forge1201-MODED-AIPlayer by hand: branches, builds, gates and what not to break
+# Working on ALUMINUM by hand: branches, builds, gates and what not to break
 
 This page is for people who edit the code themselves, next to the Claude Code sessions that also work here (owner 2026-12-10).
 `CLAUDE.md` holds the full map of the code and every command; this page lists only what a human change has to respect.
@@ -26,7 +26,7 @@ GitHub shows this repo as public. (The VPS-wide `/home/coder/projects/CLAUDE.md`
 - Unmerged history is kept as tags, not branches: `git tag -l 'archive/*'`. These are b2water (tried and rejected; its unit page is
   on the tag), t090-a-ground and t090-r-rails (TASK-090 work superseded by the A0 merge), and two
   old March branches.
-- Do not edit inside the main checkout on the VPS (`/home/coder/projects/forge1201-MODED-AIPlayer`) while a Claude session is working in
+- Do not edit inside the main checkout on the VPS (`/home/coder/projects/ALUMINUM`) while a Claude session is working in
   it. Use your own clone (PC) or your own worktree:
   `git worktree add ../aip-<topic> -b fix/<topic> main`.
 

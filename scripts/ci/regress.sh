@@ -6,7 +6,7 @@
 # before 03:00 is skipped and recorded as skipped. Results: /mnt/data/forgeaip-play/t26/out/ci/ (runs/<id>.json, history.jsonl, report-latest.txt; logs in out/ci-<id>/).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-CI_HOME=${CI_HOME:-/mnt/data/forgeaip-play/t26/out/ci}; SRC=${CI_SRC:-/mnt/data/forgeaip-play/ci/repo}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
+CI_HOME=${CI_HOME:-/mnt/data/forgeaip-play/t26/out/ci}; SRC=${CI_SRC:-/mnt/data/forgeaip-play/ci/repo}; URL=https://github.com/I-yuki-0424/ALUMINUM.git
 SLOT=9; REF=${REF:-origin/main}; LABEL=${LABEL:-}
 mkdir -p "$CI_HOME/runs"
 exec 9>"$CI_HOME/lock"; flock -n 9 || { echo "a CI run is already going" >&2; exit 75; }
