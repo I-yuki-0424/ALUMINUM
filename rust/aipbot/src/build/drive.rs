@@ -187,17 +187,6 @@ pub struct PitWatch {
 
 /// The JS job's fields that only drive.js adds and reads (the `BuildJob` port keeps the job's own; `routes`, `columns`, `depot`, `sites`,
 /// `anchorAt` live in the job's facts, where the planner's rules read them).
-/// One slice of the start-up supply read (`DriveShared::supply_parts`).
-#[derive(Clone, Debug, Default)]
-pub struct SupplyPart {
-    pub sites: Vec<[i32; 3]>,
-    /// the bot reading it now
-    pub reader: Option<String>,
-    /// its read, once done
-    pub read: Option<crate::build::supply::SupplyRead>,
-    /// the bots that read it and got nothing
-    pub tried: Vec<String>,
-}
 #[derive(Default)]
 pub struct DriveShared {
     /// `job.sites` with their last read (`holdsAll`)
@@ -217,9 +206,10 @@ pub struct DriveShared {
     pub recharge_at: f64,
     pub surf_at: OrdMap<String, f64>,
     pub dims: OrdMap<String, String>,
-    /// (TASK-098, unit-waits) the start-up supply read split among the crew: contiguous slices of the supply sites, each read by one bot,
-    /// merged in slice order into the one stock index when every slice is read (empty = no read planned)
-    pub supply_parts: Vec<SupplyPart>,
+    /// `job.supplyTried` (a Set: insertion order)
+    pub supply_tried: Vec<String>,
+    /// `job.supplyReading`: a bot reads the supply now
+    pub supply_reading: Option<String>,
     pub no_fetch_at: f64,
     pub edge_at: f64,
     pub last_trip: OrdMap<String, f64>,
