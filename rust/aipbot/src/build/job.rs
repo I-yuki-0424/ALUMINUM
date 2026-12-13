@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub const REACH: f64 = 4.4;
-pub const WINDOW: i32 = 7;
+pub const WINDOW: i32 = 10;
 pub const MAX_FAILS: f64 = 8.0;
 pub const BATCH: usize = 64;
 pub const ROUNDS: u32 = 3;
