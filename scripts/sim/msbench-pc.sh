@@ -98,7 +98,7 @@ pc_ship "$PCROOT/cap" "$(dirname "$CAPFILE")" "$(basename "$CAPFILE")" || { echo
 # 3. start it on the PC, detached (the ssh session of a 40-minute run is not kept open: polled below)
 { echo "T=$T"; echo "PCDATA=$PCDATA"; echo "NODE_IMG=$NODE_IMG"; echo "THREADS=$THREADS"; echo "CI_CPUS=$CI_CPUS"; echo "BOTS=$BOTS"; echo "GAME_MIN=$GAME_MIN"; echo "CAP=$CAP"
   echo "REGION=$REGION"; echo "MS_VIEW=$MS_VIEW"; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN MS_TAG JUDGE MS_TOOL_VOL; do echo "$v=${!v}"; done; echo "CI_MEM=$CI_MEM"; echo "BENCH_ENV='$BENCH_ENV'"
-  echo "BP=$BPDIR/$(basename "$MS_LITEMATIC")"; echo "FLAT=$FLDIR"; echo "NM=$PCROOT/nm-$NMH/node_modules"; echo "CAPTURE=$PCROOT/cap/$(basename "$CAPFILE")"; } > "$OUT/env"
+  printf 'BP=%q\n' "$BPDIR/$(basename "$MS_LITEMATIC")"; echo "FLAT=$FLDIR"; echo "NM=$PCROOT/nm-$NMH/node_modules"; echo "CAPTURE=$PCROOT/cap/$(basename "$CAPFILE")"; } > "$OUT/env"
 J=$PCDATA/msb/jobs/$JOB
 { echo "cat > $J/env <<'ENV'"; cat "$OUT/env"; echo ENV
   echo "cd $PCDATA/msb/trees/$T; setsid nohup bash scripts/sim/msbench-pc.sh --on-pc $J > $J/outer 2>&1 < /dev/null & echo \$! > $J/pid; sleep 1; echo started"
