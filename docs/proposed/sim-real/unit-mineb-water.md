@@ -52,3 +52,43 @@ move_a (24 lines of `mvmna-32cb`'s plan, in mbw-final on 4361bfe7, whose only di
 - r6: fill blocks short on the first layer (nothing dug yet): a source of fill blocks is needed (dry cells of the unit dug with collect first).
 - The `fill_above` step reports a deferred `missing_item` as `not_confirmed`: the host cannot tell a stock shortage from a placement failure.
 - t4, s010: `too_deep` fills and `unreachable at expert`; t6: the station walk over a 5-deep hole under the floor (fall reflex x94); s015 as in unit-mineb-timeouts.
+
+## Unit mineb-toodeep (2026-12-13, branch mineb-toodeep on main d898fc8b)
+
+Before = sweep `mbw-fix2` (74f2e124; `git diff 74f2e124 d898fc8b -- rust/aipbot` is empty, so it is main's code): 22/30.
+
+### What was found
+
+- **s008 fails on the in-box bridge only.** Its 41 ring pumpkins do not matter: s008 passed in `mbw-fix3` with `tempScanLeft` 41. The one graded
+  defect is the `bridge` block at 143,10,16. The end's terrain pass places it again in every round while it walks from the pit floor to the ring.
+- **t4: water falls into the dug cells from above.** `PIT_TRACE=1` (sweep `mtd-diag`) printed the six neighbours of each cell that "keeps filling".
+  In 26 of 29 cases the cell above (+y) is water. `seal_plan` closes only the four sides, so each seal round fills the cell, the unplug opens it
+  again, and the water comes back. `too_deep` is a side effect, not the cause: it also appears on units that end ok (t4 u1, u3-u9; s010 u32-36).
+  In s010, `too_deep` (column depth 2) and `unreachable` come from the box corner x 15, z 12-14 at y -38..-41. The range check sends those units
+  back after the pit is finished.
+- **r6:** the first layer's lake needs about 300 fill blocks (`left` 277-302) before anything is dug, and nothing supplies them (fetch-item fails).
+  Not addressed.
+- **t6:** 84 of its fall reflexes fire at the same spot, -198.06,-47.84 over a dug lower layer, and u60 never finishes. The stuck snapshots do not
+  cover u60. Not addressed.
+
+### Changes (rust/aipbot/src/work)
+
+1. `pit_job::end`: the movement blocks (bridge, pillar ...) that the terrain pass itself placed strictly inside the box are broken after it.
+   They are found by comparing the in-box movement temps before and after the pass (`new_cells`, unit test `mineb_toodeep_new_cells`). Nothing
+   that was there before the pass is touched. For s016 this is a no-op: its terrain pass placed nothing.
+2. `pit_unit` `fill_above`: a deferred seal (no block left) is reported as `missing_item`, not `not_confirmed`. In `mbw-fix2` only r6 had it (6 times).
+3. Diagnostics only: `PIT_TRACE=1` also prints each failed unit lake fill (reason, detail, position) and the neighbours of a cell that keeps
+   filling. The trace leaves `[det]` unchanged (t4 and s010 hashes are equal with and without it).
+4. Tried and dropped: plugging the water above a cell that keeps filling (`plug_above`, sweep `mtd-c`) gave **21/30**. s002 ended with dirty
+   layers and s011 died of a fall. t4 still stood at 26/62 units at 240 min (the keeps-filling events fell from 29 to 8).
+
+### Sweeps (30 mine_b lines, plan = `mbw-fix2`'s plan.in, equal seeds)
+
+| sweep | commit | passed | failures | game s median |
+|---|---|---|---|---|
+| mbw-fix2 (main) | 74f2e124 | 22/30 | s008 temps+dirty, s010 s015 r6 t4 t6 timeout, s014 fall, s017 lava | 6978 |
+| **mtd-b** | 3d3f1a45 (1+2) | **23/30** | s010 s015 r6 t4 t6 timeout, s014 fall, s017 lava | 6978 |
+| mtd-c | 7c1c8e9d (+ plug_above, dropped) | 21/30 | + s002 dirty, s011 fall, s010 lava | 6977 |
+
+In mtd-b, s008 moves from fail to pass (8656 -> 8136 s). No line changes verdict otherwise. s016 is faster (9048 -> 8194 s); s000, s002,
+s015, q6 and r6 have other `[det]` hashes with the same verdicts and game times within 1 s. The owner's bar (24/30) is **not** reached: one more line is needed.
