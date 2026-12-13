@@ -481,6 +481,7 @@ async fn supply_trip_in(
         me: name.clone(),
         cancel: cf,
         build: Some(&build),
+        exact: dx.crew.job().exact_take.contains(&name),
     };
     let mut s = site_of(dx, sc);
     // (boxSpot's walks: a second mover of this bot with the same rules: the fetch holds the bot's own mover)
