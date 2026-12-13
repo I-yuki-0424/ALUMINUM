@@ -118,6 +118,101 @@ walk failed: no plan (no more cells) 262; no stock: redstone 68, white_concrete 
 
 R4 with one bot is above the old builder; R6 (F/B steps: `not done`, water cells) and every 4-bot line are far below it. Counts are the builder's own `placed`, not judged.
 
+## Third pass (2026-12-14, TASK-20261214-098, branch line-exec-fix): reachable stances, exact kit, R1-R6 x 12 bots A/B
+
+**What changed** (commit f4fb8e68; everything is still opt-in behind `BUILD_PLAN`; the old builder's path is unchanged: `supply::take` keeps
+its whole-stack rule unless `FetchOpts::exact` is set, and only the line executor sets it):
+- **(a) Stances.** The executor now checks a stance with the mover's own route search (`Mover::can_reach`, 20,000 nodes, under the same
+  `strict_travel` rules as the walk) before it walks there. It checks up to `REACH_TRIES` = 4 candidates that click the cell with a face
+  in sight: the plan's stance first, then the scored ones. The first reachable candidate is taken; taking a later one is a **re-pick**,
+  logged as `line: <bot> re-picks the stance of step ...` (the first 40) and counted as `lineRepicks`. When candidates click the cell but
+  none is reachable, the step is skipped without a walk (`lineNoReach`, reason `no reachable stance`). The far-bot fallback also walks
+  only to a reachable stance. With strict travel, cells with no floor are no longer candidates (the mover cannot pillar to them), except
+  a T step's own cell (`jump_place`). Counters: `lineReachChecks` and `lineUnreachable`.
+- **(b) Kit.** `kit::window` takes the run of the next steps that `horizon` fits into the free slots and asks for **exactly** what those
+  steps use, in first-use order. Nothing is topped up to whole stacks, and no kind outside the window is asked for. The fetch takes
+  exactly that: `supply::take(.., exact)` withdraws part of a stack whenever less than the stack is wanted, gated per bot by
+  `job.exact_take`. `BUILD_LINE_STACKS=1` brings back the old whole stacks. Unsecured items stay on the unsecured list, fetched by a
+  later trip in first-use order.
+- Tests: `build_line_kit_window_exact_counts` (exact counts, nothing outside the window). `cargo test --release build_line`: 5 unit tests
+  and `build_line_places_a_small_plan_on_the_simulator` pass (finished in 155 ticks; it was 163).
+
+**Bench:** `msbench-set.sh`, owner's PC, the 12-11 blueprint copy `mainstorage-Original-ver1.litematic`, 12 bots, `GAME_MIN=20`, `CAP=60`,
+judge off. Both arms ran on the same tree (f4fb8e68, a detached worktree) and the same seed (88088). A = `line098-old` (`BUILD_PLAN`
+unset); B = `line098-exec` (`BUILD_PLAN=auto`). Each region was run once. Exit 75 (a run with the same key already on the PC) was run
+again.
+
+```
+A = line098-old   B = line098-exec   (ratio = B / A; rate = placed per bot-minute of game time, steady = after the first placement)
+region bots |  rate A  rate B   ratio | steady A steady B   ratio | startup A startup B | temps/blk A      B | wall A wall B
+R1       12 |    5.94    0.00   0.00x |     6.44     0.00   0.00x |        96       726 |        3.77   0.00 |    232     78
+R2       12 |   12.18    3.53   0.29x |    13.21     4.20   0.32x |        96       128 |        1.18   0.35 |    194    189
+R3       12 |    9.78    3.55   0.36x |    10.83     3.97   0.37x |       128       128 |        1.35   0.16 |    208    239
+R4       12 |    8.22    3.57   0.43x |     8.91     3.74   0.42x |        96        64 |        1.76   0.21 |    280    115
+R5       12 |    5.41    0.00   0.00x |     6.03     0.00   0.00x |       128       616 |        3.35   0.00 |    190     63
+R6       12 |   11.74    3.57   0.30x |    12.75     3.88   0.30x |        96        96 |        0.76   0.21 |    179    453
+geometric mean of B/A rate / steady bots=12: 0.34x / 0.35x over the 4 regions where both placed
+```
+
+The executor's state and game minutes:
+- R1: `finished` at 12.1 minutes, 0 placed.
+- R2: `finished` at 12.3 minutes, 521 placed.
+- R3: `finished` at 18.6 minutes, 792 placed.
+- R4: `finished` at 11.8 minutes, 504 placed.
+- R5: `finished` at 10.3 minutes, 0 placed.
+- R6: `done` at 20.0 minutes, 857 placed.
+
+There is no stall and no wall cap on any region. But `finished` means the queue ran to its end with most steps skipped: it does not mean
+the region was built. The old builder reached `done` (20 game minutes) everywhere, placing 1,298-2,924 blocks.
+
+**Dry-build faults, judged on R3** (executor, `line098-exec-j`, the same seed): 792 placed. Of the wrong cells, 50 hold a block of the
+right kind in a wrong state: `repeater <- repeater` 29 and `note_block <- note_block` 21. All the other wrong cells are `<- air`, i.e.
+cells never placed. R1 was judged too, but the executor placed nothing there (3,020 wrong of 32,832 checked, all unbuilt).
+
+**Executor counters at the end** (R2 / R3 / R5 / R6):
+
+| counter | R2 | R3 | R5 | R6 |
+|---|---|---|---|---|
+| `lineReachChecks` | 3,306 | 5,933 | 72 | 12,412 |
+| `lineUnreachable` | 2,870 | 5,281 | 60 | 11,017 |
+| `lineRepicks` | 29 | 29 | 1 | 47 |
+| `lineNoReach` | 415 | 825 | 13 | 1,188 |
+| `lineNoWay` | 2,377 | 4,289 | 4,624 | 3,082 |
+| `lineNoStock` | 0 | 91 | 2 | 2 |
+| `lineReturned` | 0 | 111 | 0 | 2,921 |
+| `trips` | 13 | 15 | 12 | 39 |
+
+`lineNoStock` fell to 0-91. The second pass on CI-build had 137-441.
+
+**What the table says (measured):**
+1. **The stance fault (a) is now visible and no longer costs walks, but it is not solved.**
+   - The mover's own search finds no route to 87-89 % of the stances that click a cell, so the plan's stances and the good candidates
+     sit where a strict walk cannot go.
+   - The re-picks are mostly floor cells: two up on the plan's work is refused, the ground beside it is taken.
+   - Most skips are cascades: `P/T: nothing around the cell (floating)` makes up 6,000-10,000 of each region's reason table. They come
+     from the first T or P steps whose stance is unreachable.
+2. **R1 and R5 place nothing.**
+   - A bot climbs a T pillar by `jump_place` and then cannot bridge out of its top. The face it needs is under its own feet, and from
+     above, a side face is not in sight.
+   - It stays on the pillar (R5: feet 31 up), and every later step of its area is unreachable or floating.
+   - R1 shows the same chain broken lower down (`T -1,4,10: 3 stances click it, none ... reachable` with the bot beside the pillar).
+   - This is the "Climbing" item below. It is the root, and a dependency order alone does not fix it.
+3. **Trips.** Trips take 30-50 % of bot time at 12 bots (62-97 % for some bots in R1 and R5): one bot at the chests at a time
+   (`at_chest`) and 12 bots in line. With exact counts, the window holds fewer blocks per trip when an item's count is small.
+4. **Seams.** Seam waits reach 36-90 % of a bot's time in R1, where the bots wait for an area that is stuck.
+
+**Decision input for phase 2:** at 12 bots the executor gets 0.34x of the old builder's rate where it places at all, and nothing on
+two of the six regions. Keep the old builder as the default.
+
+The executor needs climbing first, before scale:
+- stances on its own pillar;
+- bridging out of a pillar's top by sneaking to the edge;
+- or the planner emitting only floor-reachable stances, with access built from the ground.
+
+After that, parallel chest access. Shulker kit boxes are still not carried (`kit::split` is unused).
+
+Runs: `$AIP_DATA/t26/out/msbench-set/{line098-old,line098-exec,line098-exec-j}/`.
+
 ## Not done
 
 - **The mover digs plan temporaries (fix first).** Register them under an owner that is not the bot (or as kept) so the mover's rules
@@ -126,7 +221,7 @@ R4 with one bot is above the old builder; R6 (F/B steps: `not done`, water cells
   a bridge out of a pillar's top all need the bot to stand on what it set (the planner's T pillars assume it). The stance search only
   takes cells with a floor (or air cells the mover pillars to, at a cost). This is the main fault: fix it first (stance = the top of the
   plan's own pillar, the mover's jump-place), then the planner's AIPORDER 2 stances. (Not verified as a cause; see the item above.)
-- **Kit boxes.** `kit::split` is tested, but the executor carries no shulker boxes and does not set one down beside the stance; the kit is
+- **Kit boxes.** (Still open after the third pass: the kit is now exact counts, `kit::window`.) `kit::split` is tested, but the executor carries no shulker boxes and does not set one down beside the stance; the kit is
   the pack only (`kit::horizon`).
 - **Stock misses.** Items the trip did not bring (`lineNoStock`: CI-build oak_sign, scaffolding, sticky_piston, sand) are not looked into.
 - **B and F steps** (water, container contents) are recorded as `lineNotDone`. Rails (R/Q) are placed as plain `rail`.
