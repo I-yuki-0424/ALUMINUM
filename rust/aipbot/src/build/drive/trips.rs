@@ -466,9 +466,7 @@ fn trip_bill(dx: &Dx, need: &Counts, back: &[String]) -> Counts {
     let skip = |it: &str| held.as_ref().is_some_and(|h| !h.contains(it));
     let first: Vec<(String, f64)> = need.to_vec();
     // (limiter 1) none of the kinds this trip put back
-    let mut it = upcoming_of(dx)
-        .into_iter()
-        .filter(|e| !back.contains(&e.0));
+    let mut it = upcoming_of(dx).into_iter().filter(|e| !back.contains(&e.0));
     pure::pack_bill(&first, &mut it, &have, &stack, slots, &skip)
 }
 
