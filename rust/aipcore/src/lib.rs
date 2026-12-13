@@ -24,6 +24,7 @@ pub mod menu;
 pub mod mirror;
 pub mod nav;
 pub mod physics;
+pub mod prof;
 pub mod route;
 pub mod stack;
 pub mod walk;

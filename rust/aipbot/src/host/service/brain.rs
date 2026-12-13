@@ -916,9 +916,11 @@ impl Brain for SvcBrain {
         // the JS resumes a command after the tick's position update and after each batch of packets: one resume per pass, with the
         // event-loop turns it asks for
         if let Some((_, t)) = self.task.as_mut() {
+            let _p = aipcore::prof::span(aipcore::prof::RUN_TURNS);
             t.run_turns(bot, 64);
         }
         self.finish_if_done();
+        let _p = aipcore::prof::span(aipcore::prof::SNAPSHOT);
         self.snapshot(bot, at);
     }
 }

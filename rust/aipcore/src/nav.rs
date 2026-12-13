@@ -980,6 +980,7 @@ impl<W: World, R: Rules> Search<W, R> {
 
     /// Run one slice: until `slice` more expansions are done (returns Some(expanded) like the generator's yield) or the search ends (None).
     pub fn step(&mut self) -> Option<f64> {
+        let _p = crate::prof::span(crate::prof::NAV_SEARCH);
         if self.result.is_some() {
             return None;
         }
