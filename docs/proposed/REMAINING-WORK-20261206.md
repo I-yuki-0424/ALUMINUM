@@ -267,7 +267,7 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 
 ### B2 Bring the rates to the required values
 
-**Superseded 2026-12-12 by `PLAN-20261212.md` section 6** (decision A: each test at about 80 % and a run that gets through to the end; the required values below no longer apply and mine_b is not chased).
+**Superseded 2026-12-12 by `PLAN-20261212.md` section 6** (decision A: each test at about 80 % and a run that gets through to the end; the required values below no longer apply and mine_b is not chased). Update 2026-12-13: mine_b 24/30 = 80 % on the Rust server (`sim-real/unit-mineb-water.md`); left for B2: the single real run. Builder state: `PLAN-20261212.md` section 8.
 
 - **Overview:** acceptance since 2026-12-11 (owner): every T26 test runs end to end and reaches >= 80 % on an equal-seed Rust-server sweep, then the
   one real run agrees; what fails beyond that is a known issue (the earlier targets, move_a 100 %, move_b 80 %, mine_a 90 %, mine_b 100 %, place_a 100 %, place_b 100 %, are dropped). Known open causes:
