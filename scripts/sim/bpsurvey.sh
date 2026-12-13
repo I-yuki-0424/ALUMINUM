@@ -14,7 +14,7 @@
 #      ONLY=<regex> only the files whose path (relative to DIR) matches; EXCLUDE=<regex> not those (e.g. EXCLUDE='^main-storage/');
 #      MS_SRC=$AIP_DATA/simci/repo-bpsurvey the VPS runs' own bench clone (msbench.sh MS_SRC: cloned from this checkout's repository, so an old clone's `origin` is never used); NO_BUILD=1 load and dry build only; AIPBOT=<binary> (default rust/aipbot/bin/aipbot, scripts/bot/ensure.sh builds it);
 #      DRY_S=600 time limit of each dry-build step (s); CAP_MAX=200 wall-minute cap of one build.
-# --table LABEL prints the results as an aligned table (and the class counts).
+# --table LABEL prints the results as an aligned table (and the class counts); --reclass LABEL recomputes every verdict from the run dirs (scripts/sim/bp_verdict.py).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$HERE/scripts/env.sh"
@@ -34,6 +34,21 @@ print()
 for k, n in collections.Counter(r[11] for r in rows).most_common(): print(f'{k}: {n}')
 PY
   exit 0
+fi
+
+# --reclass LABEL: the verdicts again from what every run left (bp_verdict.py), results.tsv rewritten; no build runs
+if [ "${1:-}" = --reclass ]; then
+  O=$ROOT/${2:-?}; [ -f "$O/results.tsv" ] || { echo "bpsurvey: no $O/results.tsv" >&2; exit 2; }
+  head -n 1 "$O/results.tsv" > "$O/results.new"
+  for r in "$O"/runs/*/; do
+    [ -f "$r/result.tsv" ] || continue
+    # runs of before meta.json: rebuilt from their old line (static exit: 1 for a load error, else 0)
+    [ -f "$r/meta.json" ] || python3 -I -c 'import json,sys; f=open(sys.argv[1]).read().rstrip("\n").split("\t"); json.dump(dict(file=f[0], blocks=int(f[1]), box=f[2], bots=int(f[3]), static_rc=1 if f[11] == "load_error" else 0, dry=f[10], on=f[13], log=f[14] if f[14] != "-" else "", cap=0), open(sys.argv[2], "w"))' "$r/result.tsv" "$r/meta.json"
+    python3 -I "$HERE/scripts/sim/bp_verdict.py" "$r" > "$r/result.tsv.new" && mv "$r/result.tsv.new" "$r/result.tsv"
+    # only the runs whose line is in results.tsv (a FORCE rerun leaves the old run dir of another key out)
+    awk -F'\t' -v f="$(cut -f1 "$r/result.tsv")" '$1 == f {x = 1} END {exit !x}' "$O/results.tsv" && cat "$r/result.tsv" >> "$O/results.new"
+  done
+  mv "$O/results.new" "$O/results.tsv"; exec "$0" --table "$2"
 fi
 
 DIR=${1:-}; LABEL=${2:-}
@@ -95,56 +110,10 @@ survey_one() {
     rline=$(grep '^MSBENCH ' "$R/line.txt" | tail -1)
     [ -n "$rlog" ] && [ -f "$rlog" ] && cp "$rlog" "$R/build.log"
   fi
-  # (4) the verdict
-  python3 -I - "$R" "$rel" "$blocks" "$box" "$bots" "$src" "$dry" "$rc" "$ON" "$rlog" "$rline" <<'PY' > "$R/result.tsv"
-import json, os, re, sys
-R, rel, blocks, box, bots, src, dry, rc, on, rlog, rline = sys.argv[1:12]
-def rd(p):
-    try: return open(os.path.join(R, p), errors='replace').read()
-    except OSError: return ''
-static, log = rd('static.txt'), rd('build.log')
-m = lambda pat, s, g=1, d=None: (lambda x: x.group(g) if x else d)(re.search(pat, s, re.M))
-state = judged = wrong = contents = gmin = bpm = '-'; cls, ev = None, ''
-if src != '0':
-    cls = 'load_error' if re.search(r'bad size|not a litematic|region .*:|NBT|enclosing box', static) else 'plan_fault'
-    ev = (static.strip().splitlines() or ['static: exit ' + src])[-1][:200]
-elif rline or log:
-    kv = dict(x.split('=', 1) for x in rline.split()[1:] if '=' in x)
-    gmin, bpm = kv.get('game_min', '-'), kv.get('rate', '-')
-    tstate = m(r'^\[build_(?:t|ci)[^\]]*\] (?:PASS|FAIL) .*?"state":"(\w+)"', log)
-    early = m(r'^\[early\] state=(\w+)', log)
-    state = early or ('finished' if tstate == 'finished' else kv.get('state', tstate or 'none'))
-    jm = re.search(r'^\[judge\] (\d+) cells checked; WRONG (\d+) (\{[^}]*\})', log, re.M)
-    if jm: judged, wrong = jm.group(1), jm.group(2)
-    sm = re.search(r'^\[judge\] stacks: right (\d+)/(\d+)', log, re.M)
-    contents = f'{sm.group(1)}/{sm.group(2)}' if sm else ('0/0' if jm else '-')
-    left = m(r'^\[left\] \d+ tasks: (.*)$', log, d='')
-    crash = m(r'^(\[work\] error.*|.*panicked at.*|.*bot host exited.*|Error: .*)$', log)
-    wby = jm.group(3) if jm else ''
-    if not jm:
-        cls = 'timeout' if kv.get('state') == 'capped' and not crash else 'harness_error'
-        ev = (crash or (rd('err.txt').strip().splitlines() or ['no judge line'])[-1])[:200]
-    else:
-        c_ok = not sm or sm.group(1) == sm.group(2)
-        if state == 'finished' and wrong == '0' and c_ok: cls, ev = 'built', f'judge: {judged} cells right' + (f', stacks {contents}' if sm else '')
-        elif state == 'finished' and wrong == '0': cls, ev = 'contents_wrong', (m(r'^  stack (.*)$', log) or f'stacks {contents}')
-        else:
-            why = left.lower()
-            if re.search(r'stock|no item|not in the (pack|kit|chest)|missing item|supply', why): cls = 'out_of_stock'
-            elif re.search(r'unplace|orient|no click|state', why): cls = 'unplaceable_state'
-            elif re.search(r'unreach|no stance|no way|no path|reach', why): cls = 'unreachable'
-            elif state == 'stalled': cls = 'stall'
-            elif state in ('done', 'capped', 'below', 'ended'): cls = 'timeout'
-            elif re.search(r'piston|observer|moving_piston|redstone|repeater|comparator', wby) and state == 'finished': cls = 'circuit_fired'
-            else: cls = 'wrong_cells'
-            ev = f'state={state} wrong={wrong} {wby[:90]} left {left[:80]}'
-elif os.environ.get('NO_BUILD') == '1':
-    cls, ev = 'dry_only', 'NO_BUILD=1'
-else:
-    cls, ev = 'harness_error', (rd('err.txt').strip().splitlines() or ['no build ran'])[-1][:200]
-ev = re.sub(r'\s+', ' ', ev).replace('\t', ' ')
-print('\t'.join([rel, blocks, box or '-', bots, state, judged, wrong, contents, gmin, bpm, dry, cls, ev, on, rlog or '-']))
-PY
+  # (4) the verdict (scripts/sim/bp_verdict.py: the classes are documented there)
+  python3 -I -c 'import json,sys; a=sys.argv[1:]; json.dump(dict(file=a[0], blocks=int(a[1]), box=a[2], bots=int(a[3]), static_rc=int(a[4]), dry=a[5], msbench_rc=a[6], on=a[7], log=a[8], cap=int(a[9])), open(a[10], "w"))' \
+    "$rel" "$blocks" "$box" "$bots" "$src" "$dry" "$rc" "$ON" "$rlog" "$cap" "$R/meta.json"
+  python3 -I "$HERE/scripts/sim/bp_verdict.py" "$R" > "$R/result.tsv"
   # append under a lock (FORCE=1: the old line goes)
   ( flock 9
     if [ "${FORCE:-0}" = 1 ]; then awk -F'\t' -v f="$rel" '$1 != f' "$RES" > "$RES.tmp" && mv "$RES.tmp" "$RES"; fi
