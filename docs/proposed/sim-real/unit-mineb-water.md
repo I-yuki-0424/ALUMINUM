@@ -92,3 +92,15 @@ Before = sweep `mbw-fix2` (74f2e124; `git diff 74f2e124 d898fc8b -- rust/aipbot`
 
 In mtd-b, s008 moves from fail to pass (8656 -> 8136 s). No line changes verdict otherwise. s016 is faster (9048 -> 8194 s); s000, s002,
 s015, q6 and r6 have other `[det]` hashes with the same verdicts and game times within 1 s. The owner's bar (24/30) is **not** reached: one more line is needed.
+
+move_a and mine_a on 45ff25bb (= 3d3f1a45 + trace; sweep `mtd-mvmna`, the 60 lines of `mvmna-32cb`'s plan.in, CAP=45):
+- move_a: 97/120, all 30 `[det]` hashes equal to `mvmna-32cb`.
+- mine_a: 108/120. Every line passes as many trials as in `mvmna-32cb` / `mfix2-9d9b`, and 27 of 30 hashes are equal. a1, a3 and a6 differ,
+  as unit-mineb-timeouts already saw between sweeps.
+
+### Open after this unit
+
+- t4: water from the cell above. A real remedy must find the column's horizontal source and close it there (in the ring at the column's top);
+  plugging inside the box did not converge.
+- r6: a source of fill blocks for a first-layer lake. t6: the walk at the bottom over the dug lower layer (u60, reflex fall x84).
+- s010: the box corner x 15, z 12-14 left at y -31..-41 and sent back after the finish. s015, s014 (fall), s017 (lava) as before.
