@@ -26,6 +26,10 @@ use std::sync::Arc;
 
 pub const REACH: f64 = 4.4;
 pub const WINDOW: i32 = 7;
+/// (unit limit-2) the window for a crew of CREW_WINDOW_MIN bots or more: more ready work per tour area, so larger claims do not run
+/// their areas dry (main storage, 12 bots: +34 % with the seed change); with 4 bots it cost up to 25 % in the regions, so small crews keep WINDOW
+pub const WINDOW_CREW: i32 = 10;
+pub const CREW_WINDOW_MIN: usize = 8;
 pub const MAX_FAILS: f64 = 8.0;
 pub const BATCH: usize = 64;
 pub const ROUNDS: u32 = 3;
@@ -628,6 +632,26 @@ pub struct PStat {
     pub no_way: f64,
 }
 
+/// Limiter 2's diagnostic (unit limit-2, `CLAIM_DIAG=1`): why the doable cells in reach of a claim's chosen stance are not in its batch.
+#[derive(Clone, Debug, Default)]
+pub struct L2Stat {
+    pub at: f64,
+    pub n: f64,
+    pub reach: f64,
+    pub batch: f64,
+    /// clickable once the batch stands, yet left out by `widen` (height cap, order with the batch, BATCH, its 11x10x11 box)
+    pub chain: f64,
+    /// no block on any of the six sides, batch included
+    pub noface: f64,
+    /// a recipe with a room the stance or a body blocks, or no recipe
+    pub room: f64,
+    /// a side to click against, no click from the stance: eye within 3.5 of the cell / beyond
+    pub noclick_near: f64,
+    pub noclick_far: f64,
+    /// not a place task
+    pub other: f64,
+}
+
 /// One build (job.js `BuildJob`).
 pub struct BuildJob {
     pub t: Arc<Target>,
@@ -717,6 +741,7 @@ pub struct BuildJob {
     pub nothing_why: Option<String>,
     pub last_claim_info: Option<String>,
     pub pstat: Option<PStat>,
+    pub l2: L2Stat,
     probe_log: OrdMap<String, Vec<f64>>,
     pub probes: OrdMap<String, Vec<Cell>>,
     pub pocketed: OrdMap<String, ()>,
@@ -887,6 +912,7 @@ impl BuildJob {
             nothing_why: None,
             last_claim_info: None,
             pstat: None,
+            l2: L2Stat::default(),
             probe_log: OrdMap::new(),
             probes: OrdMap::new(),
             pocketed: OrdMap::new(),
@@ -1004,10 +1030,20 @@ impl BuildJob {
             }
         }
         self.bots.set(name.to_string(), r);
+        self.crew_window();
     }
     pub fn bot_del(&mut self, name: &str) {
         self.f.bots.remove(name);
         self.bots.delete(&name.to_string());
+        self.crew_window();
+    }
+    /// (unit limit-2) the place window follows the crew size: WINDOW_CREW from CREW_WINDOW_MIN bots on, else WINDOW.
+    fn crew_window(&mut self) {
+        self.o.window = if self.bots.len() >= CREW_WINDOW_MIN {
+            WINDOW_CREW
+        } else {
+            WINDOW
+        };
     }
     fn push_bucket(&mut self, tr: &TaskRef) {
         let bk = {
