@@ -151,17 +151,19 @@ pub fn fetch_script(detail: &Json) -> Option<Json> {
     .ok()
 }
 
-/// Unit mineb-last: the pit's `missing_item` script. A fill or seal short of blocks (`tried` holds cobblestone) that no container gives
+/// Unit mineb-last: the pit's `missing_item` script. A fill or seal short of blocks (`tried` holds cobblestone) before any unit of the job
+/// was dug (`fresh`) that no container gives
 /// quarries them: low-value blocks dug from the natural terrain near the bot, outside the box and its rim (the script's `quarry` step,
 /// a remedy of the job's router, never inside the atomic fill). T26 mine_b real-mnb-r6: a first-layer lake needs ~300 blocks before
 /// anything is dug, and nothing gave them.
 pub fn pit_fetch_script(detail: &Json) -> Option<Json> {
     let sc = fetch_script(detail)?;
-    let fill = detail
-        .get("tried")
-        .items()
-        .iter()
-        .any(|v| v.str() == Some("cobblestone"));
+    let fill = detail.get("fresh").bool() == Some(true)
+        && detail
+            .get("tried")
+            .items()
+            .iter()
+            .any(|v| v.str() == Some("cobblestone"));
     if !fill {
         return Some(sc);
     }
@@ -2759,15 +2761,19 @@ mod tests {
     /// Unit mineb-last: a fill shortage (cobblestone tried) quarries before it fails; another shortage is fetch_script's.
     #[test]
     fn mineb_last_fill_shortage_quarries() {
-        let d =
-            Json::parse(r#"{"why":"no block to seal water with","tried":["cobblestone","dirt"]}"#)
-                .unwrap_or(Json::Null);
+        let d = Json::parse(
+            r#"{"why":"no block to seal water with","fresh":true,"tried":["cobblestone","dirt"]}"#,
+        )
+        .unwrap_or(Json::Null);
         let sc = pit_fetch_script(&d).unwrap_or(Json::Null);
         let st = sc.get("steps").items();
         assert_eq!(st.len(), 8);
         assert_eq!(st[4].get("quarry").get("count").int(), Some(128));
         assert_eq!(st[7].get("return").str(), Some("fail"));
         let d = Json::parse(r#"{"item":"torch"}"#).unwrap_or(Json::Null);
+        assert_eq!(pit_fetch_script(&d), fetch_script(&d));
+        // once a unit was dug the stock comes from the dig: no quarry
+        let d = Json::parse(r#"{"tried":["cobblestone","dirt"]}"#).unwrap_or(Json::Null);
         assert_eq!(pit_fetch_script(&d), fetch_script(&d));
     }
 }
