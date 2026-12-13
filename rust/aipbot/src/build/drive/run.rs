@@ -110,9 +110,11 @@ fn progress(dx: &Dx) {
 }
 
 async fn settle(dx: &Dx, mv: &mut Mover<DriveHooks>, next: Option<Cell>, label: &str) {
+    let t0 = dx.now();
     let w = dx.pz_begin("release");
     release(dx, mv, &dx.cancel, next, label).await;
     dx.pz_end(w);
+    dx.time_since("settle", t0);
 }
 
 /// The deaths the pump saw: the report with the mover's last moves, and the mover's own blocks forgotten.
@@ -209,6 +211,12 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
     let mut idle: u64 = 0;
     let mut chain: Option<Prev> = None;
     progress(dx);
+    {
+        // (diagnostics, unit loadcurve) the game time from the job's start to this bot's first turn of the loop
+        let mut job = dx.crew.job();
+        let j = job.ms() - job.started;
+        time_add(&mut job, "join", j);
+    }
     while !dx.is(&dx.cancel) {
         deaths(dx, mv);
         let now = dx.now();
@@ -228,7 +236,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 "nothing done for {} min",
                 js::num_str(aipcore::jsmath::round((dx.now() - pa) / 60000.0))
             );
+            let t0 = dx.now();
             evacuate(dx, mv, &dx.cancel, &why).await;
+            dx.time_since("evacuate", t0);
             progress(dx);
             continue;
         }
@@ -282,8 +292,10 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 if iw && now - sa > 3000.0 {
                     dx.crew.ds().surf_at.set(name.clone(), now);
                     dx.say(&format!("{name}: air {}: to the surface", js::num_str(ox)));
+                    let t0 = dx.now();
                     mv.surface(&dx.cancel.c).await;
                     dx.sleep(300.0, "other: drive sleep").await;
+                    dx.time_since("surface", t0);
                     continue;
                 }
             }
@@ -309,11 +321,14 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 (ds.supply_reading.clone(), tried_me, untried)
             };
             if reading.is_none() && tried_me && untried {
+                let t0 = dx.now();
                 dx.sleep(500.0, "wait: another bot reads the supply").await;
+                dx.time_since("supply_wait", t0);
                 continue;
             }
             if reading.is_none() {
                 settle(dx, mv, None, "supply read").await;
+                let t0 = dx.now();
                 {
                     let mut ds = dx.crew.ds();
                     if !ds.supply_tried.contains(&name) {
@@ -389,8 +404,11 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     drop(job);
                     dx.crew.ds().supply_reading = None;
                 }
+                dx.time_since("supply_read", t0);
             }
+            let t0 = dx.now();
             dx.sleep(200.0, "wait: the supply read").await;
+            dx.time_since("supply_wait", t0);
             continue;
         }
         let (nether, has_bed, has_anchor) = {
@@ -408,7 +426,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
         if !nether && has_bed && !spawn_set && !busy && now - tried > 120000.0 {
             dx.crew.ds().anchor_try.set(name.clone(), now);
             settle(dx, mv, None, "bed").await;
+            let t0 = dx.now();
             bed_spawn(dx, mv, &dx.cancel).await;
+            dx.time_since("spawn", t0);
         }
         {
             let (bx, sz) = {
@@ -454,7 +474,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                         js::num_str(charges(dx, a))
                     ));
                     settle(dx, mv, None, "anchor").await;
+                    let t0 = dx.now();
                     anchor(dx, mv, &dx.cancel).await;
+                    dx.time_since("spawn", t0);
                 }
             }
         }
@@ -466,18 +488,25 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             if nether && has_anchor && !spawn_set && !busy && now - tried > 120000.0 {
                 dx.crew.ds().anchor_try.set(name.clone(), now);
                 settle(dx, mv, None, "anchor").await;
+                let t0 = dx.now();
                 anchor(dx, mv, &dx.cancel).await;
+                dx.time_since("spawn", t0);
             }
         }
         if dx.crew.ds().drops.iter().any(|d| !d.done) {
+            let t0 = dx.now();
             super::ground::recover_drops(dx, mv, &dx.cancel).await;
+            dx.time_since("ground", t0);
         }
         {
             let now = dx.now();
             let ga = dx.crew.ds().ground_at.get(&name).copied().unwrap_or(0.0);
             if dx.crew.job().stage != Stage::Survey && now - ga > 10000.0 {
                 dx.crew.ds().ground_at.set(name.clone(), now);
-                if super::ground::recover_ground(dx, mv, &dx.cancel).await {
+                let t0 = dx.now();
+                let r = super::ground::recover_ground(dx, mv, &dx.cancel).await;
+                dx.time_since("ground", t0);
+                if r {
                     continue;
                 }
             }
@@ -490,8 +519,10 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     && job.survey_at > 0.0
                     && job.ms() - job.survey_at < 5000.0
             };
+            let t0 = dx.now();
             if recent {
                 dx.sleep(1000.0, "wait: cells not loaded").await;
+                dx.time_since("survey", t0);
                 continue;
             }
             let w = dx.pz_begin("cpu: survey");
@@ -503,6 +534,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             if dx.crew.job().stage == Stage::Survey {
                 dx.sleep(1000.0, "wait: cells not loaded").await;
             }
+            dx.time_since("survey", t0);
             continue;
         }
         if let Some(pw) = &o.pit_work {
@@ -516,9 +548,11 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 let kit = needs_for(dx, &Counts::new());
                 if kit.is_empty() {
                     settle(dx, mv, None, "pit").await;
+                    let t0 = dx.now();
                     let w = dx.pz_begin("pit");
                     let r = clear_by_pit(dx, &**pw).await;
                     dx.pz_end(w);
+                    dx.time_since("pit", t0);
                     if r.as_deref()
                         .is_some_and(|e| e == "died" || e == "disconnected")
                     {
@@ -529,7 +563,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 }
                 let lt = dx.crew.ds().last_trip.get(&name).copied();
                 if lt.is_some_and(|t| dx.now() - t < 60000.0) {
+                    let t0 = dx.now();
                     dx.sleep(3000.0, "wait: tools and blocks for the pit").await;
+                    dx.time_since("pit", t0);
                     continue;
                 }
             }
@@ -642,6 +678,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             );
         }
         if let Some(pool) = dx.crew.pool.clone() {
+            let t0 = dx.now();
             let w = dx.pz_begin("wait: hand-over (giver)");
             let pcx = PoolCx::new(dx);
             let cf = dx.cancel_fn(&dx.cancel);
@@ -656,6 +693,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             )
             .await;
             dx.pz_end(w);
+            dx.time_since("handover", t0);
             let (st, _) = lk(&pool).status();
             stat_set(
                 &mut dx.crew.job(),
@@ -694,7 +732,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             }
         }
         if dx.crew.job().pit_phase.as_ref().is_some_and(|p| !p.done) {
+            let t0 = dx.now();
             dx.sleep(2000.0, "wait: the pit clears the site").await;
+            dx.time_since("pit", t0);
             continue;
         }
         let have = dx.hands.carried();
@@ -750,8 +790,10 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             if let Some(col) = super::column::due(dx) {
                 settle(dx, mv, None, "column").await;
                 let w = dx.pz_begin("work");
+                let t0 = dx.now();
                 let n = super::column::raise(dx, mv, col, &dx.cancel).await;
                 dx.pz_end(w);
+                dx.time_since("column", t0);
                 if n > 0 {
                     progress(dx);
                 }
@@ -777,6 +819,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
         };
         settle(dx, mv, next, label).await;
         if let Some(Claim::MoveOff) = &cl {
+            let t0 = dx.now();
             let f = B::feet(&dx.io.bot());
             let digs: HashSet<Cell> = {
                 let job = dx.crew.job();
@@ -811,6 +854,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 dx.pz_failed("no way off the cell");
                 dx.sleep(500.0, "retry: no way off the cell").await;
             }
+            dx.time_since("moveoff", t0);
             continue;
         }
         {
@@ -911,7 +955,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             } else {
                 // (no item is hidden from the claim for a while: the stock index says what is out. A trip that brought nothing, for a
                 // turn at the chest it did not get or a box another bot held, is asked again after a breath)
+                let t0 = dx.now();
                 dx.sleep(1000.0, "retry: the trip brought nothing").await;
+                dx.time_since("trip_retry", t0);
             }
             continue;
         }
@@ -934,7 +980,10 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     "{name}: nothing to do in the {} cells it can reach: out of the pocket",
                     cells.len()
                 ));
-                if !escape(dx, mv, &dx.cancel, Some(cells.clone())).await {
+                let t0 = dx.now();
+                let ok = escape(dx, mv, &dx.cancel, Some(cells.clone())).await;
+                dx.time_since("escape", t0);
+                if !ok {
                     let now = dx.now();
                     dx.crew.ds().pocket_back.set(name.clone(), now + 120000.0);
                     let e = super::out::edge_of(mv, &cells);
