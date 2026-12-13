@@ -45,7 +45,8 @@ fn claim_diag() -> bool {
 /// Stances whose batches are built and compared per seed (the first with a way to the seed was taken before).
 const EVAL: usize = 4;
 
-/// (unit limit-2) a place claim of this many cells or fewer waits for the later seeds' stances: a larger batch among them is taken first.
+/// (unit limit-2) a place claim of this many cells or fewer waits for the later seeds' stances: a larger batch among them is taken first
+/// (crews of `CREW_WINDOW_MIN` bots or more only).
 const SMALL_BATCH: usize = 2;
 
 /// `w.replace(/ \d.*$/, '')`.
@@ -1039,6 +1040,8 @@ impl BuildJob {
         let mut oi = 0usize;
         let mut small: Option<(usize, TaskRef)> = None;
         let mut forced = false;
+        // (only for a crew: with 4 bots it cost 11 % in the water region R6, with 12 it is what lets the crew window pay)
+        let crew = self.bots.len() >= super::CREW_WINDOW_MIN;
         loop {
             let seed_r = if oi < seeds.len() {
                 oi += 1;
@@ -1599,6 +1602,7 @@ impl BuildJob {
                 continue;
             };
             if !forced
+                && crew
                 && seed.kind == Kind::Place
                 && best.batch.len() <= SMALL_BATCH
                 && oi < seeds.len()
