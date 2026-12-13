@@ -1101,10 +1101,20 @@ impl BuildJob {
         let g = &self.t.contents[gi];
         let mut t = Task::new(g.k.clone(), Kind::Contents, g.i as i64, [g.x, g.y, g.z]);
         t.goal = Some(gi);
-        if g.closed {
+        if self.early_goal(gi) {
             t.stage_as = Some(Stage::Place);
         }
         t
+    }
+    /// A goal set in the Place stage: a closed container's, or (rule 1) the lower hopper's of a closed sorter filter, which must be set
+    /// before that filter and so cannot wait for the Late stage the filter's sealing neighbour never lets come.
+    pub fn early_goal(&self, gi: usize) -> bool {
+        self.t.contents[gi].closed
+            || self
+                .t
+                .contents_first
+                .iter()
+                .any(|(up, first)| self.t.contents[*up].closed && first.contains(&gi))
     }
     /// `_contentsAfter(tk)`.
     pub fn contents_after(&mut self, tk: &Task) {
@@ -1113,7 +1123,7 @@ impl BuildJob {
         };
         for gi in gs {
             let g = &self.t.contents[gi];
-            if !g.closed
+            if !self.early_goal(gi)
                 || self.contents_done.contains(&g.k)
                 || self.has_task(&g.k)
                 || self.parked.has(&g.k)
@@ -1166,6 +1176,23 @@ impl BuildJob {
         } else {
             1.0
         }
+    }
+    /// Rule 1 (CIRCUIT-CLASSES-v1 section 4): the goals that must be done before goal `gi` (a sorter's lower hopper before its filter)
+    /// and are not yet: not in `contents_done` and not `done_now` (set in this batch, not yet reported).
+    pub fn contents_first_open(&self, gi: usize, done_now: &dyn Fn(&str) -> bool) -> Vec<usize> {
+        self.t
+            .contents_first
+            .get(&gi)
+            .map(|v| {
+                v.iter()
+                    .copied()
+                    .filter(|&p| {
+                        let k = &self.t.contents[p].k;
+                        !self.contents_done.contains(k) && !done_now(k)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
     /// `_closedGoals(tk)`: indexes into `t.contents`.
     pub fn closed_goals(&self, tk: &Task) -> Vec<usize> {

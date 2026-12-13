@@ -29,7 +29,7 @@ pub struct Report {
     pub steps: usize,
     /// blueprint cells judged
     pub cells: usize,
-    /// faulty cells by kind, each cell once (by its first fault; kinds: Disturbed Spill Outside Refused Final NoClick TempLeft)
+    /// faulty cells by kind, each cell once (by its first fault; kinds: Disturbed Spill Outside Refused Final NoClick TempLeft FillOrder)
     pub faults: BTreeMap<String, usize>,
     /// faulty cells per area
     pub per_area: BTreeMap<u16, usize>,
@@ -194,6 +194,15 @@ pub fn replay(
     let areas = cell_areas(p);
     let mut rep = Report::default();
     let mut by_step: Vec<u16> = Vec::with_capacity(seq.len() + 1);
+    // rule 1: the upper hopper of a sorter filled while its lower one (filled by this sequence) is not yet: a FillOrder fault
+    let first: HashMap<Cell, Cell> = m.fill_first.iter().map(|(lo, up)| (*up, *lo)).collect();
+    let fills_here: HashSet<Cell> = seq
+        .iter()
+        .map(|&(a, i)| &p.areas[a as usize][i as usize])
+        .filter(|st| st.kind == 'F')
+        .map(|st| st.c)
+        .collect();
+    let mut filled: HashSet<Cell> = HashSet::new();
     // VERIFY_SLOW=ms: print every step that took at least that long, with its server ticks (profiling only: wall time)
     let slow: Option<usize> = std::env::var("VERIFY_SLOW")
         .ok()
@@ -279,6 +288,32 @@ pub fn replay(
             _ => {
                 rep.fills += 1;
                 dry.step += 1;
+                if st.kind == 'F' {
+                    if let Some(lo) = first.get(&st.c) {
+                        if fills_here.contains(lo)
+                            && !filled.contains(lo)
+                            && judge.is_none_or(|j| j == a)
+                        {
+                            rep.record(
+                                st.c,
+                                Rec {
+                                    kind: "FillOrder".into(),
+                                    area: a,
+                                    key: "FillOrder hopper".into(),
+                                    line: format!(
+                                        "{a}\t{i}\t{}\t{}\t{}\tFillOrder\thopper\tlower {lo:?} not filled\t-",
+                                        st.c[0], st.c[1], st.c[2]
+                                    ),
+                                    text: format!(
+                                        "area {a} step {i} F{:?} FillOrder: the sorter's filter before its lower hopper {lo:?}",
+                                        st.c
+                                    ),
+                                },
+                            );
+                        }
+                    }
+                    filled.insert(st.c);
+                }
             }
         }
         dry.min_ticks = 0;
