@@ -415,6 +415,12 @@ impl MoverHooks for DriveHooks {
     fn on_route_done(&mut self, _bot: &Bot) {
         self.job().f.routes.remove(&self.name);
     }
+    fn on_moves(&mut self, _bot: &Bot, add: &[(&'static str, f64)]) {
+        let mut job = self.job();
+        for (k, v) in add {
+            super::stat_add(&mut job, k, *v);
+        }
+    }
     fn on_pillar(&mut self, bot: &Bot, s: &PathNode) {
         let now = self.now(bot);
         self.job()

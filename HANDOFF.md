@@ -32,7 +32,7 @@ mineb-last: s010 corner, r6 fill blocks) for the one line still needed.
 Console (work console, all on main): Helper page (debug cheats per world; materials chests, mining/travel kits, "Clear the blueprint's site" = UNTESTED), fast litematic preview,
 job delete for every kind, crew default, job mirror refreshed after a host reconnect, Snapshots page for Rust-server runs (stuck snapshots incl. unreachable/step_failed).
 Open (fix queue): site clearing on natural terrain fails (creative world build never reaches placement; use the helper's clear or fix the pit units); helper site-name fix not
-exercised; `scripts/dev.sh sim` is not the simulated CI; README numbers predate keep-access. The owner's PC may be used unless told otherwise (nice 10, a few threads).
+exercised; `scripts/dev.sh sim` is not the simulated CI; README numbers predate keep-access. Heavy jobs are spread over the VPS and the owner's PC by free capacity (owner 2026-12-14, binding: "Distribute the load. Allocate it according to each machine's resource strength"; `scripts/pc/host.sh`, slot table per machine, wait only when both are full; pin a host only for same-host speed comparisons).
 Never `pkill -f` by pattern (it killed two agents on 12-12); brief agents with file:line, where/what/how.
 
 ## Earlier sessions

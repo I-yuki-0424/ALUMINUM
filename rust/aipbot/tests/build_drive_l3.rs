@@ -528,3 +528,45 @@ fn build_drive_index_fetches_what_another_chest_holds() {
         c(&[("observer", 900.0)])
     );
 }
+
+/// TASK-099: filled buckets are capped per kind in a trip's bill (a slot each; one per upcoming water cell filled the pack): at most
+/// `BUCKETS_MAX` carried, empty buckets counted, and the bill goes on with the next items after the cap (it is not a full pack).
+#[test]
+fn build_drive_bucket_bill_is_capped() {
+    let stack = |it: &str| if it.ends_with("bucket") { 1.0 } else { 64.0 };
+    let none = |_: &str| false;
+    let mut up = (0..40)
+        .map(|_| ("water_bucket".to_string(), 1.0))
+        .chain((0..10).map(|_| ("stone".to_string(), 1.0)));
+    let bill = pure::pack_bill(&[], &mut up, &Counts::new(), &stack, 30.0, &none);
+    assert_eq!(
+        bill,
+        vec![
+            ("water_bucket".to_string(), pure::BUCKETS_MAX),
+            ("stone".to_string(), 10.0)
+        ]
+    );
+    // empty buckets do not count (one slot of 16); another filled kind does: two more water buckets at most
+    let have = vec![
+        ("bucket".to_string(), 5.0),
+        ("lava_bucket".to_string(), 1.0),
+    ];
+    let mut up = (0..40).map(|_| ("water_bucket".to_string(), 1.0));
+    let bill = pure::pack_bill(
+        &[("water_bucket".to_string(), 9.0)],
+        &mut up,
+        &have,
+        &stack,
+        30.0,
+        &none,
+    );
+    assert_eq!(bill, vec![("water_bucket".to_string(), 2.0)]);
+    // other items are not capped
+    assert_eq!(pure::bucket_cap("stone", &Counts::new()), None);
+    assert_eq!(pure::bucket_cap("bucket", &Counts::new()), None);
+    assert_eq!(pure::bucket_cap("lava_bucket", &have), Some(2.0));
+    assert_eq!(
+        pure::bucket_cap("water_bucket", &vec![("bucket".to_string(), 9.0)]),
+        Some(pure::BUCKETS_MAX)
+    );
+}
