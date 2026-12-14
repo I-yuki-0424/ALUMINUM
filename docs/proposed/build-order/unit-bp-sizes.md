@@ -219,3 +219,50 @@ The first Pyra run sat in `slot 1 of 7` for 140 minutes (PC job `1214-051121-b4-
 | ms_Self_Assigning_SuperBulk | 16 | stalled -> **done** | 4413 -> 4075 | 1986 -> 2270 | 17 -> - |
 
 No ladder went a rung higher. The fix is reverted on the branch: chests placed first wall in the hoppers on them and the crew. Largest size built correctly: still none for every design (containers are never filled).
+
+## After the fixes (2026-12-14)
+
+Rerun of the ladders on the fixed main: for each design the first failing rung and the next one up (the 32-wide crops of the large designs, the whole-12 runs), with the judge on, `MSBENCH_ON=pc`, the commands recorded above (`MS_LITEMATIC=<file> REGION=<crop> JUDGE=1 scripts/sim/msbench.sh`), 4 bots, `GAME_MIN` 60 (15 for the whole-12 runs). Results: `/mnt/data/forgeaip-play/t26/out/bp-sizes/after-1214/results.tsv` and `run-*.txt` (the full judge lines are in each run's `.dir` result directory). The first pass is `/mnt/data/forgeaip-play/t26/out/bp-sizes/results.tsv`. State `done` means the game minutes ran out, not that the blueprint is complete.
+
+### Plainly
+
+- **No rung of any design builds correctly.** Every rerun has wrong cells, and every large-design rung has many: `ms_Self_Assigning_SuperBulk` 32 wide: 14,591 of 53,248 cells wrong; `water-base-main-storage` 32 wide: 13,126 of 73,728; `mainstorage-doubnle-192` 32 wide: 8,044 of 21,600; `mainstorage-Original-ver1` 32 wide: 4,172 of 61,440.
+- **Almost every container's contents is wrong:** 628 of 628 containers (water-base 32), 88 of 96 (SuperBulk 32), 11 of 11 (doubnle-192 32), 21 of 21 (Original-ver1 32), 5,202 of 5,202 (water-base whole12).
+- **Dominant wrong kinds** (top of each run's judge list; the cells the builder did not place or that changed afterwards):
+  - observers: water-base 32 2,246; doubnle-192 32 1,570; SuperBulk 32 1,249; water-base whole12 25,595;
+  - white concrete: SuperBulk 32 2,112; water-base 32 1,923; doubnle-192 32 1,336; water-base whole12 30,220;
+  - hoppers: SuperBulk 32 1,940; water-base 32 826; doubnle-192 32 484; water-base whole12 13,756;
+  - droppers, chests, repeaters, white stained glass (SuperBulk 32: chest 1,292, white stained glass 1,094, repeater 817; Original-ver1 32: white stained glass 791, smooth quartz slab 375);
+  - sticky pistons: water-base 32 771; whole12 10,109;
+  - powered rails: lead the small temp-* and storage-slice runs (8 to 40 cells each) and are 352 in doubnle-192 32.
+- **The best rung is Original-ver1 at 16 wide:** 101 of 15,360 cells wrong (0.7 %), but 8 of 8 containers' contents wrong. That is the largest size whose cells are nearly right; **no size builds fully correctly.** The smallest ladder runs (temp-temp1, 648 cells) still have 18 wrong.
+- **`water-base-main-storage` whole12 failed:** 12 bots, 15 game minutes, **placed 0 blocks** (`placed=0 right=0 rate=0.00`), speed 0.21 (wall 4,379 s for 15 game minutes), host RSS 1,185 MB, host CPU 3,492 s, startup 900 s. The judge then compared 3,978,504 cells: 184,078 wrong, 5,202 of 5,202 containers wrong. Evidence: `after-1214/run-water-base-main-storage-whole12.txt`, result dir `/mnt/data/forgeaip-play/t26/out/msbench-pc/1214-141644-b12-l3501764-8a00c8995926`. Before the harness fix this run died on the node heap (rc=1, no result); it now runs through, but builds nothing in the time given.
+- **`mainstorage-Original-ver1` whole12: not finished.** `after-1214/run-mainstorage-Original-ver1-whole12.txt` holds only `msbench-pc` progress lines (job `1214-154425-b12-l3501764-8a00c8995926`, "slot 2 of 7" every 5 minutes up to minute 57), no MSBENCH line and no `[judge]` line. It was not rerun.
+
+### Per design, before -> after
+
+Cells: wrong / judged. Containers: wrong / checked (`-` = no container line). Steady = placed blocks per bot-minute in the steady phase. Before = first pass (`results.tsv`); `not run` = the rung was not in the first pass.
+
+| design | rung | bots | before: state, cells, containers, steady | after: state, cells, containers, steady |
+|---|---|---:|---|---|
+| temp-temp1 | whole | 4 | stalled, 25/648, containers 2/2, steady 1.80 | stalled, 18/648, containers 2/2, steady 2.24 |
+| temp-original | whole | 4 | stalled, 54/780, no contents line, steady 2.83 | stalled, 101/780, no contents line, steady 3.01 |
+| temp-mainstorage-upperonly | whole | 4 | stalled, 41/936, containers 4/4, steady 2.64 | stalled, 37/936, containers 4/4, steady 3.57 |
+| temp-original-1slice | whole | 4 | done, 114/1560, containers 4/4, steady 2.74 | stalled, 62/1560, containers 4/4, steady 3.43 |
+| temp-sloce-bace | whole | 4 | done, 251/3132, containers 19/19, steady 2.86 | done, 158/3132, containers 19/19, steady 3.25 |
+| storage-slice-c3-bulk-2-2 | whole | 4 | done, 286/2704, containers 4/8, steady 4.27 | done, 126/2704, containers 4/8, steady 4.97 |
+| storage-slice-c3-bulk-4-2-double | whole | 4 | done, 347/2704, containers 4/8, steady 4.02 | done, 106/2704, containers 5/8, steady 5.15 |
+| storage-slice-c3-bulk-4-2-single | whole | 4 | stalled, 496/2700, containers 6/8, steady 4.34 | done, 171/2700, containers 5/8, steady 4.64 |
+| mainstorage-doubnle-192 | 16 | 4 | done, 1243/6912, containers 6/6, steady 10.80 | done, 2146/6912, containers 6/6, steady 8.55 |
+| mainstorage-doubnle-192 | 32 | 4 | not run | done, 8044/21600, containers 11/11, steady 11.47 |
+| ms_Self_Assigning_SuperBulk | 16 | 4 | stalled, 4413/13312, containers 32/32, steady 12.88 | stalled, 4080/13312, containers 32/32, steady 10.12 |
+| ms_Self_Assigning_SuperBulk | 32 | 4 | not run | done, 14591/53248, containers 88/96, steady 23.07 |
+| water-base-main-storage | 16 | 4 | done, 3713/18432, containers 258/282, steady 5.67 | done, 3752/18432, containers 266/282, steady 5.70 |
+| water-base-main-storage | 32 | 4 | not run | done, 13126/73728, containers 628/628, steady 8.10 |
+| water-base-main-storage | whole12 | 12 | no result (heap out of memory, rc=1) | done, 184078/3978504, containers 5202/5202, steady 0.00 |
+| mainstorage-Original-ver1 | 16 | 4 | done, 377/15360, containers 8/8, steady 4.09 | done, 101/15360, containers 8/8, steady 5.35 |
+| mainstorage-Original-ver1 | 32 | 4 | not run | done, 4172/61440, containers 21/21, steady 6.94 |
+
+Design notes, before -> after (cells wrong): temp-temp1 25 -> 18; temp-original 54 -> 101 (observers 22, hoppers 15); temp-mainstorage-upperonly 41 -> 37; temp-original-1slice 114 -> 62; temp-sloce-bace 251 -> 158; storage-slice-c3-bulk-2-2 286 -> 126; 4-2-double 347 -> 106; 4-2-single 496 -> 171; mainstorage-doubnle-192 at 16 wide 1,243 -> 2,146 (worse; 2,050 blocks placed against 2,562 before, steady 10.80 -> 8.55); SuperBulk 16 4,413 -> 4,080; water-base 16 3,713 -> 3,752; Original-ver1 16 377 -> 101.
+
+Judge details for every rung (cell counts by block kind) are in the `.dir` result directories listed by `after-1214/run-*.dir`.
