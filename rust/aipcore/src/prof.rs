@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::time::Instant;
 
 /// The parts. Path search = the four searches (walk A*, walk reach, nav A*, crew search).
-pub const NAMES: [&str; 23] = [
+pub const NAMES: [&str; 19] = [
     "walkPlan",
     "walkReach",
     "navSearch",
@@ -29,10 +29,6 @@ pub const NAMES: [&str; 23] = [
     "claimSeeds",
     "runTurns",
     "snapshot",
-    "seedStations",
-    "seedNoBest",
-    "seedProbe",
-    "seedPark",
 ];
 pub const WALK_PLAN: usize = 0;
 pub const WALK_REACH: usize = 1;
@@ -53,11 +49,6 @@ pub const CLAIM_DOABLE: usize = 15;
 pub const CLAIM_SEEDS: usize = 16;
 pub const RUN_TURNS: usize = 17;
 pub const SNAPSHOT: usize = 18;
-/// (TASK-099) inside `claimSeeds`: the station loop, its `near` lists, its bridge searches, the candidates' evaluation
-pub const SEED_STATIONS: usize = 19;
-pub const SEED_NEAR: usize = 20;
-pub const SEED_BRIDGE: usize = 21;
-pub const SEED_EVAL: usize = 22;
 #[cfg(not(target_arch = "wasm32"))]
 const N: usize = NAMES.len();
 

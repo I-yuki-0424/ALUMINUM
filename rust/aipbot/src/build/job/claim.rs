@@ -1242,7 +1242,6 @@ impl BuildJob {
                         .find(|(k, v)| snap.iter().find(|(a, _)| a == k).map_or(0.0, |e| e.1) < *v);
                     out.push(format!("colRej:{}", grew.map_or("other", |e| e.0.as_str())));
                 };
-                let _probe_st = aipcore::prof::span(aipcore::prof::SEED_STATIONS); // PROBE
                 for f in stations {
                     judge(prev.take(), &rej, cands.len(), &mut col_rej);
                     // (the counts are copied only for an access column's cell: `judge` reads the copy only then)
@@ -1570,11 +1569,9 @@ impl BuildJob {
                 }
             }
             let Some(best) = best else {
-                let _probe_nb = aipcore::prof::span(aipcore::prof::SEED_NEAR); // PROBE
                 if small.is_some() && !forced {
                     continue;
                 }
-                let _probe_pr = aipcore::prof::span(aipcore::prof::SEED_BRIDGE); // PROBE
                 let pl: Vec<f64> = self
                     .probe_log
                     .get(&name.to_string())
@@ -1604,7 +1601,6 @@ impl BuildJob {
                         continue;
                     }
                 }
-                drop(_probe_pr); // PROBE
                 let unreachable = rej
                     .iter()
                     .find(|e| e.0 == "unreachable")
@@ -1636,7 +1632,6 @@ impl BuildJob {
                 if now - ns > 20000.0 && self.unblock(bot, name, &seed_r, &cands) {
                     continue;
                 }
-                let _probe_pk = aipcore::prof::span(aipcore::prof::SEED_EVAL); // PROBE
                 if now - ns > 60000.0 {
                     self.park(&seed_r, &format!("no stance ({} in range)", cands.len()));
                     self.del_task(&seed.k);
