@@ -199,13 +199,13 @@ The first Pyra run sat in `slot 1 of 7` for 140 minutes (PC job `1214-051121-b4-
 
 (see the section below; filled in from the rows above)
 
-## Reruns after unit bp-reach (chest placement model fixed; causes in `unit-bp-reach.md`)
+## Reruns with the chest placement fix of unit bp-reach (held back; causes in `unit-bp-reach.md`)
 
-| design | size | state before -> after | wrong cells before -> after | placed before -> after | class after |
+| design | size | state before -> after | wrong cells before -> after | placed before -> after | pocket escapes |
 |---|---|---|---|---|---|
-| main-storage-temp/temp-temp1 | whole | stalled -> stalled | 25 -> 25 (chests 6 -> 0) | 290 -> 307 | stall (out of stock, untemp pillars) |
-| main-storage-temp/temp-original | whole | stalled -> stalled | 54 -> 78 (chests 18 -> 4) | 306 -> 260 | stall (out of stock) |
-| main-storage-temp/mainstorage-doubnle-192 | 16 | done -> done | 1243 -> 1659 (`chest <- chest` 61 -> 48) | 2562 -> 2362 | wrong_cells (items tossed and lost) |
-| ms_Self_Assigning_SuperBulk | 16 | stalled -> **done** | 4413 -> 4075 | 1986 -> 2270 | wrong_cells |
+| main-storage-temp/temp-temp1 | whole | stalled -> stalled | 25 -> 25 (chests 6 -> 0) | 290 -> 307 | 0 -> 0 |
+| main-storage-temp/temp-original | whole | stalled -> stalled | 54 -> 78 (chests 18 -> 4) | 306 -> 260 | 0 -> 6 |
+| main-storage-temp/mainstorage-doubnle-192 | 16 | done -> done | 1243 -> 1659 (`chest <- chest` 61 -> 48) | 2562 -> 2362 | 7 -> 189 |
+| ms_Self_Assigning_SuperBulk | 16 | stalled -> **done** | 4413 -> 4075 | 1986 -> 2270 | 17 -> - |
 
-Largest size built correctly: still none for every design (containers are never filled; see above).
+No ladder went a rung higher. The fix is reverted on the branch: chests placed first wall in the hoppers on them and the crew. Largest size built correctly: still none for every design (containers are never filled).
