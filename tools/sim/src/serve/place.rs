@@ -302,7 +302,11 @@ impl Server {
         if !(repl(self, tb) || merge || grow) || !(crate::tile::MINY..crate::tile::MINY + crate::tile::HEIGHT).contains(&t[1]) { return false; }
         let tn = self.d.block(tb).name.clone();
         // the neighbour in `dn` holds up a block at `t` with its full face (isFaceSturdy), `solid`: with the rules of the families that ask only for a solid block
-        let solid = |dn: &str| { let v = DIRS.iter().find(|d| d.0 == dn).map(|d| d.1).unwrap_or([0, -1, 0]); self.solid(t[0] + v[0], t[1] + v[1], t[2] + v[2]) };
+        // DiodeBlock.canSurvive (canSupportRigidBlock) and RedStoneWireBlock.canSurviveOn (isFaceSturdy UP, or a hopper) ask for a sturdy top
+        // below, not a solid block: a repeater on a top slab stands (bp-survey: repeaters and dust over slabs were refused, `got air`)
+        let diode = matches!(item.as_str(), "repeater" | "comparator" | "redstone_wire");
+        let solid = |dn: &str| { let v = DIRS.iter().find(|d| d.0 == dn).map(|d| d.1).unwrap_or([0, -1, 0]); let q = [t[0] + v[0], t[1] + v[1], t[2] + v[2]];
+            if diode && dn == "down" { self.face_sturdy(q, "up", false) || (item == "redstone_wire" && self.name_at(q) == "hopper") } else { self.solid(q[0], q[1], q[2]) } };
         let sturdy = |dn: &str, centre: bool| { let v = DIRS.iter().find(|d| d.0 == dn).map(|d| d.1).unwrap_or([0, -1, 0]); self.face_sturdy([t[0] + v[0], t[1] + v[1], t[2] + v[2]], opp(dn), centre) };
         let Some((name, mut props)) = (if merge { Some((item.clone(), vec![("type".to_string(), "double".to_string())])) }
             else if grow { stack.map(|(p, _)| (item.clone(), vec![(p.to_string(), (self.prop(t, p).parse::<u32>().unwrap_or(1) + 1).to_string())])) }
@@ -745,6 +749,18 @@ mod tests {
         cmd(&mut s, "setblock 1 64 0 minecraft:air");
         cmd(&mut s, "setblock 2 64 0 minecraft:redstone_block");
         assert!(place_looking(&mut s, "crafter", [1, 63, 0], 0.0, 0.0, false).contains("triggered=true"));
+    }
+    /// DiodeBlock / RedStoneWireBlock.canSurvive: a sturdy top below; a top slab holds a repeater and dust, a bottom slab does not (unit bp-place).
+    #[test]
+    fn diodes_and_dust_stand_on_top_slabs() {
+        let mut s = world();
+        cmd(&mut s, "setblock 1 63 0 minecraft:quartz_slab[type=top]");
+        assert!(place_looking(&mut s, "repeater", [1, 63, 0], 0.0, 60.0, false).starts_with("repeater"));
+        cmd(&mut s, "setblock 1 64 0 minecraft:air");
+        assert!(place_looking(&mut s, "redstone", [1, 63, 0], 0.0, 60.0, false).starts_with("redstone_wire"));
+        cmd(&mut s, "setblock 1 64 0 minecraft:air");
+        cmd(&mut s, "setblock 1 63 0 minecraft:quartz_slab[type=bottom]");
+        assert!(place_looking(&mut s, "comparator", [1, 63, 0], 0.0, 60.0, false).starts_with("air"));
     }
     /// BaseRailBlock.getStateForPlacement: EAST_WEST when the player faces east or west, else NORTH_SOUTH, for every rail.
     #[test]
