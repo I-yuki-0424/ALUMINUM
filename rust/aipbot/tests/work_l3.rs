@@ -386,11 +386,6 @@ fn states_recipes_orient_predict_equal_js() {
     let facings = ["north", "east", "south", "west"];
     for row in f.get("predict").items() {
         let item = s(row.at(0));
-        // (TASK-20261214-098 unit bp-reach: the chest rows are retired, not ported back: the JS model joined a chest half on an UNSNEAKED
-        // side click, vanilla's ChestBlock on a sneaking one; Rust follows vanilla and the frozen JS keeps its error)
-        if item == "chest" || item == "trapped_chest" {
-            continue;
-        }
         let mut h = js::FNV0;
         let chests = |dx: i32, dy: i32, dz: i32| {
             Some(S::St::new(
