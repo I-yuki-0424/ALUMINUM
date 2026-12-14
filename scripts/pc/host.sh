@@ -92,7 +92,8 @@ pc_pick() {
   while :; do
     exec {pl}>>"$VPS_LOCKS/pick.lock"; flock -w 300 "$pl" || true
     PC_WHY=""; PEND_T=0; P_RUST=0; pc_pending
-    pcs=$(pc_state); read -r pf pm pn pr <<<"$pcs"
+    pcs=$(pc_state); [ -n "$pcs" ] || { sleep "${PICK_POLL_RETRY:-2}"; pcs=$(pc_state); }   # one retry: a lost ssh must not send a job to a loaded VPS
+    read -r pf pm pn pr <<<"$pcs"; [ -n "$pcs" ] && PC_NPROC=$pn
     pcok=0; vpsok=0
     if [ -n "$pcs" ]; then
       pf=$(( pf - PEND_T )); pr=$(( pr - P_RUST ))
@@ -117,7 +118,7 @@ pc_pick() {
       WHY="free: $PC_FREE, vps $vf/$vb"; [ $(( SECONDS - t0 )) -gt 0 ] && WHY="$WHY, waited $(( SECONDS - t0 )) s"
       echo "[host] $PICK ($WHY)" >&2; return 0
     fi
-    if [ $shown = 0 ]; then echo "[host] both full (pc $([ -n "$pcs" ] && echo "$pf/$pn threads, $pm GB" || echo "$PC_WHY"), vps $vf/$vb, need $th threads $gbn GB): waiting for the first free slot" >&2; shown=1; fi
+    if [ $shown = 0 ]; then echo "[host] both full (pc $([ -n "$pcs" ] && echo "$pf/$pn threads, $pm GB" || echo "away: no answer or disk full"), vps $vf/$vb, need $th threads $gbn GB): waiting for the first free slot" >&2; shown=1; fi
     [ $(( SECONDS - t0 )) -ge "${PICK_WAIT:-10800}" ] && { echo "[host] no free slot on either machine after ${PICK_WAIT:-10800} s" >&2; return 75; }
     pick_sleep
   done
@@ -127,7 +128,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = --selftest ]; then
   set -u; fails=0
   ok() { if [ "$2" = "$3" ]; then echo "ok   $1: $2"; else echo "FAIL $1: got '$2', want '$3'"; fails=$((fails + 1)); fi; }
   T=$(mktemp -d); VPS_LOCKS=$T/locks; trap 'rm -rf "$T"' EXIT
-  PICK_POLL=0; pick_sleep() { SLEPT=$((SLEPT + 1)); [ -n "${ON_SLEEP:-}" ] && eval "$ON_SLEEP"; }
+  PICK_POLL=0; PICK_POLL_RETRY=0; pick_sleep() { SLEPT=$((SLEPT + 1)); [ -n "${ON_SLEEP:-}" ] && eval "$ON_SLEEP"; }
   eval "real_$(declare -f vps_take)"; vps_take() { return 0; }          # the stubs have no real slots; the real table is checked below
   pc_pick_q() { PICK=; SLEPT=0; [ "${KEEP_PEND:-0}" = 1 ] || rm -rf "$VPS_LOCKS/pc-pending"; pc_pick auto 2>"$T/err"; }
   # 1. every PC slot taken, the VPS free -> vps
