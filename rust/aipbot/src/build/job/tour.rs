@@ -348,15 +348,30 @@ impl BuildJob {
 
     /// Work left per area now.
     fn tour_left(&self) -> Vec<f64> {
-        let mut left = vec![0.0; self.tour.areas.len()];
+        let areas = &self.tour.areas;
+        let mut left = vec![0.0; areas.len()];
+        // (TASK-099) the tasks come in the survey's order, so neighbours mostly fall in the same area: with pairwise disjoint areas the one
+        // area that holds a cell is the first that does, and the last hit is tried first (same sums, in the same order)
+        let disjoint = areas.iter().enumerate().all(|(i, a)| {
+            areas[i + 1..].iter().all(|b| {
+                a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0 || a.z1 < b.z0 || b.z1 < a.z0
+            })
+        });
+        let mut last = usize::MAX;
         for t in self.tasks.values() {
             let tk = t.get();
             let w = work_of(tk.kind);
             if w <= 0.0 || (!self.parked.is_empty() && self.parked.has(&tk.k)) {
                 continue;
             }
-            if let Some(i) = self.tour.areas.iter().position(|a| a.has(tk.x, tk.y, tk.z)) {
+            let hit = if disjoint && areas.get(last).is_some_and(|a| a.has(tk.x, tk.y, tk.z)) {
+                Some(last)
+            } else {
+                areas.iter().position(|a| a.has(tk.x, tk.y, tk.z))
+            };
+            if let Some(i) = hit {
                 left[i] += w;
+                last = i;
             }
         }
         left
@@ -379,20 +394,21 @@ impl BuildJob {
             return None;
         }
         let now = self.ms();
-        let mine = self.tour.of.get(&name.to_string()).copied();
+        let name_s = name.to_string();
+        let mine = self.tour.of.get(&name_s).copied();
         let due = self
             .tour
             .checked
-            .get(&name.to_string())
+            .get(&name_s)
             .is_none_or(|t| now - t > 5000.0);
         if mine.is_none() || due {
-            self.tour.checked.set(name.to_string(), now);
+            self.tour.checked.set(name_s.clone(), now);
             let left = self.tour_left();
             if mine.is_some_and(|i| left.get(i).copied().unwrap_or(0.0) > 0.0) {
                 // keeps its area
             } else {
                 if left.iter().all(|w| *w <= 0.0) {
-                    self.tour.of.delete(&name.to_string());
+                    self.tour.of.delete(&name_s);
                     return None;
                 }
                 let mut bots_in = vec![0usize; self.tour.areas.len()];
@@ -407,10 +423,10 @@ impl BuildJob {
                 if mine.is_some() {
                     self.inc("tourMoved");
                 }
-                self.tour.of.set(name.to_string(), pick);
+                self.tour.of.set(name_s.clone(), pick);
             }
         }
-        let i = self.tour.of.get(&name.to_string()).copied()?;
+        let i = self.tour.of.get(&name_s).copied()?;
         self.tour.areas.get(i).cloned()
     }
 }

@@ -3,7 +3,9 @@
 //! It borrows the bot the drive holds (the job is locked by the caller: everything it needs of the crew is copied in before).
 
 use super::bot as B;
-use super::hooks::{crew_mask, Bw, Mk};
+use super::hooks::{crew_mask, Bw};
+use crate::build::mover::plan::MkWorld;
+use aipcore::world::World;
 use super::{lk, Crew};
 use crate::bot::Bot;
 use crate::build::facts::{BotFacts, CrewRules, JobFacts, MoverFacts};
@@ -18,6 +20,7 @@ use crate::build::target::Target;
 use crate::build::task::{RegSeen, Task};
 use crate::skills::planner::table_rc;
 use aipcore::crew::Kind as CK;
+use aipcore::fx::{cell, FxMap};
 use aipcore::world::NoRules;
 use std::collections::{HashMap, HashSet};
 
@@ -205,7 +208,28 @@ impl<'a> JobBot for DBot<'a> {
             lava: LavaCache::default(),
             memo: ViewMemo::default(),
             now: self.bot.act.at.wall,
+            w: SharedW(std::cell::RefCell::new(bot_world(self.bot))),
+            t: table_rc(self.bot),
+            kinds: FxMap::default(),
+            stands: FxMap::default(),
+            placeable: FxMap::default(),
         })
+    }
+}
+
+/// (TASK-099) The view's one world reader: every query of a view made its own reader (a fresh snapshot of the bot's world, so each
+/// first read of a column fetched and copied its sections again) and the rules a second one. The world does not change while a claim
+/// runs (no packet is read in it), so one reader for the view's life gives the same states.
+struct SharedW<'b>(std::cell::RefCell<Box<dyn World + 'b>>);
+struct RefW<'r, 'b>(&'r std::cell::RefCell<Box<dyn World + 'b>>);
+impl World for RefW<'_, '_> {
+    fn state(&mut self, x: i32, y: i32, z: i32) -> Option<u32> {
+        self.0.borrow_mut().state(x, y, z)
+    }
+}
+impl MkWorld for SharedW<'_> {
+    fn mk(&self) -> Box<dyn World + '_> {
+        Box::new(RefW(&self.0))
     }
 }
 
@@ -222,11 +246,19 @@ pub struct SView<'b> {
     lava: LavaCache,
     memo: ViewMemo,
     now: f64,
+    w: SharedW<'b>,
+    t: std::sync::Arc<aipcore::table::Table>,
+    /// (TASK-099) the answers per cell: the stance search asks the same cells again and again (stations of one seed share columns),
+    /// and an answer depends only on what the view borrows (the job's facts, the bot's, the mover's, one world reader, one `now`),
+    /// none of which changes while the view lives
+    kinds: FxMap<u64, VKind>,
+    stands: FxMap<u64, bool>,
+    placeable: FxMap<u64, bool>,
 }
 impl SView<'_> {
     fn with<T>(&mut self, g: impl FnOnce(&mut MView<'_>) -> T) -> T {
         let bot = self.bot;
-        let w = Bw(bot_world(bot));
+        let w = Bw(Box::new(RefW(&self.w.0)));
         let mut r = CrewRules::new(
             self.f,
             BotFacts {
@@ -242,12 +274,12 @@ impl SView<'_> {
             w,
             NoRules,
         );
-        let mk = Mk(bot);
-        let t = table_rc(bot);
+        let mk = &self.w;
+        let t = self.t.clone();
         let mask = crew_mask();
         let mut k = Kinds {
             job: &mut r,
-            mk: &mk,
+            mk,
             reg: &bot.kit.reg,
             t: t.clone(),
             mask,
@@ -256,25 +288,43 @@ impl SView<'_> {
             now: self.now,
             goal: None,
         };
-        let mut v = MView::new(&mut k, &mk, &bot.kit.reg, t, mask, &mut self.memo);
+        let mut v = MView::new(&mut k, mk, &bot.kit.reg, t, mask, &mut self.memo);
         g(&mut v)
     }
 }
 impl StanceView for SView<'_> {
     fn kind(&mut self, x: i32, y: i32, z: i32) -> VKind {
-        match self.with(|v| v.kind(x, y, z)) {
+        let c = cell(x, y, z);
+        if let Some(&k) = self.kinds.get(&c) {
+            return k;
+        }
+        let k = match self.with(|v| v.kind(x, y, z)) {
             CK::Free => VKind::Free,
             CK::Solid => VKind::Solid,
             CK::Avoid => VKind::Avoid,
             CK::Water => VKind::Water,
             CK::Unknown | CK::Other => VKind::Unknown,
-        }
+        };
+        self.kinds.insert(c, k);
+        k
     }
     fn stands(&mut self, x: i32, y: i32, z: i32) -> bool {
-        self.with(|v| v.stands(x, y, z))
+        let c = cell(x, y, z);
+        if let Some(&v) = self.stands.get(&c) {
+            return v;
+        }
+        let v = self.with(|v| v.stands(x, y, z));
+        self.stands.insert(c, v);
+        v
     }
     fn placeable(&mut self, x: i32, y: i32, z: i32) -> bool {
-        self.with(|v| v.placeable(x, y, z))
+        let c = cell(x, y, z);
+        if let Some(&v) = self.placeable.get(&c) {
+            return v;
+        }
+        let v = self.with(|v| v.placeable(x, y, z));
+        self.placeable.insert(c, v);
+        v
     }
     fn near_lava(&mut self, x: i32, y: i32, z: i32) -> bool {
         self.with(|v| v.near_lava(x, y, z))
