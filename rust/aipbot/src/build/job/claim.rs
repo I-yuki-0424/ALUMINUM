@@ -1098,6 +1098,8 @@ impl BuildJob {
         let crew = self.bots.len() >= super::CREW_WINDOW_MIN;
         drop(ph);
         let _ph = aipcore::prof::span(aipcore::prof::CLAIM_SEEDS);
+        // (the bot's name as a map key, made once: the station loop looked it up per station)
+        let name_s = name.to_string();
         loop {
             let seed_r = if oi < seeds.len() {
                 oi += 1;
@@ -1232,9 +1234,16 @@ impl BuildJob {
                         .find(|(k, v)| snap.iter().find(|(a, _)| a == k).map_or(0.0, |e| e.1) < *v);
                     out.push(format!("colRej:{}", grew.map_or("other", |e| e.0.as_str())));
                 };
+                let _probe_st = aipcore::prof::span(aipcore::prof::SEED_STATIONS); // PROBE
                 for f in stations {
                     judge(prev.take(), &rej, cands.len(), &mut col_rej);
-                    prev = Some((col_cells.contains(&f), rej.clone(), cands.len()));
+                    // (the counts are copied only for an access column's cell: `judge` reads the copy only then)
+                    let is_col = col_cells.contains(&f);
+                    prev = Some((
+                        is_col,
+                        if is_col { rej.clone() } else { Counts::new() },
+                        cands.len(),
+                    ));
                     if cands.len() >= 40 || self.ms() - t0 > 400.0 {
                         break;
                     }
@@ -1246,14 +1255,14 @@ impl BuildJob {
                             // (the fields only: the view borrows the facts)
                             match self
                                 .bad
-                                .get(&name.to_string())
+                                .get(&name_s)
                                 .and_then(|s| s.get(&f).copied())
                             {
                                 None => false,
                                 Some(t) => {
                                     let now2 = (self.now)();
                                     if t < now2 {
-                                        if let Some(s) = self.bad.get_mut(&name.to_string()) {
+                                        if let Some(s) = self.bad.get_mut(&name_s) {
                                             s.delete(&f);
                                         }
                                         false
@@ -1328,7 +1337,7 @@ impl BuildJob {
                         let mut j = 1;
                         while j <= 12
                             && view.free(f.0, f.1 - j, f.2)
-                            && facts::own_block_item(&self.t, f.0, f.1 - j, f.2).is_some()
+                            && facts::own_block_item_ref(&self.t, f.0, f.1 - j, f.2).is_some()
                         {
                             j += 1;
                         }
@@ -1336,7 +1345,7 @@ impl BuildJob {
                     }
                     if !standing
                         && !own_col
-                        && self.temps_of.get(&name.to_string()).copied().unwrap_or(0.0) <= 0.0
+                        && self.temps_of.get(&name_s).copied().unwrap_or(0.0) <= 0.0
                     {
                         bump(&mut rej, "unsupported", 1.0);
                         continue;
@@ -1553,9 +1562,11 @@ impl BuildJob {
                 }
             }
             let Some(best) = best else {
+                let _probe_nb = aipcore::prof::span(aipcore::prof::SEED_NEAR); // PROBE
                 if small.is_some() && !forced {
                     continue;
                 }
+                let _probe_pr = aipcore::prof::span(aipcore::prof::SEED_BRIDGE); // PROBE
                 let pl: Vec<f64> = self
                     .probe_log
                     .get(&name.to_string())
@@ -1585,6 +1596,7 @@ impl BuildJob {
                         continue;
                     }
                 }
+                drop(_probe_pr); // PROBE
                 let unreachable = rej
                     .iter()
                     .find(|e| e.0 == "unreachable")
@@ -1616,6 +1628,7 @@ impl BuildJob {
                 if now - ns > 20000.0 && self.unblock(bot, name, &seed_r, &cands) {
                     continue;
                 }
+                let _probe_pk = aipcore::prof::span(aipcore::prof::SEED_EVAL); // PROBE
                 if now - ns > 60000.0 {
                     self.park(&seed_r, &format!("no stance ({} in range)", cands.len()));
                     self.del_task(&seed.k);
