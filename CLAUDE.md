@@ -46,8 +46,8 @@ Read it before picking work; update it when an item closes.
 and a change is merged only when all three hold:
 
 ```bash
-# Rust builds and tests go through scripts/pc/rust.sh: on THIS VPS by default since 2026-12-07 (owner: the PC is for the owner's own work; nice 10,
-# RUST_JOBS=6), RUST_ON=pc only with the owner's permission (docs/guides/briefs/BRIEF-COMMON.md):
+# Rust builds and tests go through scripts/pc/rust.sh: on the OWNER'S PC by default since 2026-12-14 (owner instruction, binding: heavy work goes to the PC; RUST_ON=auto probes it
+# and falls back to the VPS only when it does not answer; prints `[host] pc|vps (reason)`; nice 10, RUST_JOBS 8 on the PC, PC-side slot lock, exit 75 = busy; RUST_ON=vps|pc pins a host; the same for MSBENCH_ON):
 scripts/pc/gate.sh FILTER MIN                 # the working tree: tools/sim builds without warnings, every test passes, >= MIN test names contain FILTER
 DIRTY=1 scripts/pc/rust.sh run 'cd tools/sim && cargo +1.99.1 test --release -q NAME'    # one test; `scripts/pc/rust.sh test` = the full suite (about 1 h)
 # 1. differential test (docs/proposed/fabric-engine/dt.md): the same scenario on a throwaway real server (docker, tools/dt-mod) and on the Rust server
@@ -178,7 +178,7 @@ scripts/moe/train-all.sh [--par 3]           # train + evaluate the 12 experts o
 scripts/moe/router.sh ; scripts/moe/chain.sh chain-placed xgb net 60   # XGBoost/LightGBM router; router + experts as one policy
 ```
 
-MoE v2 on the owner's PC (only with the owner's permission, schedule hold; WSL2, no docker, runs at nice 10; docs/proposed/MOE-v2.md):
+MoE v2 on the owner's PC (the default host for heavy work since owner 2026-12-14, no permission or hold needed; WSL2, no docker, runs at nice 10; docs/proposed/MOE-v2.md):
 
 ```bash
 scripts/moe/pc.sh probe | install | status | peek TAG | report TAG | pull TAG | stop [NAME]   # install = simulator binary + moe package + scenarios -> ~/moe in WSL

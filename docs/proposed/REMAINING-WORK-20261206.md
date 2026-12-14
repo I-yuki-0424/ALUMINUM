@@ -469,7 +469,7 @@ structure mobs exact; the level follows its players. What follows is what the do
 - **Overview:** unit E4's gains (movement rollout 1.75x, pit rollout 4.3x) are CPU figures; part of the method avoids whole-batch work
   that is cheap on a GPU. `jnp.bitwise_count` needs a recent jax; the PC's version is unchecked. `rl3/cli.py eval --policy scripted`
   imports `rl3/baseline.py`, which does not exist.
-- **Scope and time:** `scripts/bench/e4_rl3.py` on the PC (owner's permission, polite mode), the import fix; half a day.
+- **Scope and time:** `scripts/bench/e4_rl3.py` on the PC (the default host since owner 2026-12-14, nice 10), the import fix; half a day.
 - **Priority:** P2. **Blocks:** F1.
 
 ### E3 Remaining speed candidates
