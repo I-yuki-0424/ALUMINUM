@@ -32,6 +32,9 @@
 #                 non-air cells of the blueprint for the kit's tools (TOOL_VOL; the main storage's count by default; ignored with REGION)
 #   NODE_HEAP=    MB of node heap for build_t.js (NODE_OPTIONS=--max-old-space-size in the test container; node's default is about 2 GB, which a blueprint of about 280k cells or the
 #                 whole main storage runs out of before its first progress line: bp-survey harness_error, bp-sizes whole12); raise CI_MEM with it; unset = node's default, as before
+#   MS_SEED=      (TASK-099) a NATURAL world instead of the superflat one: the seed of a world in $AIP_DATA/sim/worlds/<seed> (level.dat + meta.json; the Rust server
+#                 generates its terrain), e.g. MS_SEED=1910909542698516191 (build_t's CI world); the site is drawn as build_t.js draws it on natural terrain (dry land,
+#                 seeded draws, the same site run to run); no FLAT=1. Unset = the superflat world 88088, as before. Part of the run's key (-n<4 hex>)
 #   BENCH_ENV="A=b C=d"   more NAME=value settings for build_t.js (e.g. SIM_FAST=1; PROGRESS_MS=15000 samples the progress lines more often)
 # Output: ONE last line
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<placed per bot-minute> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
@@ -46,6 +49,7 @@ set -uo pipefail
 # the whole script is one function, called last: bash reads a script while it runs, so an edit of this file during a run (a second checkout, a new snapshot) cannot break a run that is going
 main() {
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+[ "${MSBENCH_ON:-}" = pc ] && [ -n "${MS_SEED:-}" ] && { echo "msbench: MS_SEED (natural terrain) runs on the VPS only" >&2; exit 2; }
 [ "${MSBENCH_ON:-}" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
 . "$HERE/scripts/env.sh"    # AIP_DATA: the VPS's /mnt/data/forgeaip-play, the PC's /root/aip/data
 [ -n "${MS_LITEMATIC:-}" ] || { echo "msbench: MS_LITEMATIC is not set: it must be the host path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
@@ -57,9 +61,10 @@ BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; 
 MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-0}; MS_TOOL_VOL=${MS_TOOL_VOL:-300650}
 [[ $MS_TAG =~ ^[a-z0-9]{0,8}$ && $JUDGE =~ ^[01]$ && $MS_TOOL_VOL =~ ^[0-9]{1,8}$ ]] || { echo "msbench: bad MS_TAG, JUDGE or MS_TOOL_VOL" >&2; exit 2; }
 for a in $BENCH_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{0,100}$ ]] || { echo "msbench: bad BENCH_ENV entry $a" >&2; exit 2; }; done
-OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=88088; FLATW=$AIP_DATA/sim/worlds/$SEED
-[ -f "$FLATW/level.dat" ] || { echo "msbench: no superflat level.dat at $FLATW (the build_ci world of scripts/ci/plan.txt)" >&2; exit 2; }
-  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}${MS_PLAN:+-p}${MS_TAG:+-$MS_TAG}          # one run per (BOTS, REGION, line or old) at a time
+MS_SEED=${MS_SEED:-}; [[ $MS_SEED =~ ^(-?[0-9]{1,20})?$ ]] || { echo "msbench: MS_SEED must be a world seed" >&2; exit 2; }
+OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=${MS_SEED:-88088}; FLATW=$AIP_DATA/sim/worlds/$SEED
+[ -f "$FLATW/level.dat" ] || { echo "msbench: no level.dat at $FLATW (the superflat build_ci world of scripts/ci/plan.txt, or MS_SEED's world)" >&2; exit 2; }
+  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}${MS_PLAN:+-p}${MS_TAG:+-$MS_TAG}${MS_SEED:+-n$(printf %s "$MS_SEED" | md5sum | cut -c1-4)}          # one run per (BOTS, REGION, line or old) at a time
   mkdir -p "$BENCH/bp" "$BENCH/worlds/$SEED/region" "$BENCH/ci-$KEY"
   exec 7>"$BENCH/msbench-$KEY.lock"; flock -n 7 || { echo "msbench: a bench run with BOTS=$BOTS REGION=${REGION:-whole} is going" >&2; exit 75; }   # runs with different BOTS may go side by side (one tree: do not edit it meanwhile)
 
@@ -68,7 +73,8 @@ OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=88088; FLATW=$AIP_DATA/s
 BPF=main${MS_TAG:+-$MS_TAG}-$(sha256sum "$MS_LITEMATIC" | cut -c1-12).litematic
 cmp -s "$MS_LITEMATIC" "$BENCH/bp/$BPF" || cp "$MS_LITEMATIC" "$BENCH/bp/$BPF" || exit 2
 cp "$FLATW/level.dat" "$BENCH/worlds/$SEED/level.dat"
-printf '{"seed": %s, "spawn": [0, -60, 0], "r": 16, "version": "1.21.1", "made": "msbench"}\n' "$SEED" > "$BENCH/worlds/$SEED/meta.json"
+if [ -n "$MS_SEED" ]; then cp "$FLATW/meta.json" "$BENCH/worlds/$SEED/meta.json" || exit 2
+else printf '{"seed": %s, "spawn": [0, -60, 0], "r": 16, "version": "1.21.1", "made": "msbench"}\n' "$SEED" > "$BENCH/worlds/$SEED/meta.json"; fi
 
 # the tree under test: a snapshot commit of the working tree (tracked + untracked, not ignored) in a private ref, fetched into the bench's clone (ci.sh builds and runs THAT, as for any REF)
 COMMON=$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir) || exit 2
@@ -106,7 +112,8 @@ elif [ "${CKPT:-1}" != 0 ]; then
   mkdir -p "$CK/worlds/$SEED" "$CK/data" && cp "$BENCH/worlds/$SEED/level.dat" "$BENCH/worlds/$SEED/meta.json" "$CK/worlds/$SEED/" || exit 2
 fi
 if [ -n "${RESUME:-}" ] || [ "${CKPT:-1}" != 0 ]; then CKARGS="$CKARGS CKPT=/out/msbench/ckpt/$RID SIM_SAVE=/out/msbench/ckpt/$RID/worlds/$SEED AIPBOT_DATA=/out/msbench/ckpt/$RID/data"; else RID=; fi
-ARGS="LITEMATIC=/out/msbench/bp/$BPF FLAT=1 JUDGE=$JUDGE TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$LIMIT WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $CKARGS $BENCH_ENV"
+if [ -n "$MS_SEED" ]; then TERRAIN="SEED_SITE=1"; else TERRAIN="FLAT=1"; fi
+ARGS="LITEMATIC=/out/msbench/bp/$BPF $TERRAIN JUDGE=$JUDGE TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$LIMIT WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $CKARGS $BENCH_ENV"
 if [ -n "$REGION" ]; then ARGS="$ARGS REGION=$REGION"; else ARGS="$ARGS TOOL_VOL=$MS_TOOL_VOL"; fi
 if [ -n "${NODE_HEAP:-}" ]; then [[ $NODE_HEAP =~ ^[1-9][0-9]{2,5}$ ]] || { echo "msbench: NODE_HEAP=$NODE_HEAP is not a heap size in MB" >&2; exit 2; }; ARGS="$ARGS NODE_OPTIONS=--max-old-space-size=$NODE_HEAP"; fi
 case "${MS_PLAN:-}" in '') ;; auto) ARGS="$ARGS BUILD_PLAN=auto" ;;
@@ -167,6 +174,13 @@ line = (f"MSBENCH bots={bots} game_min={gmin:.1f} placed={placed} right={right} 
         f"walk_s={tm.get('walk', 0) + tm.get('walk_down', 0):.0f} climb_s={tm.get('walk_up', 0):.0f} place_s={tm.get('place', 0):.0f} wall_s={wall} "
         f"speed={((gms - g0) / 60000.0 / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'done' if final else 'finished' if finished else early if early else 'ended'} "
         f"steady={steady:.2f} startup_s={startup_s:.0f} temps_per_block={temps_pb:.2f} projected_min={projected}" + (f" ckpt={rid}" if rid else ""))
+# (TASK-099) the movement metric (rust/aipbot/src/build/mover/track.rs): wasted share = 1 - straight / path, path/straight of the reached walks, stopped share, back-and-forth
+mv = lambda k: float(st.get('mv' + k, 0))
+if mv('Goals'):
+    line += (f" mv_goals={mv('Goals'):.0f} mv_abandoned={mv('Abandoned'):.0f} mv_waste={1 - mv('Straight') / mv('Path') if mv('Path') else 0:.3f} "
+             f"mv_ratio={mv('PathOk') / mv('Straight') if mv('Straight') else 0:.2f} mv_stopped={mv('Stopped') / mv('Ticks') if mv('Ticks') else 0:.3f} "
+             f"mv_revisit={mv('Revisits') / mv('Cells') if mv('Cells') else 0:.3f} mv_reversal={mv('Reversals') / mv('Cells') if mv('Cells') else 0:.3f} "
+             f"mv_replans={mv('Replans') / mv('Goals'):.2f} mv_plan_ticks={mv('PlanTicks'):.0f}")
 if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={int(st.get('lineNoWay', 0)) + int(st.get('lineNoStock', 0))}"   # the line executor (MS_PLAN): temporary blocks set, steps skipped
 print(line)
 sys.exit(1 if crash and not (final or finished or early) else 4 if capped or not (final or finished or early) else 0)

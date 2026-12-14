@@ -15,6 +15,7 @@
 pub mod moves;
 pub mod plan;
 pub mod sight;
+pub mod track;
 
 pub use moves::{
     kind_name, to_fixed, ClickOpts, DigTool, FloodResult, GotoOpts, GotoResult, Mover, StepResult,
@@ -181,6 +182,8 @@ pub trait MoverHooks: Send + Sync {
     fn on_route(&mut self, bot: &Bot, route: &[PathNode]);
     /// `rules.onRouteDone()`.
     fn on_route_done(&mut self, bot: &Bot);
+    /// The movement metric of a finished top-level walk (TASK-099, [`track::Track::flush`]): (stats key, amount) to add.
+    fn on_moves(&mut self, _bot: &Bot, _add: &[(&'static str, f64)]) {}
     /// `rules.onPillar(step)`.
     fn on_pillar(&mut self, bot: &Bot, s: &PathNode);
     /// `bot.__onPhase({phase: 'walk', cells})`: the planned way for the in-game display.

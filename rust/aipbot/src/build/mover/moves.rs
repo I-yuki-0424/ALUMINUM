@@ -266,6 +266,8 @@ pub struct Mover<H: MoverHooks> {
     between_at: f64,
     walk_depth: u32,
     flood_memo: Option<FloodMemo>,
+    /// the movement metric (TASK-099, super::track)
+    pub track: std::sync::Mutex<super::track::Track>,
 }
 
 /// What one search (`Mover::plan`) holds across its slices: the pack as it was at its start and the hooks' copy of the job's facts, so that no
@@ -383,6 +385,7 @@ impl<H: MoverHooks> Mover<H> {
             between_at: 0.0,
             walk_depth: 0,
             flood_memo: None,
+            track: std::sync::Mutex::default(),
         }
     }
 
@@ -398,6 +401,14 @@ impl<H: MoverHooks> Mover<H> {
     }
     async fn sleep(&self, ms: f64) {
         crate::nav::env::sleep_wall(self.io.clone(), ms).await;
+        if self.walk_depth > 0 {
+            let (p, f) = { (self.pos(), self.feet()) };
+            let mut t = self.track.lock().unwrap_or_else(|e| e.into_inner());
+            t.sample(p, f, (ms / 50.0).round().max(1.0) as u64);
+        }
+    }
+    fn track(&self) -> MutexGuard<'_, super::track::Track> {
+        self.track.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn feet(&self) -> [i32; 3] {
         feet(&self.bot())
@@ -2309,11 +2320,21 @@ impl<H: MoverHooks> Mover<H> {
     /// keep off (rules.onRouteDone).
     pub async fn goto(&mut self, to: [i32; 3], o: GotoOpts<'_>) -> GotoResult {
         self.walk_depth += 1;
+        if self.walk_depth == 1 {
+            let f = self.feet();
+            self.track().begin(f, to);
+        }
         let r = self.goto_in(to, o).await;
         self.walk_depth -= 1;
         if self.walk_depth == 0 {
+            let flushed = {
+                let mut t = self.track();
+                t.end(r.ok);
+                t.flush()
+            };
             let b = self.io.bot();
             self.hooks.on_route_done(&b);
+            self.hooks.on_moves(&b, &flushed);
         }
         r
     }
@@ -2398,10 +2419,14 @@ impl<H: MoverHooks> Mover<H> {
                 budget_ms,
                 ..PlanOpts::default()
             };
+            self.track().planned(try_no == 0);
+            let tk0 = self.io.sig().ticks;
             let planned = match flood_route {
                 Some(r) => Ok(r),
                 None => self.plan(start, g, to, &popts, 0, None).await,
             };
+            let tk1 = self.io.sig().ticks;
+            self.track().plan_ticks += tk1.saturating_sub(tk0) as f64;
             let route = match planned {
                 Ok(r) => r,
                 Err(_) if !undone && self.own_floor(Some(start)) => {
