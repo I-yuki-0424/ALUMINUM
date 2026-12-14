@@ -49,7 +49,6 @@ set -uo pipefail
 # the whole script is one function, called last: bash reads a script while it runs, so an edit of this file during a run (a second checkout, a new snapshot) cannot break a run that is going
 main() {
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-[ "${MSBENCH_ON:-}" = pc ] && [ -n "${MS_SEED:-}" ] && { echo "msbench: MS_SEED (natural terrain) runs on the VPS only" >&2; exit 2; }
 [ "${MSBENCH_ON:-}" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
 . "$HERE/scripts/env.sh"    # AIP_DATA: the VPS's /mnt/data/forgeaip-play, the PC's /root/aip/data
 [ -n "${MS_LITEMATIC:-}" ] || { echo "msbench: MS_LITEMATIC is not set: it must be the host path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
