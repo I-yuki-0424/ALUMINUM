@@ -49,6 +49,10 @@ const EVAL: usize = 4;
 /// (crews of `CREW_WINDOW_MIN` bots or more only).
 const SMALL_BATCH: usize = 2;
 
+/// (unit scale) seed score bonus per doable place cell in the seed's 3x3x3 block of 4-cell grid cells, and its cap
+const DENSE_W: f64 = 0.5;
+const DENSE_CAP: f64 = 24.0;
+
 /// `w.replace(/ \d.*$/, '')`.
 /// BUILD_CLIMB (default on): scaffolding is climbed (mover/plan.rs PlanOpts.climb reads the same switch).
 fn climb_on() -> bool {
@@ -886,6 +890,38 @@ impl BuildJob {
                 })
                 .sum()
         };
+        // (unit scale, TASK-098) a placing seed in a dense cluster of doable place cells is preferred: its stance reaches more of them,
+        // so the bot walks less per block (walking + climbing were 45 % of steady bot time at 12 bots); counted on a 4-cell grid
+        let dens: HashMap<(i32, i32, i32), f64> = {
+            let mut m: HashMap<(i32, i32, i32), f64> = HashMap::new();
+            for tr in &doable {
+                let tk = tr.get();
+                if tk.kind == Kind::Place {
+                    *m.entry((tk.x.div_euclid(4), tk.y.div_euclid(4), tk.z.div_euclid(4)))
+                        .or_insert(0.0) += 1.0;
+                }
+            }
+            m
+        };
+        let dense_on = self.bots.len() >= super::CREW_WINDOW_MIN;
+        let dense = |tk: &Task| -> f64 {
+            if !dense_on {
+                return 0.0;
+            }
+            let (gx, gy, gz) = (tk.x.div_euclid(4), tk.y.div_euclid(4), tk.z.div_euclid(4));
+            let mut n = 0.0;
+            for ax in -1..=1 {
+                for ay in -1..=1 {
+                    for az in -1..=1 {
+                        n += dens
+                            .get(&(gx + ax, gy + ay, gz + az))
+                            .copied()
+                            .unwrap_or(0.0);
+                    }
+                }
+            }
+            n.min(DENSE_CAP) * DENSE_W
+        };
         let mut scored: Vec<(TaskRef, f64)> = doable
             .iter()
             .map(|tr| {
@@ -911,7 +947,13 @@ impl BuildJob {
                         (tk.z - me.2) as f64,
                     );
                     let base = if tk.kind.placing() {
-                        2000.0 + tk.y as f64 + dv * 2.0 - d * 0.6
+                        2000.0 + tk.y as f64 + dv * 2.0
+                            - d * 0.6
+                            - if tk.kind == Kind::Place {
+                                dense(&tk)
+                            } else {
+                                0.0
+                            }
                     } else {
                         (if down { -tk.y } else { tk.y }) as f64 * 2.0
                     };
