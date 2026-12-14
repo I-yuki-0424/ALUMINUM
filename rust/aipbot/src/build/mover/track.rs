@@ -107,11 +107,19 @@ impl Track {
             Some(c) if c == cell => {}
             Some(c) => {
                 self.cells += 1.0;
-                if self.recent.iter().any(|(r, t)| *r == cell && self.tick - t <= REVISIT_TICKS) {
+                if self
+                    .recent
+                    .iter()
+                    .any(|(r, t)| *r == cell && self.tick - t <= REVISIT_TICKS)
+                {
                     self.revisits += 1.0;
                 }
                 self.recent.push_back((c, self.tick));
-                while self.recent.front().is_some_and(|(_, t)| self.tick - t > REVISIT_TICKS) {
+                while self
+                    .recent
+                    .front()
+                    .is_some_and(|(_, t)| self.tick - t > REVISIT_TICKS)
+                {
                     self.recent.pop_front();
                 }
                 let dir = ((cell[0] - c[0]).signum(), (cell[2] - c[2]).signum());
@@ -157,7 +165,10 @@ impl Track {
         self.goals += 1.0;
         if ok {
             self.reached += 1.0;
-            let d = (0..3).map(|i| f64::from(to[i] - from[i]).powi(2)).sum::<f64>().sqrt();
+            let d = (0..3)
+                .map(|i| f64::from(to[i] - from[i]).powi(2))
+                .sum::<f64>()
+                .sqrt();
             self.straight += d;
             self.path_ok += self.path - p0;
         } else {
@@ -186,9 +197,23 @@ impl Track {
             ("mvNoPlan", self.no_plan),
         ];
         out.extend(BREAKS.iter().zip(self.breaks).map(|(k, v)| (*k, v)));
-        let keep = (self.tick, self.last_pos, self.last_cell, self.last_dir, std::mem::take(&mut self.recent), self.walk);
+        let keep = (
+            self.tick,
+            self.last_pos,
+            self.last_cell,
+            self.last_dir,
+            std::mem::take(&mut self.recent),
+            self.walk,
+        );
         *self = Track::default();
-        (self.tick, self.last_pos, self.last_cell, self.last_dir, self.recent, self.walk) = keep;
+        (
+            self.tick,
+            self.last_pos,
+            self.last_cell,
+            self.last_dir,
+            self.recent,
+            self.walk,
+        ) = keep;
         out.into_iter().filter(|(_, v)| *v != 0.0).collect()
     }
 }

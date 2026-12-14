@@ -2745,7 +2745,12 @@ pub fn aim_ahead(
     mut clear: impl FnMut(i32, i32, i32) -> bool,
 ) -> usize {
     let plain = |n: &PathNode, y: i32| {
-        n.mv == Move::Walk && n.y == y && !n.digs() && n.place.is_none() && !n.off && n.sink.is_none()
+        n.mv == Move::Walk
+            && n.y == y
+            && !n.digs()
+            && n.place.is_none()
+            && !n.off
+            && n.sink.is_none()
     };
     let Some(c) = route.get(i) else {
         return i;
