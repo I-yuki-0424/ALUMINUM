@@ -8,6 +8,8 @@
 //! - `mvTicks`, `mvStopped`: ticks sampled with a goal set, of them ticks the body moved less than [`STILL`];
 //! - `mvCells`, `mvRevisits`: cell changes of the feet, of them entries into a cell left less than [`REVISIT_TICKS`] ago;
 //! - `mvReversals`: cell changes whose horizontal direction is opposite to the previous horizontal cell change's (a back-and-forth);
+//! - `mvBreak<Why>`: routes given up mid-walk, by the follower's reason ([`break_key`]: OffRoute, NoProgress, EndedAt, Floor, NoRoom, Lava,
+//!   Breath, Step = a step's own failure); `mvNoPlan`: tries whose search found no way;
 //! - `mvPlans`: searches made by the walks (one per try); `mvReplans` = searches beyond the first of each walk; `mvPlanTicks`: game ticks
 //!   the walks stood while their searches ran (not in `mvTicks`).
 //!
@@ -46,6 +48,42 @@ pub struct Track {
     pub plans: f64,
     pub replans: f64,
     pub plan_ticks: f64,
+    /// routes given up mid-walk, by [`BREAKS`] index
+    pub breaks: [f64; 8],
+    pub no_plan: f64,
+}
+
+/// The stats keys of the break reasons ([`break_key`]).
+pub const BREAKS: [&str; 8] = [
+    "mvBreakOffRoute",
+    "mvBreakNoProgress",
+    "mvBreakEndedAt",
+    "mvBreakFloor",
+    "mvBreakNoRoom",
+    "mvBreakLava",
+    "mvBreakBreath",
+    "mvBreakStep",
+];
+
+/// The [`BREAKS`] index of a follower's or step's reason (the `why` strings of moves.rs `follow_in` / `goto_in`).
+pub fn break_key(why: &str) -> usize {
+    if why.starts_with("off the route") {
+        0
+    } else if why.starts_with("no progress") {
+        1
+    } else if why.starts_with("ended at") {
+        2
+    } else if why.starts_with("the floor") {
+        3
+    } else if why.starts_with("no room") {
+        4
+    } else if why.starts_with("lava") {
+        5
+    } else if why.starts_with("out of breath") {
+        6
+    } else {
+        7
+    }
 }
 
 impl Track {
@@ -106,6 +144,11 @@ impl Track {
         }
     }
 
+    /// The route was given up mid-walk for `why`.
+    pub fn broke(&mut self, why: &str) {
+        self.breaks[break_key(why)] += 1.0;
+    }
+
     /// The top-level walk ended (`ok`: it got there).
     pub fn end(&mut self, ok: bool) {
         let Some((from, to, p0)) = self.walk.take() else {
@@ -125,7 +168,7 @@ impl Track {
 
     /// The counters since the last flush, as (stats key, amount); the counters are cleared.
     pub fn flush(&mut self) -> Vec<(&'static str, f64)> {
-        let out = vec![
+        let mut out = vec![
             ("mvGoals", self.goals),
             ("mvReached", self.reached),
             ("mvAbandoned", self.abandoned),
@@ -140,7 +183,9 @@ impl Track {
             ("mvPlans", self.plans),
             ("mvReplans", self.replans),
             ("mvPlanTicks", self.plan_ticks),
+            ("mvNoPlan", self.no_plan),
         ];
+        out.extend(BREAKS.iter().zip(self.breaks).map(|(k, v)| (*k, v)));
         let keep = (self.tick, self.last_pos, self.last_cell, self.last_dir, std::mem::take(&mut self.recent), self.walk);
         *self = Track::default();
         (self.tick, self.last_pos, self.last_cell, self.last_dir, self.recent, self.walk) = keep;

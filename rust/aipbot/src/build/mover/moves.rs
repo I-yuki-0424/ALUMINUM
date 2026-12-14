@@ -2437,6 +2437,7 @@ impl<H: MoverHooks> Mover<H> {
                     continue;
                 }
                 Err(l) => {
+                    self.track().no_plan += 1.0;
                     match self
                         .no_plan(
                             l, start, to, g, &popts, temps, try_no, tries, steps, &mut memo,
@@ -2556,6 +2557,9 @@ impl<H: MoverHooks> Mover<H> {
                     let prev = route.get(i - 2).cloned();
                     self.behind(prev.as_ref(), &route, i).await;
                 }
+            }
+            if broke {
+                self.track().broke(last.as_deref().unwrap_or(""));
             }
             if !broke && !cancel.is_set() {
                 let f = self.feet();

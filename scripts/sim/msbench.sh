@@ -180,7 +180,9 @@ if mv('Goals'):
     line += (f" mv_goals={mv('Goals'):.0f} mv_abandoned={mv('Abandoned'):.0f} mv_waste={1 - mv('Straight') / mv('Path') if mv('Path') else 0:.3f} "
              f"mv_ratio={mv('PathOk') / mv('Straight') if mv('Straight') else 0:.2f} mv_stopped={mv('Stopped') / mv('Ticks') if mv('Ticks') else 0:.3f} "
              f"mv_revisit={mv('Revisits') / mv('Cells') if mv('Cells') else 0:.3f} mv_reversal={mv('Reversals') / mv('Cells') if mv('Cells') else 0:.3f} "
-             f"mv_replans={mv('Replans') / mv('Goals'):.2f} mv_plan_ticks={mv('PlanTicks'):.0f}")
+             f"mv_replans={mv('Replans') / mv('Goals'):.2f} mv_plan_ticks={mv('PlanTicks'):.0f} mv_noplan={mv('NoPlan'):.0f} "
+             f"mv_in_walks={(mv('Ticks') + mv('PlanTicks')) / (bots * gmin * 1200) if bots and gmin else 0:.3f} "
+             f"mv_breaks={','.join(k[7:] + ':' + str(int(v)) for k, v in sorted(st.items()) if k.startswith('mvBreak') and v) or 'none'}")
 if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={int(st.get('lineNoWay', 0)) + int(st.get('lineNoStock', 0))}"   # the line executor (MS_PLAN): temporary blocks set, steps skipped
 print(line)
 sys.exit(1 if crash and not (final or finished or early) else 4 if capped or not (final or finished or early) else 0)
