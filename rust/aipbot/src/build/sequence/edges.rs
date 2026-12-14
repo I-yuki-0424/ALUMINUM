@@ -478,8 +478,9 @@ pub fn base(m: &Model) -> Graph {
                     (needs_under(m.name(wi)) && add(w, [0, -1, 0]) == c)
                         || attached_to(m, wi) == Some(c)
                 });
-                // an observer watching an observer fires when that one's watched cell comes (and so on down the chain): after those
-                // cells too (TASK-20261214-098: in the old builder a chain placed out of order fired a piston mid-build)
+                // an observer watching an observer fires when that one's watched cell comes. Through an observer that has its own
+                // watched edge the order already follows; an observer whose watched cell rests on it (early_obs) has none, so the cell
+                // over it gets one to here (TASK-20261214-098: in the old builder such a chain placed out of order fired a piston mid-build)
                 let mut cur = w;
                 for _ in 0..8 {
                     let Some(oi) = m.at(cur).filter(|&oi| m.name(oi) == "observer") else {
@@ -488,12 +489,15 @@ pub fn base(m: &Model) -> Graph {
                     let Some(next) = m.prop(oi, "facing").and_then(dir).map(|f| add(cur, f)) else {
                         break;
                     };
-                    if next == c {
+                    let Some(ni) = m.at(next).filter(|_| next != c) else {
+                        break;
+                    };
+                    let on_it = (needs_under(m.name(ni)) && add(next, [0, -1, 0]) == cur)
+                        || attached_to(m, ni) == Some(cur);
+                    if !on_it {
                         break;
                     }
-                    if let Some(ni) = m.at(next) {
-                        g.edge(g.place[ni as usize], me, why::WATCHED);
-                    }
+                    g.edge(g.place[ni as usize], me, why::WATCHED);
                     cur = next;
                 }
                 if rests {
