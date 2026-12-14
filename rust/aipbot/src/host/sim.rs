@@ -248,12 +248,19 @@ pub struct Lockstep {
 /// threads reach its locks, so a run with N > 1 is NOT repeatable and not equal to the serial run (the unit page says what differs).
 /// `auto` = min(cores - 1, bots / 4), decided per round from the bots present.
 pub fn workers_from_env() -> usize {
-    match std::env::var("AIPBOT_WORKERS").ok().as_deref().map(str::trim) {
+    match std::env::var("AIPBOT_WORKERS")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
         Some("auto") => 0,
         Some(v) => v.parse::<usize>().unwrap_or(1).max(1),
         None => 1,
     }
 }
+
+/// (unit workers) one thread's share of a round: its counters, the bots that left, the holds (bot index, ticks).
+type RoundPart = (Counts, Vec<usize>, Vec<(usize, u64)>);
 
 /// Threads for `bots` bots under `workers` (0 = auto).
 fn workers_for(workers: usize, bots: usize) -> usize {
@@ -446,7 +453,7 @@ impl Lockstep {
         let next = Mutex::new(self.slots.iter_mut().enumerate());
         let mut done = vec![false; n];
         let mut held = vec![0u64; n];
-        let parts: Vec<(Counts, Vec<usize>, Vec<(usize, u64)>)> = std::thread::scope(|sc| {
+        let parts: Vec<RoundPart> = std::thread::scope(|sc| {
             let hs: Vec<_> = (0..w)
                 .map(|_| {
                     let (next, clocks) = (&next, &clocks);
@@ -456,7 +463,8 @@ impl Lockstep {
                         loop {
                             let it = next.lock().unwrap_or_else(|e| e.into_inner()).next();
                             let Some((i, s)) = it else { break };
-                            let Some((done, d)) = Lockstep::turn(s, clocks, &mut c, None, lat) else {
+                            let Some((done, d)) = Lockstep::turn(s, clocks, &mut c, None, lat)
+                            else {
                                 continue;
                             };
                             if d > 0 {
@@ -1090,10 +1098,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     let mut ls = Lockstep::new(wo.open(reg)?);
     if ls.workers != 1 {
         // (unit workers) a run whose rounds may use several threads: said once, so a log shows which arm it is
-        eprintln!(
-            "[host] workers {} (AIPBOT_WORKERS; 0 = auto)",
-            ls.workers
-        );
+        eprintln!("[host] workers {} (AIPBOT_WORKERS; 0 = auto)", ls.workers);
     }
     // the determinism check (unit SIMDET): every client's packet streams, both directions, hashed; `[det]` lines on the game clock and at stop
     ls.front.hash = true;
@@ -1479,7 +1484,7 @@ mod tests {
         assert_eq!(workers_for(8, 3), 3);
         assert_eq!(workers_for(4, 0), 1);
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        assert_eq!(workers_for(0, 24), (cores.saturating_sub(1)).min(6).max(1));
+        assert_eq!(workers_for(0, 24), cores.saturating_sub(1).clamp(1, 6));
         assert_eq!(workers_for(0, 2), 1);
     }
 
