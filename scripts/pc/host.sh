@@ -117,7 +117,7 @@ pc_pick() {
       WHY="free: $PC_FREE, vps $vf/$vb"; [ $(( SECONDS - t0 )) -gt 0 ] && WHY="$WHY, waited $(( SECONDS - t0 )) s"
       echo "[host] $PICK ($WHY)" >&2; return 0
     fi
-    if [ $shown = 0 ]; then echo "[host] both full (pc ${pcs:+$pf/$pn}${pcs:-$PC_WHY}, vps $vf/$vb, need $th threads $gbn GB): waiting for the first free slot" >&2; shown=1; fi
+    if [ $shown = 0 ]; then echo "[host] both full (pc $([ -n "$pcs" ] && echo "$pf/$pn threads, $pm GB" || echo "$PC_WHY"), vps $vf/$vb, need $th threads $gbn GB): waiting for the first free slot" >&2; shown=1; fi
     [ $(( SECONDS - t0 )) -ge "${PICK_WAIT:-10800}" ] && { echo "[host] no free slot on either machine after ${PICK_WAIT:-10800} s" >&2; return 75; }
     pick_sleep
   done
