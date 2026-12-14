@@ -99,6 +99,7 @@ fn pit_pure_l3() {
     let f = fixture("pit_l3.json.gz");
     let names = f.get("names");
     let mut ck = Chk::default();
+    let mut retired = 0usize;
     for (i, c) in f.get("plans").items().iter().enumerate() {
         let r = plan_of(c.get("box"), c.get("opts"));
         match (&r, c.get("error").str()) {
@@ -185,6 +186,18 @@ fn pit_pure_l3() {
             st.accepted.insert([v[0], v[1], v[2]]);
         }
         let w = W::of(a.get("world"), names);
+        // unit 099-pit (docs/proposed/sim-real/unit-099-pit.md): the canopy (`pit::high_tree`) is no unit cell in Rust, the JS oracle counted
+        // it; an audit whose recorded cells hold canopy is retired, not ported back (CLAUDE.md: the JS is frozen)
+        let canopy = a.get("cellStates").items().iter().any(|cs| {
+            cs.get("wrong").items().iter().any(|c| {
+                let v: Vec<i32> = c.items().iter().map(|x| x.num().unwrap_or(0.0) as i32).collect();
+                v.len() == 3 && pit::high_tree(&w, [v[0], v[1], v[2]])
+            })
+        });
+        if canopy {
+            retired += 1;
+            continue;
+        }
         for (k, cs) in a.get("cellStates").items().iter().enumerate() {
             let id = cs.get("region").str().unwrap_or("");
             let Some(reg) = p.regions.iter().find(|r| r.id == id) else {
@@ -345,5 +358,7 @@ fn pit_pure_l3() {
         );
         ck.eq(format!("dump {i}"), d.get("plan"), &mine);
     }
+    eprintln!("pit L3: {retired} audit(s) with canopy cells retired (unit 099-pit)");
+    assert!(retired <= 3, "more audits retired than the three with canopy: {retired}");
     ck.done("pit L3");
 }
