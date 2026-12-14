@@ -87,6 +87,45 @@ Test: `pit::tests::pit099_canopy_is_no_station_and_no_unit_cell`, run by `cargo 
 - a station stands on dirt, never on leaves or logs;
 - the layer check of a band in the crown finds nothing to send the unit back for.
 
-## Results
+## Results (2026-12-14, VPS, the owner's box and setting, 4 bots, 30 game minutes)
 
-(see the section appended below)
+| | before (728c12e6 = base + measure fix) | after (fix) |
+|---|---|---|
+| blocks dug in the box (pit_f, loaded cells only) | 16,337 | **27,271** (+67 %) |
+| blocks per bot-minute | 136 | **227** |
+| units finished / failed | 54 / 28 | 97 / 15 (5 of them cancelled at the end) |
+| bot time inside units: digging (ok) | 53.4 min (57 %) | **98.2 min (84 %)** |
+| unreachable / missing_item / timeout | 27.5 (29 %) / 5.2 (6 %) / 6.7 (7 %) min | 11.3 (10 %) / 0 / 0 min |
+| bot time outside any unit (retired, waiting, cooling) | about 26 of 120 min | about 4 of 120 min |
+| `waiting for` / `short of an item` notes | 14 / 5 | **0 / 0** |
+| units parked (stuck) at the end | 1 of 51 | 2 of 96 (2 %) |
+| layer checks "sent back to work" | 5 | 5 |
+
+- Logs: `/mnt/data/forgeaip-play/t26/out/sweep-p099{before,after}/lines/pit/log`.
+- Dug kinds after the fix: stone 16,196, dirt 3,675, diorite 1,866, granite 1,288, andesite 1,071, grass 1,001, coal ore 160, copper ore 146, iron ore 58.
+  Leaves and logs: 1,265 + 148 + 132, from the regions' tree passes.
+- After the fix every bot works. Units done per bot: 26 / 27 / 23 / 21, against 25 / 4 / 22 / 3 before.
+- The four regions in work were dug down to y 49-50, 12-13 blocks under the median ground.
+- The two parked units are at y 49-50 (`could not stand at the station`, footing stations): there was no canopy at that depth.
+- No bot waited for cobblestone or any other item.
+
+### The bar "3 full layers under the ground, box-wide": NOT met
+
+**The planner withdrew this bar (it does not fit 30 minutes); the section below stays as written.**
+
+**Verdict: not met.** The measure is still box-wide, from the top down, and was not redefined.
+- In 30 minutes no layer of the box is under 1 % left: `nearTo` 75, `underGround` -12, before and after.
+
+Why:
+1. **The crew digs regions downward, not the box layer by layer.**
+   - Each bot owns a region (a 16 x 16 chunk column), and the next layer of a region opens when that region's layer is checked.
+   - So after 30 minutes 4 of the 49 regions are 12-13 blocks deep and 45 are untouched.
+   - Box-wide layers need every region; that is the crew's lease order, not this unit's fix.
+2. **The arithmetic does not fit 30 minutes.**
+   - Three layers under the median ground (62) across the box means the terrain from 66 down to 60: about 48,000 blocks, plus the lake's 44,000 water cells in the same layers, which must be sealed or filled.
+   - At the measured 227 blocks per bot-minute, 4 bots dig 27,000 in 30 minutes.
+   - Even a perfect lease order would reach about half of the solid blocks and none of the lake.
+
+What was not done:
+- The lease order (box-wide layers before depth) and the lake are not in this unit.
+- A full equal-seed B2 sweep of mine_a / mine_b was not run: the PC was unreachable. See the B2 check below.
