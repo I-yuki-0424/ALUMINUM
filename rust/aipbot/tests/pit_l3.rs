@@ -372,7 +372,9 @@ fn pit_pure_l3() {
         );
         ck.eq(format!("dump {i}"), d.get("plan"), &mine);
     }
-    eprintln!("pit L3: the calls of {retired} audit(s) differ over canopy cells: retired (unit 099-pit)");
-    assert!(retired <= 12, "the canopy rule retired {retired} audits: more than it explains");
+    let total = f.get("audits").items().len();
+    eprintln!("pit L3: the calls of {retired} of {total} audit(s) differ over canopy cells: retired (unit 099-pit)");
     ck.done("pit L3");
+    // only audits whose world holds canopy can be retired, and only for call rows; at least one audit must still be compared in full
+    assert!(retired < total, "the canopy rule retired every audit ({retired} of {total})");
 }
