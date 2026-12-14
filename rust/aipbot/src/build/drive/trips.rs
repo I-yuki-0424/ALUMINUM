@@ -175,7 +175,12 @@ async fn supply_leg(
 ) -> (bool, Option<Cell>) {
     let name = dx.name.clone();
     let wants0 = needs_for(dx, need);
-    let Some(mut sc) = pick_site(dx, &wants0, skip) else {
+    // (TASK-099) a pack that cannot take anything does not walk to a chest and queue there (the loops of full packs, unit-scale)
+    if supply::spread_on() && pure::trip_futile(dx.hands.free_slots()) {
+        stat_add(&mut dx.crew.job(), "tripsFull", 1.0);
+        return (false, None);
+    }
+    let Some(sc) = pick_site(dx, &wants0, skip) else {
         return (false, None);
     };
     if wants0.is_empty() {
@@ -218,6 +223,21 @@ async fn supply_leg(
         }
         return (false, None);
     }
+    reserve(dx, sc, &wants0);
+    let r = supply_leg_at(dx, mv, need, cancel, skip, sc).await;
+    unreserve(dx);
+    r
+}
+
+async fn supply_leg_at(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    need: &Counts,
+    cancel: &Tok,
+    skip: &[Cell],
+    mut sc: Cell,
+) -> (bool, Option<Cell>) {
+    let name = dx.name.clone();
     for turns in 1.. {
         if !enter_supply(dx, mv, sc, cancel).await {
             let inside = dx.crew.ds().gate.inside_at(sc).join(", ");
@@ -236,6 +256,7 @@ async fn supply_leg(
             Some(c2) if c2 != sc => {
                 dx.crew.ds().gate.delete(&name);
                 sc = c2;
+                reserve(dx, sc, &w);
             }
             _ => break,
         }
@@ -262,10 +283,76 @@ fn pick_site(dx: &Dx, wants: &Counts, skip: &[Cell]) -> Option<Cell> {
         .filter(|s| !skip.contains(&s.0))
         .map(|s| (s.0, s.1.as_ref()))
         .collect();
-    pure::pick_site(&open, from, wants, temp.as_deref()).map(|i| open[i].0)
+    if !supply::spread_on() {
+        return pure::pick_site(&open, from, wants, temp.as_deref()).map(|i| open[i].0);
+    }
+    // (TASK-099) the home chest by the bot's place in the crew, the crowd at each chest (in it and waiting for it)
+    let idx = {
+        let job = dx.crew.job();
+        let i = job.bots.keys().position(|n| *n == dx.name).unwrap_or(0);
+        drop(job);
+        i
+    };
+    let crowd: Vec<f64> = {
+        let ds = dx.crew.ds();
+        open.iter()
+            .map(|s| {
+                ds.gate
+                    .at
+                    .iter()
+                    .filter(|(n, c)| **c == s.0 && **n != dx.name)
+                    .count() as f64
+            })
+            .collect()
+    };
+    pure::pick_site_home(&open, from, wants, temp.as_deref(), idx, &crowd).map(|i| open[i].0)
+}
+/// (TASK-099) This bot's reservation at chest `c` for what of `wants` the chest holds after the others' reservations (replaces its last).
+fn reserve(dx: &Dx, c: Cell, wants: &Counts) {
+    if !supply::spread_on() {
+        return;
+    }
+    let raw = index_of_raw(dx)
+        .into_iter()
+        .find(|s| s.0 == c)
+        .and_then(|s| s.1);
+    let mut ds = dx.crew.ds();
+    ds.reserved.retain(|r| r.by != dx.name);
+    let Some(raw) = raw else {
+        return;
+    };
+    let net = pure::net_holds(&raw, c, &ds.reserved, &dx.name);
+    let items = pure::reserve_of(wants, &net);
+    if !items.is_empty() {
+        ds.reserved.push(pure::Reserve {
+            by: dx.name.clone(),
+            at: c,
+            items,
+        });
+    }
+}
+/// (TASK-099) The bot's reservation dropped (its leg ended: the chest's read is the index's word again).
+fn unreserve(dx: &Dx) {
+    if supply::spread_on() {
+        dx.crew.ds().reserved.retain(|r| r.by != dx.name);
+    }
 }
 /// The stock index: every chest with what it holds, the depot boxes beside it counted in (None: not read yet).
 fn index_of(dx: &Dx) -> Vec<(Cell, Option<Counts>)> {
+    let raw = index_of_raw(dx);
+    if !supply::spread_on() {
+        return raw;
+    }
+    // (TASK-099) what the other bots reserved is not there for this one
+    let ds = dx.crew.ds();
+    raw.into_iter()
+        .map(|(c, h)| {
+            let h = h.map(|h| pure::net_holds(&h, c, &ds.reserved, &dx.name));
+            (c, h)
+        })
+        .collect()
+}
+fn index_of_raw(dx: &Dx) -> Vec<(Cell, Option<Counts>)> {
     let depot: Vec<(Cell, Counts)> = lk(&dx.crew.depot)
         .iter()
         .filter_map(|b| {
@@ -482,6 +569,7 @@ async fn supply_trip_in(
         cancel: cf,
         build: Some(&build),
         exact: dx.crew.job().exact_take.contains(&name),
+        shared: supply::spread_on(),
     };
     let mut s = site_of(dx, sc);
     // (boxSpot's walks: a second mover of this bot with the same rules: the fetch holds the bot's own mover)
@@ -592,7 +680,7 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
         if dx.is(cancel) {
             break false;
         }
-        let (order, inside) = {
+        let order = {
             let mut job = dx.crew.job();
             let ds = dx.crew.ds();
             // the turn is per chest: only the bots waiting for this chest queue behind each other
@@ -615,14 +703,9 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
                     a.1 - b.1
                 })
             });
-            let inside = dx.crew.ds().gate.inside_at(site).len();
-            (ws.into_iter().map(|w| w.0).collect::<Vec<_>>(), inside)
+            ws.into_iter().map(|w| w.0).collect::<Vec<_>>()
         };
-        let idx = order
-            .iter()
-            .position(|n| *n == name)
-            .map_or(-1.0, |i| i as f64);
-        if idx < super::supply_par() - inside as f64 {
+        if dx.crew.ds().gate.admits(&order, &name, site, super::supply_par()) {
             dx.crew.ds().gate.add(&name);
             break true;
         }
