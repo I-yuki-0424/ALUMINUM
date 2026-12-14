@@ -86,6 +86,7 @@ export GIT_LFS_SKIP_SMUDGE=1; SRC=${MS_SRC:-$AIP_DATA/simci/repo-msbench}
 # the bench's clone is shared by runs with different BOTS: one run at a time prepares it (ci.sh fetches, checks out and builds in it, up to its "simulated CI run" line), then the next one may
 exec 6>"$BENCH/src.lock"; flock 6
 [ -d "$SRC/.git" ] || git clone -q --no-checkout "$COMMON" "$SRC" || exit 2
+git -C "$SRC" remote set-url origin "$COMMON" || exit 2   # (ci.sh fetches origin: a clone made before the checkout moved, e.g. the rename to ALUMINUM, points nowhere)
 git -C "$SRC" fetch -q "$COMMON" "+refs/msbench/$TAG:refs/msb/snap" || exit 2
 SHORT=$(git -C "$SRC" rev-parse --short=8 refs/msb/snap)
 
