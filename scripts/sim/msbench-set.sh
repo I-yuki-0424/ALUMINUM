@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/sim/msbench-set.sh   the COMPARISON TARGETS of the builder: scripts/sim/msbench.sh over six fixed regions of the owner's main storage x several crew sizes, one TSV, an A/B table
-# (TASK-20261212-097, docs/proposed/sim-real/unit-msbench.md, "Comparison targets"). The runs go to the OWNER'S PC by default (MSBENCH_ON=auto: the VPS only when the PC does not answer; pc|vps pin a host; scripts/sim/msbench-pc.sh: ships the tree and the blueprint,
+# (TASK-20261212-097, docs/proposed/sim-real/unit-msbench.md, "Comparison targets"). The runs go to the VPS or the owner's PC by free capacity (MSBENCH_ON=auto: scripts/pc/host.sh; pc|vps pin a host; scripts/sim/msbench-pc.sh: ships the tree and the blueprint,
 # builds and runs there at nice 10, brings the MSBENCH line and the log back); this VPS is overloaded and starts none.
 #   scripts/sim/msbench-set.sh LABEL                  run the set (runs that already have a line in the label's folder are skipped; FORCE=1 runs them again)
 #   scripts/sim/msbench-set.sh --compare A B          the A/B table of two labels: per (region, bots) rate, steady, startup, temps per block, B/A ratios, geometric means

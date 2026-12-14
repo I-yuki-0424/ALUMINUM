@@ -46,8 +46,8 @@ GitHub shows this repo as public. (The VPS-wide `/home/coder/projects/CLAUDE.md`
   - `rust/aipcore`: shared planners and physics, also built to `src/core/aipcore.wasm`;
   - `rust/aipserver`: wraps the real server jar.
 - On your PC: `cd tools/sim && cargo test --release` and `cd rust/aipbot && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`.
-- Claude's builds go through `scripts/pc/rust.sh`: on your PC by default since 2026-12-14 (your instruction; nice 10, 8 threads, a slot lock, WSL Ubuntu-24.04, `/root/aip/target/<branch>`
-  pruned after 7 days), on the VPS in a container at nice 10 only when the PC does not answer. Every run prints `[host] pc|vps (reason)`; `RUST_ON=vps|pc` pins a host.
+- Claude's builds go through `scripts/pc/rust.sh`: spread over your PC and the VPS by free capacity (your instruction of 2026-12-14: each machine has a slot table, a job goes to the one with more free capacity and waits only when both are full; on the PC nice 10, 8 threads, a slot lock, WSL Ubuntu-24.04, `/root/aip/target/<branch>`
+  pruned after 7 days; on the VPS a container at nice 10 that keeps 4 cores and 16 GB for the services). Every run prints `[host] pc|vps (free: pc a/b, vps c/d)`; `RUST_ON=vps|pc` pins a host for same-host speed comparisons.
 - After changing `rust/aipcore`, rebuild the wasm with `scripts/core/build.sh` and commit `src/core/aipcore.wasm` with the change. The JS
   tests load it.
 - Node 20 for the JS tests: `docker run --rm --network none -v "$PWD":/w -w /w node:20-slim npm test`. The list of test files is
