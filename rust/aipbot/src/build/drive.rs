@@ -37,6 +37,7 @@ pub mod hooks;
 pub mod jobbot;
 pub mod out;
 pub mod pure;
+pub mod refill;
 pub mod run;
 pub mod spawn;
 pub mod temps;
