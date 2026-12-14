@@ -647,7 +647,11 @@ mod tests {
         let got = predict("chest", &click("west", [1.0, 0.0, 0.0], true, &at, &solid)).unwrap();
         assert_eq!(
             props(&got),
-            pr(&[("facing", "north"), ("type", "left"), ("waterlogged", "false")])
+            pr(&[
+                ("facing", "north"),
+                ("type", "left"),
+                ("waterlogged", "false")
+            ])
         );
         let got = predict("chest", &click("west", [1.0, 0.0, 0.0], false, &at, &solid)).unwrap();
         assert_eq!(got.prop("type"), Some("single"));
