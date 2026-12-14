@@ -478,6 +478,24 @@ pub fn base(m: &Model) -> Graph {
                     (needs_under(m.name(wi)) && add(w, [0, -1, 0]) == c)
                         || attached_to(m, wi) == Some(c)
                 });
+                // an observer watching an observer fires when that one's watched cell comes (and so on down the chain): after those
+                // cells too (TASK-20261214-098: in the old builder a chain placed out of order fired a piston mid-build)
+                let mut cur = w;
+                for _ in 0..8 {
+                    let Some(oi) = m.at(cur).filter(|&oi| m.name(oi) == "observer") else {
+                        break;
+                    };
+                    let Some(next) = m.prop(oi, "facing").and_then(dir).map(|f| add(cur, f)) else {
+                        break;
+                    };
+                    if next == c {
+                        break;
+                    }
+                    if let Some(ni) = m.at(next) {
+                        g.edge(g.place[ni as usize], me, why::WATCHED);
+                    }
+                    cur = next;
+                }
                 if rests {
                     g.early_obs.insert(i);
                 } else if let Some(wi) = m.at(w) {
