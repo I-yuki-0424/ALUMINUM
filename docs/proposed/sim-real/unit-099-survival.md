@@ -27,7 +27,12 @@ on the stone-free chest qualified as a temporary block, so the quarry was trigge
 
 **Fix.** The quarry's candidate cells come from `quarry_cells(bx, size)`: a ring around the blueprint's box, from `QUARRY_KEEP + 1` = 4 to
 `QUARRY_RING` = 8 cells beyond the box edge, and from 4 below to 4 above the box floor. Candidates are sorted by distance from the bot. The
-chest's position no longer matters. The `run.rs` call site is unchanged.
+chest's position no longer matters. The `run.rs` call site is unchanged (it fires only when a chosen temporary block has run out of every
+chest).
+
+The cause is inferred from the chest's position and the old search area, not reproduced on the Rust server. The other two leads were ruled
+out: a stale or shifted origin does not fit (placement (334,69,260), region Position (-22,21,-20), Size (45,-23,46), rotated CLOCKWISE_180,
+gives the minimum corner (312,68,235), which equals the saved `origin`); and Fill/Seal cells come from the box's own cells.
 
 **Test.** `build::drive::trips::unit099_tests::unit099_quarry_stays_next_to_the_site` checks, on the owner's box, that every cell lies in
 that ring and that none lies near the chest.
@@ -40,7 +45,8 @@ that ring and that none lies near the chest.
 second create for the same bot and blueprint succeeded and made j3.
 
 **Fix.**
-- `create_construct` refuses a create when a running job has the bot as a live drive or as a saved member, or when it builds the same
+- `create_construct` refuses a create when a running job has the bot as a live drive or as a saved member that has no ended drive (a member
+  whose drive ended has left the job and may join another), or when it builds the same
   placement (file, pos, rotation, mirror, dimension: `same_placement`).
 - `construct_resume` gives a member back to its first running job when the member is online and idle and its record has no job.
 - On restore, a second unfinished job of the same placement that shares a bot with an earlier one comes back `cancelled`, with a warning
@@ -52,10 +58,14 @@ and the j2 + j3 state restoring one running job.
 
 ## Check
 
-`RUST_ON=pc DIRTY=1 scripts/pc/rust.sh run 'cd rust/aipbot && cargo test --release -q build'`: see the result in the commit message or
-the task report.
+`RUST_ON=vps DIRTY=1 scripts/pc/rust.sh run 'cd rust/aipbot && cargo test --release -q build'` passed on 2026-12-14: in the lib target,
+122 passed, 0 failed and 2 ignored (the retired JS oracles); all the other targets were ok. The three tests above are in it
+(`cargo test unit099 -- --list` lists all three). The first try on the PC gave no output for 50 minutes and was stopped. It was rerun on the VPS.
 
 ## Not done
+- With no temporary block chosen, a Fill or Scaffold cell is now parked by `stage.rs:145` as `missing_item undefined` (the label that
+  stage.rs already gives an item-less cell). It is unparked once `temp_from` picks a temporary block. That label is in t4's file and was
+  left as it is.
 
 - No end-to-end Rust-server run (a survival construct job, a stone-free chest and a host restart). The three faults are covered by unit tests
   on the code paths named above.

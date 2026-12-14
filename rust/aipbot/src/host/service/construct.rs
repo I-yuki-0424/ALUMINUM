@@ -281,7 +281,11 @@ impl super::Service {
                     .bots
                     .iter()
                     .any(|b| b.ended.is_none() && spec.bots.contains(&b.name))
-                    || j.members.iter().any(|m| spec.bots.contains(m))
+                    // a member not yet given a drive back (a member whose drive ended has left the job and may join another)
+                    || j.members.iter().any(|m| {
+                        spec.bots.contains(m)
+                            && !j.bots.iter().any(|b| b.name == *m && b.ended.is_some())
+                    })
                     || same_placement(&j.spec, spec))
         }) {
             return Err(Error::new(
