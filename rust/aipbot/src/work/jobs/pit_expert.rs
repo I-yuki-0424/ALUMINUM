@@ -130,8 +130,7 @@ pub fn footing_station(
         for z in 0..N as i32 {
             for y in -1..H as i32 {
                 let (wx, wy, wz) = (ox + x, yb + y, oz + z);
-                let fl = w.kind(wx, wy - 1, wz);
-                if (fl == K::Solid || fl == K::Partial)
+                if super::pit::station_floor(w, wx, wy - 1, wz)
                     && w.kind(wx, wy, wz) == K::Air
                     && w.kind(wx, wy + 1, wz) == K::Air
                 {

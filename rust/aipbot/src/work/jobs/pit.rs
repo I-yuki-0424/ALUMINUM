@@ -898,6 +898,26 @@ pub fn unit_left(plan: &Plan, region: &Region, u: i64, w: &dyn PitWorld) -> Vec<
         .collect()
 }
 
+/// Unit 099-pit (docs/proposed/sim-real/unit-099-pit.md): a tree block (leaves, logs, vines ...) with no terrain block (solid, not a tree block)
+/// within [`super::pit_trees::LOW`] blocks below it: the canopy. No station stands on it, no unit digs it and no layer check sends a unit
+/// back for it: the region's tree pass fells what it reaches and the end's `clean_trees` the rest. A forest box's top is the canopy's
+/// top (the console's selection), so before this the first ten layers of every region were leaves that bots pillared up to and waited for blocks at.
+pub fn high_tree(w: &dyn PitWorld, c: C3) -> bool {
+    super::pit_trees::is_tree(w.name(c[0], c[1], c[2]).as_deref())
+        && !(1..=super::pit_trees::LOW as i32).any(|d| {
+            let k = w.kind(c[0], c[1] - d, c[2]);
+            (k == K::Solid || k == K::Partial)
+                && !super::pit_trees::is_tree(w.name(c[0], c[1] - d, c[2]).as_deref())
+        })
+}
+
+/// Unit 099-pit: a cell a station may stand on: solid or partial and not a tree block (leaves and logs are where a forest box's stations
+/// went, out of reach without a pillar of blocks the bots did not have).
+pub fn station_floor(w: &dyn PitWorld, x: i32, y: i32, z: i32) -> bool {
+    let k = w.kind(x, y, z);
+    (k == K::Solid || k == K::Partial) && !super::pit_trees::is_tree(w.name(x, y, z).as_deref())
+}
+
 /// One cell of [`unit_left`]: loaded, not air and breakable.
 pub fn cell_left(w: &dyn PitWorld, c: C3) -> bool {
     if w.kind(c[0], c[1], c[2]) == K::Unknown || !not_air(w, c) {
@@ -920,7 +940,7 @@ pub fn leftover_targets(st: &PitState, wrong: &[C3], left: &[C3], w: &dyn PitWor
         .iter()
         .chain(left.iter().filter(|c| st.accepted.contains(*c)))
     {
-        if !out.contains(&c) && !is_fluid(w, c[0], c[1], c[2]) {
+        if !out.contains(&c) && !is_fluid(w, c[0], c[1], c[2]) && !high_tree(w, c) {
             out.push(c);
         }
     }
@@ -948,7 +968,7 @@ pub fn cell_state(
         {
             continue;
         }
-        if st.accepted.contains(&c) {
+        if st.accepted.contains(&c) || high_tree(w, c) {
             continue;
         }
         wrong.push(c);
@@ -1172,13 +1192,13 @@ mod tests {
         assert_eq!(r.cells[10], (0, 2, 60));
     }
 
-    /// A world of named cells: `w` water, `s` stone, else air.
+    /// A world of named cells: `w` water, `s` stone, `d` dirt, `l` an oak log, `f` oak leaves, else air.
     struct Cells(HashMap<C3, char>);
     impl PitWorld for Cells {
         fn kind(&self, x: i32, y: i32, z: i32) -> K {
             match self.0.get(&[x, y, z]) {
                 Some('w') => K::Water,
-                Some('s') => K::Solid,
+                Some('s' | 'd' | 'l' | 'f') => K::Solid,
                 _ => K::Air,
             }
         }
@@ -1187,6 +1207,9 @@ mod tests {
                 match self.0.get(&[x, y, z]) {
                     Some('w') => "water",
                     Some('s') => "stone",
+                    Some('d') => "dirt",
+                    Some('l') => "oak_log",
+                    Some('f') => "oak_leaves",
                     _ => "air",
                 }
                 .to_string(),
@@ -1317,6 +1340,56 @@ mod tests {
         assert!(!cell_left(&Odd, [0, 70, 0]));
         assert!(!cell_left(&Odd, [1, 70, 0]));
         assert!(cell_left(&Odd, [2, 70, 0]));
+    }
+
+    /// Unit 099-pit, the owner's forest pit (j4, 112 x 112, top = the canopy): stations were planned on leaves 5-7 blocks over the ground
+    /// ("could not stand at the station"), the bots pillared up to them with no block ("waiting for cobblestone"), and the layer check sent
+    /// the units back for the leaves again and again. The canopy is no station floor, no unit's cell and no reason to send a unit back.
+    #[test]
+    fn pit099_canopy_is_no_station_and_no_unit_cell() {
+        let mut m = HashMap::new();
+        // a tree on dirt at y 64: logs 65-68, a crown of leaves 67-70 around and over it; a second column of bare dirt
+        m.insert([0, 64, 0], 'd');
+        for y in 65..=68 {
+            m.insert([0, y, 0], 'l');
+        }
+        m.insert([0, 69, 0], 'f');
+        m.insert([0, 70, 0], 'f');
+        for y in 67..=70 {
+            m.insert([1, y, 0], 'f');
+        }
+        m.insert([1, 62, 0], 'd');
+        m.insert([2, 64, 0], 'd');
+        m.insert([2, 65, 0], 'f'); // a bush on the ground
+        let w = Cells(m);
+        // the trunk within reach of the ground is dug, the crown is canopy
+        assert!(!high_tree(&w, [0, 65, 0]) && !high_tree(&w, [0, 67, 0]));
+        assert!(high_tree(&w, [0, 68, 0]) && high_tree(&w, [0, 70, 0]));
+        assert!(high_tree(&w, [1, 67, 0]), "leaves 5 over the ground");
+        assert!(!high_tree(&w, [2, 65, 0]), "a bush is dug");
+        assert!(!high_tree(&w, [2, 64, 0]), "terrain is never canopy");
+        // a station stands on terrain, never on leaves or logs
+        assert!(station_floor(&w, 2, 64, 0));
+        assert!(!station_floor(&w, 1, 70, 0) && !station_floor(&w, 0, 68, 0));
+        // the layer check of a band in the crown finds nothing to send the unit back for
+        let b = PitBox {
+            x0: 0,
+            z0: 0,
+            x1: 3,
+            z1: 3,
+            top: 70,
+            bottom: 67,
+        };
+        let o = PlanOpts {
+            road: false,
+            ..PlanOpts::default()
+        };
+        let plan = plan_pit(&b, "expert", &o).expect("plan");
+        let region = &plan.regions[0];
+        let st = PitState::default();
+        let (wrong, _) = cell_state(&plan, &st, region, 0, &w);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert!(leftover_targets(&st, &[[1, 69, 0]], &[], &w).is_empty());
     }
 
     #[test]
