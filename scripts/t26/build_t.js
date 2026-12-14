@@ -365,7 +365,7 @@ async function main() {
     console.log(`[judge] wrong cells by what they hold: ${JSON.stringify(Object.entries(wrongHas).sort((a, b) => b[1] - a[1]).slice(0, 30))}`);
     for (const w of wrong.slice(0, 40)) console.log(`  wrong ${w.at.join(',')} want ${w.want} has ${w.has}`);
     // the containers' contents (the blueprint's block-entity Items, owner addendum 3): each goal container holds exactly its slots, read from the server
-    const CJ = NOJUDGE || !target.contents.length ? { checked: 0, wrong: [] } : await judgeContents(srv, target);
+    const CJ = NOJUDGE || !target.contents.length ? { checked: 0, wrong: [] } : await judgeContents(srv, target, plainTaggedAt(placedBp, M));
     if (CJ.checked) { console.log(`[judge] contents: ${CJ.checked} containers checked; WRONG ${CJ.wrong.length}`); for (const w of CJ.wrong.slice(0, 20)) console.log(`  contents ${w.at} want ${w.want} has ${w.has}`); }
     // every stack of every container the blueprint fills, renamed ones included (the goals above skip items with components): slot, item, count and custom name, per cell, from the server
     const SJ = NOJUDGE ? null : await judgeStacks(srv, placedBp, M);
@@ -505,8 +505,8 @@ function snbtStack(c) {
     const raw = nm ? (nm[1] !== undefined ? nm[1] : nm[2]).replace(/\\(.)/g, '$1') : null;
     return slot && id ? { slot: Number(slot[1]), item: id[1], count: n ? Number(n[1]) : 1, name: raw === null ? '' : nameText(raw) } : null;
 }
-/** The container stacks of `bp` whose components or tag hold only a zero damage or repair cost, by item (rust/aipbot/src/build/contents.rs plain_extra). */
-function plainTagged(bp) {
+/** Per world cell `x,y,z` (box corner M), the container stacks of `bp` whose components or tag hold only a zero damage or repair cost: [{ slot, item, count }]. */
+function plainTaggedAt(bp, M) {
     const out = new Map(), ZERO = new Set(['Damage', 'RepairCost', 'minecraft:damage', 'minecraft:repair_cost']);
     for (const b of bp.blocks || []) {
         if (!b.nbt) continue;
@@ -515,10 +515,16 @@ function plainTagged(bp) {
             if (!it || !it.id) continue;
             const ex = it.components || it.tag, ks = ex && typeof ex === 'object' ? Object.keys(ex) : [];
             if (!ks.length || !ks.every((k) => ZERO.has(k) && Number(ex[k]) === 0)) continue;
-            const item = String(it.id).replace(/^minecraft:/, ''), n = Number(it.count ?? it.Count ?? 1);
-            if (n > 0) out.set(item, (out.get(item) || 0) + n);
+            const n = Number(it.count ?? it.Count ?? 1), k = `${M.x + b.x},${M.y + b.y},${M.z + b.z}`;
+            if (n > 0) { if (!out.has(k)) out.set(k, []); out.get(k).push({ slot: Number(it.Slot), item: String(it.id).replace(/^minecraft:/, ''), count: n }); }
         }
     }
+    return out;
+}
+/** The container stacks of `bp` whose components or tag hold only a zero damage or repair cost, by item (rust/aipbot/src/build/contents.rs plain_extra). */
+function plainTagged(bp) {
+    const out = new Map();
+    for (const l of plainTaggedAt(bp, { x: 0, y: 0, z: 0 }).values()) for (const c of l) out.set(c.item, (out.get(c.item) || 0) + c.count);
     return out;
 }
 /** The blueprint survey's contents verdict (TASK-20261214-098): every stack the placed blueprint's block entities hold (renamed items included), against the server's `data get block`. */
@@ -545,8 +551,9 @@ async function judgeStacks(srv, bp, M) {
 }
 
 /** Every goal container's Items as the server reports them (`data get block`), against the blueprint's slots exactly. */
-async function judgeContents(srv, target) {
-    const cells = new Map(); for (const g of target.contents) cells.set(`${g.x},${g.y},${g.z}`, g.all);
+async function judgeContents(srv, target, extra = new Map()) {
+    // (extra: per cell, the zero-damage stacks the Rust builder sets and the JS target skips, plainTaggedAt)
+    const cells = new Map(); for (const g of target.contents) cells.set(`${g.x},${g.y},${g.z}`, [...g.all, ...(extra.get(`${g.x},${g.y},${g.z}`) || [])]);
     const fmt = (l) => l.map((c) => `${c.slot}:${c.item}x${c.count}`).join(' ') || '-', wrong = [];
     for (const [at, all] of cells) {
         const [x, y, z] = at.split(',').map(Number), o = strip(await srv.cmd(`data get block ${x} ${y} ${z} Items`)), has = [];
