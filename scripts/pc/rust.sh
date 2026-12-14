@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Rust builds and tests, on the owner's PC by default (owner 2026-12-14, binding: "make the PC's compute work"; RUST_ON=auto: a probe, scripts/pc/host.sh; the VPS only when the PC does not
-# answer; every run prints `[host] pc|vps (reason)` on stderr). RUST_ON=vps|pc pins a host. On the PC: nice 10, RUST_JOBS (default 8) compile jobs and test threads, a PC-side slot lock
-# (PC_SLOTS=2 runs at once, each waits RUST_LOCK_WAIT=1800 s for one, then exit 75 = busy), build trees unused for 7 days pruned. On the VPS (owner 2026-12-07) in a rust:1-bookworm container
+# Rust builds and tests, spread over the VPS and the owner's PC by free capacity (owner 2026-12-14, binding: "the server alone doesn't have enough resources, so use the PCs too ... Distribute
+# the load. Allocate it according to each machine's resource strength"; RUST_ON=auto: scripts/pc/host.sh, a slot table per machine, the machine with the larger free share, a wait only when both
+# are full; every run prints `[host] pc|vps (free: pc a/b, vps c/d)` on stderr). RUST_ON=vps|pc pins a host (only for same-host speed comparisons). On the PC: nice 10, RUST_JOBS (default 8) compile jobs and
+# test threads, a PC-side slot lock (PC_SLOTS=2 slots of 8 threads, a safety net: each waits RUST_LOCK_WAIT=1800 s for one, then exit 75 = busy), build trees unused for 7 days pruned. On the VPS (owner 2026-12-07) in a rust:1-bookworm container
 # (the host has no C linker) at nice 10 with RUST_JOBS (default 6) compile jobs and test threads. The PC: 16 threads, WSL2
 # Ubuntu-24.04, root, rustup with 1.99.1 = the gate's clippy and stable). On the VPS the tree goes to /mnt/data/forgeaip-play/aip/src/<name>,
 # the target to /mnt/data/forgeaip-play/aip/target/<name>, the fixtures are read in place (no `fixtures` / `wgfx` copy needed). The committed HEAD of this checkout (rust/, tools/sim, tools/order-ml, tests/, models/, scripts/) goes to
@@ -18,7 +19,9 @@ set -euo pipefail
 HOST=${FORGEAIP_PC:-sigure@100.120.92.113}; KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/vps-to-pc}
 . "$(dirname "${BASH_SOURCE[0]}")/host.sh"
 [[ ${RUST_ON:-auto} =~ ^(auto|vps|pc)$ ]] || { echo "RUST_ON=auto|vps|pc" >&2; exit 2; }
-case ${1:-} in test|run|fixtures|wgfx) pc_pick "${RUST_ON:-auto}" || exit 2; ON=$PICK ;; *) ON=vps ;; esac
+# the job's declared need (host.sh): 24 GB is the VPS container's limit, RUST_JOBS threads (8 on the PC, 6 on the VPS: the pick uses 6 unless RUST_JOBS is set)
+HEAVY_CLASS=rust; HEAVY_THREADS=${RUST_JOBS:-6}; HEAVY_MEM_GB=24
+case ${1:-} in test|run) pc_pick "${RUST_ON:-auto}"; rc=$?; [ $rc = 0 ] || exit $rc; ON=$PICK ;; fixtures|wgfx) [ "${RUST_ON:-auto}" = vps ] && ON=vps || ON=pc ;; *) ON=vps ;; esac   # fixtures and wgfx only copy files to the PC: no slot
 [ "$ON" = pc ] && DJ=8 || DJ=6
 J=${RUST_JOBS:-$DJ}; [[ $J =~ ^[0-9]{1,2}$ && $J -ge 1 ]] || { echo "bad RUST_JOBS" >&2; exit 2; }
 if [ "$ON" = vps ]; then A=$AIP_DATA/aip; FXD=$AIP_DATA; else A=/root/aip; FXD=/root/aip/fx; fi

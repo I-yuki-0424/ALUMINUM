@@ -46,8 +46,8 @@ set -uo pipefail
 # the whole script is one function, called last: bash reads a script while it runs, so an edit of this file during a run (a second checkout, a new snapshot) cannot break a run that is going
 main() {
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# MSBENCH_ON=auto (default since owner 2026-12-14) | pc | vps: auto = the PC when it answers (scripts/pc/host.sh), else the VPS; prints `[host] pc|vps (reason)`; msbench-pc.sh sets vps on the PC side
-. "$HERE/scripts/pc/host.sh"; pc_pick "${MSBENCH_ON:-auto}" || exit 2; [ "$PICK" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
+# MSBENCH_ON=auto (default) | pc | vps: auto = spread over the VPS and the owner's PC by free capacity (owner 2026-12-14; scripts/pc/host.sh: slot tables, the larger free share, a wait only when both are full); prints `[host] pc|vps (free: ...)`; pc|vps pin a host; msbench-pc.sh sets vps on the PC side
+. "$HERE/scripts/pc/host.sh"; HEAVY_CLASS=bench; HEAVY_THREADS=${CI_CPUS:-2}; HEAVY_MEM_GB=$(( 4 + ${BOTS:-12} / 4 + 1 )); pc_pick "${MSBENCH_ON:-auto}" || exit 2; [ "$PICK" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
 . "$HERE/scripts/env.sh"    # AIP_DATA: the VPS's /mnt/data/forgeaip-play, the PC's /root/aip/data
 [ -n "${MS_LITEMATIC:-}" ] || { echo "msbench: MS_LITEMATIC is not set: it must be the host path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
 [ -f "$MS_LITEMATIC" ] || { echo "msbench: MS_LITEMATIC=$MS_LITEMATIC is not a file" >&2; exit 2; }
