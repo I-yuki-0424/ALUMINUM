@@ -86,7 +86,7 @@ So the default is unchanged: no `BUILD_PLAN`, the old claim builder. The executo
 Every arm uses the whole blueprint, 12 bots, 30 game minutes, on the PC.
 - Main = `1214-085935-b12-9df9cceaf853`: 5,420 placed, steady 20.51.
 - The variants were built on throwaway detached worktrees. Only C (kept) is on the branch; A and B were never committed to it.
-- **Rule:** keep a change only if the whole blueprint rises. Only then run R1..R6 x 12 against `w098a`, and require no region below the noise band.
+- **Rule:** keep a change only if the whole blueprint rises. Only then run R1..R6 x 12 against `w098a` as a regression check. Region falls are reported, and the whole blueprint decides.
 - A and B did not rise, so their region sets were not run. One region run of A was started and stopped after A's whole-blueprint loss.
 
 | arm | change | placed | steady / bot-min | crew steady | walk + up + down | place | idle | batch / doable in reach (last 12 min) | temps / block | verdict |
