@@ -2,7 +2,7 @@
 
 The owner's points 2 and 3: bots should not wait for each other at chests, several bots may open chests at once, each bot has a home materials chest, and the
 empty-trip loops should go. Built behind `BUILD_SUPPLY_SPREAD=1`. On the whole main storage at 24 bots it removed two thirds of the empty trips but placed
-6.8 % fewer blocks than main. So the switch stays **off by default**: off, the code takes main's paths unchanged.
+6.8 % fewer blocks than main. So the switch stays **off by default**. With it off, the code takes main's paths unchanged: gate, lock, take and index fall through, and `BUILD_SUPPLY_PAR` keeps its default of 2. This was checked by reading the diff; no switch-off run was made. Each arm is a single run.
 
 ## What the switch changes (`BUILD_SUPPLY_SPREAD=1`)
 
@@ -28,8 +28,8 @@ The start-up supply read is unchanged. Splitting it among bots (unit-waits chang
 
 - **Chest lock:** one bot per chest during `fetch`, with up to 20 s of `wait_lock` before the chest is opened and again for each box, reshelve, deposit and surplus.
 - **Gate:** at most `SUPPLY_PAR`=2 bots per chest, ordered by need. `no turn at the supply within 60 s` appeared 47 times in the main log and 7 times in the branch log.
-- **Stock index:** it is read under the crew's mutex only. Nothing was serial beyond that.
-- **Crew-level trip order (`crew_now`):** not a wait. It only orders the gate.
+- **Stock index:** read under the crew's mutex only (by reading the code, not traced).
+- **`crew_now`** (`trips.rs:768`): returns the crew's positions. It is not a wait or an order (by reading the code; the gate's need order lives in `enter_supply`).
 - **The loops:** 729 of main's 752 empty trips came from bots with **1 free slot**, mostly Bd0x21 (485 trips to chest 20,-60,-1) and Bd0l (244 to chest 23,-60,3). With one free slot, `fetch` skips every stack (`free_slots > 1` guard). The index still lists the kinds, so the same chest wins again and again.
 
 ## A/B (msbench, whole main storage, `GAME_MIN=30`, `EARLY=0`, `CKPT=0`, `MS_TAG=u099p8`; game-time numbers, deterministic)
@@ -65,12 +65,14 @@ What the numbers say:
 - **12 bots:** placed went up by 3.7 % (within the 3 % non-regression bound, in the good direction).
 - **The loops are not gone, only cheaper.**
   - Main's 1-free-slot loops became 1,002 `tripsFull` legs that are not walked.
-  - Bd0x21 now loops with **2 free slots** on `{"composter":4}` at chest 20,-60,33: 242 empty trips. The index says the chest holds composters, but `fetch` gets none. The index is not corrected after a trip that comes back empty.
+  - Bd0x21 now loops with **2 free slots** on `{"composter":4}` at chest 20,-60,33: 242 empty trips, each `got {}`. The index entry itself was not read.
+  - The claims line shows `need white_shulker_box+composter`. A hypothesis, not checked: the composters sit in a depot box, and taking a box needs more room than `trip_futile`'s `<= 1` threshold allows. Another possibility: `pick_site_home` returns `pick_site`'s best even when no chest holds the kind (class 3).
 - This matches unit-limit-1's do-not-retry: removing empty trips does not by itself raise output.
 
 ## Open
 
 - An empty `fetch` should correct the bot's view of that chest (or skip that chest for those kinds) so the 2-free-slot loop ends. The `tripsFull` bot should free room or hand work over rather than idle-loop. Freeing room alone was already tried in unit-limit-1 and lost.
+- The home index is computed over the open chests after `skip` (`trips.rs` `pick_site`), so a bot's home shifts whenever a chest is skipped. The owner's fixed bot-to-chest assignment needs the index over all tagged chests.
 - The climbing growth at 24 bots with the home chest is unexplained. The home spreads bots over chests farther from their work, which may lengthen walks. Try the reservations and the shared chest without the home chest.
 - Main is one seed per arm. The 12-bot gain and the 24-bot loss are single runs.
 
