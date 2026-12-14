@@ -288,6 +288,27 @@ pub type Depot = Arc<Mutex<Vec<BoxRef>>>;
 /// `locks`: cell key -> (by, until).
 pub type Locks = Arc<Mutex<HashMap<String, (String, f64)>>>;
 
+/// (TASK-099) `BUILD_SUPPLY_SPREAD=1`: the parallel supply (docs/proposed/sim-real/unit-099-supply.md): each bot has a home chest, the
+/// stock index holds reservations, several bots open one chest at a time (no chest lock: a take checks the live slot), and a trip that
+/// cannot take anything is not walked. Off: main's trips, unchanged.
+pub fn spread_on() -> bool {
+    std::env::var("BUILD_SUPPLY_SPREAD").is_ok_and(|v| v == "1")
+}
+
+/// `lock(c)` of fetch: cell `c` taken for `me` until `now + 30 s`, unless another bot holds it (a lock held by `me` is renewed). Locks of
+/// different cells never wait on each other.
+pub fn try_lock(locks: &Locks, c: [i32; 3], me: &str, now: f64) -> bool {
+    let k = lock_key(c);
+    let mut l = lk(locks);
+    if let Some((by, until)) = l.get(&k) {
+        if by != me && *until > now {
+            return false;
+        }
+    }
+    l.insert(k, (me.to_string(), now + 30000.0));
+    true
+}
+
 fn lk<T: ?Sized>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -677,6 +698,25 @@ pub async fn shift(h: &Hands, slot: usize) -> Result<(), String> {
 /// Take n of stack `it` from the open window: the whole stack by shift-click, part of it by a withdraw (only while less than a quarter of
 /// the stack is wanted; with `exact` (the line executor's kit, FetchOpts::exact) whenever less than the stack is wanted). Returns the
 /// count taken.
+/// (TASK-099) The live slot of the open window: what `slot` holds now (another bot in the same chest may have taken it since the read).
+pub fn live_slot(h: &Hands, slot: usize) -> Option<Stack> {
+    let b = h.io.bot();
+    b.inv
+        .current
+        .as_ref()
+        .and_then(|w| w.slots.get(slot).cloned().flatten())
+        .map(|i| stack(&b, slot, &i))
+}
+/// [`take`] in a shared chest: nothing when the slot no longer holds that item (taken by another bot), the live count otherwise.
+pub async fn take_shared(h: &Hands, it: &Stack, n: f64, exact: bool, shared: bool) -> Result<f64, String> {
+    if !shared {
+        return take(h, it, n, exact).await;
+    }
+    match live_slot(h, it.slot) {
+        Some(cur) if cur.name == it.name => take(h, &cur, n, exact).await,
+        _ => Ok(0.0),
+    }
+}
 pub async fn take(h: &Hands, it: &Stack, n: f64, exact: bool) -> Result<f64, String> {
     let part = if exact {
         n >= 1.0 && n < it.count
@@ -850,6 +890,8 @@ pub struct FetchOpts<'a> {
     /// take exactly what is wanted (a part of a stack by a withdraw), not whole stacks: the line executor's kit (unit-line.md); off = the
     /// old builder's trips, unchanged
     pub exact: bool,
+    /// (TASK-099, [`spread_on`]) the chest is shared: no chest lock, every take checks the live slot first
+    pub shared: bool,
 }
 /// fetch's result: `{ got, short, absent }`.
 #[derive(Clone, Debug, PartialEq)]
@@ -901,22 +943,22 @@ impl Trip<'_> {
         }
     }
     fn lock(&self, c: [i32; 3]) -> bool {
-        let k = lock_key(c);
-        let now = self.h.date_now();
-        let mut l = lk(&self.o.locks);
-        if let Some((by, until)) = l.get(&k) {
-            if *by != self.o.me && *until > now {
-                return false;
-            }
-        }
-        l.insert(k, (self.o.me.clone(), self.h.date_now() + 30000.0));
-        true
+        try_lock(&self.o.locks, c, &self.o.me, self.h.date_now())
     }
     fn unlock(&self, c: [i32; 3]) {
         let k = lock_key(c);
         let mut l = lk(&self.o.locks);
         if l.get(&k).is_some_and(|h| h.0 == self.o.me) {
             l.remove(&k);
+        }
+    }
+    /// The chest's own lock: none with `shared` (several bots in one chest; `take` checks the live slot).
+    async fn wait_chest(&self, c: [i32; 3], ms: f64) -> bool {
+        self.o.shared || self.wait_lock(c, ms).await
+    }
+    fn unlock_chest(&self, c: [i32; 3]) {
+        if !self.o.shared {
+            self.unlock(c);
         }
     }
     async fn wait_lock(&self, c: [i32; 3], ms: f64) -> bool {
@@ -1155,7 +1197,7 @@ pub async fn fetch(
     let go = !t.still().is_empty()
         && h.free_slots() > 1.0
         && !t.over()
-        && t.wait_lock(sc, 20000.0).await;
+        && t.wait_chest(sc, 20000.0).await;
     if go {
         let r: Result<(), String> = async {
             near(h, mover, sc).await?;
@@ -1178,7 +1220,7 @@ pub async fn fetch(
                         continue;
                     }
                     if empty_box(&it) && get(&t.want, &it.name) > 0.0 {
-                        let n = take(h, &it, get(&t.want, &it.name), o.exact).await?;
+                        let n = take_shared(h, &it, get(&t.want, &it.name), o.exact, o.shared).await?;
                         t.took(&it.name, n);
                         continue;
                     }
@@ -1191,7 +1233,7 @@ pub async fn fetch(
                             useful.push((it.slot, it.holds.clone(), score));
                         }
                     } else if get(&t.want, &it.name) > 0.0 {
-                        let n = take(h, &it, get(&t.want, &it.name), o.exact).await?;
+                        let n = take_shared(h, &it, get(&t.want, &it.name), o.exact, o.shared).await?;
                         t.took(&it.name, n);
                     }
                 }
@@ -1211,7 +1253,7 @@ pub async fn fetch(
             inner
         }
         .await;
-        t.unlock(sc);
+        t.unlock_chest(sc);
         r?;
     } else if !t.still().is_empty() {
         t.complete = false;
@@ -1237,7 +1279,7 @@ pub async fn fetch(
             .map(|i| i.slot)
             .collect();
         near(h, mover, sc).await?; // back beside the chest (the last box may have been set down a few cells away)
-        if !t.wait_lock(sc, 20000.0).await {
+        if !t.wait_chest(sc, 20000.0).await {
             break;
         }
         let r: Result<(), String> = async {
@@ -1266,7 +1308,7 @@ pub async fn fetch(
             inner
         }
         .await;
-        t.unlock(sc);
+        t.unlock_chest(sc);
         r?;
         // (the pack's slot may come a moment after the click: looked for up to 1.5 s, by name; contents as the chest showed them, bx.h)
         let mut bx: Option<Stack> = None;
@@ -1321,7 +1363,7 @@ pub async fn fetch(
     // emptied boxes back into the chest (they are the supply's, and the Nether blueprint builds with shulker boxes), and any supply box
     // still in the pack (b081w4)
     if (t.reshelve || !supply_boxes(&h.pack(), o.build).is_empty())
-        && t.wait_lock(sc, 20000.0).await
+        && t.wait_chest(sc, 20000.0).await
     {
         let r = async {
             near(h, mover, sc).await?;
@@ -1331,9 +1373,9 @@ pub async fn fetch(
         if let Err(e) = r {
             (o.log)(&format!("supply: the box not put back: {e}"));
         }
-        t.unlock(sc);
+        t.unlock_chest(sc);
     }
-    if t.retired != 0.0 && t.wait_lock(sc, 20000.0).await {
+    if t.retired != 0.0 && t.wait_chest(sc, 20000.0).await {
         let r = async {
             near(h, mover, sc).await?;
             deposit_empty(h, site, t.retired).await
@@ -1342,7 +1384,7 @@ pub async fn fetch(
         if let Err(e) = r {
             (o.log)(&format!("supply: empty boxes not put back: {e}"));
         }
-        t.unlock(sc);
+        t.unlock_chest(sc);
     }
     // whole stacks over the need go back into the chest (whatever the windows did)
     h.sleep_c(400.0).await;
@@ -1355,7 +1397,7 @@ pub async fn fetch(
             })
             .map(|(k, _)| k.clone())
             .collect();
-        if !over.is_empty() && t.wait_lock(sc, 20000.0).await {
+        if !over.is_empty() && t.wait_chest(sc, 20000.0).await {
             let r: Result<(), String> = async {
                 near(h, mover, sc).await?;
                 open(h, sc).await?;
@@ -1379,7 +1421,7 @@ pub async fn fetch(
             if let Err(e) = r {
                 (o.log)(&format!("supply: surplus not handed back: {e}"));
             }
-            t.unlock(sc);
+            t.unlock_chest(sc);
         }
     }
     let after = h.carried();
@@ -1492,4 +1534,86 @@ pub async fn drop_rubble(
         }
     }
     n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::drive::pure::{self, Reserve};
+    use crate::build::drive::Gate;
+
+    fn c(v: &[(&str, f64)]) -> Counts {
+        v.iter().map(|(k, n)| (k.to_string(), *n)).collect()
+    }
+
+    /// (TASK-099) Two bots at two chests in the same tick: each has its home chest, both get a turn even with one bot per chest, and
+    /// both chest locks are taken at the same instant (locks of different cells never wait on each other).
+    #[test]
+    fn supply_two_bots_two_chests_same_tick() {
+        let a = c(&[("stone", 640.0), ("repeater", 64.0)]);
+        let b = c(&[("stone", 640.0), ("repeater", 64.0)]);
+        let sites = [((0, 60, 0), Some(&a)), ((3, 60, 0), Some(&b))];
+        let wants = c(&[("stone", 64.0)]);
+        let from = [1.0, 60.0, 0.0];
+        // bot 0 (bots 1-5) -> chest 1, bot 5 (bots 6-10) -> chest 2
+        let p0 = pure::pick_site_home(&sites, from, &wants, None, 0, &[0.0, 0.0]).unwrap();
+        let p5 = pure::pick_site_home(&sites, from, &wants, None, 5, &[0.0, 0.0]).unwrap();
+        assert_eq!((p0, p5), (0, 1));
+        // without the home, both go to the nearest chest
+        assert_eq!(pure::pick_site(&sites, from, &wants, None), Some(0));
+        // the gate: one bot each waiting at its chest, par 1: both admitted in the same tick
+        let mut g = Gate::default();
+        g.at.insert("b0".into(), sites[0].0);
+        g.at.insert("b5".into(), sites[1].0);
+        assert!(g.admits(&["b0".into()], "b0", sites[0].0, 1.0));
+        assert!(g.admits(&["b5".into()], "b5", sites[1].0, 1.0));
+        g.add("b0");
+        g.add("b5");
+        // a third bot at chest 1 with par 1 waits; with the spread's par (6) it is let in beside b0
+        g.at.insert("b1".into(), sites[0].0);
+        assert!(!g.admits(&["b1".into()], "b1", sites[0].0, 1.0));
+        assert!(g.admits(&["b1".into()], "b1", sites[0].0, 6.0));
+        // both chest locks in the same tick
+        let locks: Locks = Arc::new(Mutex::new(HashMap::new()));
+        let now = 1000.0;
+        assert!(try_lock(&locks, [0, 60, 0], "b0", now));
+        assert!(try_lock(&locks, [3, 60, 0], "b5", now));
+        assert!(!try_lock(&locks, [0, 60, 0], "b5", now));
+        assert!(try_lock(&locks, [0, 60, 0], "b0", now)); // its own lock is renewed
+        assert!(try_lock(&locks, [0, 60, 0], "b5", now + 30001.0)); // a stale lock lapses
+    }
+
+    /// (TASK-099) The home chest gives way when it lacks the wanted items: the nearest chest that holds them, a crowded one counted
+    /// farther; a chest that holds only what the others reserved is not picked.
+    #[test]
+    fn supply_home_fallback_crowd_and_reserve() {
+        let a = c(&[("stone", 64.0)]);
+        let b = c(&[("repeater", 64.0)]);
+        let d = c(&[("repeater", 64.0)]);
+        let sites = [((0, 60, 0), Some(&a)), ((4, 60, 0), Some(&b)), ((8, 60, 0), Some(&d))];
+        let wants = c(&[("repeater", 8.0)]);
+        let from = [0.0, 60.0, 0.0];
+        // home chest 0 lacks repeaters: the nearest that has them
+        assert_eq!(pure::pick_site_home(&sites, from, &wants, None, 0, &[0.0; 3]), Some(1));
+        // chest 1 crowded by one bot (8 blocks farther): chest 2 (4 blocks farther) wins
+        assert_eq!(pure::pick_site_home(&sites, from, &wants, None, 0, &[0.0, 1.0, 0.0]), Some(2));
+        // home chest 2 (bots 11-15) holds them: home wins over the nearer chest 1
+        assert_eq!(pure::pick_site_home(&sites, from, &wants, None, 10, &[0.0; 3]), Some(2));
+        // reservations: b0 reserves the last repeaters of chest 1; b1 sees none there, b0 still sees its own
+        let res = vec![Reserve {
+            by: "b0".into(),
+            at: (4, 60, 0),
+            items: pure::reserve_of(&c(&[("repeater", 100.0)]), &b),
+        }];
+        assert_eq!(res[0].items, c(&[("repeater", 64.0)]));
+        let n1 = pure::net_holds(&b, (4, 60, 0), &res, "b1");
+        assert!(n1.is_empty());
+        assert_eq!(pure::net_holds(&b, (4, 60, 0), &res, "b0"), b);
+        assert_eq!(pure::net_holds(&d, (8, 60, 0), &res, "b1"), d);
+        let nb = [((0, 60, 0), Some(&a)), ((4, 60, 0), Some(&n1)), ((8, 60, 0), Some(&d))];
+        assert_eq!(pure::pick_site_home(&nb, from, &wants, None, 0, &[0.0; 3]), Some(2));
+        // a full pack does not walk
+        assert!(pure::trip_futile(1.0));
+        assert!(!pure::trip_futile(2.0));
+    }
 }

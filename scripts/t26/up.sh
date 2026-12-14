@@ -24,6 +24,8 @@ TW_REPLAY_JARS=""; [ "${REPLAY:-1}" = 0 ] || TW_REPLAY_JARS=$(python3 -I -c 'imp
 export TW_REPLAY_JARS
 [ -f "$TW_HOME/.env" ] || { umask 077; echo "RCON_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 24)" > "$TW_HOME/.env"; }
 . "$TW_HOME/.env"; export RCON_PASSWORD
+# memory, heap, cpus and player slots follow the crew (scripts/t26/limits.sh); an explicit MEM_LIMIT / HEAP / CPUS / MAX_PLAYERS in the environment wins
+while IFS== read -r k v; do [ -n "${!k:-}" ] || export "$k=$v"; done < <("$TW_REPO/scripts/t26/limits.sh" "${WORLD_BOTS:-12}")
 C=(docker compose -f "$TW_REPO/docker/tw/compose.yaml" --project-directory "$TW_REPO/docker/tw")
 if [ $NEW = 1 ]; then
   if docker ps --format '{{.Names}}' | grep -q "^live-$TW_TAG-$N-"; then echo "world $N: a test is running on it (live-$TW_TAG-$N-*): not thrown away" >&2; exit 1; fi

@@ -625,6 +625,8 @@ pub struct PitSpec {
     /// x0, z0, x1, z1, top, bottom as given (whole numbers within the world's coordinates)
     pub box_: [i64; 6],
     pub depot: Option<Json>,
+    /// the rank of what the bots store (janitor VALUES, 0..100): what is worth less is thrown away; none = the depot's `minValue`, else 0
+    pub keep_min: Option<i64>,
     pub bots: Vec<String>,
     pub start: bool,
     pub force: bool,
@@ -642,8 +644,8 @@ fn pit_args(a: &Json) -> Result<PitSpec, Error> {
     let o = args_of(
         a,
         &[
-            "name", "box", "depot", "bots", "start", "force", "lanes", "method", "road", "plants",
-            "dim",
+            "name", "box", "depot", "keepMin", "bots", "start", "force", "lanes", "method", "road",
+            "plants", "dim",
         ],
     )?;
     let b = match get(o, "box") {
@@ -674,6 +676,10 @@ fn pit_args(a: &Json) -> Result<PitSpec, Error> {
         Json::Null => None,
         d @ Json::Obj(_) if size(d) <= 512 => Some(d.clone()),
         _ => return Err(Error::invalid("depot.kind is chest or shulker")),
+    };
+    let keep_min = match get(o, "keepMin") {
+        Json::Null => None,
+        v => Some(int_in(v, 0, 100, "keepMin")?),
     };
     let bots = match get(o, "bots") {
         Json::Null => Vec::new(),
@@ -722,6 +728,7 @@ fn pit_args(a: &Json) -> Result<PitSpec, Error> {
         name,
         box_,
         depot,
+        keep_min,
         bots,
         start: flag("start")?.unwrap_or(false),
         force: flag("force")?.unwrap_or(false),
@@ -1583,6 +1590,25 @@ pub fn event(name: &str, d: Json) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pit_keep_min_is_a_closed_integer_0_to_100() {
+        let ok = |k: &str| {
+            Json::parse(&format!(
+                r#"{{"box":{{"x0":0,"z0":0,"x1":1,"z1":1,"top":5,"bottom":1}},"keepMin":{k}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(pit_args(&ok("40")).unwrap().keep_min, Some(40));
+        assert_eq!(pit_args(&ok("0")).unwrap().keep_min, Some(0));
+        assert_eq!(pit_args(&ok("100")).unwrap().keep_min, Some(100));
+        for bad in ["101", "-1", "4.5", "\"40\"", "true"] {
+            assert!(pit_args(&ok(bad)).is_err(), "{bad}");
+        }
+        let none =
+            Json::parse(r#"{"box":{"x0":0,"z0":0,"x1":1,"z1":1,"top":5,"bottom":1}}"#).unwrap();
+        assert_eq!(pit_args(&none).unwrap().keep_min, None);
+    }
 
     fn req(m: &str, a: &str) -> String {
         format!(r#"{{"v":1,"id":7,"m":"{m}","a":{a}}}"#)

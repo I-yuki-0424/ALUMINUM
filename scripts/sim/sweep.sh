@@ -9,7 +9,7 @@
 # /out, so its result JSON is its own: OUT/lines/<name>/{log,status,out/sweep/<test>-w0.json}. OUT = $AIP_DATA/t26/out/sweep-LABEL (replaced; scripts/env.sh).
 # Env: REF (origin/main; the commit is fetched and built in the simulated CI's clone, as scripts/sim/ci.sh does, under its lock, then copied, so a CI run can go on
 # meanwhile), JOBS (VPS containers, nproc-3), PC_JOBS (14), SWEEP_PC=0 (VPS only), MEM_FLOOR_GB (12: a VPS line starts only while MemAvailable stays above it after
-# its own memory), LINE_MEM (a container's memory, e.g. 3g: default 2g, but 4g for move_a and mine_a, which reached 1.6-2 GB; set, it applies to every line),
+# its own memory), LINE_MEM (a container's memory, e.g. 3g: default 2g, but 4g for move_a and mine_a, which reached 1.6-2 GB; set, it applies to every line), (a line stays on 1 cpu: LINE_CPUS 2 gave 1.07x, unit-fast-gen; memory per line is fixed by the test, not by a crew)
 # SWEEP_SEED (1), SWEEP_XZ (auto, or x,z), CAP (9), LINE_CPUS (1: a line container's --cpus; JOBS and PC_JOBS stay counted in cores, so a host runs
 # JOBS / LINE_CPUS lines at a time; with 2+ cpus the server starts LINE_CPUS - 1 world-generation workers, outputs unchanged: docs/proposed/sim-real/unit-fast-gen.md). The PC takes lines only while its WSL MemAvailable stays 3 GB above the line's memory, and no more slots than (its MemTotal - 3 GB)
 # / the mean line memory. SIM_GEN_CACHE_DIR ($AIP_DATA/sim/gencache, empty = none): the per-seed world-generation cache, mounted as /gencache as scripts/sim/ci.sh

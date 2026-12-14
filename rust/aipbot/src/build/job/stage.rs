@@ -141,13 +141,16 @@ impl BuildJob {
                 && tk.kind != Kind::Ignite
                 && self.available.is_some()
                 && !self.item_ok(&tk)
+                && !self.water_refill(&tk)
             {
                 let it = self.item_of(&tk).unwrap_or_else(|| "undefined".into());
                 if self.out_of_stock.as_ref().is_some_and(|o| o.has(&it)) {
                     let tr = TaskRef::new(tk);
                     self.park(&tr, &format!("out of stock: {it}"));
                 } else {
-                    self.parked.set(tk.k.clone(), format!("missing_item {it}"));
+                    // (TASK-099) kept with its task, so that stock coming back brings it back (`stock`), not only the next survey
+                    let tr = TaskRef::new(tk);
+                    self.park(&tr, &format!("missing_item {it}"));
                 }
                 continue;
             }
@@ -1069,11 +1072,7 @@ impl BuildJob {
             if now - at < REVIVE_MS || self.has_task(&k) {
                 continue;
             }
-            if self
-                .parked
-                .get(&k)
-                .is_some_and(|w| w.starts_with("out of stock: "))
-            {
+            if self.parked.get(&k).is_some_and(|w| stock_park(w)) {
                 continue;
             }
             let nr = self.revived.get(&k).copied().unwrap_or(0) + 1;
@@ -1160,9 +1159,7 @@ impl BuildJob {
             .collect();
         for (k, tr) in list {
             let why = self.parked.get(&k).cloned().unwrap_or_default();
-            if !(why.starts_with("out of stock: ") || why.starts_with("missing_item "))
-                || self.has_task(&k)
-            {
+            if !stock_park(&why) || self.has_task(&k) {
                 continue;
             }
             let Some(it) = self.item_of(&tr.snap()) else {
@@ -1296,21 +1293,13 @@ impl BuildJob {
                 .map(|(k, (t, _))| (k.clone(), t.clone()))
                 .collect();
             for (k, tk) in list {
-                if !self
-                    .parked
-                    .get(&k)
-                    .is_some_and(|w| w.starts_with("out of stock: "))
-                {
+                if !self.parked.get(&k).is_some_and(|w| stock_park(w)) {
                     self.unpark(&k, &tk);
                 }
             }
             let ks: Vec<String> = self.parked.keys().cloned().collect();
             for k in ks {
-                if !self
-                    .parked
-                    .get(&k)
-                    .is_some_and(|w| w.starts_with("out of stock: "))
-                {
+                if !self.parked.get(&k).is_some_and(|w| stock_park(w)) {
                     self.parked.delete(&k);
                 }
             }
@@ -1690,6 +1679,41 @@ pub fn repair_wanted(old: &str, new: &str, want: &str) -> bool {
         && old != new
         && !moves_blocks(want)
         && (S::is_air(new) || matches!(new, "water" | "lava"))
+}
+
+/// (TASK-099) A cell parked for want of its item (none in any chest, or never in the supply): it comes back when the stock does
+/// (`stock`), never by the revive timer or a quiet round, which would only park it again.
+pub(crate) fn stock_park(why: &str) -> bool {
+    why.starts_with("out of stock: ") || why.starts_with("missing_item ")
+}
+
+/// (TASK-099) How long a failed water refill (no infinite source within reach) keeps the water cells to the chest's filled buckets:
+/// then a refill is tried again (the blueprint's own water may have become an infinite source meanwhile).
+pub const REFILL_RETRY_MS: f64 = 120_000.0;
+
+impl BuildJob {
+    /// (TASK-099) Whether water may be poured from a bucket filled at a water source: no refill failed in the last [`REFILL_RETRY_MS`].
+    pub fn refill_ok(&self) -> bool {
+        let t = self.stat("refillFailAt");
+        t == 0.0 || (self.now)() - t > REFILL_RETRY_MS
+    }
+    /// (TASK-099) A refill's outcome: a failure is remembered (the claim then takes water cells only with a filled bucket, and water
+    /// without filled buckets in stock is out of stock), a success forgets it.
+    pub fn refill_result(&mut self, ok: bool) {
+        let v = if ok { 0.0 } else { (self.now)() };
+        self.stats
+            .set("refillFailAt".to_string(), crate::proto::json::Json::Num(v));
+    }
+    /// (TASK-099) A water pour task the supply holds no filled bucket for, but empty buckets: it is poured from a refilled bucket.
+    pub fn water_refill(&self, tk: &Task) -> bool {
+        tk.kind == Kind::Pour
+            && self.refill_ok()
+            && self.item_of(tk).as_deref() == Some("water_bucket")
+            && self
+                .available
+                .as_ref()
+                .is_some_and(|a| a.has(&"bucket".to_string()))
+    }
 }
 
 #[cfg(test)]

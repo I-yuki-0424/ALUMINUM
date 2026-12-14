@@ -13,6 +13,7 @@ export BOT_RUNTIME=${BOT_RUNTIME:-rust}
 H=/mnt/data/forgeaip-play/creative121; mkdir -p "$H/console-data/creative"
 [ -f "$H/.env" ] || { umask 077; echo "RCON_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 24)" > "$H/.env"; }
 . "$H/.env"; export RCON_PASSWORD
+eval "$("$TW_REPO/scripts/t26/limits.sh" "${WORLD_BOTS:-60}" --export)"   # server, host and console limits follow the crew (WORLD_BOTS, default 60)
 C=(docker compose -f "$TW_REPO/docker/tw/creative.yaml" --project-directory "$H")
 case ${1:-status} in
 up)
