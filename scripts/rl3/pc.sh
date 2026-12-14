@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # RL-MOVE-v3 / pit-expert training on the owner's PC GPU (WSL2 Ubuntu-22.04, ~/gpuvenv), driven from the VPS over ssh (same host and key as scripts/moe/pc.sh).
-# Owner permission 2026-11-11 (chat): PC resources may be used. Polite by design: nice 10, a GPU memory cap (XLA_PYTHON_CLIENT_PREALLOCATE=false, MEM_FRACTION 0.35),
+# Owner 2026-12-14 (binding): the PC is the default host for heavy work, no permission needed. Polite by design: nice 10, a GPU memory cap (XLA_PYTHON_CLIENT_PREALLOCATE=false, MEM_FRACTION 0.35),
 # and a pause file the owner can touch: C:\forgeaip\rl3\PAUSE (training sleeps while it exists).
 #   scripts/rl3/pc.sh probe                 python/jax/GPU on the PC
 #   scripts/rl3/pc.sh install               copy rl3/ (the python package) to ~/rl3/code in WSL

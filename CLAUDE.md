@@ -178,7 +178,7 @@ scripts/moe/train-all.sh [--par 3]           # train + evaluate the 12 experts o
 scripts/moe/router.sh ; scripts/moe/chain.sh chain-placed xgb net 60   # XGBoost/LightGBM router; router + experts as one policy
 ```
 
-MoE v2 on the owner's PC (only with the owner's permission, schedule hold; WSL2, no docker, runs at nice 10; docs/proposed/MOE-v2.md):
+MoE v2 on the owner's PC (the default host for heavy work since owner 2026-12-14, no permission or hold needed; WSL2, no docker, runs at nice 10; docs/proposed/MOE-v2.md):
 
 ```bash
 scripts/moe/pc.sh probe | install | status | peek TAG | report TAG | pull TAG | stop [NAME]   # install = simulator binary + moe package + scenarios -> ~/moe in WSL

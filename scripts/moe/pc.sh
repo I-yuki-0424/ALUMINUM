@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# MoE training on the owner's PC (WSL2 Ubuntu-22.04), driven from the VPS over ssh (same host and key as scripts/train/pc.sh). Owner permission 2026-11-09: PC resources until
-# 2026-11-10 11:30 JST (schedule hold sch_ujHWOWoNZEO8i2-n). Nothing here touches the Windows side beyond C:\forgeaip\dl (transfer folder) and the WSL home.
+# MoE training on the owner's PC (WSL2 Ubuntu-22.04), driven from the VPS over ssh (same host and key as scripts/train/pc.sh). Owner 2026-12-14 (binding): the PC is the default host for heavy work, no permission or
+# schedule hold needed; keep it polite (nice 10, a thread cap, never kill processes there by pattern). Nothing here touches the Windows side beyond C:\forgeaip\dl (transfer folder) and the WSL home.
 #   scripts/moe/pc.sh probe                  what the PC has (python, jax, cores, load)
 #   scripts/moe/pc.sh install                simulator binary, moe package, scenarios, python deps -> ~/moe in WSL
 #   scripts/moe/pc.sh run NAME CMD...        CMD (arguments of scripts/moe/pc/jobs.py) detached in WSL, log ~/moe/logs/NAME.log
