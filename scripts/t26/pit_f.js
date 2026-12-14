@@ -51,7 +51,7 @@ const SOFT = /^(short_grass|tall_grass|grass|fern|large_fern|dead_bush|.*_flower
       await S.must(`item replace block ${cx} ${cy} ${cz} container.20 with minecraft:cooked_beef 32`);
       for (let i = 0; i < 50 && !/chest/.test((await svc.blockAt(cx, cy, cz + 2, { bot: names[0] })) || ''); i++) await T.sleep(200);
       svc.addSite({ name: 'tools', x: cx, y: cy, z: cz, purpose: 'tools' });
-      svc.addSite({ name: 'store', x: cx, y: cy, z: cz + 2, purpose: 'store' });
+      svc.addSite({ name: 'store', x: cx, y: cy, z: cz + 2, purpose: 'materials' });
       for (const n of names) await S.must(`spawnpoint ${n} ${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}`); }
     // the box before: names of every measured cell
     const before = new Map();
