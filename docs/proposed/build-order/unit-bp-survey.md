@@ -222,6 +222,10 @@ Blueprint: easy-vil-farm. It has `parked: got minecraft:air` 53 (farmland under 
 
 Lead: `rust/aipbot/src/build/drive/pure.rs` (the `got {}` check near line 351) and the recipes of attached blocks and farmland. Repro: `ONLY='easy-vil-farm'`.
 
+**After (unit bp-place, `unit-bp-place.md`):**
+- Fixed: the chest join rule (CommandLeo is now built); anvil, glazed terracotta, chiseled bookshelf, coral fan, skull and grindstone placement on the Rust server; repeaters and dust on top slabs; fence gates opened looking along their facing (not confirmed by the rerun). iron-farm-34-nether-side-main went from 247 to 108 wrong cells.
+- Explained, not fixed: this row (farmland and wheat), composter levels and `waterlogged=true` targets.
+
 ### load_error: 1
 
 Blueprint: 1.18_14m_Debris_Worldeater_530w, region "Trench" 58 x 1 x -536.

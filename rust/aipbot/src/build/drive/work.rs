@@ -666,13 +666,12 @@ pub async fn work(
         if tk.kind == Kind::Fix {
             mv.hold_nothing().await;
             if let Way::Fix(c) = &way {
-                mv.click(tk.cell(), c.face, c.hit, ClickOpts::default())
-                    .await;
+                let o = fix_opts(tk.fix.as_ref());
+                mv.click(tk.cell(), c.face, c.hit, o).await;
                 let clicks = tk.fix.as_ref().map_or(f64::NAN, |f| f.clicks);
                 let mut k = 1.0;
                 while k < clicks {
-                    mv.click(tk.cell(), c.face, c.hit, ClickOpts::default())
-                        .await;
+                    mv.click(tk.cell(), c.face, c.hit, o).await;
                     k += 1.0;
                 }
             }
@@ -984,9 +983,10 @@ pub async fn work(
                 };
                 if let Some((face, hit)) = c {
                     mv.hold_nothing().await;
+                    let o = fix_opts(Some(&fx));
                     let mut k = 0.0;
                     while k < fx.clicks {
-                        mv.click(tk.cell(), face, hit, ClickOpts::default()).await;
+                        mv.click(tk.cell(), face, hit, o).await;
                         k += 1.0;
                     }
                 }
@@ -1255,6 +1255,16 @@ pub async fn set_contents(dx: &Dx, mv: &mut Mover<DriveHooks>, tk: &Task) -> Don
             ok: false,
             why: Some(format!("set_contents: {reason}")),
         }
+    }
+}
+
+/// The click options of a fix: a fence gate is opened looking along its facing (`look_h`), else the bot looks at the hit point.
+fn fix_opts(fx: Option<&crate::build::task::Fix>) -> ClickOpts {
+    ClickOpts {
+        aim: fx
+            .and_then(|f| f.look_h.clone().flatten())
+            .and_then(|h| place::aim_along(&h)),
+        ..ClickOpts::default()
     }
 }
 

@@ -411,6 +411,14 @@ pub fn exact() -> &'static [[f64; 3]; 12] {
     })
 }
 
+/// The aim (yaw, pitch) of a level look along horizontal direction `h`: a click that must come from the player facing `h` (FenceGateBlock
+/// opens toward the player's direction: a gate opened from its far side turns round), whatever side the bot clicks from.
+pub fn aim_along(h: &str) -> Option<(f64, f64)> {
+    let v = vec_of(h)?;
+    let a = aim_of([v[0] as f64, 0.0, v[2] as f64]);
+    Some((a.yaw, a.pitch))
+}
+
 fn aim_of(lk: [f64; 3]) -> Aim {
     Aim {
         yaw: atan2(-lk[0], -lk[2]),
