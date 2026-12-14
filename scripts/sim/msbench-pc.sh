@@ -31,6 +31,7 @@ if [ "${1:-}" = --on-pc ]; then
   if [ ! -d "$SRC/.git" ]; then mkdir -p "$SRC" && git init -q "$SRC" && git -C "$SRC" remote add origin "$SRC/.git"; fi
   mkdir -p "$PCDATA/sim/worlds/88088" "$PCDATA/t26/out/simrec" "$PCDATA/msb/slots"
   cp -f "$FLAT/level.dat" "$PCDATA/sim/worlds/88088/level.dat"
+  if [ -n "${MS_SEED:-}" ]; then mkdir -p "$PCDATA/sim/worlds/$MS_SEED" && cp -f "$NATW/level.dat" "$NATW/meta.json" "$PCDATA/sim/worlds/$MS_SEED/"; fi   # (TASK-099) the natural world
   [ -f "$PCDATA/t26/out/simrec/capture-1.21.1.jsonl" ] && cmp -s "$CAPTURE" "$PCDATA/t26/out/simrec/capture-1.21.1.jsonl" || cp -f "$CAPTURE" "$PCDATA/t26/out/simrec/capture-1.21.1.jsonl"
   find "$PCDATA/msb/trees" -mindepth 1 -maxdepth 1 -type d -mtime +3 ! -name "$T" -exec rm -rf {} + 2>/dev/null
   flock -u 4; exec 4>&-
@@ -39,7 +40,7 @@ if [ "${1:-}" = --on-pc ]; then
   for (( ; ; )); do for i in $(seq 1 "$n"); do exec 5>"$PCDATA/msb/slots/$i"; flock -n 5 && break 2; done; sleep 15; done
   echo "slot $i of $n" > "$J/slot"; date +%s > "$J/started"
   export AIP_DATA=$PCDATA AIP_NATIVE=0 NODE_MODULES=$NM MS_LITEMATIC=$BP CI_CPUS GIT_LFS_SKIP_SMUDGE=1
-  export BOTS GAME_MIN CAP CI_CPUS; [ -n "$REGION" ] && export REGION; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN MS_TAG JUDGE MS_TOOL_VOL NODE_HEAP; do [ -n "${!v}" ] && export "$v"; done; [ -n "$MS_VIEW" ] && export MS_VIEW; [ -n "$CI_MEM" ] && export CI_MEM; [ -n "$BENCH_ENV" ] && export BENCH_ENV
+  export BOTS GAME_MIN CAP CI_CPUS; [ -n "$REGION" ] && export REGION; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN MS_TAG JUDGE MS_TOOL_VOL NODE_HEAP MS_SEED; do [ -n "${!v}" ] && export "$v"; done; [ -n "$MS_VIEW" ] && export MS_VIEW; [ -n "$CI_MEM" ] && export CI_MEM; [ -n "$BENCH_ENV" ] && export BENCH_ENV
   export MSBENCH_ON=vps    # on the PC itself: no second hop
   # the PC's 1-minute load average every 30 s while the bench runs (other jobs share the box: the wall-time numbers (speed=) must be read with it)
   ( while :; do cut -d' ' -f1 /proc/loadavg >> "$J/load"; sleep 30; done ) & LP=$!
@@ -57,7 +58,8 @@ fi
 . "$HERE/scripts/t26/profile.sh"      # NODE_IMG
 [ -n "${MS_LITEMATIC:-}" ] && [ -f "$MS_LITEMATIC" ] || { echo "msbench-pc: MS_LITEMATIC must be the VPS path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
 BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; BENCH_ENV=${BENCH_ENV:-}; CI_CPUS=${CI_CPUS:-2}; CI_MEM=${CI_MEM:-}; MS_VIEW=${MS_VIEW:-}
-MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-}; MS_TOOL_VOL=${MS_TOOL_VOL:-}; NODE_HEAP=${NODE_HEAP:-}
+MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-}; MS_TOOL_VOL=${MS_TOOL_VOL:-}; NODE_HEAP=${NODE_HEAP:-}; MS_SEED=${MS_SEED:-}
+[[ $MS_SEED =~ ^(-?[0-9]{1,20})?$ ]] || { echo "msbench-pc: MS_SEED must be a world seed" >&2; exit 2; }
 [[ $MS_TAG =~ ^[a-z0-9]{0,8}$ && $JUDGE =~ ^[01]?$ && $MS_TOOL_VOL =~ ^[0-9]{0,8}$ && $NODE_HEAP =~ ^[0-9]{0,6}$ ]] || { echo "msbench-pc: bad MS_TAG, JUDGE, MS_TOOL_VOL or NODE_HEAP" >&2; exit 2; }
 RESUME=${RESUME:-}; EARLY=${EARLY:-}; STALL_MIN=${STALL_MIN:-}; WARM_MIN=${WARM_MIN:-}; MARGIN=${MARGIN:-}; GOAL_MIN=${GOAL_MIN:-}; CKPT=${CKPT:-}; CKPT_MIN=${CKPT_MIN:-}
 [[ $RESUME =~ ^([0-9]{4}-[0-9]{6}-[a-z0-9-]+)?$ ]] || { echo "msbench-pc: bad RESUME" >&2; exit 2; }
@@ -92,12 +94,14 @@ fi
 rm -rf "$D"
 BPDIR=$PCDATA/msb/bp-$BPH; pc_ship "$BPDIR" "$(dirname "$MS_LITEMATIC")" "$(basename "$MS_LITEMATIC")" || { echo "msbench-pc: shipping the blueprint failed" >&2; exit 2; }
 FLDIR=$PCDATA/msb/flat-$FLH; pc_ship "$FLDIR" "$FLATW" level.dat || { echo "msbench-pc: shipping level.dat failed" >&2; exit 2; }
+if [ -n "$MS_SEED" ]; then NATW=$AIP_DATA/sim/worlds/$MS_SEED; NATDIR=$PCDATA/msb/nat-$(cat "$NATW/level.dat" "$NATW/meta.json" | sha256sum | cut -c1-12)
+  D2=$(mktemp -d "${TMPDIR:-/tmp}/msbpc-XXXXXX") && cp "$NATW/level.dat" "$NATW/meta.json" "$D2/" && pc_ship "$NATDIR" "$D2" . || { echo "msbench-pc: shipping the natural world failed" >&2; exit 2; }; rm -rf "$D2"; fi
 pc_ship "$PCROOT/nm-$NMH" "$(dirname "$NM")" node_modules || { echo "msbench-pc: shipping node_modules failed" >&2; exit 2; }
 pc_ship "$PCROOT/cap" "$(dirname "$CAPFILE")" "$(basename "$CAPFILE")" || { echo "msbench-pc: shipping the capture failed" >&2; exit 2; }
 
 # 3. start it on the PC, detached (the ssh session of a 40-minute run is not kept open: polled below)
 { echo "T=$T"; echo "PCDATA=$PCDATA"; echo "NODE_IMG=$NODE_IMG"; echo "THREADS=$THREADS"; echo "CI_CPUS=$CI_CPUS"; echo "BOTS=$BOTS"; echo "GAME_MIN=$GAME_MIN"; echo "CAP=$CAP"
-  echo "REGION=$REGION"; echo "MS_VIEW=$MS_VIEW"; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN MS_TAG JUDGE MS_TOOL_VOL NODE_HEAP; do echo "$v=${!v}"; done; echo "CI_MEM=$CI_MEM"; echo "BENCH_ENV='$BENCH_ENV'"
+  echo "REGION=$REGION"; echo "MS_VIEW=$MS_VIEW"; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN MS_TAG JUDGE MS_TOOL_VOL NODE_HEAP MS_SEED; do echo "$v=${!v}"; done; echo "NATW=${NATDIR:-}"; echo "CI_MEM=$CI_MEM"; echo "BENCH_ENV='$BENCH_ENV'"
   printf 'BP=%q\n' "$BPDIR/$(basename "$MS_LITEMATIC")"; echo "FLAT=$FLDIR"; echo "NM=$PCROOT/nm-$NMH/node_modules"; echo "CAPTURE=$PCROOT/cap/$(basename "$CAPFILE")"; } > "$OUT/env"
 J=$PCDATA/msb/jobs/$JOB
 { echo "cat > $J/env <<'ENV'"; cat "$OUT/env"; echo ENV
