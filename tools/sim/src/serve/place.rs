@@ -538,7 +538,9 @@ pub fn placement_attached(name: &str, clicked: &str, replacing: bool, yaw: f64, 
 }
 /// The same with the looking order from the head yaw `head` (yHeadRot) and the facing from the body yaw `yaw` (getHorizontalDirection: yRot).
 pub fn placement_attached_head(name: &str, clicked: &str, replacing: bool, yaw: f64, head: f64, pitch: f64, sturdy: &dyn Fn(&str, bool) -> bool) -> Option<Option<(String, Vec<(String, String)>)>> {
-    let lever = name == "lever" || name.ends_with("_button");
+    let lever = name == "lever" || name.ends_with("_button") || name == "grindstone";
+    // GrindstoneBlock.canSurvive is always true: the first looking direction holds it
+    let sturdy = |d: &str, c: bool| name == "grindstone" || sturdy(d, c);
     let lantern = name == "lantern" || name == "soul_lantern";
     let p = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
     // TripWireHookBlock.getStateForPlacement: the first horizontal looking direction whose block carries it, facing away from that block
@@ -578,7 +580,8 @@ pub fn placement_head(name: &str, clicked: &str, hy: f64, yaw: f64, head: f64, p
     let fam = if name.ends_with("stairs") { "stairs" } else if name.ends_with("_slab") { "slab" } else if name.ends_with("_trapdoor") { "trapdoor" }
         else if matches!(name, "repeater" | "comparator") { "diode" } else if name == "hopper" { "hopper" } else if matches!(name, "chest" | "trapped_chest") { "chest" }
         else if matches!(name, "piston" | "sticky_piston" | "dispenser" | "dropper" | "barrel") { "nearest" } else if name == "observer" { "observer" }
-        else if matches!(name, "furnace" | "blast_furnace" | "smoker" | "loom" | "stonecutter" | "lectern" | "anvil" | "chipped_anvil" | "damaged_anvil" | "carved_pumpkin" | "jack_o_lantern" | "ender_chest") { "facing_opposite" }
+        else if matches!(name, "furnace" | "blast_furnace" | "smoker" | "loom" | "stonecutter" | "lectern" | "carved_pumpkin" | "jack_o_lantern" | "ender_chest" | "chiseled_bookshelf") || name.ends_with("_glazed_terracotta") { "facing_opposite" }
+        else if matches!(name, "anvil" | "chipped_anvil" | "damaged_anvil") { "anvil" }
         else if name.ends_with("_fence_gate") { "gate" } else if name.ends_with("_bed") { "bed" } else if name.ends_with("_door") { "door" }
         else if name == "crafter" { "crafter" } else if matches!(name, "rail" | "powered_rail" | "detector_rail" | "activator_rail") { "rail" }
         else if matches!(name, "torch" | "soul_torch" | "redstone_torch") { "torch" } else if (name.ends_with("_sign") && !name.ends_with("hanging_sign")) || name.ends_with("_banner") { "sign" } else if name == "shulker_box" || name.ends_with("_shulker_box") { "shulker" } else if name == "redstone_wire" { "wire" } else if name == "ladder" { "ladder" }
@@ -594,6 +597,8 @@ pub fn placement_head(name: &str, clicked: &str, hy: f64, yaw: f64, head: f64, p
         "diode" => if solid("down") { (n, p(&[("facing", opp(facing))])) } else { return None },
         "hopper" => (n, p(&[("facing", if horiz(clicked) { opp(clicked) } else { "down" })])),
         "chest" | "facing_opposite" => (n, p(&[("facing", opp(facing))])),
+        // AnvilBlock.getStateForPlacement: the player's horizontal direction turned clockwise (it was `facing_opposite` here: bp-survey 276w)
+        "anvil" => (n, p(&[("facing", cw(facing))])),
         "nearest" => (n, p(&[("facing", opp(look))])),
         "observer" => (n, p(&[("facing", look)])),
         // CrafterBlock.getStateForPlacement: front = the nearest looking direction, opposite; top = the horizontal direction's opposite for a front
@@ -651,6 +656,32 @@ mod tests {
         assert!(placement("comparator", "east", 0.2, 270.0, 0.0, &|d| d != "down").is_none());
         assert_eq!(placement("redstone_wire", "north", 0.5, 0.0, 0.0, &solid), Some(("redstone_wire".to_string(), vec![])));
         assert!(placement("redstone_wire", "north", 0.5, 0.0, 0.0, &|d| d != "down").is_none());
+    }
+    /// Unit bp-place: AnvilBlock turns the player's direction clockwise, GlazedTerracottaBlock and ChiseledBookShelfBlock face the player
+    /// (yaw 180: the player looks north); coral fans and skulls go on the wall in front of a horizontal looking direction, the floor fan needs
+    /// a sturdy block below, a standing skull none; a grindstone holds anywhere.
+    #[test]
+    fn bp_place_families() {
+        let solid = |_: &str| true;
+        let f = |n: &str| placement(n, "up", 1.0, 180.0, 0.0, &solid).unwrap().1;
+        assert_eq!(f("anvil"), vec![("facing".to_string(), "east".to_string())]);
+        assert_eq!(f("light_gray_glazed_terracotta"), vec![("facing".to_string(), "south".to_string())]);
+        assert_eq!(f("chiseled_bookshelf"), vec![("facing".to_string(), "south".to_string())]);
+        let none = |_: &str| false;
+        let wall = |n: &str, clicked: &str, yaw: f64, pitch: f64, solid: &dyn Fn(&str) -> bool, sturdy: &dyn Fn(&str, bool) -> bool| super::super::place_h::placement_wall(n, clicked, false, yaw, yaw, pitch, solid, sturdy, false).unwrap();
+        // the north face of a block clicked from the south (looking north): the wall fan / head faces south, away from it
+        let (n, p) = wall("dead_tube_coral_fan", "south", 180.0, 0.0, &|d| d == "north", &|d, _| d == "north").unwrap();
+        assert_eq!((n.as_str(), p), ("dead_tube_coral_wall_fan", vec![("facing".to_string(), "south".to_string())]));
+        let (n, p) = wall("player_head", "south", 180.0, 0.0, &|d| d == "north", &|d, _| d == "north").unwrap();
+        assert_eq!((n.as_str(), p), ("player_wall_head", vec![("facing".to_string(), "south".to_string())]));
+        let (n, _) = wall("wither_skeleton_skull", "south", 180.0, 0.0, &|d| d == "north", &|d, _| d == "north").unwrap();
+        assert_eq!(n, "wither_skeleton_wall_skull");
+        // the top of a block, looking down: the floor fan on a sturdy top, a standing skull turned with the yaw (convertToSegment(yRot))
+        assert_eq!(wall("tube_coral_fan", "up", 0.0, 80.0, &solid, &|d, _| d == "down").unwrap().0, "tube_coral_fan");
+        assert!(wall("tube_coral_fan", "up", 0.0, 80.0, &none, &|_, _| false).is_none());
+        assert_eq!(wall("player_head", "up", 90.0, 80.0, &none, &|_, _| false).unwrap().1, vec![("rotation".to_string(), "4".to_string())]);
+        let (_, p) = placement_attached("grindstone", "up", false, 90.0, 80.0, &|_, _| false).unwrap().unwrap();
+        assert_eq!(p, vec![("face".to_string(), "floor".to_string()), ("facing".to_string(), "west".to_string())]);
     }
     /// Direction.orderedByNearest and BlockPlaceContext.getNearestLookingDirections: the look's largest component first, the opposite of the
     /// clicked face moved to the front when the clicked block is not replaced; a lever takes the first direction it can hold on to.

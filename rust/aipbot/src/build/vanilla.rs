@@ -225,9 +225,30 @@ fn torch_wall(n: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// `StandingAndWallBlockItem` items besides torches, signs and banners: coral fans (BaseCoralFanBlock / BaseCoralWallFanBlock) and
+/// skulls and heads (SkullBlock / WallSkullBlock).
+fn coral_fan(n: &str) -> bool {
+    n.ends_with("_coral_fan")
+}
+fn skull(n: &str) -> bool {
+    (n.ends_with("_skull") || n.ends_with("_head"))
+        && !n.ends_with("_wall_skull")
+        && !n.ends_with("_wall_head")
+        && n != "piston_head"
+}
 fn wall_of(n: &str) -> String {
     if let Some(t) = torch_wall(n) {
         return t.to_string();
+    }
+    if coral_fan(n) {
+        return n.replacen("_fan", "_wall_fan", 1);
+    }
+    if skull(n) {
+        return n
+            .strip_suffix("_skull")
+            .map(|p| format!("{p}_wall_skull"))
+            .or_else(|| n.strip_suffix("_head").map(|p| format!("{p}_wall_head")))
+            .unwrap_or_default();
     }
     if let Some(p) = n.strip_suffix("_sign") {
         return format!("{p}_wall_sign");
@@ -293,14 +314,35 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
         "pitcher_pod" => "pitcher_crop",
         _ => item,
     };
-    if torch_wall(n).is_some() || n.ends_with("_sign") || n.ends_with("_banner") {
+    if skull(n) {
+        // StandingAndWallBlockItem with SkullBlock (always survives; ROTATION = RotationSegment.convertToSegment(the player's yaw)) and
+        // WallSkullBlock (the first horizontal looking direction whose block is not replaceable, facing away from it)
+        let wall = ld
+            .iter()
+            .find(|d| horiz(d) && solid(d))
+            .map(|d| opp(d).unwrap_or(""));
+        for d in &ld {
+            if *d == "up" {
+                continue;
+            }
+            if *d == "down" {
+                let seg = (rotation16(c.look) + 8).rem_euclid(16);
+                return st(n, pr(&[("rotation", &seg.to_string())]));
+            }
+            if let Some(w) = wall {
+                return st(&wall_of(n), pr(&[("facing", w)]));
+            }
+        }
+        return None;
+    }
+    if torch_wall(n).is_some() || n.ends_with("_sign") || n.ends_with("_banner") || coral_fan(n) {
         for d in &ld {
             if *d == "up" {
                 continue;
             }
             if *d == "down" {
                 if solid("down") {
-                    if torch_wall(n).is_some() {
+                    if torch_wall(n).is_some() || coral_fan(n) {
                         return st(n, Props::new());
                     }
                     // StandingSignBlock / BannerBlock: RotationSegment.convertToSegment(player yaw + 180)
@@ -314,10 +356,12 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
         }
         return None;
     }
-    if n == "lever" || n.ends_with("_button") {
+    if n == "lever" || n.ends_with("_button") || n == "grindstone" {
+        // FaceAttachedHorizontalDirectionalBlock: the first looking direction it survives against (a grindstone survives anywhere)
+        let holds = |d: &str| n == "grindstone" || solid(d);
         for d in &ld {
             if *d == "up" || *d == "down" {
-                if solid(d) {
+                if holds(d) {
                     return st(
                         n,
                         pr(&[
@@ -328,7 +372,7 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
                 }
                 continue;
             }
-            if solid(d) {
+            if holds(d) {
                 return st(n, pr(&[("face", "wall"), ("facing", opp(d).unwrap_or(""))]));
             }
         }
@@ -485,7 +529,10 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
                 .then(|| s.prop("facing").map(str::to_string))
                 .flatten()
         };
-        if !c.sneak && horiz(f) {
+        // ChestBlock.getStateForPlacement: a side click joins the single chest it was made on only while SNEAKING (isSecondaryUseActive:
+        // the click on a chest without sneak opens it), and only an unsneaked placement joins a single chest beside it (bp-survey: the
+        // left half beside only its partner was never placed, CommandLeo; the inverted test let right halves join foreign chests)
+        if c.sneak && horiz(f) {
             if let Some(pf) = single(of).filter(|pf| !pf.is_empty()) {
                 if axis(&pf) != axis(f) {
                     ty = if ccw(&pf) == Some(of) {
@@ -556,4 +603,112 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
         return st(n, pr(&[("shape", &sh)]));
     }
     st(n, Props::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn click<'a>(
+        face: &'a str,
+        look: [f64; 3],
+        sneak: bool,
+        at: &'a dyn Fn(i32, i32, i32) -> Option<St>,
+        solid: &'a dyn Fn(i32, i32, i32) -> bool,
+    ) -> Click<'a> {
+        Click {
+            face,
+            hit_y: 0.5,
+            hit_xz: [0.5, 0.5],
+            look,
+            sneak,
+            at,
+            solid,
+        }
+    }
+    fn props(s: &St) -> Vec<(String, String)> {
+        let mut v = s.props.clone();
+        v.sort();
+        v
+    }
+
+    /// Unit bp-place: ChestBlock joins the single chest whose side was clicked only while sneaking (the left half beside only its
+    /// partner); without sneak a side click on a chest does not join it (in the game it opens it).
+    #[test]
+    fn chest_side_click_joins_when_sneaking() {
+        let at = |x: i32, y: i32, z: i32| {
+            ((x, y, z) == (1, 0, 0)).then(|| St {
+                name: "chest".into(),
+                props: pr(&[("facing", "north"), ("type", "single")]),
+            })
+        };
+        let solid = |x: i32, y: i32, z: i32| (x, y, z) == (1, 0, 0);
+        // the partner's west face, looking east at it
+        let got = predict("chest", &click("west", [1.0, 0.0, 0.0], true, &at, &solid)).unwrap();
+        assert_eq!(
+            props(&got),
+            pr(&[("facing", "north"), ("type", "left"), ("waterlogged", "false")])
+        );
+        let got = predict("chest", &click("west", [1.0, 0.0, 0.0], false, &at, &solid)).unwrap();
+        assert_eq!(got.prop("type"), Some("single"));
+        // unsneaked on the floor, looking south (the chest faces north): it joins the single chest beside it facing the same way
+        let got = predict("chest", &click("up", [0.0, -0.5, 1.0], false, &at, &solid)).unwrap();
+        assert_eq!(got.prop("type"), Some("left"));
+        let got = predict("chest", &click("up", [0.0, -0.5, 1.0], true, &at, &solid)).unwrap();
+        assert_eq!(got.prop("type"), Some("single"));
+    }
+
+    /// Coral fans, skulls and heads are StandingAndWallBlockItems; a grindstone holds in any looking direction.
+    #[test]
+    fn wall_fans_heads_and_grindstones() {
+        let none = |_: i32, _: i32, _: i32| None;
+        let north = |x: i32, y: i32, z: i32| (x, y, z) == (0, 0, -1);
+        // the north block's south face, looking north
+        let got = predict(
+            "dead_tube_coral_fan",
+            &click("south", [0.0, 0.0, -1.0], false, &none, &north),
+        )
+        .unwrap();
+        assert_eq!(
+            (got.name.as_str(), props(&got)),
+            ("dead_tube_coral_wall_fan", pr(&[("facing", "south")]))
+        );
+        let got = predict(
+            "player_head",
+            &click("south", [0.0, 0.0, -1.0], false, &none, &north),
+        )
+        .unwrap();
+        assert_eq!(
+            (got.name.as_str(), props(&got)),
+            ("player_wall_head", pr(&[("facing", "south")]))
+        );
+        let below = |x: i32, y: i32, z: i32| (x, y, z) == (0, -1, 0);
+        let got = predict(
+            "wither_skeleton_skull",
+            &click("up", [0.0, -1.0, -0.01], false, &none, &below),
+        )
+        .unwrap();
+        assert_eq!(
+            (got.name.as_str(), props(&got)),
+            ("wither_skeleton_skull", pr(&[("rotation", "8")]))
+        );
+        let got = predict(
+            "tube_coral_fan",
+            &click("up", [0.0, -1.0, -0.01], false, &none, &below),
+        )
+        .unwrap();
+        assert_eq!(got.name, "tube_coral_fan");
+        let nothing = |_: i32, _: i32, _: i32| false;
+        assert!(predict(
+            "tube_coral_fan",
+            &click("up", [0.0, -1.0, -0.01], false, &none, &nothing)
+        )
+        .is_none());
+        let got = predict(
+            "grindstone",
+            &click("up", [0.0, -1.0, -0.01], false, &none, &nothing),
+        )
+        .unwrap();
+        assert_eq!(props(&got), pr(&[("face", "floor"), ("facing", "north")]));
+    }
 }

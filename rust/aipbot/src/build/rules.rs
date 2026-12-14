@@ -382,7 +382,14 @@ pub fn wall_attach(n: &str) -> bool {
             "ladder",
             "tripwire_hook",
         ],
-        &["_wall_sign", "_wall_banner", "_wall_hanging_sign"],
+        &[
+            "_wall_sign",
+            "_wall_banner",
+            "_wall_hanging_sign",
+            "_wall_fan",
+            "_wall_skull",
+            "_wall_head",
+        ],
         &[],
     )
 }
