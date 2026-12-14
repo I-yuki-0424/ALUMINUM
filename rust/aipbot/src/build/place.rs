@@ -383,6 +383,8 @@ pub struct WaysOpts {
     pub reach: f64,
     pub sneak_always: bool,
     pub no_under: bool,
+    /// the eye where it is now instead of the stations' cell centres (a click on the way, drive/onway.rs): no under-the-feet clicks then
+    pub eye: Option<[f64; 3]>,
 }
 impl Default for WaysOpts {
     fn default() -> WaysOpts {
@@ -391,6 +393,7 @@ impl Default for WaysOpts {
             reach: REACH,
             sneak_always: false,
             no_under: false,
+            eye: None,
         }
     }
 }
@@ -419,7 +422,7 @@ pub fn aim_along(h: &str) -> Option<(f64, f64)> {
     Some((a.yaw, a.pitch))
 }
 
-fn aim_of(lk: [f64; 3]) -> Aim {
+pub fn aim_of(lk: [f64; 3]) -> Aim {
     Aim {
         yaw: atan2(-lk[0], -lk[2]),
         pitch: atan2(lk[1], hypot(lk[0], lk[2])),
@@ -538,6 +541,7 @@ pub fn ways<Wd: PlaceWorld + ?Sized>(
             }
             // under the feet: standing on the block over the cell, its bottom face is clicked and the block goes into the cell below
             if !o.no_under
+                && o.eye.is_none()
                 && f == "down"
                 && s.x == t[0]
                 && s.z == t[2]
@@ -589,11 +593,11 @@ pub fn ways<Wd: PlaceWorld + ?Sized>(
                 Some(l) => (l[0] as f64 * 0.6, l[1] as f64 * 0.6),
                 None => (0.0, 0.0),
             };
-            let eye = [
+            let eye = o.eye.unwrap_or([
                 s.x as f64 + 0.5 + lx,
                 s.y as f64 + if sneak { EYE_SNEAK } else { EYE },
                 s.z as f64 + 0.5 + lz,
-            ];
+            ]);
             let vf = v.map(|x| x as f64);
             for (u, w) in [
                 (0.5, 0.5),

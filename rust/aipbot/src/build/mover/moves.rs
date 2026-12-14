@@ -1153,6 +1153,7 @@ impl<H: MoverHooks> Mover<H> {
                 let og = b.act.body.entity.on_ground;
                 b.set_control(Key::Jump, jump && og && p[1] < f64::from(c[1]) - 0.5);
             }
+            self.hooks.walk_tick(&mut self.io.bot(), &mut self.seq);
             self.sleep(50.0).await;
         };
         {
@@ -1208,6 +1209,7 @@ impl<H: MoverHooks> Mover<H> {
                 b.set_control(Key::Jump, up);
                 b.set_control(Key::Sneak, down);
             }
+            self.hooks.walk_tick(&mut self.io.bot(), &mut self.seq);
             self.sleep(50.0).await;
         };
         {

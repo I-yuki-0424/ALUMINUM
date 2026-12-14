@@ -35,6 +35,7 @@ pub mod feed;
 pub mod ground;
 pub mod hooks;
 pub mod jobbot;
+pub mod onway;
 pub mod out;
 pub mod pure;
 pub mod refill;

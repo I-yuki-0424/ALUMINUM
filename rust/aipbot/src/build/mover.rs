@@ -214,6 +214,9 @@ pub trait MoverHooks: Send + Sync {
     }
     /// The mover's `log` (the drive's job log).
     fn log(&mut self, _line: &str) {}
+    /// One tick of `walk_to` / `climb_to`, its keys set, before the tick runs (the bot locked; `seq` the mover's block_place sequence): the
+    /// drive's placement on the way (drive/onway.rs). Nothing by default.
+    fn walk_tick(&mut self, _bot: &mut Bot, _seq: &mut i32) {}
     /// `Date.now()` as the mover reads it, for the plan's slices and budget, the 5 s lava regions, the bad pillar / bridge times: by default
     /// the bot's wall clock (constant inside one pass, as the JS game clock on the simulator).
     fn now(&self, bot: &Bot) -> f64 {
