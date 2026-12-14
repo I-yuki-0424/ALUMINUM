@@ -485,7 +485,10 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
                 .then(|| s.prop("facing").map(str::to_string))
                 .flatten()
         };
-        if !c.sneak && horiz(f) {
+        // ChestBlock.getStateForPlacement: a SNEAKING side click joins the single chest behind the clicked face (`isSecondaryUseActive`
+        // && clicked face horizontal); without sneaking only the facing rule below pairs (unit bp-reach: this read `!c.sneak`, so a click on
+        // a chest or hopper, always sneaked, never gave a left/right half and the CI-free storages parked every double chest "no stance")
+        if c.sneak && horiz(f) {
             if let Some(pf) = single(of).filter(|pf| !pf.is_empty()) {
                 if axis(&pf) != axis(f) {
                     ty = if ccw(&pf) == Some(of) {

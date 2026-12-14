@@ -801,6 +801,44 @@ mod tests {
         .is_empty());
     }
 
+    /// unit bp-reach (temp-temp1's double chests between hoppers): the left half of a north-facing pair, with only a hopper (west) and the
+    /// placed right half (east) to click, both interactive, so the click is sneaked: a sneaking click on the right half's west face joins it
+    /// (vanilla ChestBlock, `isSecondaryUseActive`), and that is the way.
+    #[test]
+    fn a_sneaked_side_click_joins_the_chest_half() {
+        // no floor: the cell hangs in the air as in the blueprint (a floor gives the unsneaked click on its top, which pairs too)
+        let mut m = HashMap::new();
+        let props = |p: &[(&str, &str)]| -> Props {
+            p.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let chest_box: Box6 = [0.0625, 0.0, 0.0625, 0.9375, 0.875, 0.9375];
+        m.insert(
+            (1, 1, 0),
+            Block::new(
+                "chest",
+                props(&[("facing", "north"), ("type", "single"), ("waterlogged", "false")]),
+                vec![chest_box],
+            ),
+        );
+        m.insert(
+            (-1, 1, 0),
+            Block::new("hopper", props(&[("facing", "east")]), vec![CUBE]),
+        );
+        let want = st("chest", &[("facing", "north"), ("type", "left")]);
+        let w = ways(
+            &MapWorld(m),
+            [0, 1, 0],
+            &want,
+            "chest",
+            &[Station::at([0, 1, 2])],
+            &WaysOpts::default(),
+        );
+        let w = w.first().expect("a way: sneak-click the right half's west face");
+        assert!(w.face == "west" && w.sneak, "{w:?}");
+    }
+
     #[test]
     fn flexible_placement_sends_the_exact_look() {
         let m = MapWorld(floor(0, 4));
