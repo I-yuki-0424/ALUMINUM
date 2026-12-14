@@ -127,7 +127,29 @@ pub async fn water(dx: &Dx, mv: &mut Mover<DriveHooks>, back: Cell) -> bool {
             return true;
         }
     }
-    dx.say(&format!("{}: no water source to fill a bucket at", dx.name));
+    let (waters, srcs, from) = {
+        let bot = dx.io.bot();
+        let from = B::feet(&bot);
+        let (mut w, mut s) = (0, 0);
+        for y in from.1 - 8..=from.1 + 4 {
+            for z in from.2 - RADIUS..=from.2 + RADIUS {
+                for x in from.0 - RADIUS..=from.0 + RADIUS {
+                    let st = B::seen(&bot, (x, y, z));
+                    if st.as_ref().is_some_and(|s| s.name == "water") {
+                        w += 1;
+                    }
+                    if source(st.as_ref()) {
+                        s += 1;
+                    }
+                }
+            }
+        }
+        (w, s, from)
+    };
+    dx.say(&format!(
+        "{}: no water source to fill a bucket at (from {},{},{}: {waters} water cells, {srcs} sources seen)",
+        dx.name, from.0, from.1, from.2
+    ));
     false
 }
 

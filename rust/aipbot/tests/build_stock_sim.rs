@@ -1,9 +1,9 @@
 //! The old builder (`build::drive`) with a short stock on the in-process simulator (TASK-20261214-099, docs/proposed/sim-real/unit-099-skip-missing.md):
 //! one Rust bot, a stone floor built by RCON in the air over the cached CI world, one supply chest that holds stone, the temporary block,
-//! tools and only two water buckets, and NO gold block. The blueprint: a row of stone with a gold block in it and a stone resting on the gold
+//! tools and four water buckets (more than the cap of three, fewer than the six water cells), and NO gold block. The blueprint: a row of stone with a gold block in it and a stone resting on the gold
 //! block's top beside another stone (placeable against that one), and a stone basin of six water cells. A pool of water stands beside the site.
 //! The bot must place every placeable cell (read back from the server), park the gold block as out of stock, fill every water cell (refilling
-//! its empty buckets at water, since the chest has only two), never carry more than a few buckets, and the job must end `finished` with the
+//! its empty buckets at water), never carry more than a few buckets, and the job must end `finished` with the
 //! gold block in its parked list. Skipped without AIPBOT_SIM_WORLD / AIPBOT_SIM_CAPTURE (scripts/bot/test.sh mounts them when present).
 
 use aipbot::bot::{Bot, Kit, Link, Options};
@@ -190,10 +190,10 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
     }
     assert_eq!(ls.front.players(), 1, "the bot joined");
     let chest = (bx - 4, y, bz);
-    let pool = (bx + 6, bz + 4);
+    let pool = (bx + 13, bz + 3);
     let mut cmds = vec![
-        format!("fill {} {} {} {} {} {} minecraft:air", bx - 8, y - 2, bz - 6, bx + 14, y + 6, bz + 12),
-        format!("fill {} {} {} {} {} {} minecraft:stone", bx - 7, y - 1, bz - 5, bx + 13, y - 1, bz + 11),
+        format!("fill {} {} {} {} {} {} minecraft:air", bx - 8, y - 2, bz - 6, bx + 19, y + 6, bz + 12),
+        format!("fill {} {} {} {} {} {} minecraft:stone", bx - 7, y - 1, bz - 5, bx + 18, y - 1, bz + 11),
         // the pool: two by two water sources in the floor, a floor under it
         format!("fill {} {} {} {} {} {} minecraft:stone", pool.0 - 1, y - 2, pool.1 - 1, pool.0 + 2, y - 2, pool.1 + 2),
         format!("fill {} {} {} {} {} {} minecraft:water", pool.0, y - 1, pool.1, pool.0 + 1, y - 1, pool.1 + 1),
@@ -208,6 +208,8 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
         ("iron_pickaxe", 1),
         ("iron_shovel", 1),
         ("iron_axe", 1),
+        ("water_bucket", 1),
+        ("water_bucket", 1),
         ("water_bucket", 1),
         ("water_bucket", 1),
     ]
@@ -226,6 +228,8 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
     for _ in 0..80 {
         ls.step();
     }
+    let pq = ls.front.rcon(&format!("execute if block {} {} {} minecraft:water[level=0]", pool.0, y - 1, pool.1));
+    eprintln!("pool {},{},{}: {pq}", pool.0, y - 1, pool.1);
     let sites = vec![Site {
         x: chest.0,
         y: chest.1,
@@ -255,6 +259,10 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
         eprintln!("idle {idle:?}");
         eprintln!("parked {:?}", job.parked.iter().collect::<Vec<_>>());
     }
+    eprintln!(
+        "pool after: {}",
+        ls.front.rcon(&format!("execute if block {} {} {} minecraft:water[level=0]", pool.0, y - 1, pool.1))
+    );
     // read back from the server
     let mut is = |x: i32, y0: i32, z: i32, b: &str| -> bool {
         ls.front
@@ -268,7 +276,8 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
             continue;
         }
         placeable += 1;
-        if is(c.x, c.y, c.z, &c.block) {
+        let want = if c.block == "water" { "water[level=0]".to_string() } else { c.block.clone() };
+        if is(c.x, c.y, c.z, &want) {
             placed += 1;
         } else {
             eprintln!("not placed: {} {} {} {}", c.x, c.y, c.z, c.block);
@@ -289,4 +298,6 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
         res.parked
     );
     assert!(max_b <= 3, "at most three buckets carried at once ({max_b})");
+    let refills = job.stat("refills");
+    assert!(refills >= 1.0, "the empty buckets were refilled at water ({refills})");
 }

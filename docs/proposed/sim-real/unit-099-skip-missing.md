@@ -17,7 +17,7 @@ Setup:
   - a stone row with a gold block in it;
   - a stone resting on the gold block, placeable against its stone neighbour;
   - a stone ring around six water cells.
-- A 2 x 2 water pool stands beside the site.
+- A 2 x 2 water pool stands beside the site, outside its footprint (a pool under the footprint is sealed with the temporary block).
 
 What happened on main (`c195a931`), over 30 game minutes:
 - The stones were placed, and the gold block was parked (`missing_item gold_block`).
