@@ -473,6 +473,9 @@ impl MoverHooks for DriveHooks {
     fn log(&mut self, line: &str) {
         self.crew.say(line);
     }
+    fn walk_tick(&mut self, bot: &mut Bot, seq: &mut i32) {
+        super::onway::tick(self, bot, seq);
+    }
 }
 
 /// A place.js way as the mover's click.

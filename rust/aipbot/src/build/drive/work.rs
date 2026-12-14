@@ -208,6 +208,10 @@ pub async fn work(
                 c.tk.kind == Kind::Contents || job.fails.get(&c.tk.k).copied().unwrap_or(0.0) > 0.0
             })
     };
+    if super::onway::on() {
+        let armed: Vec<Task> = tasks.iter().map(|c| c.tk.clone()).collect();
+        super::onway::arm(&name, &armed);
+    }
     let r = mv
         .goto(
             [station.0, station.1, station.2],
@@ -219,6 +223,7 @@ pub async fn work(
             },
         )
         .await;
+    super::onway::disarm(&name);
     let t1 = dx.now();
     // where walking goes (TASK-092): level, climbing (ending more than a block higher) or coming down
     let dy = B::pos(&dx.io.bot())[1] - y0;
