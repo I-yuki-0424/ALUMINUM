@@ -19,7 +19,7 @@ A cell is clicked only if all of these hold:
 - Its item is not a bed, door, bucket, redstone or a connecting item.
 - The item is in the pack.
 - It is not in any body, and not on any bot's planned route.
-- It is not under this bot's own released pillar.
+- It is not on or just above (up to two cells) this bot's own pillar that is still standing (ledger `pillar`, not released).
 - It does not shut a bot in or close a bot in (the batch loop's `shuts_in_at` and `closes_in`).
 - `ways` finds a ray: vanilla reach (`place::REACH`) to the hit point, a face to click, and a free line of sight.
 - The way needs no sneak, no lean and no under-the-feet click.
