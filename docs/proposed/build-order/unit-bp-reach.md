@@ -68,3 +68,12 @@ See the last section. Equal-seed sweep of the 6 move_a and 10 mine_b lines of `b
 - fix: 07faa1fb (`sweep-bpreach-fix`)
 
 The CI clone is a private one, `simci/repo-bpreach`, cloned from the local repository so that nothing is pushed. Its build step runs on the VPS (sweep.sh builds in its clone); that is the only VPS build of this unit.
+
+**Result:** every line that has a result in both arms ends with the same `[det]` hash (identical runs). Nothing on the move_a / mine_b path places a chest.
+
+| test | base 1527fcef | fix 07faa1fb |
+|---|---|---|
+| mine_b | 8/10, `[det]` per line | 8/10, the same 10 hashes |
+| move_a | m1 3/4, m2 3/4, m4 4/4 (same hashes as fix); m3, m5, m6 rc 137 (killed, no result) | m1 3/4, m2 3/4, m3-m6 4/4 (22/24) |
+
+No line that passed on the base fails on the fix. Summaries: `t26/out/sweep-bpreach-{base,fix}/summary.txt`.
