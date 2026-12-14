@@ -7,10 +7,12 @@ This unit works through the survey's `circuit_fired` row, the dry-build (`plan_f
 - **SelectiveShulker (`circuit_fired`): 3 wrong -> 1.**
   - A piston no longer pushes the column up one cell.
   - The cell left is a composter at `level=1`. That level is made by composting an item (a chance), not by a placement, so it is not an order fault.
+  - The row is still not `built`. The run state went from `finished` to `stalled`: the builder retries the composter (clear, place, `got composter[level=0]`) until the stall stop. That is the `unplaceable_state` class, not this unit's.
 - **temp-original (bp-sizes, 4 bots):**
   - Firings in the middle of the build went from 32 to 0, and wrong cells from 54 to 28.
   - No cell now holds a displaced block (`air <- observer` / `air <- dropper` are gone).
-- **Dry build** (`aipbot sequence verify --whole` of the static order, 60 blueprints): 10,790 faults -> 10,685; blueprints with 0 faults 19 -> 21. **CI-build: 0 -> 0.**
+- **Dry build** (`aipbot sequence verify --whole` of the static order, 60 blueprints, final HEAD): 10,790 faults -> 10,685; blueprints with 0 faults 19 -> 21. **CI-build: 0 -> 0**, both the owner's copy and `tests/fixtures/CI-build.litematic` (4 bots: 1,899 cells, PASS).
+- **Control:** `1gt_dropper_line_observer` (built before) is still built: 0 / 117 wrong, finished in 2.9 game minutes.
 - **The 90m and 100m dropper lines:**
   - Their dry builds pass now: 33 and 32 faults -> 0, all false.
   - Their Rust-server builds still stall. The cause is the temporary plain `rail` the kit does not hold, which is outside this unit's files (see below).
@@ -43,6 +45,15 @@ All runs were on the PC: dry builds with `RUST_ON=pc`, builds with `MSBENCH_ON=p
      - The lower observer saw the upper one change and fired a sticky piston by quasi-connectivity, 32 times.
    - Test: `machine_observer_rests_and_chain`.
 
+Which side holds each rule:
+- Change 1 is the dry build's own comparison.
+- Change 2 (late observer) is in the old builder only. The static order has no edge for it, because the dry build does not model contents; this stays open there.
+- Change 3 is the old builder's survey; the static order never places the pulled phase.
+- The rests rule was already in the static order (`early_obs`).
+- The chain rule is in the old builder only (see "tried and dropped").
+
+Files outside the task's list: `survey.rs` (change 3), `job.rs`, `job/stage.rs` and `job/work.rs` (where the old builder reads changes 2 and 4), `sequence/{dry,repair,procs,mod}.rs` (change 1 and its test).
+
 The owner's sorter rule (rule 1, lower hopper contents before the upper) is untouched: no contents order and no `contents_first` code changed. No device class was added to `circuits/rules.rs`.
 
 ## Rows before -> after
@@ -54,10 +65,12 @@ Builds: `MS_LITEMATIC=<file> JUDGE=1 BOTS=<n> GAME_MIN=<m> CKPT=0 MSBENCH_ON=pc 
 | SelectiveShulkerCallLine (1 bot) | circuit_fired | 3 / 80 wrong | 1 / 80 (`composter <- composter`) | the column push -> none | composter `level=1` is unplaceable (`parked: got composter[level=0]`) |
 | temp-original (4 bots) | stall | 54 / 780 | 28 / 780 | 32 mid-build -> 0 | `powered_rail <- air` 8 (the temporary rail is missing), chests and contents, `no stance` |
 | 100m_s_dropper_line (1 bot) | stall | 30 / 114 | 30 / 114 | - | `place powered_rail: ?` 29, `place rail: parked: missing_item rail` 1 |
+| temp-original-1slice (4 bots) | wrong_cells | 114 / 1560 (done, 60 min) | 117 / 1560 (stalled at 57 min) | 7 mid-build -> 0; 33 after a source stood -> 34 | `no stance` 42, `out of stock: chest` 17, rails (temporary rail); still 4 `air <- observer` and 1 `white_shulker_box <- composter` from firings after the sources stood: not diagnosed |
+| 1gt_dropper_line_observer (control, 1 bot) | built | 0 / 117 | 0 / 117 | 0 -> 0 | - |
 
 ### Dry-build faults, before -> after (the static order of `aipbot sequence static --bots N`, verify `--whole`)
 
-Only the rows that changed; the other 47 are equal.
+Only the rows that changed; the other 54 are equal.
 
 | blueprint | before | after |
 |---|---|---|
@@ -104,7 +117,9 @@ The four SelectiveShulker faults left are explained:
 
 ## Checks
 
+All on the final HEAD:
+
 - Tests, filtered, on the PC (`RUST_ON=pc RUST_JOBS=4 ... cargo test --release -q --lib <filter>`), all pass:
-  - `survey` 3, `machine` 6, `dry_` 2, `a_state_holds` 1, `build::sequence::` 59 (1 ignored as before), `build::job` 11.
-- `cargo clippy --lib --tests -D warnings` finds one error, in `circuits/rules.rs:516` (`unnecessary_get_then_check`). It is not from this unit and was left alone: that file is only for owner-given rules.
+  - `survey` 3, `machine` 6, `dry_` 2, `a_state_holds` 1, `build::sequence::` 59 (1 ignored as before), `build::job` 11, `build::` 105 (2 ignored).
+- `cargo clippy --lib --tests -D warnings` finds one error, in `circuits/rules.rs:516` (`unnecessary_get_then_check`). This unit did not touch that file and left it alone: that file is only for owner-given rules.
 - `cargo fmt --check` lists diffs only in files this unit did not touch (`bot.rs`, `skills/mod.rs`, `pit_job.rs`, `world/store.rs`).
