@@ -293,7 +293,9 @@ mod tests {
     use super::*;
     use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
 
-    fn target(cells: &[([i32; 3], &str, &[(&str, &str)])]) -> Target {
+    type Cell<'a> = ([i32; 3], &'a str, &'a [(&'a str, &'a str)]);
+
+    fn target(cells: &[Cell]) -> Target {
         let mut palette = Vec::new();
         let mut blocks = Vec::new();
         for (c, n, p) in cells {
