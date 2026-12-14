@@ -465,7 +465,10 @@ impl World {
             return; // prismarine's set of the same value changes nothing (no palette entry, no growth)
         }
         if let Some(w) = watch() {
-            if (w[0]..=w[3]).contains(&x) && (w[1]..=w[4]).contains(&y) && (w[2]..=w[5]).contains(&z) {
+            if (w[0]..=w[3]).contains(&x)
+                && (w[1]..=w[4]).contains(&y)
+                && (w[2]..=w[5]).contains(&z)
+            {
                 eprintln!(
                     "[watch] t={:.0} {x},{y},{z} {:?} -> {v}",
                     self.now(),

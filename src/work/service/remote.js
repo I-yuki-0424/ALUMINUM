@@ -379,14 +379,14 @@ class RemoteWorkService extends EventEmitter {
     // ---- the pit job (jobs.js createPit, startJob, pauseJob; workers.js: through the host, rust/aipbot/src/host/service/pit.rs) ---------
 
     /**
-     * jobs.js `createPit(spec)`: { name?, box: {x0, z0, x1, z1, top, bottom}, depot?, bots?, start?, force?, lanes?, method?, road?, plants?, dim? } (`range` is
+     * jobs.js `createPit(spec)`: { name?, box: {x0, z0, x1, z1, top, bottom}, depot?, keepMin? (0..100), bots?, start?, force?, lanes?, method?, road?, plants?, dim? } (`range` is
      * not ported: name the bots). Async (the JS one is sync): resolves with the job view, which is also in `jobs` and is pushed again on every change.
      */
     async createPit(spec) {
         need(spec && typeof spec === 'object', 'spec missing');
         need(spec.range === undefined, 'range is not ported to BOT_RUNTIME=rust: name the bots');
         const a = {};
-        for (const k of ['name', 'box', 'depot', 'bots', 'start', 'force', 'lanes', 'method', 'road', 'plants', 'dim']) if (spec[k] !== undefined && spec[k] !== null) a[k] = spec[k];
+        for (const k of ['name', 'box', 'depot', 'keepMin', 'bots', 'start', 'force', 'lanes', 'method', 'road', 'plants', 'dim']) if (spec[k] !== undefined && spec[k] !== null) a[k] = spec[k];
         const view = await this._call('create_pit', a);
         this.jobs.set(view.id, view);
         return view;

@@ -475,7 +475,10 @@ pub async fn execute(
         let p = io.bot().act.body.entity.pos;
         let near = |v: f64, lo: i32, hi: i32| v >= f64::from(lo) - 8.0 && v <= f64::from(hi) + 9.0;
         if near(p[0], w[0], w[3]) && near(p[1], w[1], w[4]) && near(p[2], w[2], w[5]) {
-            eprintln!("[watch-exec] {name} {args} at {:.1},{:.1},{:.1}", p[0], p[1], p[2]);
+            eprintln!(
+                "[watch-exec] {name} {args} at {:.1},{:.1},{:.1}",
+                p[0], p[1], p[2]
+            );
         }
     }
     let max_ticks = {

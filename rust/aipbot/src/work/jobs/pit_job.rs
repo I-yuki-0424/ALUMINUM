@@ -677,7 +677,8 @@ impl<L: PitCrew + 'static> PitJob<L> {
             (Json::Null, Json::Null)
         } else {
             if pit_trace() {
-                let lk: Vec<(C3, Vec<C3>)> = left0.iter().map(|&c| (c, leaks(env, Some(b), c))).collect();
+                let lk: Vec<(C3, Vec<C3>)> =
+                    left0.iter().map(|&c| (c, leaks(env, Some(b), c))).collect();
                 eprintln!("[pit-trace] t={:.0} end leftover cells {:?}", env.now(), lk);
             }
             let l = leftover_at(env, &b, &left0, true).await;
@@ -1690,7 +1691,11 @@ async fn reseal(plan: &Plan, st: &Shared, env: &mut BotEnv, seals: &Json) -> Jso
 
 /// Unit mineb-24: the fluid cells outside the box beside a fluid cell of the box (its four sides and above): where water runs into the
 /// finished box, each with the box cell it runs into. Sorted, without repeats.
-pub fn inflow_cells(fluid_in_box: &[C3], in_box: &dyn Fn(C3) -> bool, wet: &dyn Fn(C3) -> bool) -> Vec<(C3, C3)> {
+pub fn inflow_cells(
+    fluid_in_box: &[C3],
+    in_box: &dyn Fn(C3) -> bool,
+    wet: &dyn Fn(C3) -> bool,
+) -> Vec<(C3, C3)> {
     let mut out: Vec<(C3, C3)> = Vec::new();
     for c in fluid_in_box {
         for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]] {
@@ -1724,11 +1729,9 @@ async fn seal_inflow(plan: &Plan, env: &mut BotEnv) -> Json {
     }
     let entry = {
         let w = super::pit_env::wv(env);
-        inflow_cells(
-            &wet0,
-            &|q| in_pit_box(&b, q),
-            &|q| is_fluid(w, q[0], q[1], q[2]),
-        )
+        inflow_cells(&wet0, &|q| in_pit_box(&b, q), &|q| {
+            is_fluid(w, q[0], q[1], q[2])
+        })
     };
     if pit_trace() {
         eprintln!(
@@ -2039,7 +2042,17 @@ mod tests {
     #[test]
     fn mineb24_inflow_cells_are_the_wet_cells_outside_the_box() {
         let in_box = |c: C3| c[0] >= 0 && c[0] <= 3;
-        let wet = |c: C3| matches!(c, [-1, 62, 23] | [0, 62, 23] | [0, 61, 23] | [-1, 60, 23] | [0, 63, 23] | [-1, 61, 22]);
+        let wet = |c: C3| {
+            matches!(
+                c,
+                [-1, 62, 23]
+                    | [0, 62, 23]
+                    | [0, 61, 23]
+                    | [-1, 60, 23]
+                    | [0, 63, 23]
+                    | [-1, 61, 22]
+            )
+        };
         let got = inflow_cells(&[[0, 62, 23], [0, 61, 23]], &in_box, &wet);
         // [-1,60,23] is below a wet cell's side only diagonally; [0,63,23] is in the box; [-1,61,22] is not beside either.
         assert_eq!(got, vec![([-1, 62, 23], [0, 62, 23])]);
