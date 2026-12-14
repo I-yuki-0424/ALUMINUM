@@ -96,6 +96,16 @@ pub fn machine_made(name: &str) -> bool {
     name == "piston_head" || name == "moving_piston"
 }
 
+/// Does a cell's decided state `have` hold the wanted one: every property the blueprint names has that value, and a property the blueprint
+/// does not name is free (as `state::matches`: a blueprint of an older version has no `waterlogged` on its rails, the 1.21.1 state does).
+pub fn holds_decided(want: &[(String, String)], have: &[(String, String)]) -> bool {
+    want.iter().all(|(k, v)| {
+        have.iter()
+            .find(|(hk, _)| hk == k)
+            .is_none_or(|(_, hv)| hv == v)
+    })
+}
+
 fn decided(d: &Data, sid: u16) -> (String, Vec<(String, String)>) {
     let name = d.block(sid).name.clone();
     let props = d.props_of_state(sid);
@@ -252,7 +262,7 @@ impl Dry {
             return false;
         };
         let (n, dec) = decided(&self.srv.d, sid);
-        n == w.name && dec == w.decided
+        n == w.name && holds_decided(&w.decided, &dec)
     }
 
     /// Set one cell (blueprint coordinates) to its wanted state, let the world run until it is quiet, record the faults. Returns false
@@ -378,7 +388,9 @@ impl Dry {
             let air = is_air(&self.srv.d.block(sid).name);
             if let Some(dec) = self.interim.get(&c) {
                 let (n, have) = decided(&self.srv.d, sid);
-                if n != self.want.get(&c).map_or("", |w| w.name.as_str()) || &have != dec {
+                if n != self.want.get(&c).map_or("", |w| w.name.as_str())
+                    || !holds_decided(dec, &have)
+                {
                     self.faults.push((self.step, c, Fault::Disturbed));
                 }
                 continue;

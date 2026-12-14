@@ -84,6 +84,9 @@ pub struct Machines {
     pub machines: Vec<Machine>,
     /// observer cell -> the cell it watches
     pub watch: HashMap<usize, usize>,
+    /// observers whose watched cell is a piston head of the blueprint (its piston extended): the head comes when the machine runs, so the
+    /// observer goes in only once the head stands (`watches_head`)
+    pub watch_head: std::collections::HashSet<usize>,
     pub groups: usize,
     pub group_of: HashMap<usize, usize>,
     /// group -> its sources, in order
@@ -211,8 +214,11 @@ fn compute(t: &Target) -> Machines {
             if let Some(d) = w.prop("facing").and_then(vec_of) {
                 let c = t.cell(p);
                 if t.inside(c[0] + d[0], c[1] + d[1], c[2] + d[2]) {
-                    m.watch
-                        .insert(p, t.idx(c[0] + d[0], c[1] + d[1], c[2] + d[2]));
+                    let wi = t.idx(c[0] + d[0], c[1] + d[1], c[2] + d[2]);
+                    m.watch.insert(p, wi);
+                    if !t.is_air(wi) && S::bare(&t.state_of(wi).name) == "piston_head" {
+                        m.watch_head.insert(p);
+                    }
                 }
             }
         }
@@ -235,6 +241,19 @@ pub fn powered(t: &Target, i: usize, have: &dyn Fn(usize) -> Option<St>) -> bool
     };
     src.iter()
         .all(|&j| have(j).is_some_and(|h| S::bare(&h.name) == S::bare(&t.state_of(j).name)))
+}
+
+/// TASK-20261214-098 (unit bp-machines): the cell observer `i` watches when that cell is a piston head of the blueprint, else None.
+/// The head stands only once the machine has run (its piston is placed retracted and extends when power comes, often only when the late
+/// stage fills the container a comparator reads); an observer placed before sees the head arrive and fires the machine a second time (the
+/// survey's SelectiveShulker: a piston pushed a column up one cell). Such an observer is placed in the late stage, after the head stands.
+pub fn watches_head(t: &Target, i: usize) -> Option<usize> {
+    let m = machines(t);
+    if m.watch_head.contains(&i) {
+        m.watch.get(&i).copied()
+    } else {
+        None
+    }
 }
 
 /// `waits(t, tk, open, now)`: why a place or fix of cell `i` waits for its machine, or None. `open(j)`: is cell j still to place.
@@ -267,4 +286,73 @@ pub fn waits(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
+
+    fn target(cells: &[([i32; 3], &str, &[(&str, &str)])]) -> Target {
+        let mut palette = Vec::new();
+        let mut blocks = Vec::new();
+        for (c, n, p) in cells {
+            palette.push(PState {
+                name: format!("minecraft:{n}"),
+                props: p
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            });
+            blocks.push(BpBlock {
+                x: c[0],
+                y: c[1],
+                z: c[2],
+                s: (palette.len() - 1) as u32,
+                nbt: None,
+            });
+        }
+        let bp = Blueprint {
+            size: [3, 4, 1],
+            palette,
+            blocks,
+            entities: Vec::new(),
+            data_version: 0,
+            offset: None,
+        };
+        Target::new(&bp, [0, 0, 0]).expect("target")
+    }
+
+    /// TASK-20261214-098: an observer that watches the head of an extended piston waits for the head; one that watches a block does not.
+    #[test]
+    fn machine_observer_watching_a_piston_head() {
+        let t = target(&[
+            (
+                [1, 3, 0],
+                "sticky_piston",
+                &[("facing", "down"), ("extended", "true")],
+            ),
+            (
+                [1, 2, 0],
+                "piston_head",
+                &[("facing", "down"), ("type", "sticky"), ("short", "false")],
+            ),
+            (
+                [1, 1, 0],
+                "observer",
+                &[("facing", "up"), ("powered", "false")],
+            ),
+            (
+                [0, 1, 0],
+                "observer",
+                &[("facing", "down"), ("powered", "false")],
+            ),
+            ([0, 0, 0], "stone", &[]),
+        ]);
+        let obs = t.idx(1, 1, 0);
+        let head = t.idx(1, 2, 0);
+        assert_eq!(watches_head(&t, obs), Some(head));
+        assert_eq!(watches_head(&t, t.idx(0, 1, 0)), None);
+        assert_eq!(watches_head(&t, t.idx(0, 0, 0)), None);
+    }
 }

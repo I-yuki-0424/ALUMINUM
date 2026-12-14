@@ -895,7 +895,7 @@ impl Micro {
             dry.finish();
             let holds = |c: Cell, w: &Want| {
                 let (n, p) = dry::parse_spec(&dry.state_at(at(c)));
-                n == w.name && dry::decided_of(&n, &p) == w.decided
+                n == w.name && dry::holds_decided(&w.decided, &dry::decided_of(&n, &p))
             };
             let cs = case.cells.iter().map(|t| (t.0, &t.1.spec));
             let cx = case.context.iter().map(|t| (t.0, &t.2.spec));

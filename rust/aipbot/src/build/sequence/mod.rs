@@ -1426,6 +1426,45 @@ mod tests {
         assert_eq!(dry.finish(), 0);
     }
 
+    /// TASK-20261214-098 (unit bp-machines): a blueprint of a version before 1.17 has no `waterlogged` on its rails; the 1.21.1 state
+    /// does (false). That is no fault: every rail of the survey's dropper lines was `Disturbed` on the step that placed it.
+    #[test]
+    fn dry_a_legacy_rail_without_waterlogged_holds() {
+        let b = bp(&[
+            ([1, 0, 2], "white_concrete", &[]),
+            ([2, 0, 2], "white_concrete", &[]),
+            (
+                [1, 1, 2],
+                "powered_rail",
+                &[("powered", "false"), ("shape", "east_west")],
+            ),
+            (
+                [2, 1, 2],
+                "powered_rail",
+                &[("powered", "false"), ("shape", "east_west")],
+            ),
+        ]);
+        let mut dry = dry::Dry::new(data(), &b);
+        for c in [[1, 0, 2], [2, 0, 2], [1, 1, 2], [2, 1, 2]] {
+            dry.place(c);
+        }
+        assert!(dry.faults.is_empty(), "{:?}", dry.faults);
+        assert_eq!(dry.finish(), 0);
+        // a property the blueprint names is still compared
+        let w = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        assert!(!dry::holds_decided(
+            &w("shape", "east_west"),
+            &w("shape", "north_south")
+        ));
+        assert!(dry::holds_decided(
+            &w("shape", "east_west"),
+            &[
+                ("shape".into(), "east_west".into()),
+                ("waterlogged".into(), "false".into())
+            ]
+        ));
+    }
+
     #[test]
     fn a_power_source_beside_a_built_piston_is_a_fault_the_judge_sees() {
         // a redstone block placed next to a piston that is already built: the piston fires (its head goes into the next cell)
