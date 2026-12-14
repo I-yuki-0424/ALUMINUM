@@ -345,5 +345,20 @@ pub fn materials(dx: &Dx) -> Vec<MatRow> {
 }
 /// `outOfStock(job)`
 pub fn out_of_stock(dx: &Dx) -> Vec<String> {
-    with_stock(dx, pure::out_of_stock)
+    let mut out = with_stock(dx, pure::out_of_stock);
+    // (TASK-099) water is refilled at a water source (drive/refill.rs): an empty bucket in a chest or a pack keeps the water cells
+    // going, unless the last refill found no source
+    if out.iter().any(|i| i == "water_bucket") && dx.crew.job().refill_ok() {
+        let empties = stocked(dx).is_some_and(|h| h.contains("bucket"))
+            || dx
+                .crew
+                .ds()
+                .packs
+                .values()
+                .any(|p| get_count(p, "bucket") > 0.0);
+        if empties {
+            out.retain(|i| i != "water_bucket");
+        }
+    }
+    out
 }

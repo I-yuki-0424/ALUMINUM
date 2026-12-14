@@ -5,7 +5,7 @@
 # or disturbs the regression CI): the working tree of THIS checkout (committed or not: a snapshot commit of it, nothing is pushed and no branch is made) is fetched into the bench's own clone,
 # built there, and run in a container. No real server, no world of scripts/t26 is touched.
 # Env:
-#   MSBENCH_ON=pc runs the bench on the owner's PC instead (scripts/sim/msbench-pc.sh: ships the tree, builds and runs there, brings the line and the logs back; MS_LITEMATIC is the VPS path, copied to the PC)
+#   MSBENCH_ON=auto (default; pc | vps pin a host) runs the bench on the owner's PC when it answers, else here; on the PC (scripts/sim/msbench-pc.sh: ships the tree, builds and runs there, brings the line and the logs back; MS_LITEMATIC is the VPS path, copied to the PC)
 #   MS_LITEMATIC  REQUIRED  host path of the blueprint (a file of the owner's; NOT in the repository: the repository is public). It is copied to $OUTROOT/msbench/bp/main-<sha256 12>.litematic.
 #   BOTS=12       crew size (1..64; the real run: 12)
 #   GAME_MIN=30   game minutes the build runs (LIMIT_MIN; the survey and the first trips are part of it)
@@ -49,7 +49,8 @@ set -uo pipefail
 # the whole script is one function, called last: bash reads a script while it runs, so an edit of this file during a run (a second checkout, a new snapshot) cannot break a run that is going
 main() {
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-[ "${MSBENCH_ON:-}" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
+# MSBENCH_ON=auto (default) | pc | vps: auto = spread over the VPS and the owner's PC by free capacity (owner 2026-12-14; scripts/pc/host.sh: slot tables, the larger free share, a wait only when both are full); prints `[host] pc|vps (free: ...)`; pc|vps pin a host; msbench-pc.sh sets vps on the PC side
+. "$HERE/scripts/pc/host.sh"; HEAVY_CLASS=bench; HEAVY_THREADS=${CI_CPUS:-2}; HEAVY_MEM_GB=$(( 4 + ${BOTS:-12} / 4 + 1 )); pc_pick "${MSBENCH_ON:-auto}" || exit 2; [ "$PICK" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
 . "$HERE/scripts/env.sh"    # AIP_DATA: the VPS's /mnt/data/forgeaip-play, the PC's /root/aip/data
 [ -n "${MS_LITEMATIC:-}" ] || { echo "msbench: MS_LITEMATIC is not set: it must be the host path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
 [ -f "$MS_LITEMATIC" ] || { echo "msbench: MS_LITEMATIC=$MS_LITEMATIC is not a file" >&2; exit 2; }
@@ -120,7 +121,8 @@ case "${MS_PLAN:-}" in '') ;; auto) ARGS="$ARGS BUILD_PLAN=auto" ;;
   *) [ -f "$MS_PLAN" ] || { echo "msbench: MS_PLAN=$MS_PLAN is not a file" >&2; exit 2; }; mkdir -p "$BENCH/plans"; PF=plan-$(md5sum < "$MS_PLAN" | cut -c1-8).txt
      cp "$MS_PLAN" "$BENCH/plans/$PF" || exit 2; ARGS="$ARGS BUILD_PLAN=/out/msbench/plans/$PF" ;; esac
 PLAN=$BENCH/plan-$SHORT-$KEY.txt; echo "msbench build_t.js $SEED $CAP $ARGS" > "$PLAN"
-export CI_CPUS=${CI_CPUS:-2}; export CI_MEM=${CI_MEM:-$(( 4 + (BOTS + 3) / 4 ))g}
+# cpus: 2, 3 from 24 bots (host loop + server tick + gen pool; more gave nothing in unit-fast-gen, and outputs never depend on it); memory 4g + 0.25g per bot (scripts/t26/limits.sh sizes the standing worlds)
+export CI_CPUS=${CI_CPUS:-$(( BOTS >= 24 ? 3 : 2 ))}; export CI_MEM=${CI_MEM:-$(( 4 + (BOTS + 3) / 4 ))g}
 RUNLOG=$BENCH/run-$SHORT-$KEY-$(date +%H%M%S).log
 echo "msbench: $SHORT bots=$BOTS game_min=$GAME_MIN region=${REGION:-whole} cap=${CAP}m cpus=$CI_CPUS mem=$CI_MEM" >&2
 CI_SRC=$SRC REF=refs/msb/snap LABEL=msb${KEY//[^a-z0-9-]/} JOBS=1 PLAN=$PLAN SIM_WORLDS=$WSRC CI_HOME=$BENCH/ci-$KEY WHY=manual "$HERE/scripts/sim/ci.sh" > "$RUNLOG" 2>&1 6>&- &

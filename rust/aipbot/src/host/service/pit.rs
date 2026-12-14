@@ -801,6 +801,7 @@ impl Service {
         let mut sv = vec![
             ("box", bx.to_json()),
             ("depot", depot.clone().unwrap_or(Json::Null)),
+            ("keepMin", spec.keep_min.map_or(Json::Null, j::i)),
             ("lanes", j::i(lanes)),
             ("method", j::s(&method)),
             ("road", j::b(road)),
@@ -816,11 +817,8 @@ impl Service {
             ));
         }
         // _pitPolicy(depot)
-        let mut pol = Vec::new();
-        if let Some(d) = &depot {
-            pol.push(("depot", d.clone()));
-            pol.push(("storeMin", d.get("minValue").clone()));
-        }
+        let pol = pit_policy_pairs(depot.as_ref(), spec.keep_min);
+        let mut pol = pol;
         pol.push((
             "discardWorn",
             j::b(g.settings.get("discardWorn").bool() != Some(false)),
@@ -2711,9 +2709,64 @@ fn construct_pit_note(ev: &str, d: &Json) -> Option<String> {
     }
 }
 
+/// The pit's policy keys from its depot and its rank: `keepMin` (0..100, the owner's "which mined items to keep") wins over the depot's `minValue`; it applies
+/// with or without a carried depot (the tagged containers take what the rank lets through, the rest is thrown away; never anything worth `neverToss`, 60).
+pub(super) fn pit_policy_pairs(
+    depot: Option<&Json>,
+    keep_min: Option<i64>,
+) -> Vec<(&'static str, Json)> {
+    let mut pol = Vec::new();
+    let depot = depot.filter(|d| matches!(d, Json::Obj(_)));
+    if let Some(d) = depot {
+        pol.push(("depot", d.clone()));
+    }
+    match (keep_min, depot) {
+        (Some(k), _) => pol.push(("storeMin", j::i(k))),
+        (None, Some(d)) => pol.push(("storeMin", d.get("minValue").clone())),
+        _ => {}
+    }
+    pol
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pit with no carried container and rank 40: the policy carries `storeMin` 40 and no depot; the rank wins over a depot's own `minValue`.
+    #[test]
+    fn pit_keep_rank_reaches_the_policy_without_a_depot() {
+        let pol = j::o(pit_policy_pairs(None, Some(40)));
+        assert_eq!(pol.get("storeMin").num(), Some(40.0));
+        assert!(pol.get("depot").absent());
+        let d = j::o(vec![("kind", j::s("shulker")), ("minValue", j::i(10))]);
+        assert_eq!(
+            j::o(pit_policy_pairs(Some(&d), Some(70)))
+                .get("storeMin")
+                .num(),
+            Some(70.0)
+        );
+        assert_eq!(
+            j::o(pit_policy_pairs(Some(&d), None)).get("storeMin").num(),
+            Some(10.0)
+        );
+        assert!(pit_policy_pairs(None, None).is_empty());
+    }
+
+    /// The unload decision under that policy: stone is thrown away, coal and ores are stored in a tagged container, nothing worth 60+ is thrown away.
+    #[test]
+    fn pit_keep_rank_decides_toss_or_deposit() {
+        let p = crate::work::bot::upkeep::policy_of(&j::o(pit_policy_pairs(None, Some(40))));
+        assert_eq!(p.store_min, 40.0);
+        assert!(p.value_of("stone") < p.store_min);
+        assert!(p.value_of("coal") >= p.store_min);
+        assert!(p.value_of("raw_iron") >= p.never_toss);
+        assert!(p.value_of("diamond") >= p.never_toss);
+        // the janitor's rule: thrown away = below the rank and below neverToss
+        let tossed = |n: &str| {
+            p.store_min > 0.0 && p.value_of(n) < p.store_min && p.value_of(n) < p.never_toss
+        };
+        assert!(tossed("stone") && !tossed("coal") && !tossed("raw_iron") && !tossed("diamond"));
+    }
 
     /// The built-in scripts (scripts/bot/pit_scripts.js's file) are what the Rust validator makes of them, every one of BUILT_IN.
     #[test]
