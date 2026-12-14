@@ -45,9 +45,10 @@ Tests:
 |---|---|---|
 | CommandLeo_Precision_Hybrid_Box_Loader (39 blocks, 1 bot) | finished 8.6 min, 2 wrong (`chest[type=left] has air`, `chest[type=right] has chest`), stacks 19/19, class unreachable | **finished 7.2 min, 0 wrong, stacks 19/19: built** |
 | 276w world eater, crop z 0-19 (`REGION=0,0,0,57,14,19`, 4 bots, 40 min) | whole run: 191 `light_gray_glazed_terracotta <- same`, 53 `anvil <- same` | 0 same-name wrong anvils or glazed terracotta (1 of each never tried); 146 wrong, all pistons / slime / observers / untried |
-| iron-farm-34-nether-side-main (1213 blocks, 4 bots, 70 min) | 247 wrong; chest: 56 `<- chest`, 47 `<- air`, 9 `<- packed_mud` | 108 wrong (chest fix only); chest: 15 `<- chest`, 7 `<- air`, 8 `<- packed_mud`; fence gate 5 `<- same` (fixed later, see the rerun line) |
+| iron-farm-34-nether-side-main (1213 blocks, 4 bots, 70 min) | 247 wrong; chest: 56 `<- chest`, 47 `<- air`, 9 `<- packed_mud` | 108 wrong (chest fix only); chest: 15 `<- chest`, 7 `<- air`, 8 `<- packed_mud`; fence gate 5 `<- same` |
+| the same, rerun with the fence-gate fix (`bpp4`) | as above | 131 wrong (46 of them `air <- packed_mud`: temporary blocks left at the stall, which vary run to run); chest the same 30; fence gate 2 `<- same`, 7 clears. **The gate fix is not confirmed:** both wrong gates had been placed wrong earlier, and their clear tasks were parked (`no way to the stance`, `no stance`). The log does not show the state they held. |
 
-Runs: `/mnt/data/forgeaip-play/t26/out/msbench-pc/1214-093056-b1-bpp1-*`, `1214-094229-b4-bpp2-*`, `1214-094834-b4-bpp3-*` (and `bpp4` for the gate rerun).
+Runs: `/mnt/data/forgeaip-play/t26/out/msbench-pc/1214-093056-b1-bpp1-*`, `1214-094229-b4-bpp2-*`, `1214-094834-b4-bpp3-*`, `1214-104349-b4-bpp4-*`.
 
 ## Explained, not fixed (with the reason and where the fix belongs)
 
