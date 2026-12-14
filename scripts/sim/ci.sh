@@ -34,6 +34,7 @@ RUST=0; [ "$(BOT_RUNTIME=$RTE "$HERE/scripts/bot/runtime.sh" fabric "$TW_BOT_NOW
 PACE=${SIM_PACE:-follow}; [[ $PACE =~ ^(follow|speed)$ ]] || { echo "bad SIM_PACE" >&2; exit 2; }
 [ "$RUST" = 1 ] && [ "${RECORD:-0}" = 1 ] && { echo "RECORD=1 records the JS bot (scripts/sim/record.js): not with BOT_RUNTIME=rust" >&2; exit 2; }
 mkdir -p "$CI_HOME/runs"
+. "$HERE/scripts/pc/host.sh"; vps_register "$JOBS" 8   # the VPS slot table sees this run (host.sh): the pickers of rust.sh and msbench.sh count its threads; it runs on the VPS and never waits for the PC
 exec 9>"$CI_HOME/lock"; flock -n 9 || { echo "a simulated CI run is already going" >&2; exit 75; }
 # unit speed: generation cache folders (one per tools/sim source hash, seed, dimension) that no run wrote to for 14 days go
 if [ -n "$GENC" ] && [ -d "$GENC" ]; then find "$GENC" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true; fi

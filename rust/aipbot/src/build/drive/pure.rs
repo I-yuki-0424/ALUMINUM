@@ -429,6 +429,9 @@ pub fn needs_for(i: &NeedsIn<'_>, need: &Counts) -> Counts {
         if (i.stack_of)(it) == 1.0 {
             cap = jsmath::min(cap, 9.0);
         }
+        if let Some(b) = bucket_cap(it, i.have) {
+            cap = jsmath::min(cap, b + get_count(i.have, it));
+        }
         let want = cap - get_count(i.have, it);
         if want > 0.0 {
             set_count(&mut out, it, want);
@@ -465,6 +468,26 @@ pub fn needs_for(i: &NeedsIn<'_>, need: &Counts) -> Counts {
     out
 }
 
+/// (TASK-099) The most filled buckets of one kind a bot carries at once: each takes a slot of its own, and a trip that took a bucket per
+/// upcoming fluid cell filled the pack with them. Water is refilled on the way (an empty bucket at a water source), so a few are enough.
+pub const BUCKETS_MAX: f64 = 3.0;
+
+/// (TASK-099) For a filled bucket item: how many more of it the bot may take, the other filled kinds it carries counted (None: not a
+/// bucket item, no cap). Empty buckets do not count: they stack to 16 (one slot), and a bot that cannot refill them must still be able to
+/// take filled ones from the chest. Per kind for buckets only: the bill of every other item is not capped (unit-limit-1.md).
+pub fn bucket_cap(it: &str, have: &Counts) -> Option<f64> {
+    if !(it.ends_with("_bucket") && it != "bucket") {
+        return None;
+    }
+    let held: f64 = have
+        .iter()
+        .filter(|(k, _)| k.ends_with("_bucket") && k.as_str() != it)
+        .map(|e| e.1)
+        .sum::<f64>()
+        + get_count(have, it);
+    Some(jsmath::max(0.0, BUCKETS_MAX - held))
+}
+
 /// The pack slots `count` of `it` fill when `have` of it are carried already (a partial stack tops up for free).
 fn bill_slots(count: f64, have: f64, stack: f64) -> f64 {
     (jsmath::max(0.0, count - have) / jsmath::max(stack, 1.0)).ceil()
@@ -490,6 +513,16 @@ pub fn pack_bill(
         }
         let (st, h) = (stack_of(&it), get_count(have, &it));
         let cur = get_count(&bill, &it);
+        // (TASK-099) filled buckets: at most BUCKETS_MAX carried, the rest of the bill goes on (it is not a full pack)
+        if let Some(b) = bucket_cap(&it, have) {
+            let m = jsmath::min(n, jsmath::max(0.0, b - cur));
+            if m > 0.0 && used + 1.0 <= slots {
+                let add = jsmath::min(m, slots - used);
+                used += add;
+                set_count(&mut bill, &it, cur + add);
+            }
+            continue;
+        }
         let cur_slots = bill_slots(cur, h, st);
         // the most of it the slots left hold: (slots left + its own) stacks, less what is carried
         let top = h + (slots - used + cur_slots) * jsmath::max(st, 1.0);
@@ -713,6 +746,104 @@ pub fn pick_site(
                 .then(dist(&a.1 .0).total_cmp(&dist(&b.1 .0)))
         })
         .map(|e| e.0)
+}
+
+/// (TASK-099, BUILD_SUPPLY_SPREAD) Bots per home chest: bots 1-5 have chest 1 as home, 6-10 chest 2, and so on.
+pub const HOME_GROUP: usize = 5;
+/// (TASK-099) A crowded chest counts as this many blocks farther per bot at it or waiting for it.
+pub const CROWD_BLOCKS: f64 = 8.0;
+
+/// (TASK-099, BUILD_SUPPLY_SPREAD) [`pick_site`] with a home chest: bot `idx` (its place in the crew, deterministic) has
+/// `sites[(idx / HOME_GROUP) % n]` as home. Among the chests of the best class (as `pick_site` ranks them: the wanted items first, then
+/// anything wanted, then not read), the home wins when it is one of them; otherwise the nearest, a chest counted [`CROWD_BLOCKS`] farther
+/// per bot at it (`crowd[i]`), ties to the first chest after the home in index order. Without home it is `pick_site`'s choice.
+pub fn pick_site_home(
+    sites: &[(Cell, Option<&Counts>)],
+    from: [f64; 3],
+    wants: &Counts,
+    temp: Option<&str>,
+    idx: usize,
+    crowd: &[f64],
+) -> Option<usize> {
+    let best = pick_site(sites, from, wants, temp)?;
+    let has = |h: &Counts, main: bool| {
+        wants.iter().any(|(k, n)| {
+            *n > 0.0
+                && get_count(h, k) > 0.0
+                && (!main || (!crate::build::supply::is_tool(k) && Some(k.as_str()) != temp))
+        })
+    };
+    let class = |h: Option<&Counts>| match h {
+        Some(h) if has(h, true) => 0,
+        Some(h) if holds_wanted(h, wants) => 1,
+        None => 2,
+        _ => 3,
+    };
+    let c0 = class(sites[best].1);
+    if c0 == 3 {
+        return Some(best);
+    }
+    let n = sites.len();
+    let home = (idx / HOME_GROUP) % n;
+    if class(sites[home].1) == c0 {
+        return Some(home);
+    }
+    let dist = |c: &Cell| {
+        js::hypot2(f64::from(c.0) - from[0], f64::from(c.2) - from[2])
+            + (f64::from(c.1) - from[1]).abs() * 2.0
+    };
+    (0..n)
+        .filter(|i| class(sites[*i].1) == c0)
+        .map(|i| {
+            let cost = dist(&sites[i].0) + CROWD_BLOCKS * crowd.get(i).copied().unwrap_or(0.0);
+            (i, cost, (i + n - home) % n)
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.cmp(&b.2)))
+        .map(|e| e.0)
+}
+
+/// (TASK-099) A reservation in the shared stock index: `by` is on its way to the chest at `at` for `items` (taken out of what the index
+/// says the chest holds, for every other bot, until its trip ends). No lock and no wait: two bots never go for the same last stack.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reserve {
+    pub by: String,
+    pub at: Cell,
+    pub items: Counts,
+}
+
+/// (TASK-099) What chest `at` holds for bot `me`: `holds` less what the OTHER bots reserved there (never below zero; kinds at zero
+/// dropped).
+pub fn net_holds(holds: &Counts, at: Cell, res: &[Reserve], me: &str) -> Counts {
+    let mut out = Counts::new();
+    for (k, n) in holds {
+        let r: f64 = res
+            .iter()
+            .filter(|r| r.at == at && r.by != me)
+            .map(|r| get_count(&r.items, k))
+            .sum();
+        if n - r > 0.0 {
+            out.push((k.clone(), n - r));
+        }
+    }
+    out
+}
+
+/// (TASK-099) The part of `wants` the chest (as `net` says, after the others' reservations) can give: what this bot reserves there.
+pub fn reserve_of(wants: &Counts, net: &Counts) -> Counts {
+    let mut out = Counts::new();
+    for (k, n) in wants {
+        let m = n.min(get_count(net, k));
+        if m > 0.0 {
+            out.push((k.clone(), m));
+        }
+    }
+    out
+}
+
+/// (TASK-099) A trip that cannot take anything: `fetch` takes nothing with one free slot or none (it skips every stack and box then, a
+/// partial stack included). Such a trip is not walked.
+pub fn trip_futile(free_slots: f64) -> bool {
+    free_slots <= 1.0
 }
 
 /// A cell's block as `edgeOf` and `pickBoxSpot` read it is the planner view's; the click search's block of a task's cell is an

@@ -678,6 +678,8 @@ pub struct BuildJob {
     pub result: Option<BuildResult>,
     /// the items the supply holds (None: not read yet)
     pub available: Option<OrdMap<String, ()>>,
+    /// the operator's sealing block (`opts.sealItem`); empty = none. Used only while no temporary block is chosen and only when the
+    /// stock index holds it: a build never asks for an item outside the blueprint, the chests and the chosen temporary block (unit-099).
     pub seal_item: String,
     pub untemps: RefSet,
     pub sector: OrdMap<String, usize>,
@@ -859,7 +861,7 @@ impl BuildJob {
             done: false,
             result: None,
             available: None,
-            seal_item: "smooth_stone".into(),
+            seal_item: String::new(),
             untemps: RefSet::default(),
             sector: OrdMap::new(),
             tour: tour::Tours::default(),
@@ -1083,11 +1085,13 @@ impl BuildJob {
     /// `_itemOf(tk)`.
     pub fn item_of(&self, tk: &Task) -> Option<String> {
         match tk.kind {
-            Kind::Fill | Kind::Seal | Kind::Scaffold => Some(
-                self.temp_item
-                    .clone()
-                    .unwrap_or_else(|| self.seal_item.clone()),
-            ),
+            // the chosen temporary block; none chosen (before the supply read, or no temporary block in any chest): the operator's
+            // seal item only when the stock index holds it, else nothing (was: 'smooth_stone' asked for whatever the chests held, unit-099)
+            Kind::Fill | Kind::Seal | Kind::Scaffold => self.temp_item.clone().or_else(|| {
+                (!self.seal_item.is_empty()
+                    && self.available.as_ref().is_some_and(|a| a.has(&self.seal_item)))
+                .then(|| self.seal_item.clone())
+            }),
             Kind::Ignite => Some("flint_and_steel".into()),
             Kind::Contents => tk
                 .goal
@@ -1261,8 +1265,82 @@ impl BuildJob {
             return true;
         }
         match self.item_of(tk) {
-            None => true,
+            // a temporary cell with no temporary block cannot be placed yet
+            None => !matches!(tk.kind, Kind::Fill | Kind::Seal | Kind::Scaffold),
             Some(it) => self.available.as_ref().is_some_and(|a| a.has(&it)),
         }
+    }
+}
+
+#[cfg(test)]
+mod unit099_tests {
+    use super::*;
+    use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
+
+    /// A one-cell stone blueprint at (0,64,0), its job with the stock index `held`.
+    fn job(held: &[&str]) -> BuildJob {
+        let bp = Blueprint {
+            size: [1, 1, 1],
+            palette: vec![
+                PState {
+                    name: "minecraft:air".into(),
+                    props: Default::default(),
+                },
+                PState {
+                    name: "minecraft:stone".into(),
+                    props: Default::default(),
+                },
+            ],
+            blocks: vec![BpBlock {
+                x: 0,
+                y: 0,
+                z: 0,
+                s: 1,
+                nbt: None,
+            }],
+            entities: Vec::new(),
+            data_version: 0,
+            offset: None,
+        };
+        let t = Arc::new(Target::new(&bp, [0, 64, 0]).expect("target"));
+        let mut job = BuildJob::new(t, Arc::new(|| 0.0), Arc::new(|_: &str| {}));
+        let mut av = OrdMap::new();
+        for h in held {
+            av.set((*h).to_string(), ());
+        }
+        job.available = Some(av);
+        job
+    }
+
+    /// unit-099 (1): a temporary cell never asks for an item outside the blueprint, the chests and the chosen temporary block (the owner's
+    /// bot asked for smooth_stone, the old default, while no temporary block was chosen).
+    #[test]
+    fn unit099_temp_cells_ask_only_for_stock() {
+        let held = ["stone", "oak_log"];
+        let mut j = job(&held);
+        let allowed = |it: &str, j: &BuildJob| {
+            held.contains(&it) || it == "stone" || j.temp_item.as_deref() == Some(it)
+        };
+        for kind in [Kind::Fill, Kind::Seal, Kind::Scaffold] {
+            let tk = Task::new(key(5, 64, 5), kind, -1, [5, 64, 5]);
+            // no temporary block chosen: nothing is asked for, the cell is not placeable yet
+            assert_eq!(j.item_of(&tk), None, "{kind:?}");
+            assert!(j.needs(&tk).is_empty());
+            assert!(!j.item_ok(&tk));
+            // the chosen temporary block
+            j.temp_item = Some("oak_log".into());
+            assert_eq!(j.item_of(&tk).as_deref(), Some("oak_log"));
+            assert!(j.needs(&tk).iter().all(|(it, _)| allowed(it, &j)));
+            j.temp_item = None;
+            // an operator's seal item counts only when a chest holds it
+            j.seal_item = "smooth_stone".into();
+            assert_eq!(j.item_of(&tk), None);
+            j.available.as_mut().expect("av").set("smooth_stone".into(), ());
+            assert_eq!(j.item_of(&tk).as_deref(), Some("smooth_stone"));
+            j = job(&held);
+        }
+        // a blueprint cell still asks for its own block
+        let p = Task::new(key(0, 64, 0), Kind::Place, 0, [0, 64, 0]);
+        assert_eq!(j.item_of(&p).as_deref(), Some("stone"));
     }
 }

@@ -364,11 +364,8 @@ impl Service {
         let state = state_after(jj.get("state").str().unwrap_or(""), resume);
         // _pitPolicy(depot)
         let depot = spec.get("depot");
-        let mut pol = Vec::new();
-        if matches!(depot, Json::Obj(_)) {
-            pol.push(("depot", depot.clone()));
-            pol.push(("storeMin", depot.get("minValue").clone()));
-        }
+        let keep_min = spec.get("keepMin").num().map(|x| x as i64);
+        let mut pol = super::pit::pit_policy_pairs(Some(depot), keep_min);
         let discard = lock(&self.inner).settings.get("discardWorn").bool() != Some(false);
         pol.push(("discardWorn", j::b(discard)));
         let bots = names_of(jj.get("bots"));
