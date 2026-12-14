@@ -365,50 +365,70 @@ impl Lockstep {
         done || s.bot.is_closed()
     }
 
+    /// One bot's turn of a round (the body of [`Lockstep::passes`]): `None` when it is thinking (unit lat: no pass), else whether it
+    /// leaves and the ticks its packets are to be held (unit lat; 0: none). Touches only its slot and `c`, so rounds can run it on
+    /// several threads ([`Lockstep::passes_par`]); the node counter it reads is per thread (`aipcore::work`).
+    fn turn(
+        s: &mut Slot,
+        clocks: &Clocks,
+        c: &mut Counts,
+        prof: Option<&mut Prof>,
+        lat: Option<(u64, f64)>,
+    ) -> Option<(bool, u64)> {
+        let Some((now, node_ns)) = lat else {
+            return Some((Lockstep::pass(s, clocks, c, prof), 0));
+        };
+        if !s.think.ready(now) {
+            // thinking (unit lat): no pass, nothing read, nothing sent
+            c.think_ticks += 1;
+            return None;
+        }
+        // a bot back from thinking runs its missed physics ticks in quick passes, as the live host's loop does (sched.rs: one
+        // tick per pass while 50 game ms are due)
+        let resumed = std::mem::take(&mut s.think.resumed);
+        let mut prof = prof;
+        let mut k = 0;
+        loop {
+            let n0 = aipcore::work::nodes();
+            let done = Lockstep::pass(s, clocks, c, prof.as_deref_mut());
+            let n = aipcore::work::nodes().wrapping_sub(n0);
+            c.nodes += n;
+            let d = s.think.after_pass(now, n, node_ns);
+            if d > 0 {
+                c.thinks += 1;
+                return Some((done, d));
+            }
+            k += 1;
+            if done || !resumed || s.acc < 50.0 || k >= CATCH_UP {
+                return Some((done, 0));
+            }
+        }
+    }
+
     fn passes(&mut self) {
-        let lat = self.front.lat_on();
-        // (unit workers) the parallel round: not with unit lat's thinking times (they hold packets in the front per pass) nor with the
-        // phase timers (one clock per loop)
+        let lat = self
+            .front
+            .lat_on()
+            .then_some((self.counts.ticks, self.front.prof.node_ns));
+        // (unit workers) the parallel round: not with the phase timers (one clock per loop)
         let w = workers_for(self.workers, self.slots.len());
-        if w > 1 && !lat && self.prof.is_none() {
-            self.passes_par(w);
+        if w > 1 && self.prof.is_none() {
+            self.passes_par(w, lat);
             return;
         }
-        let (now, node_ns) = (self.counts.ticks, self.front.prof.node_ns);
         let mut i = 0;
         while i < self.slots.len() {
             let s = &mut self.slots[i];
-            let done = if !lat {
-                Lockstep::pass(s, &self.clocks, &mut self.counts, self.prof.as_mut())
-            } else if !s.think.ready(now) {
-                // thinking (unit lat): no pass, nothing read, nothing sent
-                self.counts.think_ticks += 1;
+            let Some((done, d)) =
+                Lockstep::turn(s, &self.clocks, &mut self.counts, self.prof.as_mut(), lat)
+            else {
                 i += 1;
                 continue;
-            } else {
-                // a bot back from thinking runs its missed physics ticks in quick passes, as the live host's loop does (sched.rs: one
-                // tick per pass while 50 game ms are due)
-                let resumed = std::mem::take(&mut s.think.resumed);
-                let mut k = 0;
-                loop {
-                    let n0 = aipcore::work::nodes();
-                    let done =
-                        Lockstep::pass(s, &self.clocks, &mut self.counts, self.prof.as_mut());
-                    let n = aipcore::work::nodes().wrapping_sub(n0);
-                    self.counts.nodes += n;
-                    let d = s.think.after_pass(now, n, node_ns);
-                    if d > 0 {
-                        self.counts.thinks += 1;
-                        let name = s.bot.session.state.username.clone();
-                        self.front.hold(&name, d);
-                        break done;
-                    }
-                    k += 1;
-                    if done || !resumed || s.acc < 50.0 || k >= CATCH_UP {
-                        break done;
-                    }
-                }
             };
+            if d > 0 {
+                let name = s.bot.session.state.username.clone();
+                self.front.hold(&name, d);
+            }
             if done {
                 let mut s = self.slots.remove(i);
                 s.bot.close();
@@ -420,26 +440,33 @@ impl Lockstep {
 
     /// (unit workers) one round's passes on `w` scoped threads: each thread takes the next bot not yet passed (so a bot with a long claim
     /// does not hold up a fixed share), with its own counters; the bots that leave are closed afterwards in bot order.
-    fn passes_par(&mut self, w: usize) {
+    fn passes_par(&mut self, w: usize, lat: Option<(u64, f64)>) {
         let clocks = self.clocks;
         let n = self.slots.len();
         let next = Mutex::new(self.slots.iter_mut().enumerate());
         let mut done = vec![false; n];
-        let parts: Vec<(Counts, Vec<usize>)> = std::thread::scope(|sc| {
+        let mut held = vec![0u64; n];
+        let parts: Vec<(Counts, Vec<usize>, Vec<(usize, u64)>)> = std::thread::scope(|sc| {
             let hs: Vec<_> = (0..w)
                 .map(|_| {
                     let (next, clocks) = (&next, &clocks);
                     sc.spawn(move || {
                         let mut c = Counts::default();
-                        let mut left = Vec::new();
+                        let (mut left, mut holds) = (Vec::new(), Vec::new());
                         loop {
                             let it = next.lock().unwrap_or_else(|e| e.into_inner()).next();
                             let Some((i, s)) = it else { break };
-                            if Lockstep::pass(s, clocks, &mut c, None) {
+                            let Some((done, d)) = Lockstep::turn(s, clocks, &mut c, None, lat) else {
+                                continue;
+                            };
+                            if d > 0 {
+                                holds.push((i, d));
+                            }
+                            if done {
                                 left.push(i);
                             }
                         }
-                        (c, left)
+                        (c, left, holds)
                     })
                 })
                 .collect();
@@ -447,11 +474,24 @@ impl Lockstep {
                 .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
                 .collect()
         });
-        for (c, left) in parts {
+        for (c, left, holds) in parts {
             self.counts.passes += c.passes;
             self.counts.bot_steps += c.bot_steps;
+            self.counts.nodes += c.nodes;
+            self.counts.thinks += c.thinks;
+            self.counts.think_ticks += c.think_ticks;
             for i in left {
                 done[i] = true;
+            }
+            for (i, d) in holds {
+                held[i] = d;
+            }
+        }
+        // unit lat: the holds in bot order (each changes only its own client's delay, read by the exchange after the round)
+        for (i, &d) in held.iter().enumerate() {
+            if d > 0 {
+                let name = self.slots[i].bot.session.state.username.clone();
+                self.front.hold(&name, d);
             }
         }
         let mut i = n;
@@ -1048,6 +1088,13 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     wo.addr = cfg.server.clone();
     let reg = Arc::new(Registry::try_vanilla()?);
     let mut ls = Lockstep::new(wo.open(reg)?);
+    if ls.workers != 1 {
+        // (unit workers) a run whose rounds may use several threads: said once, so a log shows which arm it is
+        eprintln!(
+            "[host] workers {} (AIPBOT_WORKERS; 0 = auto)",
+            ls.workers
+        );
+    }
     // the determinism check (unit SIMDET): every client's packet streams, both directions, hashed; `[det]` lines on the game clock and at stop
     ls.front.hash = true;
     // SIM_PROF=1 (unit speed): the phase timers and the generation's own counters in the minute report (wall: profiling only)
