@@ -968,7 +968,21 @@ impl BuildJob {
         if let Some(c) = cell_of_key(&k) {
             self.f.tasks.insert(c, kind.name().to_string());
         }
+        if kind == Kind::Place {
+            self.late_observer(&mut tr.get());
+        }
         self.tasks.set(k, tr.clone());
+    }
+    /// An observer that watches a piston head goes in the late stage, once the head stands (machine::watches_head, TASK-20261214-098).
+    pub fn late_observer(&self, t: &mut Task) {
+        if t.kind == Kind::Place
+            && t.stage_as.is_none()
+            && t.want.is_none()
+            && t.i >= 0
+            && machine::watches_head(&self.t, t.i as usize).is_some()
+        {
+            t.stage_as = Some(Stage::Late);
+        }
     }
     /// `this.tasks.delete(k)`.
     pub fn del_task(&mut self, k: &str) -> Option<TaskRef> {

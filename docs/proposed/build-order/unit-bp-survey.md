@@ -214,6 +214,8 @@ Blueprint: SelectiveShulkerCallLine-iambarcelona (37 blocks). The job finished, 
 
 Lead: the piston phase in `rust/aipbot/src/build/pistons.rs` (the order that keeps a machine from firing before it is closed). Repro: `ONLY='SelectiveShulker'`.
 
+Fixed by unit-bp-machines.md (3 -> 1 wrong; the one left is the composter's level). That page also covers the stall rows of the dropper lines (the temporary `rail` missing from the kit) and the dry build's false `Disturbed` rails.
+
 ### unplaceable_state: 1
 
 Blueprint: easy-vil-farm. It has `parked: got minecraft:air` 53 (farmland under wheat: the placed block does not stay as wanted), `wheat <- air` 82 and `farmland <- air` 54.

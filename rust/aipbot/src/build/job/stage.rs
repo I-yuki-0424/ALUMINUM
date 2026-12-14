@@ -151,6 +151,8 @@ impl BuildJob {
                 }
                 continue;
             }
+            let mut tk = tk;
+            self.late_observer(&mut tk);
             let k = tk.k.clone();
             tasks.set(k, TaskRef::new(tk));
         }
