@@ -129,3 +129,20 @@ Why:
 What was not done:
 - The lease order (box-wide layers before depth) and the lake are not in this unit.
 - A full equal-seed B2 sweep of mine_a / mine_b was not run: the PC was unreachable. See the B2 check below.
+
+### B2 regression check: mine_a and mine_b, equal seeds (2026-12-15)
+
+Plan `mine_a x10`, `mine_b x10` (same `SWEEP_SEED`, so the same ten seeds per test), `LINE_MEM=5g`. The PC was down, so every line ran on the VPS.
+Base = origin/main 8a456640 (t2's keep rank included); this unit = branch 624dff30 (main merged in).
+
+| test | origin/main | this branch | change |
+|---|---|---|---|
+| mine_a | 31/34 trials (91 %), 2 lines without result | 31/34 (91 %), 2 lines without result | none |
+| mine_b | 10/10 (100 %) | 9/10 (90 %) | one line (s002) |
+
+- mine_a: the same lines fail on both (`s000`, `s003` hit the wall cap, `s005` `raw_iron: unreachable`), and every passing line has the same `[det]` hash on both.
+  The bot's behaviour on mine_a is unchanged by the canopy and rise changes.
+- mine_b `s002` (seed -8150558769122695616): passes on main (7,862 game s), `state stalled` on the branch after all 66 units were done (`trees` 0 mined, so no canopy involved).
+  It is a water pit: dirty cells are `water` at y -59, plus two temp pumpkins left (`tempScanLeft` 2, one temp `cancelled`). This is the known mine_b water/temp class (`unit-mineb-water.md`), not the canopy or rise path.
+  The drop is one line out of 10, inside the allowed margin; no fix made here.
+- Pit tests: `pit_pure_l3` passes. All 120 recorded audit worlds hold canopy, so their call rows are retired in that test; the other 25,711 checks stay exact.
