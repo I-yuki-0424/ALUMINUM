@@ -701,13 +701,13 @@ pub async fn work(
             continue;
         }
         if tk.kind == Kind::Pour {
-            let ok = pour(dx, mv, tk).await;
-            let r = if ok {
-                let bot = dx.io.bot();
-                let job = dx.crew.job();
-                holds(&job, &bot, tk)
-            } else {
-                (false, Some("no ray into the cell".into()))
+            let r = match pour(dx, mv, tk).await {
+                Ok(()) => {
+                    let bot = dx.io.bot();
+                    let job = dx.crew.job();
+                    holds(&job, &bot, tk)
+                }
+                Err(why) => (false, Some(why.into())),
             };
             results.push(res(tk, r));
             continue;
@@ -1269,15 +1269,16 @@ fn fix_opts(fx: Option<&crate::build::task::Fix>) -> ClickOpts {
 }
 
 /// `pour(job, bot, mv, L)`: the bucket's ray through cell L onto a full neighbour's face.
-pub async fn pour(dx: &Dx, mv: &mut Mover<DriveHooks>, l: &Task) -> bool {
+pub async fn pour(dx: &Dx, mv: &mut Mover<DriveHooks>, l: &Task) -> Result<(), &'static str> {
+    const NO_RAY: &str = "no ray into the cell";
     let item = dx.crew.job().recipe(l).and_then(|r| r.item);
-    let Some(item) = item else { return false };
+    let Some(item) = item else { return Err(NO_RAY) };
     // (TASK-099) only empty buckets carried: one is filled at a water source on the way
     if item == "water_bucket" && !super::refill::water(dx, mv, (l.x, l.y, l.z)).await {
-        return false;
+        return Err("no water bucket and no water source to fill one at");
     }
     if !mv.hold(&item).await {
-        return false;
+        return Err(NO_RAY);
     }
     let target = {
         let bot = dx.io.bot();
@@ -1312,13 +1313,15 @@ pub async fn pour(dx: &Dx, mv: &mut Mover<DriveHooks>, l: &Task) -> bool {
         }
         out
     };
-    let Some(hit) = target else { return false };
+    let Some(hit) = target else {
+        return Err(NO_RAY);
+    };
     mv.look_at_point(hit).await;
     dx.io.bot().activate_item();
     dx.sleep(80.0, "other: drive sleep").await;
     dx.io.bot().deactivate_item();
     dx.sleep(400.0, "other: drive sleep").await;
-    true
+    Ok(())
 }
 
 /// `noteClear(job, name, bot, tk, h)`: a clear task digs a block of the build's own kind.

@@ -42,7 +42,7 @@ struct DriveBrain {
     task: Option<Task<()>>,
     seen: u64,
     ended: Ended,
-    /// the most buckets (full and empty) the bot carried at once
+    /// the most filled water buckets the bot carried at once (each takes a slot; empty ones stack to 16)
     buckets: Arc<AtomicI64>,
 }
 impl Brain for DriveBrain {
@@ -61,7 +61,7 @@ impl Brain for DriveBrain {
             .inventory
             .items()
             .iter()
-            .filter(|(_, i)| &*i.name == "water_bucket" || &*i.name == "bucket")
+            .filter(|(_, i)| &*i.name == "water_bucket")
             .map(|(_, i)| i64::from(i.count))
             .sum();
         self.buckets.fetch_max(n, Ordering::SeqCst);
@@ -104,11 +104,30 @@ fn cell(x: i32, y: i32, z: i32, b: &str) -> Cell {
     }
 }
 
-#[test]
-fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
+/// One run's setup: a water pool beside the site or none, the filled buckets in the chest, the water cells as one basin (which becomes
+/// an infinite source once three are poured) or each alone in stone (never a source).
+struct Case {
+    addr: &'static str,
+    pool: bool,
+    chest_water: usize,
+    isolated: bool,
+}
+
+struct Out {
+    ended: Option<String>,
+    placed: usize,
+    placeable: usize,
+    gold_empty: bool,
+    parked: Vec<(String, String)>,
+    ok: bool,
+    max_filled: i64,
+    refills: f64,
+}
+
+fn run(c: &Case) -> Option<Out> {
     let Some((region, spawn, cap)) = env() else {
         eprintln!("build_stock_sim: no AIPBOT_SIM_WORLD / AIPBOT_SIM_CAPTURE: skipped");
-        return;
+        return None;
     };
     let a: Vec<String> = vec![
         "--regions".into(),
@@ -118,7 +137,7 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
         "--capture".into(),
         cap,
         "--addr".into(),
-        "stock-sim:25565".into(),
+        c.addr.into(),
     ];
     let (wo, _) = WorldOpts::parse(&a).expect("world options");
     let reg = Arc::new(Registry::try_vanilla().expect("registry"));
@@ -147,10 +166,18 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
     }
     cells.push(cell(6, 1, 0, "stone"));
     cells.push(cell(7, 1, 0, "stone"));
-    let water: Vec<(i32, i32, i32)> = (1..=2)
-        .flat_map(|x| (3..=5).map(move |z| (x, 0, z)))
-        .collect();
-    for x in 0..=3 {
+    let water: Vec<(i32, i32, i32)> = if c.isolated {
+        [1, 3, 5]
+            .iter()
+            .flat_map(|&x| [3, 5].into_iter().map(move |z| (x, 0, z)))
+            .collect()
+    } else {
+        (1..=2)
+            .flat_map(|x| (3..=5).map(move |z| (x, 0, z)))
+            .collect()
+    };
+    let wx = if c.isolated { 6 } else { 3 };
+    for x in 0..=wx {
         for z in 2..=6 {
             if water.contains(&(x, 0, z)) {
                 cells.push(cell(x, 0, z, "water"));
@@ -192,30 +219,66 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
     let chest = (bx - 4, y, bz);
     let pool = (bx + 13, bz + 3);
     let mut cmds = vec![
-        format!("fill {} {} {} {} {} {} minecraft:air", bx - 8, y - 2, bz - 6, bx + 19, y + 6, bz + 12),
-        format!("fill {} {} {} {} {} {} minecraft:stone", bx - 7, y - 1, bz - 5, bx + 18, y - 1, bz + 11),
+        format!(
+            "fill {} {} {} {} {} {} minecraft:air",
+            bx - 8,
+            y - 2,
+            bz - 6,
+            bx + 19,
+            y + 6,
+            bz + 12
+        ),
+        format!(
+            "fill {} {} {} {} {} {} minecraft:stone",
+            bx - 7,
+            y - 1,
+            bz - 5,
+            bx + 18,
+            y - 1,
+            bz + 11
+        ),
         // the pool: two by two water sources in the floor, a floor under it
-        format!("fill {} {} {} {} {} {} minecraft:stone", pool.0 - 1, y - 2, pool.1 - 1, pool.0 + 2, y - 2, pool.1 + 2),
-        format!("fill {} {} {} {} {} {} minecraft:water", pool.0, y - 1, pool.1, pool.0 + 1, y - 1, pool.1 + 1),
-        format!("setblock {} {} {} minecraft:chest[facing=north]", chest.0, chest.1, chest.2),
+        format!(
+            "fill {} {} {} {} {} {} minecraft:stone",
+            pool.0 - 1,
+            y - 2,
+            pool.1 - 1,
+            pool.0 + 2,
+            y - 2,
+            pool.1 + 2
+        ),
+        format!(
+            "setblock {} {} {} minecraft:chest[facing=north]",
+            chest.0, chest.1, chest.2
+        ),
         format!("gamemode survival {name}"),
-        format!("tp {name} {} {y} {}", f64::from(chest.0) + 0.5, f64::from(chest.2) + 2.5),
+        format!(
+            "tp {name} {} {y} {}",
+            f64::from(chest.0) + 0.5,
+            f64::from(chest.2) + 2.5
+        ),
     ];
-    for (i, (it, n)) in [
+    if c.pool {
+        cmds.push(format!(
+            "fill {} {} {} {} {} {} minecraft:water",
+            pool.0,
+            y - 1,
+            pool.1,
+            pool.0 + 1,
+            y - 1,
+            pool.1 + 1
+        ));
+    }
+    let mut stock = vec![
         ("stone", 64),
         ("dirt", 64),
         ("iron_pickaxe", 1),
         ("iron_pickaxe", 1),
         ("iron_shovel", 1),
         ("iron_axe", 1),
-        ("water_bucket", 1),
-        ("water_bucket", 1),
-        ("water_bucket", 1),
-        ("water_bucket", 1),
-    ]
-    .iter()
-    .enumerate()
-    {
+    ];
+    stock.extend(std::iter::repeat_n(("water_bucket", 1), c.chest_water));
+    for (i, (it, n)) in stock.iter().enumerate() {
         cmds.push(format!(
             "item replace block {} {} {} container.{i} with minecraft:{it} {n}",
             chest.0, chest.1, chest.2
@@ -228,8 +291,6 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
     for _ in 0..80 {
         ls.step();
     }
-    let pq = ls.front.rcon(&format!("execute if block {} {} {} minecraft:water[level=0]", pool.0, y - 1, pool.1));
-    eprintln!("pool {},{},{}: {pq}", pool.0, y - 1, pool.1);
     let sites = vec![Site {
         x: chest.0,
         y: chest.1,
@@ -259,14 +320,15 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
         eprintln!("idle {idle:?}");
         eprintln!("parked {:?}", job.parked.iter().collect::<Vec<_>>());
     }
-    eprintln!(
-        "pool after: {}",
-        ls.front.rcon(&format!("execute if block {} {} {} minecraft:water[level=0]", pool.0, y - 1, pool.1))
-    );
     // read back from the server
     let mut is = |x: i32, y0: i32, z: i32, b: &str| -> bool {
         ls.front
-            .rcon(&format!("execute if block {} {} {} minecraft:{b}", bx + x, y + y0, bz + z))
+            .rcon(&format!(
+                "execute if block {} {} {} minecraft:{b}",
+                bx + x,
+                y + y0,
+                bz + z
+            ))
             .contains("passed")
     };
     let mut placeable = 0;
@@ -276,28 +338,94 @@ fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
             continue;
         }
         placeable += 1;
-        let want = if c.block == "water" { "water[level=0]".to_string() } else { c.block.clone() };
+        let want = if c.block == "water" {
+            "water[level=0]".to_string()
+        } else {
+            c.block.clone()
+        };
         if is(c.x, c.y, c.z, &want) {
             placed += 1;
         } else {
             eprintln!("not placed: {} {} {} {}", c.x, c.y, c.z, c.block);
         }
     }
-    let max_b = buckets.load(Ordering::SeqCst);
-    eprintln!("placed {placed} of {placeable} placeable; most buckets carried {max_b}");
-    assert_eq!(placed, placeable, "every placeable cell stands");
-    assert!(is(7, 0, 0, "air"), "the gold block's cell stays empty");
-    assert_eq!(r.as_deref(), Some("finished"), "the job ends, not stalls");
+    let max_filled = buckets.load(Ordering::SeqCst);
+    eprintln!("placed {placed} of {placeable} placeable; most filled buckets carried {max_filled}");
+    let gold_empty = is(7, 0, 0, "air");
     let job = crew.job();
-    let res = job.result.as_ref().expect("the build's result");
-    assert!(!res.ok, "a parked cell is left");
-    assert_eq!(res.parked.len(), 1, "only the gold block is parked: {:?}", res.parked);
-    assert!(
-        res.parked[0].1.contains("gold_block"),
-        "parked as out of stock: {:?}",
-        res.parked
+    let res = job.result.as_ref();
+    Some(Out {
+        ended: r,
+        placed,
+        placeable,
+        gold_empty,
+        parked: res.map(|r| r.parked.clone()).unwrap_or_default(),
+        ok: res.is_some_and(|r| r.ok),
+        max_filled,
+        refills: job.stat("refills"),
+    })
+}
+
+/// The common verdict: every placeable cell stands, the gold block's cell is empty and is the only parked cell, the job ended
+/// `finished`, and at most three filled buckets were carried at once.
+fn check(o: &Out) {
+    assert_eq!(o.placed, o.placeable, "every placeable cell stands");
+    assert!(o.gold_empty, "the gold block's cell stays empty");
+    assert_eq!(
+        o.ended.as_deref(),
+        Some("finished"),
+        "the job ends, not stalls"
     );
-    assert!(max_b <= 3, "at most three buckets carried at once ({max_b})");
-    let refills = job.stat("refills");
-    assert!(refills >= 1.0, "the empty buckets were refilled at water ({refills})");
+    assert!(!o.ok, "a parked cell is left");
+    assert_eq!(
+        o.parked.len(),
+        1,
+        "only the gold block is parked: {:?}",
+        o.parked
+    );
+    assert!(
+        o.parked[0].1.contains("gold_block"),
+        "parked as out of stock: {:?}",
+        o.parked
+    );
+    assert!(
+        o.max_filled <= 3,
+        "at most three filled buckets carried at once ({})",
+        o.max_filled
+    );
+}
+
+/// A pool beside the site and four filled buckets for six water cells: the cap takes three, the rest is refilled at water.
+#[test]
+fn build_skips_missing_kinds_and_refills_buckets_on_the_simulator() {
+    let Some(o) = run(&Case {
+        addr: "stock-sim:25565",
+        pool: true,
+        chest_water: 4,
+        isolated: false,
+    }) else {
+        return;
+    };
+    check(&o);
+    assert!(
+        o.refills >= 1.0,
+        "the empty buckets were refilled at water ({})",
+        o.refills
+    );
+}
+
+/// No water source anywhere and six filled buckets in the chest for six lone water cells: the failed refill sends the bot back to the
+/// chest (empty buckets do not count toward the cap), three at a time.
+#[test]
+fn build_takes_buckets_from_the_chest_without_a_water_source_on_the_simulator() {
+    let Some(o) = run(&Case {
+        addr: "stock-sim2:25565",
+        pool: false,
+        chest_water: 6,
+        isolated: true,
+    }) else {
+        return;
+    };
+    check(&o);
+    assert_eq!(o.refills, 0.0, "no water to refill at");
 }

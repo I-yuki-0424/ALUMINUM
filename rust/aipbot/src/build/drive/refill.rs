@@ -122,34 +122,17 @@ pub async fn water(dx: &Dx, mv: &mut Mover<DriveHooks>, back: Cell) -> bool {
                 "{}: a bucket filled at the water at {},{},{}",
                 dx.name, c.0, c.1, c.2
             ));
-            super::stat_add(&mut dx.crew.job(), "refills", 1.0);
+            {
+                let mut job = dx.crew.job();
+                super::stat_add(&mut job, "refills", 1.0);
+                job.refill_result(true);
+            }
             near(dx, mv, back, 4.2).await;
             return true;
         }
     }
-    let (waters, srcs, from) = {
-        let bot = dx.io.bot();
-        let from = B::feet(&bot);
-        let (mut w, mut s) = (0, 0);
-        for y in from.1 - 8..=from.1 + 4 {
-            for z in from.2 - RADIUS..=from.2 + RADIUS {
-                for x in from.0 - RADIUS..=from.0 + RADIUS {
-                    let st = B::seen(&bot, (x, y, z));
-                    if st.as_ref().is_some_and(|s| s.name == "water") {
-                        w += 1;
-                    }
-                    if source(st.as_ref()) {
-                        s += 1;
-                    }
-                }
-            }
-        }
-        (w, s, from)
-    };
-    dx.say(&format!(
-        "{}: no water source to fill a bucket at (from {},{},{}: {waters} water cells, {srcs} sources seen)",
-        dx.name, from.0, from.1, from.2
-    ));
+    dx.say(&format!("{}: no water source to fill a bucket at", dx.name));
+    dx.crew.job().refill_result(false);
     false
 }
 
@@ -161,7 +144,9 @@ mod tests {
     fn st(name: &str, level: Option<&str>) -> St {
         St::new(
             name,
-            level.map(|l| vec![("level".to_string(), l.to_string())]).unwrap_or_default(),
+            level
+                .map(|l| vec![("level".to_string(), l.to_string())])
+                .unwrap_or_default(),
         )
     }
 
@@ -183,10 +168,20 @@ mod tests {
         w.insert((12, 10, 0), st("water", Some("2")));
         let mut seen = |x: i32, y: i32, z: i32| w.get(&(x, y, z)).cloned();
         assert!(infinite(&mut seen, (0, 10, 0)));
-        assert!(!infinite(&mut seen, (10, 10, 0)), "a lone source is used up");
-        assert!(!infinite(&mut seen, (12, 10, 0)), "flowing water is no source");
+        assert!(
+            !infinite(&mut seen, (10, 10, 0)),
+            "a lone source is used up"
+        );
+        assert!(
+            !infinite(&mut seen, (12, 10, 0)),
+            "flowing water is no source"
+        );
         let l = sources(&mut seen, (3, 11, 0));
-        assert_eq!(l.first(), Some(&(1, 10, 0)), "the nearest pool cell first: {l:?}");
+        assert_eq!(
+            l.first(),
+            Some(&(1, 10, 0)),
+            "the nearest pool cell first: {l:?}"
+        );
         assert_eq!(l.len(), 4);
     }
 }

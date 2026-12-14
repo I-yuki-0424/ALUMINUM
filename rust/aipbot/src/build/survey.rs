@@ -405,7 +405,8 @@ pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Resu
             super::rules::Op::Pour | super::rules::Op::Ignite => {
                 // (TASK-099) flowing water where a source belongs is poured into (the bucket's ray passes it; the source replaces it), not
                 // cleared: clearing a fluid next to the poured sources never ended (the cell flows again)
-                let empty = empty || (r.op == super::rules::Op::Pour && S::is_fluid(&h.name) && h.name == wn);
+                let empty = empty
+                    || (r.op == super::rules::Op::Pour && S::is_fluid(&h.name) && h.name == wn);
                 let kind = if !empty {
                     Kind::Clear
                 } else if r.op == super::rules::Op::Pour {

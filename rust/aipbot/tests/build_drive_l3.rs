@@ -546,8 +546,11 @@ fn build_drive_bucket_bill_is_capped() {
             ("stone".to_string(), 10.0)
         ]
     );
-    // two empty buckets carried: one more filled one at most
-    let have = vec![("bucket".to_string(), 2.0)];
+    // empty buckets do not count (one slot of 16); another filled kind does: two more water buckets at most
+    let have = vec![
+        ("bucket".to_string(), 5.0),
+        ("lava_bucket".to_string(), 1.0),
+    ];
     let mut up = (0..40).map(|_| ("water_bucket".to_string(), 1.0));
     let bill = pure::pack_bill(
         &[("water_bucket".to_string(), 9.0)],
@@ -557,9 +560,13 @@ fn build_drive_bucket_bill_is_capped() {
         30.0,
         &none,
     );
-    assert_eq!(bill, vec![("water_bucket".to_string(), 1.0)]);
+    assert_eq!(bill, vec![("water_bucket".to_string(), 2.0)]);
     // other items are not capped
     assert_eq!(pure::bucket_cap("stone", &Counts::new()), None);
     assert_eq!(pure::bucket_cap("bucket", &Counts::new()), None);
-    assert_eq!(pure::bucket_cap("lava_bucket", &have), Some(1.0));
+    assert_eq!(pure::bucket_cap("lava_bucket", &have), Some(2.0));
+    assert_eq!(
+        pure::bucket_cap("water_bucket", &vec![("bucket".to_string(), 9.0)]),
+        Some(pure::BUCKETS_MAX)
+    );
 }

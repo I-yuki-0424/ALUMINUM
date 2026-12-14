@@ -772,6 +772,7 @@ impl BuildJob {
             // (TASK-099) water is poured from a bucket filled on the way: an empty bucket is enough (drive/refill.rs)
             let refill = tk.kind == Kind::Pour
                 && has("bucket") >= 1.0
+                && self.refill_ok()
                 && self.item_of(&tk).as_deref() == Some("water_bucket");
             if matches!(tk.kind, Kind::Clear | Kind::Fix | Kind::Untemp)
                 || refill

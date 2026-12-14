@@ -472,15 +472,16 @@ pub fn needs_for(i: &NeedsIn<'_>, need: &Counts) -> Counts {
 /// upcoming fluid cell filled the pack with them. Water is refilled on the way (an empty bucket at a water source), so a few are enough.
 pub const BUCKETS_MAX: f64 = 3.0;
 
-/// (TASK-099) For a filled bucket item: how many more of it the bot may take, carried empty buckets and the other filled kinds counted
-/// (None: not a bucket item, no cap). Per kind for buckets only: the bill of every other item is not capped (unit-limit-1.md).
+/// (TASK-099) For a filled bucket item: how many more of it the bot may take, the other filled kinds it carries counted (None: not a
+/// bucket item, no cap). Empty buckets do not count: they stack to 16 (one slot), and a bot that cannot refill them must still be able to
+/// take filled ones from the chest. Per kind for buckets only: the bill of every other item is not capped (unit-limit-1.md).
 pub fn bucket_cap(it: &str, have: &Counts) -> Option<f64> {
     if !(it.ends_with("_bucket") && it != "bucket") {
         return None;
     }
     let held: f64 = have
         .iter()
-        .filter(|(k, _)| k.as_str() == "bucket" || (k.ends_with("_bucket") && k.as_str() != it))
+        .filter(|(k, _)| k.ends_with("_bucket") && k.as_str() != it)
         .map(|e| e.1)
         .sum::<f64>()
         + get_count(have, it);
@@ -658,8 +659,6 @@ pub fn out_of_stock(i: &StockIn<'_>) -> Vec<String> {
             && !(get_count(i.ground, it) > 0.0)
             && !crate::build::supply::is_tool(it)
             && !out.contains(it)
-            // (TASK-099) water is refilled at a water source: an empty bucket in a chest or a pack keeps the water cells going
-            && !(it == "water_bucket" && (held.contains("bucket") || get_count(&packs, "bucket") > 0.0))
         {
             out.push(it.clone());
         }
