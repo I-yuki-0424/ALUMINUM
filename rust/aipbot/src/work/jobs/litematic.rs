@@ -626,6 +626,9 @@ mod tests {
             ("Regions", c(vec![("long", long)])),
         ]);
         let e = parse(&nbtfile::write_file(&root)).unwrap_err();
-        assert!(e.contains("bad size 1x1x-513"), "{e}");
+        assert!(
+            e.contains(&format!("bad size 1x1x-{}", bpm::MAX_SIDE + 1)),
+            "{e}"
+        );
     }
 }

@@ -12,7 +12,7 @@ const zlib = require('zlib');
 const nbt = require('prismarine-nbt');
 
 const MAX_BLOCKS = 2_000_000;
-const MAX_SIDE = 512;
+const MAX_SIDE = 1024;          // (512 until bp-survey: the 530w world eater's trench is 536 long; the Rust reader has the same limit)
 const DATA_VERSION = 3465;          // Minecraft 1.20.1
 const AIR = /^(minecraft:)?(air|cave_air|void_air)$/;
 const NAME_OK = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
@@ -230,7 +230,7 @@ function fill(bp, box, state) {
 
 /** An empty structure of the given size (the canvas for fill / merge). */
 const empty = (w, h, d) => {
-    if (![w, h, d].every((v) => Number.isInteger(v) && v >= 1 && v <= MAX_SIDE)) throw new Error('size must be 1..512 per side');
+    if (![w, h, d].every((v) => Number.isInteger(v) && v >= 1 && v <= MAX_SIDE)) throw new Error(`size must be 1..${MAX_SIDE} per side`);
     return { size: [w, h, d], palette: [], blocks: [], entities: [], dataVersion: DATA_VERSION };
 };
 

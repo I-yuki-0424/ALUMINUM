@@ -30,6 +30,8 @@
 #                 may go side by side without overwriting each other's file; unset = as before
 #   JUDGE=0       JUDGE=1: build_t.js's server judge before (the negative control) and after the build: every cell, the containers' contents (the survey's verdict); MS_TOOL_VOL=300650 the
 #                 non-air cells of the blueprint for the kit's tools (TOOL_VOL; the main storage's count by default; ignored with REGION)
+#   NODE_HEAP=    MB of node heap for build_t.js (NODE_OPTIONS=--max-old-space-size in the test container; node's default is about 2 GB, which a blueprint of about 280k cells or the
+#                 whole main storage runs out of before its first progress line: bp-survey harness_error, bp-sizes whole12); raise CI_MEM with it; unset = node's default, as before
 #   BENCH_ENV="A=b C=d"   more NAME=value settings for build_t.js (e.g. SIM_FAST=1; PROGRESS_MS=15000 samples the progress lines more often)
 # Output: ONE last line
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<placed per bot-minute> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
@@ -106,6 +108,7 @@ fi
 if [ -n "${RESUME:-}" ] || [ "${CKPT:-1}" != 0 ]; then CKARGS="$CKARGS CKPT=/out/msbench/ckpt/$RID SIM_SAVE=/out/msbench/ckpt/$RID/worlds/$SEED AIPBOT_DATA=/out/msbench/ckpt/$RID/data"; else RID=; fi
 ARGS="LITEMATIC=/out/msbench/bp/$BPF FLAT=1 JUDGE=$JUDGE TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$LIMIT WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $CKARGS $BENCH_ENV"
 if [ -n "$REGION" ]; then ARGS="$ARGS REGION=$REGION"; else ARGS="$ARGS TOOL_VOL=$MS_TOOL_VOL"; fi
+if [ -n "${NODE_HEAP:-}" ]; then [[ $NODE_HEAP =~ ^[1-9][0-9]{2,5}$ ]] || { echo "msbench: NODE_HEAP=$NODE_HEAP is not a heap size in MB" >&2; exit 2; }; ARGS="$ARGS NODE_OPTIONS=--max-old-space-size=$NODE_HEAP"; fi
 case "${MS_PLAN:-}" in '') ;; auto) ARGS="$ARGS BUILD_PLAN=auto" ;;
   *) [ -f "$MS_PLAN" ] || { echo "msbench: MS_PLAN=$MS_PLAN is not a file" >&2; exit 2; }; mkdir -p "$BENCH/plans"; PF=plan-$(md5sum < "$MS_PLAN" | cut -c1-8).txt
      cp "$MS_PLAN" "$BENCH/plans/$PF" || exit 2; ARGS="$ARGS BUILD_PLAN=/out/msbench/plans/$PF" ;; esac

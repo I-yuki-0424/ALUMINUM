@@ -188,6 +188,9 @@ async function main() {
     if (!C) throw new Error('no place for the chest');
     // materials: the blueprint's items plus the lighter and the buckets, in shulker boxes of 27 stacks, the boxes in a double chest (54 slots, a second double chest if needed)
     const items = new Map([...target.items].map(([k, n]) => [k, Math.ceil(n * 1.05)]));
+    // container stacks whose only components are a zero damage (Litematica's unused tools, `tag: {Damage: 0}`): the Rust target makes them goals
+    // (rust/aipbot/src/build/contents.rs plain_extra), the frozen JS Target skips them, so they are added to the stock here (bp-survey contents_wrong)
+    for (const [k, n] of plainTagged(placedBp)) items.set(k, (items.get(k) || 0) + Math.ceil(n * 1.05));
     if (target.portals.length) items.set('flint_and_steel', Math.max(items.get('flint_and_steel') || 0, 2 + Math.ceil(target.portals.length / 20)));
     // temporary blocks (pillars, bridges, supports, fluid fills): the first scaffold block the blueprint does not use (a blueprint with dirt in it left the crew without any)
     // (the test worlds: pumpkins, owner list 5 Small 4)
@@ -362,7 +365,7 @@ async function main() {
     console.log(`[judge] wrong cells by what they hold: ${JSON.stringify(Object.entries(wrongHas).sort((a, b) => b[1] - a[1]).slice(0, 30))}`);
     for (const w of wrong.slice(0, 40)) console.log(`  wrong ${w.at.join(',')} want ${w.want} has ${w.has}`);
     // the containers' contents (the blueprint's block-entity Items, owner addendum 3): each goal container holds exactly its slots, read from the server
-    const CJ = NOJUDGE || !target.contents.length ? { checked: 0, wrong: [] } : await judgeContents(srv, target);
+    const CJ = NOJUDGE || !target.contents.length ? { checked: 0, wrong: [] } : await judgeContents(srv, target, plainTaggedAt(placedBp, M));
     if (CJ.checked) { console.log(`[judge] contents: ${CJ.checked} containers checked; WRONG ${CJ.wrong.length}`); for (const w of CJ.wrong.slice(0, 20)) console.log(`  contents ${w.at} want ${w.want} has ${w.has}`); }
     // every stack of every container the blueprint fills, renamed ones included (the goals above skip items with components): slot, item, count and custom name, per cell, from the server
     const SJ = NOJUDGE ? null : await judgeStacks(srv, placedBp, M);
@@ -502,6 +505,28 @@ function snbtStack(c) {
     const raw = nm ? (nm[1] !== undefined ? nm[1] : nm[2]).replace(/\\(.)/g, '$1') : null;
     return slot && id ? { slot: Number(slot[1]), item: id[1], count: n ? Number(n[1]) : 1, name: raw === null ? '' : nameText(raw) } : null;
 }
+/** Per world cell `x,y,z` (box corner M), the container stacks of `bp` whose components or tag hold only a zero damage or repair cost: [{ slot, item, count }]. */
+function plainTaggedAt(bp, M) {
+    const out = new Map(), ZERO = new Set(['Damage', 'RepairCost', 'minecraft:damage', 'minecraft:repair_cost']);
+    for (const b of bp.blocks || []) {
+        if (!b.nbt) continue;
+        const be = b.nbt.type ? require('prismarine-nbt').simplify(b.nbt) : b.nbt, items = Array.isArray(be.Items) ? be.Items : [];
+        for (const it of items) {
+            if (!it || !it.id) continue;
+            const ex = it.components || it.tag, ks = ex && typeof ex === 'object' ? Object.keys(ex) : [];
+            if (!ks.length || !ks.every((k) => ZERO.has(k) && Number(ex[k]) === 0)) continue;
+            const n = Number(it.count ?? it.Count ?? 1), k = `${M.x + b.x},${M.y + b.y},${M.z + b.z}`;
+            if (n > 0) { if (!out.has(k)) out.set(k, []); out.get(k).push({ slot: Number(it.Slot), item: String(it.id).replace(/^minecraft:/, ''), count: n }); }
+        }
+    }
+    return out;
+}
+/** The container stacks of `bp` whose components or tag hold only a zero damage or repair cost, by item (rust/aipbot/src/build/contents.rs plain_extra). */
+function plainTagged(bp) {
+    const out = new Map();
+    for (const l of plainTaggedAt(bp, { x: 0, y: 0, z: 0 }).values()) for (const c of l) out.set(c.item, (out.get(c.item) || 0) + c.count);
+    return out;
+}
 /** The blueprint survey's contents verdict (TASK-20261214-098): every stack the placed blueprint's block entities hold (renamed items included), against the server's `data get block`. */
 async function judgeStacks(srv, bp, M) {
     const r = { cells: 0, total: 0, right: 0, renamed: 0, renamedRight: 0, wrong: [] };
@@ -526,8 +551,9 @@ async function judgeStacks(srv, bp, M) {
 }
 
 /** Every goal container's Items as the server reports them (`data get block`), against the blueprint's slots exactly. */
-async function judgeContents(srv, target) {
-    const cells = new Map(); for (const g of target.contents) cells.set(`${g.x},${g.y},${g.z}`, g.all);
+async function judgeContents(srv, target, extra = new Map()) {
+    // (extra: per cell, the zero-damage stacks the Rust builder sets and the JS target skips, plainTaggedAt)
+    const cells = new Map(); for (const g of target.contents) cells.set(`${g.x},${g.y},${g.z}`, [...g.all, ...(extra.get(`${g.x},${g.y},${g.z}`) || [])]);
     const fmt = (l) => l.map((c) => `${c.slot}:${c.item}x${c.count}`).join(' ') || '-', wrong = [];
     for (const [at, all] of cells) {
         const [x, y, z] = at.split(',').map(Number), o = strip(await srv.cmd(`data get block ${x} ${y} ${z} Items`)), has = [];
