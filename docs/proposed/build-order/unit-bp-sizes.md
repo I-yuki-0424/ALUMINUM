@@ -26,6 +26,15 @@ load_error, plan_fault, out_of_stock, unplaceable_state, unreachable, stall, cir
 
 Both runs ended `rc=1`, test exit 134, no MSBENCH line, no progress line. Cause, same in both logs (`/mnt/data/forgeaip-play/t26/out/msbench-pc/1214-045550-b12-bc0870065d77/msbench-fixed.log`, `.../1214-053932-b12-bc0870065d77/msbench-fixed.log`): `FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory` at 2,0 GB (`Mark-Compact 2009.0 (2095.8) -> 1997.3 (2096.5) MB`), after 2,806 s (water-base) and 334 s (Original-ver1). It is the Node harness (`build_t.js` loading and diffing the whole blueprint), not the builder, and the heap is Node's default 2 GB with no knob in `msbench.sh`/`msbench-pc.sh` (`BENCH_ENV` only carries `build_t.js` arguments). A rerun would end the same without a code change, and this task changes none, so they were **not rerun**. The 16-wide crops of the same files run fine; the 32 and 64 rungs below show where the harness heap or the builder first gives out.
 
+## Phase 2 (bpfix-load): the load_error rows
+
+- **whole12 (node heap):** fixed in the harness. `msbench.sh` / `msbench-pc.sh` take `NODE_HEAP=<MB>` (NODE_OPTIONS=--max-old-space-size in the test container; raise CI_MEM with it).
+  - Original-ver1 was rerun with `NODE_HEAP=12288 CI_MEM=20g`, 12 bots, GAME_MIN 15. It ran to the end: the judge checked all 8 169 660 cells and 3 236 stacks, with no OOM.
+    - The class is now **timeout**: 1 554 placed, 294 956 cells wrong (not yet placed), stacks 1/3236 (renamed 0/724, out of scope: unit-bp-survey.md phase 2).
+    - Run: `/mnt/data/forgeaip-play/t26/out/msbench-pc/1214-102845-b12-b9o-*`.
+  - water-base was not rerun. It has the same cause and the same fix, and the PC slots were kept for the survey's rows.
+- **The Ultimate Storage:** out of scope. It is a world save, not a blueprint (below).
+
 ## The Ultimate Storage: load_error, not a blueprint
 
 `main-storage/The Ultimate Storage/` is a Minecraft world save (level.dat, region/, datapacks/, scripts/*.sc); it holds no `.litematic`, `.schem` or `.nbt`. Nothing to build or judge: **load_error**, evidence: `find "The Ultimate Storage" -name '*.litematic' -o -name '*.schem*' -o -name '*.nbt'` prints nothing.
@@ -191,6 +200,7 @@ The first Pyra run sat in `slot 1 of 7` for 140 minutes (PC job `1214-051121-b4-
 |---|---|---|---|---|---|---|---|---|---|---|
 | 16 | 4 | done | 15360 | 377 | 8 | 934 | 3.89 | 60.0 | 356 | wrong_cells |
 | whole12 | 12 | no line | - | - | - | - | - | - | 372s | load_error |
+| whole12 (phase 2, `NODE_HEAP=12288 CI_MEM=20g`, GAME_MIN 15) | 12 | done | 8169660 | 294956 | 973 of 974 | 1554 | 8.63 (steady 18.43) | 15.0 | 4314s | timeout (was load_error) |
 
 - largest size built correctly (state done, 0 wrong cells, 0 wrong contents): **none**
 - first failing rung: 16: **wrong_cells**, evidence: `state=done; judge 377/15360 wrong; contents 8/8 wrong (also contents wrong)`

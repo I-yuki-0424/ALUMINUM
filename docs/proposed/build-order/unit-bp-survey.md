@@ -66,7 +66,7 @@ The owner's 52 blueprints outside `main-storage/` were each loaded, dry-built an
 | 5 | anything-not-sorted/SelectiveShulkerCallLine-iambarcelona.litematic | 37 | 8x10x1 | 1 | finished | 3 / 80 | 1/1 | 9.6 | 3.74 | 9 (Disturbed:6,Outside:1,Refused:1,Spill:1) | **circuit_fired** |
 | 6 | box-loder/CommandLeo_Precision_Hybrid_Box_Loader.litematic | 39 | 6x9x1 | 1 | finished | 2 / 54 | 19/19 | 8.6 | 5.02 | 1 (Disturbed:1) | **unreachable** |
 | 7 | anything-not-sorted/1gt_dropper_line_observer.litematic | 40 | 13x3x3 | 1 | finished | 0 / 117 | 0/0 | 2.9 | 13.60 | 0 | **built** |
-| 8 | anything-not-sorted/2x Speed SSI Filter.litematic | 41 | 2x5x7 | 1 | finished | 0 / 70 | 2/20 | 3.7 | 11.08 | 0 | **contents_wrong** |
+| 8 | anything-not-sorted/2x Speed SSI Filter.litematic | 41 | 2x5x7 | 1 | finished | 0 / 70 | 2/20 -> 12/20 | 3.7 | 11.08 | 0 | **contents_wrong** (renamed only; phase 2) |
 | 9 | anything-not-sorted/8gt_IsBox+IsFull.litematic | 44 | 3x4x4 | 1 | stalled | 3 / 48 | 0/0 | 11.2 | 3.93 | 0 | **unreachable** |
 | 10 | anything-not-sorted/1gt_dropper_line_repeater.litematic | 50 | 13x3x3 | 1 | finished | 0 / 117 | 0/0 | 3.6 | 13.49 | 0 | **built** |
 | 11 | anything-not-sorted/160m_s_dropper_line.litematic | 57 | 16x3x3 | 1 | finished | 0 / 144 | 0/0 | 3.3 | 16.80 | 0 | **built** |
@@ -109,8 +109,8 @@ The owner's 52 blueprints outside `main-storage/` were each loaded, dry-built an
 | 48 | iron-farm/iron-farm-34.litematic | 9350 | 48x60x48 | 12 | done | 424 / 138240 | 0/0 | 120.0 | 4.60 | 43 (Disturbed:21,NoClick:12,Outside:10) | **unreachable** |
 | 49 | word-eater/1.18_14m_Debris_Worldeater_276w.litematic | 14401 | 58x15x278 | 12 | done | 4798 / 241860 | 0/0 | 120.0 | 7.60 | 96 (Disturbed:18,NoClick:21,Outside:30,Refused:27) | **timeout** |
 | 50 | anything-not-sorted/曼波mis_v2.4.3_XianyuMISv2.4.3.litematic | 15485 | 48x29x45 | 12 | - | - / - | - | - | - | 1592 (Disturbed:83,Final:364,NoClick:402,Outside:674,Refused:19,Spill:50) | **unknown_item** |
-| 51 | word-eater/1.18_14m_Debris_Worldeater_530w.litematic | 27759 | 58x15x536 | 12 | - | - / - | - | - | - | - | **load_error** |
-| 52 | anything-not-sorted/Temp_Storage.litematic | 280355 | 41x219x180 | 12 | - | - / - | - | - | - | verify_timeout | **harness_error** |
+| 51 | word-eater/1.18_14m_Debris_Worldeater_530w.litematic | 27759 | 58x15x536 | 12 | - -> below | - / - -> 23 679 / 466 320 | - | - -> 15.5 | - -> 18.78 | - | **load_error -> timeout** (phase 2) |
+| 52 | anything-not-sorted/Temp_Storage.litematic | 280355 | 41x219x180 | 12 | - -> below | - / - -> 272 945 / 1 616 220 | - -> 0/580 | - -> 15.5 | - -> 26.67 | verify_timeout | **harness_error -> timeout** (phase 2) |
 
 Columns:
 - `wrong / judged`: wrong cells / cells the server judged.
@@ -270,3 +270,56 @@ Size is not the first limit. Up to about 2 000 blocks the failures are the class
    - newer-version items (pale_oak_trapdoor);
    - the harness's heap (Temp_Storage);
    - the dry build's time on 280k cells.
+
+## Phase 2: load, contents and harness fixes (bpfix-load, TASK-20261214-098)
+
+The rows of the classes load_error, out_of_stock and contents_wrong, plus the harness gaps, on both pages (this one and unit-bp-sizes.md). Fix commit: `a493c7c9` on branch
+`bpfix-load` (the hash may change when it is rebased onto main; the commit is titled "bp-survey load/contents/harness"). Reruns use the first survey's settings unless noted, on the PC.
+Results are in `/mnt/data/forgeaip-play/t26/out/bp-survey/b9fix/` and `/mnt/data/forgeaip-play/t26/out/msbench-pc/1214-*-b9*`.
+
+### What changed
+
+- **Zero-damage stacks are contents goals.** `rust/aipbot/src/build/contents.rs` `plain_extra`: a stack whose `tag` / `components` hold only a zero
+  `Damage` / `RepairCost` (`minecraft:damage`, `minecraft:repair_cost`) counts as plain. Litematica saves every unused tool that way: 1 237 such stacks across the
+  owner's files, for example the 2x Speed filter's four shears, 240 in 1.84_Mil_Smart_Restock_Bulk and 208 in the 8gt sorter testing build.
+  - Test: `contents_zero_damage_is_plain`.
+  - The frozen JS `fromBlockEntity` still skips them. So `scripts/t26/build_t.js` (`plainTagged`) adds them to the bench stock itself, at count x 1.05 like the bill.
+- **Reader side limit 512 -> 1024.** This changes `MAX_SIDE` in `rust/aipbot/src/work/jobs/blueprint.rs` and in the harness's reader `src/work/jobs/blueprint.js` (one constant; the JS reader is the harness's).
+  - A region is still limited to `MAX_VOLUME` = 64 Mi cells.
+  - Nothing else in the readers or the target packs coordinates into 9 bits (checked by grep).
+  - `litematic_negative_region_size` now checks `MAX_SIDE + 1`.
+- **Node heap knob.** `msbench.sh` and `msbench-pc.sh` take `NODE_HEAP=<MB>`, which becomes `NODE_OPTIONS=--max-old-space-size` in the test container; raise `CI_MEM` with it.
+  - `bpsurvey.sh` gives a box of more than 1 000 000 cells `NODE_HEAP=8192` plus 8 GB of container memory (`BPS_HEAP` overrides it).
+  - Unset, every run behaves as before.
+
+### Rows: before -> after
+
+| row | blueprint | class before | after | evidence |
+|---|---|---|---|---|
+| 8 | 2x Speed SSI Filter | contents_wrong, stacks 2/20 | contents_wrong, stacks **12/20**, cells 70/70 right | Every plain and zero-damage stack is right, including the upper hoppers' redstone x2, which had drained into the lower hopper while its shear slots were empty. The 8 left are the renamed `structure_void` "Dummy" stacks (below). Run `msbench-pc/1214-092410-b1-bfp1-*`. The old `[judge] contents` line (JS goals) now flags the shears as extra; the verdict uses `[judge] stacks`. |
+| 51 | 1.18_14m_Debris_Worldeater_530w | load_error (`bad size 58x1x-536`) | **timeout** (state `below`) | Loads and builds. 12 bots, 3 486 placed in 15.5 game minutes, steady 19.39 bpm, projected minute 654; 23 679 of 466 320 cells wrong, all not yet placed (slime, pistons, observers). `msbench-pc/1214-092350-b12-b9w-*`; GAME_MIN 60, GOAL_MIN 60 (second-pass settings). |
+| 52 | Temp_Storage | harness_error (node heap OOM) | **timeout** (state `below`) | `NODE_HEAP=8192 CI_MEM=15g`: no OOM. The judge ran over all 1 616 220 cells; 4 950 placed in 15.5 game minutes, steady 28.61 bpm, projected minute 817; stacks 0/580 (501 renamed). `msbench-pc/1214-093525-b12-b9t-*`. |
+| 30 | iron-farm-34-nether-side-main | out_of_stock (glass 36) | **unchanged, out of scope** | See out_of_stock below. Not rerun. |
+
+### Out of scope, with the reason
+
+- **Renamed stacks (14 878 across the owner's files, 0 of 316 right in the survey) and filled shulker boxes (5 622).** These need the stack's components as part of its identity at every step, not only in the goal:
+  - the contents goal (`build/target.rs` groups goals by bare item, `contents@x,y,z:item`);
+  - the fetch from the supply (`rust/aipbot/src/build/supply.rs`, which matches by item name);
+  - the click planning of set_contents (`client/inv/contents.rs`).
+
+  `supply.rs` and `build/job/*` belong to speed-scale in this phase. In survival a renamed item also needs an anvil and XP. The 2x Speed filter's renamed item is `structure_void`, which no survival player can obtain.
+  The bench could stock named items with `item replace ... with id[custom_name=...]`, but no bot can fetch them by name yet.
+- **out_of_stock (iron-farm-34-nether-side-main, and the same reason in 17 more): not a bill or stock error.**
+  - The kit counts are right. Checked: easy-ironfarm-fixd has 12 `snow[layers=1]` and 13 were supplied; the 1.17 sorter has 4 one-face `glow_lichen`; litematic `item_count` is not involved.
+  - The loss is in use. The final `[materials]` lines show the items as tossed or unaccounted: `glass 197 = 151 placed + 44 unaccounted, {toss: 63}`; `redstone_block 17 = 9 + 8 (despawned)`; `pool: <bot> did not get <bot>'s toss: took 0 back`.
+  - The fix is the handover by toss: `rust/aipbot/src/build/pool.rs:793`, `supply.rs:501` `toss_hook`. Those are speed-scale's files.
+  - Raising the kit's 5 % margin would hide the fault, so the margin was not raised.
+- **unknown_item (XianyuMIS_lite, 曼波mis): `pale_oak_trapdoor`, a block that 1.21.1 does not have.**
+  - The host reads the file itself (`LITEMATIC=`) and the harness reads it with the JS reader. A substitution would have to be the same on both sides, and the choice of substitute is the owner's.
+  - Left as the survey found it.
+- **The Ultimate Storage (unit-bp-sizes.md):** a world save, not a blueprint. Nothing to load.
+
+### Checks
+
+- `RUST_ON=pc RUST_JOBS=4 DIRTY=1 scripts/pc/rust.sh run 'cd rust/aipbot && cargo test --release -q --lib -- contents litematic blueprint circuits::rules'`: 20 passed, 1 ignored. This includes the sorter rule `circuits::rules`.
