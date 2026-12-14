@@ -2100,8 +2100,9 @@ fn kept_job_view(jb: &Json) -> Json {
     ])
 }
 
-/// The opt-in worker count of a real-server host: AIPBOT_WORKERS (1..=16), used only when `--workers` is not on the command line. Only `serve`
-/// reads it: the simulated host (`aipbot sim serve`) stays one thread in lockstep, so its runs repeat.
+/// The opt-in worker count of a real-server host: AIPBOT_WORKERS (1..=16), used only when `--workers` is not on the command line. The
+/// simulated host (`aipbot sim serve`) reads the same variable for its lockstep rounds (host/sim.rs `workers_from_env`, unit 099-workers):
+/// unset it stays one thread and its runs repeat; set above 1 they do not.
 fn workers_env(a: &[String]) -> Option<usize> {
     if a.iter().any(|x| x == "--workers") {
         return None;

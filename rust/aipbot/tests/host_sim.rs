@@ -122,3 +122,37 @@ fn u15fam_wither_boss_bar_reaches_a_bot_without_bad_packets() {
         r.get("sent")
     );
 }
+
+/// (TASK-099 unit workers, docs/proposed/sim-real/unit-099-workers.md) the passes of a round on 1 and on 4 threads: `--workers 1` is the
+/// serial loop (byte-identical to a run without the option); with 4 threads every bot joins and every trial still passes, graded from
+/// serve. The streams of 4 threads are printed against the serial ones, not asserted equal: the bots share the world store (and a crew
+/// its job), whose writes then come in thread order (the unit page).
+#[test]
+fn workers_1_and_n_pass_the_trials() {
+    if env().is_none() {
+        eprintln!("host_sim: no AIPBOT_SIM_WORLD / AIPBOT_SIM_CAPTURE: skipped");
+        return;
+    }
+    let base = run("sim-test:25565", &[]);
+    let one = run("sim-test:25565", &["--workers", "1"]);
+    assert_eq!(base.get("hashes"), one.get("hashes"));
+    assert_eq!(base.get("ticks"), one.get("ticks"));
+    for _ in 0..3 {
+        let four = run("sim-test:25565", &["--workers", "4"]);
+        assert_eq!(four.get("joined").int(), Some(4));
+        assert_eq!(four.get("bad").int(), Some(0));
+        assert_eq!(four.get("trials").items().len(), 4);
+        for t in four.get("trials").items() {
+            assert_eq!(t.get("moveOk").bool(), Some(true), "{t}");
+            assert_eq!(t.get("mineOk").bool(), Some(true), "{t}");
+        }
+        eprintln!(
+            "workers 4 vs 1: streams {}",
+            if four.get("hashes") == one.get("hashes") {
+                "identical"
+            } else {
+                "differ"
+            }
+        );
+    }
+}
