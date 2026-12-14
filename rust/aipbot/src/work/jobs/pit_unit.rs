@@ -291,7 +291,11 @@ impl<'p> UnitRun<'p> {
             .get(&self.region.id)
             .is_some_and(|t| t.busy && t.by != self.me)
     }
-    fn plant_at(&self, env: &dyn PitEnv, c: C3) -> bool {
+    /// Unit 099-pit: a canopy cell ([`super::pit::high_tree`]) the unit leaves to the tree passes (`PIT_CANOPY=0`: dug as before).
+    fn canopy_skip(&self, env: &dyn PitEnv, c: C3) -> bool {
+        env.flag("PIT_CANOPY").as_deref() != Some("0") && super::pit::high_tree(wv(env), c)
+    }
+        fn plant_at(&self, env: &dyn PitEnv, c: C3) -> bool {
         self.clear_plants && passable(env.kind(c[0], c[1], c[2])) && not_air(wv(env), c)
     }
     fn mine_args(&self, env: &dyn PitEnv, c: C3) -> Json {
@@ -466,6 +470,7 @@ impl<'p> UnitRun<'p> {
             self.open(env, c)
                 || unbreakable(env.name(c[0], c[1], c[2]).as_deref())
                 || (is_solid(wv(env), c[0], c[1], c[2]) && busy && is_tree_at(wv(env), c))
+                || self.canopy_skip(env, c)
         }) {
             self.r.add("skipped", cells.len() as f64);
             self.r.set("idle", j::b(true));
@@ -674,6 +679,11 @@ impl<'p> UnitRun<'p> {
             if self.tree_busy() && is_tree_at(wv(env), c) {
                 self.r.add("skipped", 1.0);
                 self.r.add("treeWait", 1.0);
+                return CellRes::Ok;
+            }
+            if self.canopy_skip(env, c) {
+                self.r.add("skipped", 1.0);
+                self.r.add("canopySkip", 1.0);
                 return CellRes::Ok;
             }
             let t = env.now();
@@ -1872,7 +1882,13 @@ impl<'p> UnitRun<'p> {
                     }
                     self.r.add("rose", levels_of(&p));
                     if !ok_of(&p) {
-                        let reason = p.get("reason").clone();
+                        // unit 099-pit: no block to rise on is this station's problem, not the bot's: the unit is parked (the repair pass tries
+                        // it again) and the bot takes the next unit; as `missing_item` the host retired it "waiting for cobblestone" for good
+                        let reason = if reason_of(&p) == Some("missing_item") {
+                            j::s("unreachable")
+                        } else {
+                            p.get("reason").clone()
+                        };
                         let d = self.side(&p, vec![("cell", xyz(s)), ("stage", j::s("rise"))]);
                         return Some(j::o(vec![
                             ("ok", j::b(false)),
@@ -2168,6 +2184,7 @@ impl<'p> UnitRun<'p> {
                 !self.open(env, c)
                     && !unbreakable(env.name(c[0], c[1], c[2]).as_deref())
                     && !(busy && is_tree_at(wv(env), c))
+                    && !self.canopy_skip(env, c)
             })
             .collect()
     }
@@ -2256,8 +2273,12 @@ impl<'p> UnitRun<'p> {
             let mut floor_ok = [[false; M::N]; M::N];
             for (x, row) in floor_ok.iter_mut().enumerate() {
                 for (z, v) in row.iter_mut().enumerate() {
-                    let k = env.kind(ox + x as i32, yb + i32::from(feet[x][z]) - 1, oz + z as i32);
-                    *v = k == K::Solid || k == K::Partial;
+                    *v = super::pit::station_floor(
+                        wv(env),
+                        ox + x as i32,
+                        yb + i32::from(feet[x][z]) - 1,
+                        oz + z as i32,
+                    );
                 }
             }
             let floored = |x: usize, z: usize| floor_ok[x][z];
@@ -2541,6 +2562,7 @@ impl<'p> UnitRun<'p> {
                     .as_ref()
                     .is_some_and(|d| env.temp_kind(d, c).is_some_and(|k| k != "lake"))
                 || (busy && is_tree_at(wv(env), c))
+                || self.canopy_skip(env, c)
         };
         let st = self.st();
         PE::build_model(

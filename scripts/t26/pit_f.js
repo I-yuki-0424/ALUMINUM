@@ -61,7 +61,7 @@ const SOFT = /^(short_grass|tall_grass|grass|fern|large_fern|dead_bush|.*_flower
         const r = await T.region(svc, { x0, x1, z0, z1, y0: yLo, y1: top }, { bot: names[0] });
         const perLayer = {}, dug = {}; let left = 0, fluid = 0;
         for (let y = yLo; y <= top; y++) { let n = 0; for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const b = r.at(x, y, z); if (b && !AIR(b.name)) { n++; if (/water|lava/.test(b.name)) fluid++; } } perLayer[y] = n; left += n; }
-        for (const [k, nm] of before) { const [x, y, z] = k.split(',').map(Number); const b = r.at(x, y, z); if (!b || AIR(b.name)) dug[nm] = (dug[nm] || 0) + 1; }
+        for (const [k, nm] of before) { const [x, y, z] = k.split(',').map(Number); const b = r.at(x, y, z); if (b && AIR(b.name)) dug[nm] = (dug[nm] || 0) + 1; }   // an unloaded cell (null) is unknown, not dug
         let clearTo = top + 1; for (let y = top; y >= yLo; y--) { if (perLayer[y] === 0) clearTo = y; else break; }
         // a layer counts as clear with at most 1 % of its cells left (fluids the pit seals, fixtures): the bar's 'full layer'
         let nearTo = top + 1; for (let y = top; y >= yLo; y--) { if (perLayer[y] <= W * W / 100) nearTo = y; else break; }
