@@ -309,3 +309,24 @@ The output rises from about 170 to 250-280 per minute and is still rising when t
 The largest item overall is the start-up wait for the survey (a one-off, 8 game minutes). After the first placement the largest item is **supply trips**: 1,544 bot s against 1,208 for placing, i.e. a bot spends more time fetching than placing, and `walk`+`idle` add another 1,503. These are the limiters 1 and 2 above.
 
 **Verdict.** With the builder of main 8238e215 the whole main storage cannot be built in 300 game minutes by 12 bots: 212 blocks per minute give a projected finish of about 1,425 game minutes. The next step is to raise the crew output per game minute (supply trips first), not to run longer.
+
+## The 300-minute run on main 90e4afa9 (2026-12-14 12:47, after limit-2, host-cpu, waits and the dense-seed claim C of unit-scale)
+
+The same command as above, on main `90e4afa9` (tree `8a00c8995926`), N\* = 12 from `unit-scale.md` section 3, default path (no `BUILD_PLAN`), early stop on, PC load mean 1.8:
+
+```bash
+MS_LITEMATIC=/mnt/data/forgeaip-play/schematics/main-storage/mainstorage-Original-ver1.litematic BOTS=12 GOAL_MIN=300 GAME_MIN=300 CAP=240 MSBENCH_ON=pc scripts/sim/msbench.sh
+```
+
+`MSBENCH bots=12 game_min=15.5 placed=1583 right=7461638 rate=8.53 trip_s=1130 idle_s=835 walk_s=1025 climb_s=1184 place_s=1251 wall_s=441 speed=2.10 state=below steady=17.58 startup_s=480 temps_per_block=0.63 projected_min=1434.1 ckpt=1214-124757-b12 host_rss_mb=1065 host_cpu_s=426.5 pc_load=1.8 on=pc`
+
+`[early] state=below game_min=15.5 placed=1583 right=7461638/7761177 rate=210.94 projected_min=1434.1: 299244 blocks to place in 284.5 game min at 210.9/min x 1.5`
+
+Run dir: `/mnt/data/forgeaip-play/t26/out/msbench-pc/1214-124704-b12-8a00c8995926`; checkpoint `1214-124757-b12` (on the PC).
+
+**Verdict: the 5-hour goal is not met.** The early stop fires at the first check (`WARM_MIN` 15), so the rate it judges is the first 7.5 game minutes after the
+first placement at minute 8: 211 per game minute, almost the same as the run on 8238e215 (212, projected 1,425). The later gains of limit-2 and C
+(246 -> 270 steady in 30-minute runs, `unit-scale.md` section 4) lie after minute 15 and do not show at this check. Even taking the best measured steady
+crew rate, 290 per game minute (C, last 10 of 30 game minutes), the crew is **3.5x short** of 1,002 per game minute; the projection of this run is 4.7x.
+Running past the stop would not change the verdict; `RESUME=1214-124757-b12 BOTS=12 GAME_MIN=<total> EARLY=0 MSBENCH_ON=pc scripts/sim/msbench.sh` continues it if a
+long-build rate is wanted (unit-scale section 4 names the 60-minute pair that would show whether C holds late).
