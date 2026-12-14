@@ -113,7 +113,8 @@ case "${MS_PLAN:-}" in '') ;; auto) ARGS="$ARGS BUILD_PLAN=auto" ;;
   *) [ -f "$MS_PLAN" ] || { echo "msbench: MS_PLAN=$MS_PLAN is not a file" >&2; exit 2; }; mkdir -p "$BENCH/plans"; PF=plan-$(md5sum < "$MS_PLAN" | cut -c1-8).txt
      cp "$MS_PLAN" "$BENCH/plans/$PF" || exit 2; ARGS="$ARGS BUILD_PLAN=/out/msbench/plans/$PF" ;; esac
 PLAN=$BENCH/plan-$SHORT-$KEY.txt; echo "msbench build_t.js $SEED $CAP $ARGS" > "$PLAN"
-export CI_CPUS=${CI_CPUS:-2}; export CI_MEM=${CI_MEM:-$(( 4 + (BOTS + 3) / 4 ))g}
+# cpus: 2, 3 from 24 bots (host loop + server tick + gen pool; more gave nothing in unit-fast-gen, and outputs never depend on it); memory 4g + 0.25g per bot (scripts/t26/limits.sh sizes the standing worlds)
+export CI_CPUS=${CI_CPUS:-$(( BOTS >= 24 ? 3 : 2 ))}; export CI_MEM=${CI_MEM:-$(( 4 + (BOTS + 3) / 4 ))g}
 RUNLOG=$BENCH/run-$SHORT-$KEY-$(date +%H%M%S).log
 echo "msbench: $SHORT bots=$BOTS game_min=$GAME_MIN region=${REGION:-whole} cap=${CAP}m cpus=$CI_CPUS mem=$CI_MEM" >&2
 CI_SRC=$SRC REF=refs/msb/snap LABEL=msb${KEY//[^a-z0-9-]/} JOBS=1 PLAN=$PLAN SIM_WORLDS=$WSRC CI_HOME=$BENCH/ci-$KEY WHY=manual "$HERE/scripts/sim/ci.sh" > "$RUNLOG" 2>&1 6>&- &

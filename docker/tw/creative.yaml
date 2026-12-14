@@ -13,13 +13,13 @@ services:
     labels: { ai.forgeaip.world: "creative", ai.forgeaip.role: server, ai.forgeaip.kind: creative, ai.forgeaip.slot: "0", ai.forgeaip.game-port: "25620" }
     stop_grace_period: 60s
     logging: { driver: json-file, options: { max-size: "50m", max-file: "3" } }
-    mem_limit: 4g
-    cpus: 2
+    mem_limit: ${MEM_LIMIT:-8g}          # scripts/t26/limits.sh (crew size); the defaults are for 60 bots
+    cpus: ${CPUS:-4}
     environment:
       EULA: "TRUE"
       TYPE: FABRIC
       VERSION: ${TW_MC:?}
-      MEMORY: 3000M
+      MEMORY: ${HEAP:-6600M}
       USE_AIKAR_FLAGS: "true"
       LEVEL_TYPE: minecraft:normal
       SEED: "1359280"
@@ -29,7 +29,7 @@ services:
       OP_PERMISSION_LEVEL: "4"
       VIEW_DISTANCE: "10"
       SIMULATION_DISTANCE: "8"
-      MAX_PLAYERS: "30"
+      MAX_PLAYERS: "${MAX_PLAYERS:-70}"
       ONLINE_MODE: "false"
       ENFORCE_SECURE_PROFILE: "false"
       ALLOW_FLIGHT: "true"
@@ -58,8 +58,8 @@ services:
     labels: { ai.forgeaip.world: "creative", ai.forgeaip.role: console, ai.forgeaip.kind: creative, ai.forgeaip.slot: "0" }
     logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
     working_dir: /app
-    mem_limit: 2g
-    cpus: 2
+    mem_limit: ${CONSOLE_MEM:-2g}
+    cpus: ${CONSOLE_CPUS:-2}
     entrypoint: ["node", "src/work/console.js"]
     depends_on:
       creative: { condition: service_healthy }
@@ -76,7 +76,7 @@ services:
       WORK_DATA: /work
       WORK_BIND: 0.0.0.0           # inside the container; published on the tailnet address only
       WORK_PORT: "3020"
-      WORK_MAX_BOTS: "24"
+      WORK_MAX_BOTS: "${MAX_BOTS:-60}"
       WORK_WORLD: /world/world     # the world folder itself: the map view reads either version's layout (src/work/world/maps.js)
       WORK_ASSETS: /mc-assets      # the game's pictures for the inventory view (TASK-20261125-077), per game version
       WORK_STUCK_DIR: /stuck       # the stuck snapshots of the harness runs (src/debug/stuck.js, TASK-20261127-084): the Snapshots page, read-only; the one copy Nextcloud shows too
@@ -106,10 +106,10 @@ services:
     restart: unless-stopped
     labels: { ai.forgeaip.world: "creative", ai.forgeaip.role: bothost, ai.forgeaip.kind: creative, ai.forgeaip.slot: "0" }
     logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
-    mem_limit: 2g
-    cpus: 2
+    mem_limit: ${HOST_MEM:-6g}
+    cpus: ${HOST_CPUS:-3}
     working_dir: /work
-    entrypoint: ["/app/rust/aipbot/bin/aipbot", "serve", "--socket", "/work/aipbot.sock", "--data", "/work", "--server", "creative:25565", "--rcon", "creative:25575", "--max-bots", "24", "--world", "/world/world"]
+    entrypoint: ["/app/rust/aipbot/bin/aipbot", "serve", "--socket", "/work/aipbot.sock", "--data", "/work", "--server", "creative:25565", "--rcon", "creative:25575", "--max-bots", "${MAX_BOTS:-60}", "--world", "/world/world"]
     depends_on:
       creative: { condition: service_healthy }
     environment:
