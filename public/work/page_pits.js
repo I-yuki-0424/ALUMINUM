@@ -9,10 +9,10 @@ function pitsPage() {
     f.depth.value = 3;
     const lanesIn = h('input', { type: 'number', class: 'num', min: 1, max: 32, placeholder: 'auto', title: 'one X-Z range per bot, dug down to the bottom; auto = one per bot' }), info = h('div', { class: 'info-box' }), chips = h('span', { class: 'chips' }), host = h('div', { class: 'map-host tall-map' }), name = h('input', { placeholder: 'optional', maxlength: 60 });
     const carry = h('select', { class: 'sel', title: 'a container the bots take along and place where they work, for what they dig (the tagged containers are used either way)' }, [['', 'none: the tagged containers only'], ['shulker', 'a shulker box (carried, placed by the bot)'], ['ender', 'an Ender Storage chest (carried, placed by the bot)']].map(([v, t]) => h('option', { value: v, text: t })));
-    // The carried container's rank (janitor values: stone 5, coal 40, raw iron 70, diamond 100): what is worth less is thrown away instead of stored.
-    const rankSel = h('select', { class: 'sel', title: 'what the carried container takes; the rest is thrown away (never anything worth 60 or more)' }, [['0', 'store everything'], ['10', 'no stone, dirt, gravel, sand (value 10 and up)'], ['40', 'ores, coal, wood (40 and up)'], ['60', 'valuable only (60 and up)']].map(([v, t]) => h('option', { value: v, text: t })));
+    // The rank of what the bots keep, carried container or tagged containers only (janitor values: stone 5, coal 40, raw iron 70, diamond 100): what is worth less is thrown away instead of stored.
+    const rankSel = h('select', { class: 'sel', title: 'which mined items are kept (carried container and tagged containers); the rest is thrown away (never anything worth 60 or more)' }, [['0', 'store everything'], ['10', 'no stone, dirt, gravel, sand (value 10 and up)'], ['40', 'ores, coal, wood (40 and up)'], ['60', 'valuable only (60 and up)']].map(([v, t]) => h('option', { value: v, text: t })));
     rankSel.value = '10';
-    const rankField = field('It takes', rankSel), sitesBox = h('div', { class: 'muted small' });
+    const rankField = field('Keep mined items', rankSel), sitesBox = h('div', { class: 'muted small' });
     const methodSel = h('select', { class: 'sel', title: 'expert: the learned station planner decides where to stand, two layers at a time (default). sweep: stand in the middle of a 5x5 tile and dig everything in reach, then move on. rows: the first method, cell by cell' }, [['expert', 'expert (learned stations, two layers at a time)'], ['sweep', 'sweep (stand, dig all in reach, move on)'], ['rows', 'rows (cell by cell)']].map(([v, t]) => h('option', { value: v, text: t }))), roadBox = h('input', { type: 'checkbox', title: 'keep a one-wide staircase along the edge so that a late or respawned bot can walk down (a sweep job leaves by pillar and needs none)' });
     const picked = new KeptSet('pits.bots'); let mv = null;
     // The dimension of the job (a pulldown: overworld, nether, end, or "other" for a dimension id such as twilightforest:twilight_forest): the map shows it when the world folder has it; the bots are taken there before they start.
@@ -25,7 +25,6 @@ function pitsPage() {
     function hbox() { const v = ['x0', 'x1', 'z0', 'z1'].map((k) => num(f[k].value)); return v.some(Number.isNaN) ? null : { x0: Math.min(v[0], v[1]), x1: Math.max(v[0], v[1]), z0: Math.min(v[2], v[3]), z1: Math.max(v[2], v[3]) }; }
     function sync(fromMap) {
         const hb = hbox(), b = box();
-        rankField.classList.toggle('hidden', !carry.value);
         if (mv && !fromMap) mv.setBox(hb);                                    // the selection on the map follows the numbers, even before top and depth are known
         if (!hb) { info.textContent = 'Select an area on the map (drag over chunks), or type coordinates.'; return; }
         const w = hb.x1 - hb.x0 + 1, d = hb.z1 - hb.z0 + 1, chunks = (Math.floor(hb.x1 / 16) - Math.floor(hb.x0 / 16) + 1) * (Math.floor(hb.z1 / 16) - Math.floor(hb.z0 / 16) + 1);
@@ -55,7 +54,7 @@ function pitsPage() {
         const line = Object.entries(by).map(([p, ns]) => `${p}: ${ns.join(', ')}`).join(' · ');
         sitesBox.replaceChildren(line ? `Tagged containers the bots use: ${line}. ` : 'No container is tagged yet: without one the bots throw cheap items away and keep the rest. ', h('a', { href: '#tags', onclick: (e) => { e.preventDefault(); show('tags'); } }, 'Tags page'));
     }
-    const create = (start) => act(async () => { const b = box(); if (!b) throw new Error('select an area and give top and depth'); return api('POST', '/api/jobs/pit', { name: name.value.trim() || undefined, dim: dimNow(), box: b, depot: depot(), bots: [...picked].filter((n) => S && S.bots.some((x) => x.name === n)), lanes: Number.isInteger(num(lanesIn.value)) ? num(lanesIn.value) : undefined, method: methodSel.value, road: roadBox.checked, start }); }, (r) => `job ${r.id} created${start ? ' and started' : ''}`);
+    const create = (start) => act(async () => { const b = box(); if (!b) throw new Error('select an area and give top and depth'); return api('POST', '/api/jobs/pit', { name: name.value.trim() || undefined, dim: dimNow(), box: b, depot: depot(), keepMin: Number(rankSel.value), bots: [...picked].filter((n) => S && S.bots.some((x) => x.name === n)), lanes: Number.isInteger(num(lanesIn.value)) ? num(lanesIn.value) : undefined, method: methodSel.value, road: roadBox.checked, start }); }, (r) => `job ${r.id} created${start ? ' and started' : ''}`);
     const el = h('div', { class: 'grid-12' },
         h('div', { class: 'span-8' }, panel('Select the area', [h('p', { class: 'muted small', text: 'Drag over the map to select chunks (like a spreadsheet range); hold Alt for single blocks; Shift-drag extends; right-drag or Ctrl-drag pans; wheel zooms. The numbers on the right follow the selection and can be edited for any area.' }), host],
             { actions: [dimPick.el, slice.el, h('label', { class: 'check' }, snap, 'snap to chunks'), ...selectTools(() => mv, host), h('button', { class: 'btn small', onclick: () => mv && mv.fit() }, 'Fit'), ...mapTools(() => mv)] })),
