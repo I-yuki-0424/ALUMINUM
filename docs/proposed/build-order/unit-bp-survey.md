@@ -344,3 +344,155 @@ Rows 51 and 52 were run with msbench.sh directly: the survey binary's dry build 
 ### Checks
 
 - `RUST_ON=pc RUST_JOBS=4 DIRTY=1 scripts/pc/rust.sh run 'cd rust/aipbot && cargo test --release -q --lib -- contents litematic blueprint circuits::rules'`: 20 passed, 1 ignored. This includes the sorter rule `circuits::rules`.
+
+## After the fixes (2026-12-14)
+
+Rerun of all 52 blueprints on the fixed main (`scripts/sim/bpsurvey.sh /mnt/data/forgeaip-play/schematics/pc-20261214 a1214`, `MSBENCH_ON=pc`, server judge on, same crew and game-minute rules as the first pass). Results: `/mnt/data/forgeaip-play/t26/out/bp-survey/a1214/results.tsv`; the first pass is `.../s1214/results.tsv` (plus `b9fix/results.tsv`, the 2x Speed SSI Filter rerun with renamed stacks counted). "Before" below is the first-pass row as measured (rows 51 and 52 were `load_error` and `harness_error` in it; the table above shows their phase-2 reruns).
+
+### Result in short
+
+- **Built exactly (8, was 7):** `ans/10m_s_dropper_line_observer.litematic`, `ans/10m_s_dropper_line_repeater.litematic`, `ans/20m_s_dropper_line.litematic`, `ans/Full-Featured 1wt Unloader.litematic`, `box-loder/CommandLeo_Precision_Hybrid_Box_Loader.litematic`, `ans/1gt_dropper_line_observer.litematic`, `ans/1gt_dropper_line_repeater.litematic`, `ans/160m_s_dropper_line.litematic`. New: `box-loder/CommandLeo_Precision_Hybrid_Box_Loader.litematic`. The largest blueprint built exactly is still 57 blocks (`160m_s_dropper_line`); nothing of 100 blocks or more was built right.
+- **44 of 52 still fail.** Wrong cells fell in 19 of the 48 rows that have a judge both times, rose in 14 and stayed equal in 15; the class moves are listed below.
+- **Containers:** contents right/total changed in 15 rows (mostly more stacks right, e.g. 2x Speed SSI Filter 2/20 -> 12/20, Compact Categorizer 0/0 -> 6/137; Global Reset Variable Loader fell 71/689 -> 18/689). Contents are still nearly all wrong in every large blueprint.
+- **Rates:** median `bpm` by crew, before -> after: 1 bot 9.40 -> 7.07 (22 rows each), 4 bots 4.27 -> 5.04 (20 rows each), 12 bots 6.04 -> 5.13 (6 rows before, 8 after; the two XianyuMIS files have no run, the 530w and Temp_Storage rows now have one).
+- Path prefix `ans/` in the tables stands for `anything-not-sorted/`.
+
+### Count per class, before and after
+
+| class | before (s1214) | after (a1214) |
+|---|---:|---:|
+| unreachable | 16 | 13 |
+| stall | 12 | 14 |
+| timeout | 8 | 11 |
+| built | 7 | 8 |
+| unknown_item | 2 | 2 |
+| contents_wrong | 1 | 1 |
+| out_of_stock | 1 | 1 |
+| pit_left | 1 | 1 |
+| unplaceable_state | 1 | 1 |
+| circuit_fired | 1 | 0 |
+| harness_error | 1 | 0 |
+| load_error | 1 | 0 |
+| **total** | 52 | 52 |
+
+Class moves (only the rows whose class changed):
+
+  - circuit_fired -> stall: 1
+  - harness_error -> timeout: 1
+  - load_error -> timeout: 1
+  - out_of_stock -> timeout: 1
+  - pit_left -> stall: 1
+  - stall -> unreachable: 5
+  - timeout -> pit_left: 1
+  - unreachable -> built: 1
+  - unreachable -> out_of_stock: 1
+  - unreachable -> stall: 5
+  - unreachable -> timeout: 1
+
+### Per blueprint, before -> after (smallest first)
+
+`wrong / judged`: wrong cells / cells the server judged. `contents`: stacks right / stacks in the blueprint. `bpm`: placed blocks per bot-minute over the run. `-` = no value (no judge ran).
+
+| # | blueprint | blocks | bots | verdict before -> after | wrong / judged before -> after | contents right/total before -> after | bpm before -> after |
+|---|---|---:|---:|---|---|---|---|
+| 1 | ans/10m_s_dropper_line_observer.litematic | 21 | 1 | finished/**built** -> finished/**built** | 0 / 22 -> 0 / 22 | 0/0 -> 0/0 | 14.00 -> 14.00 |
+| 2 | ans/10m_s_dropper_line_repeater.litematic | 22 | 1 | finished/**built** -> finished/**built** | 0 / 22 -> 0 / 22 | 0/0 -> 0/0 | 17.84 -> 17.84 |
+| 3 | ans/20m_s_dropper_line.litematic | 25 | 1 | finished/**built** -> finished/**built** | 0 / 30 -> 0 / 30 | 0/0 -> 0/0 | 10.56 -> 17.05 |
+| 4 | ans/Full-Featured 1wt Unloader.litematic | 36 | 1 | finished/**built** -> finished/**built** | 0 / 56 -> 0 / 56 | 0/0 -> 0/0 | 2.41 -> 2.31 |
+| 5 | ans/SelectiveShulkerCallLine-iambarcelona.litematic | 37 | 1 | finished/**circuit_fired** -> stalled/**stall** | 3 / 80 -> 1 / 80 | 1/1 -> 1/1 | 3.74 -> 2.67 |
+| 6 | box-loder/CommandLeo_Precision_Hybrid_Box_Loader.litematic | 39 | 1 | finished/**unreachable** -> finished/**built** | 2 / 54 -> 0 / 54 | 19/19 -> 19/19 | 5.02 -> 5.42 |
+| 7 | ans/1gt_dropper_line_observer.litematic | 40 | 1 | finished/**built** -> finished/**built** | 0 / 117 -> 0 / 117 | 0/0 -> 0/0 | 13.60 -> 13.60 |
+| 8 | ans/2x Speed SSI Filter.litematic | 41 | 1 | finished/**contents_wrong** -> finished/**contents_wrong** | 0 / 70 -> 0 / 70 | 2/20 -> 12/20 | 11.08 -> 10.34 |
+| 9 | ans/8gt_IsBox+IsFull.litematic | 44 | 1 | stalled/**unreachable** -> stalled/**unreachable** | 3 / 48 -> 3 / 48 | 0/0 -> 0/0 | 3.93 -> 3.93 |
+| 10 | ans/1gt_dropper_line_repeater.litematic | 50 | 1 | finished/**built** -> finished/**built** | 0 / 117 -> 0 / 117 | 0/0 -> 0/0 | 13.49 -> 13.49 |
+| 11 | ans/160m_s_dropper_line.litematic | 57 | 1 | finished/**built** -> finished/**built** | 0 / 144 -> 0 / 144 | 0/0 -> 0/0 | 16.80 -> 16.80 |
+| 12 | ans/90m_s_dropper_line.litematic | 86 | 1 | stalled/**stall** -> stalled/**stall** | 29 / 144 -> 29 / 144 | 0/0 -> 0/0 | 6.29 -> 5.09 |
+| 13 | ans/100m_s_dropper_line.litematic | 90 | 1 | stalled/**stall** -> stalled/**stall** | 30 / 114 -> 30 / 114 | 0/0 -> 0/0 | 6.80 -> 5.36 |
+| 14 | ans/MIS_V5.1_2wt.litematic | 126 | 1 | stalled/**stall** -> stalled/**unreachable** | 6 / 336 -> 6 / 336 | 0/63 -> 0/63 | 6.46 -> 6.99 |
+| 15 | etc/interface/Aura-Basil FHL Input.litematic | 128 | 1 | stalled/**stall** -> stalled/**unreachable** | 11 / 294 -> 10 / 294 | 0/51 -> 0/51 | 8.24 -> 7.95 |
+| 16 | ans/Stacked_Cart_Box_Unloader.litematic | 171 | 1 | stalled/**stall** -> stalled/**stall** | 101 / 264 -> 101 / 264 | 0/214 -> 0/214 | 7.15 -> 7.15 |
+| 17 | box-loder/2(4)-exp-bol-loder-ironfarm.litematic | 186 | 1 | finished/**unreachable** -> stalled/**unreachable** | 4 / 216 -> 9 / 216 | 0/0 -> 0/0 | 14.30 -> 10.61 |
+| 18 | ans/MIS_V5.1_2wt_FHL.litematic | 190 | 1 | stalled/**unreachable** -> stalled/**unreachable** | 15 / 420 -> 6 / 420 | 0/63 -> 0/63 | 5.14 -> 6.36 |
+| 19 | ans/Minimal Prefill 4x.litematic | 293 | 1 | stalled/**unreachable** -> stalled/**stall** | 8 / 560 -> 247 / 560 | 0/136 -> 1/136 | 11.21 -> 5.75 |
+| 20 | box-loder/Minimal Prefill 4x.litematic | 293 | 1 | stalled/**unreachable** -> stalled/**stall** | 8 / 560 -> 247 / 560 | 0/136 -> 1/136 | 11.21 -> 5.75 |
+| 21 | ans/hopperspeed_hex_to_bin.litematic | 432 | 1 | stalled/**stall** -> stalled/**stall** | 223 / 684 -> 110 / 684 | 0/0 -> 0/0 | 16.33 -> 17.65 |
+| 22 | ans/Camphorwood-Koalus SSI Accessible Loader Hall.litematic | 466 | 1 | stalled/**stall** -> stalled/**stall** | 83 / 1360 -> 126 / 1360 | 0/252 -> 0/252 | 6.35 -> 6.62 |
+| 23 | ans/8gt_Multi_Box_Sorter_Testing.litematic | 551 | 4 | stalled/**unreachable** -> stalled/**stall** | 66 / 1848 -> 58 / 1848 | 9/589 -> 21/589 | 3.56 -> 3.84 |
+| 24 | ans/Monica 8 Bit Encoded Temp Storage.litematic | 556 | 4 | below/**timeout** -> below/**timeout** | 44 / 1092 -> 47 / 1092 | 0/478 -> 3/478 | 4.23 -> 3.99 |
+| 25 | ans/Rt5h3-Etikle 16gt Unstackable Sorter(1).litematic | 559 | 4 | stalled/**stall** -> stalled/**unreachable** | 43 / 1092 -> 40 / 1092 | 3/3 -> 3/3 | 4.15 -> 4.29 |
+| 26 | ans/1wABt 10 Items per Slice SSI Chest Hall.litematic | 751 | 4 | done/**timeout** -> below/**timeout** | 159 / 1998 -> 162 / 1998 | 0/80 -> 0/80 | 3.32 -> 3.70 |
+| 27 | ans/1.16locked_acaciachan_8gt_box_sorter_v4.litematic | 867 | 4 | stalled/**stall** -> stalled/**unreachable** | 59 / 1760 -> 33 / 1760 | 0/117 -> 13/117 | 5.74 -> 6.69 |
+| 28 | ans/8gt_Multi_Box_Sorter_Water_Stream_Example.litematic | 877 | 4 | stalled/**stall** -> stalled/**stall** | 125 / 2940 -> 133 / 2940 | 0/484 -> 16/484 | 3.50 -> 4.89 |
+| 29 | villeger-farm/easy-vil-farm.litematic | 1126 | 4 | stalled/**unplaceable_state** -> stalled/**unplaceable_state** | 272 / 6656 -> 272 / 6656 | 0/0 -> 0/0 | 6.27 -> 6.27 |
+| 30 | iron-farm/iron-farm-34-nether-side-main.litematic | 1213 | 4 | done/**out_of_stock** -> below/**timeout** | 247 / 35840 -> 249 / 35840 | 0/0 -> 0/0 | 3.45 -> 3.95 |
+| 31 | iron-farm/ironfarm-3x-nether-side.litematic | 1255 | 4 | done/**unreachable** -> below/**timeout** | 317 / 38912 -> 302 / 38912 | 10/248 -> 20/248 | 3.80 -> 3.97 |
+| 32 | ans/1.13_Smart_Hopper-Locking_Box_Sorter_by_Ners_v2__bufferless_mod.litematic | 1332 | 4 | stalled/**unreachable** -> stalled/**out_of_stock** | 103 / 2310 -> 67 / 2310 | 0/80 -> 0/80 | 7.38 -> 9.56 |
+| 33 | ans/1.17_Smart_Hopper-Locking_Box_Sorter_by_Ners_v2__bufferless_mod.litematic | 1343 | 4 | stalled/**unreachable** -> stalled/**unreachable** | 115 / 2310 -> 132 / 2310 | 0/96 -> 0/96 | 8.96 -> 7.52 |
+| 34 | iron-farm/easy-ironfarm-lowcost.litematic | 1501 | 4 | done/**unreachable** -> below/**unreachable** | 125 / 47610 -> 138 / 47610 | 0/0 -> 0/0 | 3.28 -> 4.03 |
+| 35 | iron-farm/easy-ironfarm-fixd.litematic | 1514 | 4 | stalled/**unreachable** -> stalled/**unreachable** | 166 / 47610 -> 135 / 47610 | 0/0 -> 0/0 | 5.42 -> 5.07 |
+| 36 | ans/Global Reset Variable Loader.litematic | 1656 | 4 | done/**unreachable** -> stalled/**stall** | 283 / 2673 -> 779 / 2673 | 71/689 -> 18/689 | 4.11 -> 9.91 |
+| 37 | ans/vincent-77-insto Unencoded Variable Temp Storage.litematic | 1754 | 4 | stalled/**stall** -> stalled/**stall** | 390 / 2728 -> 128 / 2728 | 1/80 -> 1/80 | 4.30 -> 6.29 |
+| 38 | etc/CI-build.litematic | 1908 | 4 | stalled/**stall** -> stalled/**unreachable** | 571 / 81920 -> 352 / 81920 | 2/96 -> 2/96 | 4.53 -> 5.00 |
+| 39 | ans/DigSort_V4-CL.litematic | 1913 | 4 | done/**pit_left** -> stalled/**stall** | 557 / 15300 -> 950 / 15300 | 48/671 -> 43/671 | 3.65 -> 4.86 |
+| 40 | iron-farm/iron-farm-base.litematic | 2199 | 4 | stalled/**unreachable** -> stalled/**unreachable** | 104 / 43776 -> 104 / 43776 | 0/0 -> 0/2 | 7.18 -> 7.18 |
+| 41 | ans/100_item_memory_1.17.1.litematic | 2421 | 4 | done/**unreachable** -> stalled/**stall** | 110 / 7866 -> 255 / 7866 | 0/0 -> 0/0 | 5.07 -> 9.48 |
+| 42 | ans/Compact Categorizer Barrel Barebones.litematic | 3473 | 4 | below/**timeout** -> below/**timeout** | 2543 / 9234 -> 1334 / 9234 | 0/0 -> 6/137 | 10.01 -> 6.06 |
+| 43 | ans/Mechanists_DigSort_v6.litematic | 5120 | 12 | below/**timeout** -> below/**pit_left** | 2433 / 30080 -> 2346 / 30080 | 0/0 -> 0/0 | 5.86 -> 4.40 |
+| 44 | shulker-farm/shulker-farm-endonly.litematic | 5762 | 12 | below/**timeout** -> below/**timeout** | 4379 / 28800 -> 3675 / 28800 | 0/41 -> 0/41 | 6.21 -> 3.83 |
+| 45 | ans/XianyuMIS_lite_v2.10.litematic | 7049 | 12 | -/**unknown_item** -> -/**unknown_item** | - / - -> - / - | - -> - | - -> - |
+| 46 | ans/compact_bulk_1_28_mil_items_per_slice.litematic | 7127 | 12 | below/**timeout** -> below/**timeout** | 4566 / 12495 -> 1827 / 12495 | 28/304 -> 50/304 | 7.28 -> 4.41 |
+| 47 | ans/1.84_Mil_Smart_Restock_Bulk.litematic | 7266 | 12 | done/**timeout** -> below/**timeout** | 2715 / 16200 -> 3687 / 16200 | 18/340 -> 18/340 | 2.99 -> 4.07 |
+| 48 | iron-farm/iron-farm-34.litematic | 9350 | 12 | done/**unreachable** -> below/**unreachable** | 424 / 138240 -> 379 / 138240 | 0/0 -> 0/0 | 4.60 -> 5.85 |
+| 49 | word-eater/1.18_14m_Debris_Worldeater_276w.litematic | 14401 | 12 | done/**timeout** -> below/**timeout** | 4798 / 241860 -> 4240 / 241860 | 0/0 -> 0/0 | 7.60 -> 17.12 |
+| 50 | ans/曼波mis_v2.4.3_XianyuMISv2.4.3.litematic | 15485 | 12 | -/**unknown_item** -> -/**unknown_item** | - / - -> - / - | - -> - | - -> - |
+| 51 | word-eater/1.18_14m_Debris_Worldeater_530w.litematic | 27759 | 12 | -/**load_error** -> below/**timeout** | - / - -> 22495 / 466320 | - -> 0/0 | - -> 23.69 |
+| 52 | ans/Temp_Storage.litematic | 280355 | 12 | -/**harness_error** -> below/**timeout** | - / - -> 272737 / 1616220 | - -> 0/580 | - -> 27.98 |
+
+### Open list: blueprints that still fail (class and evidence line)
+
+The evidence is the `evidence` column of `a1214/results.tsv` (the harness cuts long JSON; `left [...]` names what the builder still had open).
+
+- `ans/SelectiveShulkerCallLine-iambarcelona.litematic` (37 blocks, 1 bots): **stall**, stalled, wrong 1 of 80, stacks 1/1. Evidence: `state=stalled wrong=1 [composter <- composter 1] left []`
+- `ans/2x Speed SSI Filter.litematic` (41 blocks, 1 bots): **contents_wrong**, finished, wrong 0 of 70, stacks 12/20. Evidence: `stacks 12/20 (renamed 0/8); e.g. 33,-57,1 slot 1 want structure_voidx16 "╚═Dummy═╝" has -`
+- `ans/8gt_IsBox+IsFull.litematic` (44 blocks, 1 bots): **unreachable**, stalled, wrong 3 of 48, stacks 0/0. Evidence: `state=stalled wrong=3 [observer <- air 1, repeater <- air 1, air <- packed_mud 1] left [parked: no stance (# in range) 3, place repeater: ? (claimed) 1]`
+- `ans/90m_s_dropper_line.litematic` (86 blocks, 1 bots): **stall**, stalled, wrong 29 of 144, stacks 0/0. Evidence: `state=stalled wrong=29 [powered_rail <- air 20, activator_rail <- air 9] left [place powered_rail: ? 19, place activator_rail: ? 9]`
+- `ans/100m_s_dropper_line.litematic` (90 blocks, 1 bots): **stall**, stalled, wrong 30 of 114, stacks 0/0. Evidence: `state=stalled wrong=30 [powered_rail <- air 30] left [place powered_rail: ? 29, place rail: parked: missing_item rail 1]`
+- `ans/MIS_V5.1_2wt.litematic` (126 blocks, 1 bots): **unreachable**, stalled, wrong 6 of 336, stacks 0/63. Evidence: `state=stalled wrong=6 [hopper <- air 1, observer <- air 1, powered_rail <- air 1] left [parked: no stance (# in range) 5, contents dropper: ? 1]`
+- `etc/interface/Aura-Basil FHL Input.litematic` (128 blocks, 1 bots): **unreachable**, stalled, wrong 10 of 294, stacks 0/51. Evidence: `state=stalled wrong=10 [oak_wall_sign <- air 5, powder_snow <- air 3, air <- packed_mud 2] left [parked: no stance (# in range) 9, place oak_wall_sign: ? 1]`
+- `ans/Stacked_Cart_Box_Unloader.litematic` (171 blocks, 1 bots): **stall**, stalled, wrong 101 of 264, stacks 0/214. Evidence: `state=stalled wrong=101 [{"minecraft:powered_rail":9,"minecraft:lava_cauldron":1,"minecraft:soul_sand":2,] left [place hopper: ? 16, place observer: ? 15]`
+- `box-loder/2(4)-exp-bol-loder-ironfarm.litematic` (186 blocks, 1 bots): **unreachable**, stalled, wrong 9 of 216, stacks 0/0. Evidence: `state=stalled wrong=9 [hopper <- air 6, white_shulker_box <- air 1, note_block <- air 1] left [parked: no stance (# in range) 7, place hopper: ? 1]`
+- `ans/MIS_V5.1_2wt_FHL.litematic` (190 blocks, 1 bots): **unreachable**, stalled, wrong 6 of 420, stacks 0/63. Evidence: `state=stalled wrong=6 [air <- packed_mud 1, composter <- composter 1, comparator <- comparator 1] left [parked: no stance (# in range) 2, clear composter: ? 1]`
+- `ans/Minimal Prefill 4x.litematic` (293 blocks, 1 bots): **stall**, stalled, wrong 247 of 560, stacks 1/136. Evidence: `state=stalled wrong=247 [{"minecraft:hopper":54,"minecraft:observer":30,"minecraft:white_stained_glass":1] left [place hopper: ? 54, place white_concrete: ? 35]`
+- `box-loder/Minimal Prefill 4x.litematic` (293 blocks, 1 bots): **stall**, stalled, wrong 247 of 560, stacks 1/136. Evidence: `state=stalled wrong=247 [{"minecraft:hopper":54,"minecraft:observer":30,"minecraft:white_stained_glass":1] left [place hopper: ? 54, place white_concrete: ? 35]`
+- `ans/hopperspeed_hex_to_bin.litematic` (432 blocks, 1 bots): **stall**, stalled, wrong 110 of 684, stacks 0/0. Evidence: `state=stalled wrong=110 [powered_rail <- air 110] left [place powered_rail: ? 106, place rail: parked: missing_item rail 4]`
+- `ans/Camphorwood-Koalus SSI Accessible Loader Hall.litematic` (466 blocks, 1 bots): **stall**, stalled, wrong 126 of 1360, stacks 0/252. Evidence: `state=stalled wrong=126 [{"minecraft:air":23,"minecraft:gray_carpet":3,"minecraft:comparator":5,"minecraf] left [place black_stained_glass: ? 27, place repeater: ? 22]`
+- `ans/8gt_Multi_Box_Sorter_Testing.litematic` (551 blocks, 4 bots): **stall**, stalled, wrong 58 of 1848, stacks 21/589. Evidence: `state=stalled wrong=58 [{"minecraft:hopper":3,"minecraft:dropper":2,"minecraft:rail":10,"minecraft:lava_] left [place powered_rail: ? 14, parked: no stance (# in range) 8]`
+- `ans/Monica 8 Bit Encoded Temp Storage.litematic` (556 blocks, 4 bots): **timeout**, below, wrong 47 of 1092, stacks 3/478. Evidence: `state=below wrong=47 [{"minecraft:smooth_stone_slab":1,"minecraft:redstone_wall_torch":1,"minecraft:co] left [clear composter: ? 9, place composter: ? 8]`
+- `ans/Rt5h3-Etikle 16gt Unstackable Sorter(1).litematic` (559 blocks, 4 bots): **unreachable**, stalled, wrong 40 of 1092, stacks 3/3. Evidence: `state=stalled wrong=40 [{"minecraft:iron_trapdoor":1,"minecraft:air":11,"minecraft:observer":3,"minecraf] left [parked: no stance (# in range) 15, place powered_rail: ? 2]`
+- `ans/1wABt 10 Items per Slice SSI Chest Hall.litematic` (751 blocks, 4 bots): **timeout**, below, wrong 162 of 1998, stacks 0/80. Evidence: `state=below wrong=162 [{"minecraft:air":8,"minecraft:lever":15,"minecraft:white_stained_glass":5,"minec] left [place redstone_wall_torch: ? 26, parked: out of stock: lever 15]`
+- `ans/1.16locked_acaciachan_8gt_box_sorter_v4.litematic` (867 blocks, 4 bots): **unreachable**, stalled, wrong 33 of 1760, stacks 13/117. Evidence: `state=stalled wrong=33 [{"minecraft:pink_shulker_box":1,"minecraft:magenta_shulker_box":1,"minecraft:pur] left [contents hopper: ? 29, parked: no stance (# in range) 20]`
+- `ans/8gt_Multi_Box_Sorter_Water_Stream_Example.litematic` (877 blocks, 4 bots): **stall**, stalled, wrong 133 of 2940, stacks 16/484. Evidence: `state=stalled wrong=133 [{"minecraft:bubble_column":23,"minecraft:glow_lichen":11,"minecraft:quartz_stair] left [parked: no stance (# in range) 26, place powered_rail: ? 19]`
+- `villeger-farm/easy-vil-farm.litematic` (1126 blocks, 4 bots): **unplaceable_state**, stalled, wrong 272 of 6656, stacks 0/0. Evidence: `state=stalled wrong=272 [air <- packed_mud 87, wheat <- air 82, farmland <- air 54] left [parked: got minecraft:air 53, place wheat: ? 28]`
+- `iron-farm/iron-farm-34-nether-side-main.litematic` (1213 blocks, 4 bots): **timeout**, below, wrong 249 of 35840, stacks 0/0. Evidence: `state=below wrong=249 [{"minecraft:air":22,"minecraft:hopper":6,"minecraft:chest":28,"minecraft:observe] left [place glass: ? 83, place redstone_wall_torch: ? 26]`
+- `iron-farm/ironfarm-3x-nether-side.litematic` (1255 blocks, 4 bots): **timeout**, below, wrong 302 of 38912, stacks 20/248. Evidence: `state=below wrong=302 [{"minecraft:air":15,"minecraft:hopper":27,"minecraft:chest":46,"minecraft:observ] left [place glass: ? 105, place redstone_wall_torch: ? 26]`
+- `ans/1.13_Smart_Hopper-Locking_Box_Sorter_by_Ners_v2__bufferless_mod.litematic` (1332 blocks, 4 bots): **out_of_stock**, stalled, wrong 67 of 2310, stacks 0/80. Evidence: `state=stalled wrong=67 [{"minecraft:chest":2,"minecraft:water":4,"minecraft:quartz_slab":1,"minecraft:re] left [parked: out of stock: repeater 28, parked: no stance (# in range) 27]`
+- `ans/1.17_Smart_Hopper-Locking_Box_Sorter_by_Ners_v2__bufferless_mod.litematic` (1343 blocks, 4 bots): **unreachable**, stalled, wrong 132 of 2310, stacks 0/96. Evidence: `state=stalled wrong=132 [{"minecraft:water":4,"minecraft:repeater":10,"minecraft:composter":1,"minecraft:] left [parked: no stance (# in range) 90, place activator_rail: ? 31]`
+- `iron-farm/easy-ironfarm-lowcost.litematic` (1501 blocks, 4 bots): **unreachable**, below, wrong 138 of 47610, stacks 0/0. Evidence: `state=below wrong=138 [{"minecraft:air":45,"minecraft:chest":2,"minecraft:hopper":1,"minecraft:oak_wall] left [parked: no stance (# in range) 63, parked: no way to the stance #,#,# (no plan (nodes, # cells from #,#,#, closes 22]`
+- `iron-farm/easy-ironfarm-fixd.litematic` (1514 blocks, 4 bots): **unreachable**, stalled, wrong 135 of 47610, stacks 0/0. Evidence: `state=stalled wrong=135 [{"minecraft:air":48,"minecraft:dirt":5,"minecraft:oak_wall_sign":6,"minecraft:la] left [parked: no stance (# in range) 30, pour water: ? 21]`
+- `ans/Global Reset Variable Loader.litematic` (1656 blocks, 4 bots): **stall**, stalled, wrong 779 of 2673, stacks 18/689. Evidence: `state=stalled wrong=779 [{"minecraft:air":85,"minecraft:packed_ice":12,"minecraft:white_stained_glass":88] left [place hopper: ? 124, place white_stained_glass: ? 85]`
+- `ans/vincent-77-insto Unencoded Variable Temp Storage.litematic` (1754 blocks, 4 bots): **stall**, stalled, wrong 128 of 2728, stacks 1/80. Evidence: `state=stalled wrong=128 [{"minecraft:smooth_quartz_stairs":4,"minecraft:observer":12,"minecraft:water":2,] left [parked: no stance (# in range) 20, place rail: ? 18]`
+- `etc/CI-build.litematic` (1908 blocks, 4 bots): **unreachable**, stalled, wrong 352 of 81920, stacks 2/96. Evidence: `state=stalled wrong=352 [{"minecraft:rail":6,"minecraft:oak_sign":1,"minecraft:powered_rail":8,"minecraft] left [place hopper: ? 18, parked: no stance (# in range) 18]`
+- `ans/DigSort_V4-CL.litematic` (1913 blocks, 4 bots): **stall**, stalled, wrong 950 of 15300, stacks 43/671. Evidence: `state=stalled wrong=950 [{"minecraft:air":266,"minecraft:hopper":73,"minecraft:chest":32,"minecraft:white] left [place gray_stained_glass: ? 117, place gray_concrete: ? 84]`
+- `iron-farm/iron-farm-base.litematic` (2199 blocks, 4 bots): **unreachable**, stalled, wrong 104 of 43776, stacks 0/2. Evidence: `state=stalled wrong=104 [air <- packed_mud 91, tinted_glass <- air 12, smooth_stone <- piston_head 1] left [scaffold scaffold: ? 17, parked: no stance (# in range) 12]`
+- `ans/100_item_memory_1.17.1.litematic` (2421 blocks, 4 bots): **stall**, stalled, wrong 255 of 7866, stacks 0/0. Evidence: `state=stalled wrong=255 [observer <- air 89, powered_rail <- air 83, redstone_wall_torch <- air 22] left [place observer: ? 89, place powered_rail: ? 81]`
+- `ans/Compact Categorizer Barrel Barebones.litematic` (3473 blocks, 4 bots): **timeout**, below, wrong 1334 of 9234, stacks 6/137. Evidence: `state=below wrong=1334 [{"minecraft:air":3,"minecraft:obsidian":1,"minecraft:white_stained_glass":139,"m] left [place redstone_wall_torch: ? 183, place white_stained_glass: ? 143]`
+- `ans/Mechanists_DigSort_v6.litematic` (5120 blocks, 12 bots): **pit_left**, below, wrong 2346 of 30080, stacks 0/0. Evidence: `state=below wrong=2346 [{"minecraft:air":406,"minecraft:birch_wall_sign":4,"minecraft:soul_sand":1,"mine] left [parked: left by the pit 873, place gray_stained_glass: ? 441]`
+- `shulker-farm/shulker-farm-endonly.litematic` (5762 blocks, 12 bots): **timeout**, below, wrong 3675 of 28800, stacks 0/41. Evidence: `state=below wrong=3675 [{"minecraft:redstone_wall_torch":2,"minecraft:lever":9,"minecraft:air":154,"mine] left [place smooth_stone_slab: ? 1035, place scaffolding: ? 945]`
+- `ans/XianyuMIS_lite_v2.10.litematic` (7049 blocks, 12 bots): **unknown_item**, -, wrong - of -, stacks -. Evidence: `Unknown item 'minecraft:pale_oak_trapdoor' (the stock setup: rcon item replace)`
+- `ans/compact_bulk_1_28_mil_items_per_slice.litematic` (7127 blocks, 12 bots): **timeout**, below, wrong 1827 of 12495, stacks 50/304. Evidence: `state=below wrong=1827 [{"minecraft:observer":284,"minecraft:redstone_torch":55,"minecraft:redstone_bloc] left [place observer: ? 265, place repeater: ? 137]`
+- `ans/1.84_Mil_Smart_Restock_Bulk.litematic` (7266 blocks, 12 bots): **timeout**, below, wrong 3687 of 16200, stacks 18/340. Evidence: `state=below wrong=3687 [{"minecraft:observer":400,"minecraft:air":45,"minecraft:activator_rail":168,"min] left [place white_stained_glass: ? 496, place observer: ? 389]`
+- `iron-farm/iron-farm-34.litematic` (9350 blocks, 12 bots): **unreachable**, below, wrong 379 of 138240, stacks 0/0. Evidence: `state=below wrong=379 [air <- packed_mud 308, nether_portal <- air 42, smooth_stone <- air 9] left [parked: no stance (# in range) 23, parked: no way to the stance #,#,# (no plan (nodes, # cells from #,#,#, closes 8]`
+- `word-eater/1.18_14m_Debris_Worldeater_276w.litematic` (14401 blocks, 12 bots): **timeout**, below, wrong 4240 of 241860, stacks 0/0. Evidence: `state=below wrong=4240 [{"minecraft:air":605,"minecraft:yellow_concrete":256,"minecraft:piston":380,"min] left [place slime_block: ? 532, place redstone_block: ? 367]`
+- `ans/曼波mis_v2.4.3_XianyuMISv2.4.3.litematic` (15485 blocks, 12 bots): **unknown_item**, -, wrong - of -, stacks -. Evidence: `Unknown item 'minecraft:pale_oak_trapdoor' (the stock setup: rcon item replace)`
+- `word-eater/1.18_14m_Debris_Worldeater_530w.litematic` (27759 blocks, 12 bots): **timeout**, below, wrong 22495 of 466320, stacks 0/0. Evidence: `state=below wrong=22495 [{"minecraft:yellow_concrete":1886,"minecraft:air":98,"minecraft:piston":3780,"mi] left [place slime_block: ? 5431, place piston: ? 2522]`
+- `ans/Temp_Storage.litematic` (280355 blocks, 12 bots): **timeout**, below, wrong 272737 of 1616220, stacks 0/580. Evidence: `state=below wrong=272737 [{"minecraft:air":169,"minecraft:gray_concrete":66071,"minecraft:redstone_wall_to] left [place gray_concrete: ? 66057, place activator_rail: ? 50659]`
