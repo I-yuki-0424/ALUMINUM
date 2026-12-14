@@ -238,6 +238,32 @@ pub struct Lockstep {
     pub counts: Counts,
     /// phase timers (None: off, no clock read)
     pub prof: Option<Prof>,
+    /// (TASK-099 unit workers) threads that run the bots' passes of one round side by side ([`workers_from_env`]; 1 = the serial loop)
+    pub workers: usize,
+}
+
+/// (TASK-099 unit workers, docs/proposed/sim-real/unit-099-workers.md) `AIPBOT_WORKERS`: how many threads run the bots' passes of one
+/// lockstep round. Unset, empty, 0 or 1 = 1: the serial loop, byte-identical to the loop before the unit. N > 1 runs the passes of a round
+/// on N scoped threads and closes the bots that leave in bot order; the crew's shared job is then read and written in whatever order the
+/// threads reach its locks, so a run with N > 1 is NOT repeatable and not equal to the serial run (the unit page says what differs).
+/// `auto` = min(cores - 1, bots / 4), decided per round from the bots present.
+pub fn workers_from_env() -> usize {
+    match std::env::var("AIPBOT_WORKERS").ok().as_deref().map(str::trim) {
+        Some("auto") => 0,
+        Some(v) => v.parse::<usize>().unwrap_or(1).max(1),
+        None => 1,
+    }
+}
+
+/// Threads for `bots` bots under `workers` (0 = auto).
+fn workers_for(workers: usize, bots: usize) -> usize {
+    let n = if workers == 0 {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        cores.saturating_sub(1).min(bots / 4)
+    } else {
+        workers
+    };
+    n.clamp(1, bots.max(1))
 }
 
 impl Lockstep {
@@ -253,6 +279,7 @@ impl Lockstep {
             inbox: None,
             counts: Counts::default(),
             prof: None,
+            workers: workers_from_env(),
         }
     }
     /// A scheduler for the service whose bots this loop drives (`Host::add` hands them over; they join at the next tick).
@@ -340,6 +367,13 @@ impl Lockstep {
 
     fn passes(&mut self) {
         let lat = self.front.lat_on();
+        // (unit workers) the parallel round: not with unit lat's thinking times (they hold packets in the front per pass) nor with the
+        // phase timers (one clock per loop)
+        let w = workers_for(self.workers, self.slots.len());
+        if w > 1 && !lat && self.prof.is_none() {
+            self.passes_par(w);
+            return;
+        }
         let (now, node_ns) = (self.counts.ticks, self.front.prof.node_ns);
         let mut i = 0;
         while i < self.slots.len() {
@@ -381,6 +415,55 @@ impl Lockstep {
                 continue;
             }
             i += 1;
+        }
+    }
+
+    /// (unit workers) one round's passes on `w` scoped threads: each thread takes the next bot not yet passed (so a bot with a long claim
+    /// does not hold up a fixed share), with its own counters; the bots that leave are closed afterwards in bot order.
+    fn passes_par(&mut self, w: usize) {
+        let clocks = self.clocks;
+        let n = self.slots.len();
+        let next = Mutex::new(self.slots.iter_mut().enumerate());
+        let mut done = vec![false; n];
+        let parts: Vec<(Counts, Vec<usize>)> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..w)
+                .map(|_| {
+                    let (next, clocks) = (&next, &clocks);
+                    sc.spawn(move || {
+                        let mut c = Counts::default();
+                        let mut left = Vec::new();
+                        loop {
+                            let it = next.lock().unwrap_or_else(|e| e.into_inner()).next();
+                            let Some((i, s)) = it else { break };
+                            if Lockstep::pass(s, clocks, &mut c, None) {
+                                left.push(i);
+                            }
+                        }
+                        (c, left)
+                    })
+                })
+                .collect();
+            hs.into_iter()
+                .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        });
+        for (c, left) in parts {
+            self.counts.passes += c.passes;
+            self.counts.bot_steps += c.bot_steps;
+            for i in left {
+                done[i] = true;
+            }
+        }
+        let mut i = n;
+        let mut gone = Vec::new();
+        while i > 0 {
+            i -= 1;
+            if done[i] {
+                gone.push(self.slots.remove(i));
+            }
+        }
+        for mut s in gone.into_iter().rev() {
+            s.bot.close();
         }
     }
 
@@ -559,7 +642,7 @@ pub fn run(a: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("aipbot sim run: {e}\nusage: aipbot sim run --regions DIR [--spawn x,y,z] [--seed S] [--r R] [--capture F] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash] [--prof] [--cmd LINE]...");
+            eprintln!("aipbot sim run: {e}\nusage: aipbot sim run --regions DIR [--spawn x,y,z] [--seed S] [--r R] [--capture F] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash] [--prof] [--workers N] [--cmd LINE]...");
             2
         }
     }
@@ -572,6 +655,7 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
         (1usize, 1200u64, Mode::Idle, Pace::Max, false);
     let mut lines: Vec<String> = Vec::new();
     let mut prof = false;
+    let mut workers: Option<usize> = None;
     let mut i = 0;
     while i < rest.len() {
         let v = rest.get(i + 1).map(String::as_str).unwrap_or("");
@@ -584,6 +668,14 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
                     .ok_or("--bots 1..200")?
             }
             "--ticks" => ticks = v.parse().map_err(|_| "--ticks: a number")?,
+            "--workers" => {
+                workers = Some(
+                    v.parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=64).contains(n))
+                        .ok_or("--workers 1..64")?,
+                )
+            }
             "--cmd" => lines.push(v.to_string()),
             "--mode" => {
                 mode = match v {
@@ -626,6 +718,9 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
     shared.worlds.set_clocks(ls.clocks);
     ls.front.hash = hash;
     ls.prof = prof.then(Prof::default);
+    if let Some(w) = workers {
+        ls.workers = w;
+    }
     let load_s = t_load.elapsed().as_secs_f64();
     let (rss_loaded, cpu_loaded) = usage();
     // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
@@ -1327,6 +1422,18 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert!(WorldOpts::parse(&a).is_err());
+    }
+
+    #[test]
+    fn workers_auto_and_bounds() {
+        // (unit workers) never more threads than bots, at least one; auto leaves a core to the server and gives each thread 4 bots
+        assert_eq!(workers_for(1, 24), 1);
+        assert_eq!(workers_for(4, 24), 4);
+        assert_eq!(workers_for(8, 3), 3);
+        assert_eq!(workers_for(4, 0), 1);
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        assert_eq!(workers_for(0, 24), (cores.saturating_sub(1)).min(6).max(1));
+        assert_eq!(workers_for(0, 2), 1);
     }
 
     #[test]
