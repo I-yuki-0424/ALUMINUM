@@ -20,36 +20,55 @@ The owner asked (point 3) whether the place where parallel work becomes serial i
 - **Pairing:** both arms of a pair ran at the same time on the VPS. Tags `u099p10` (W=1) and `u099p1w` (W=4); the tag only names the run.
 - **Commit:** 90457491.
 
-| bots | arm | `[det]` | placed | wall s | host cpu s | speed (game/wall) |
+Whole run (`speed` as msbench prints it: game / wall over the run, startup included):
+
+| bots | arm | `[det]` | placed | wall s | host cpu s | run speed |
 | --- | --- | --- | --- | --- | --- | --- |
-| 24 | W=1 | final `b18610a17cef50da`, identical to the pre-unit commit cdc5db31 (all 7 lines) | 2039 | 701 | 681.8 | 1.28 |
+| 24 | W=1 | final `b18610a17cef50da`; all 7 lines equal the unit's first commit cdc5db31 (serial loop before the `turn` refactor) | 2039 | 701 | 681.8 | 1.28 |
 | 24 | W=4 | differs from t=2400 on | 1790 | 682 | 724.8 | 1.32 |
 | 48 | W=1 | `t=2400 692b7e5fb7e6ba10` ... | 3198 | 708 | 686.0 | 1.27 |
 | 48 | W=4 | differs from t=2400 on | 1858 | 633 | 685.4 | 1.42 |
 
+Steady window (unit-host-cpu's definition: from the first `[host] sim` sample past 480 game s to the last one):
+
+| bots | arm | game s | wall s per game s | host cpu s per game s | steady speed |
+| --- | --- | --- | --- | --- | --- |
+| 24 | W=1 (cdc5db31) | 518-895 | 1.114 | 1.101 | 0.90 |
+| 24 | W=1 (90457491) | 511-921 | 1.176 | 1.161 | 0.85 |
+| 24 | W=4 | 524-897 | 1.129 | 1.211 | 0.89 |
+| 48 | W=1 | 519-893 | 1.126 | 1.111 | 0.89 |
+| 48 | W=4 | 533-912 | 0.958 | 1.064 | 1.04 |
+
 ### Reading
 
 1. **Determinism: not reached.**
-   - W=1 and W=4 part at the first `[det]` line (t=2400) at both crew sizes.
-   - The serial path itself is exact: the W=1 arm equals the commit before the unit on all 7 lines.
-2. **Wall time per game second:**
-   - 24 bots: -3 % (0.75 -> 0.73 s per game s).
-   - 48 bots: -11 % (0.76 -> 0.68).
-   - Host cpu stays about one core (cpu s ≈ wall s) with 4 threads: the threads mostly wait.
-3. **Output falls with threads:** 48 bots place 42 % fewer blocks (1858 vs 3198), 24 bots 12 % fewer. Running the passes in parallel is not just reordered; it is worse. That alone keeps the default at 1.
-4. **Speed at 24 bots is already >= 1.0 on the serial loop** (1.28 here). This differs from unit-scale's earlier 12-bot ceiling: it comes from the phase-1 caches (t7) and this run's host.
+   - W=1 and W=4 part at the first `[det]` line (t=2400) at both crew sizes. Placing has not begun by then (a 5-minute run places 0 blocks), so the survey and supply phase already diverge.
+   - The serial path is exact. The W=1 arm equals the unit's first commit on all 7 lines, and that commit's serial loop is the one main had.
+2. **Wall time per game second: no measurable gain.**
+   - Two serial 24-bot runs of the same behaviour differ by 5 % (1.114 vs 1.176 s per game s): the host carries other agents' load.
+   - 24 bots, W=4: 1.129, inside that spread.
+   - 48 bots, W=4: 0.958 vs 1.126. But it placed 42 % fewer blocks, so it did less work and is not a like-for-like comparison.
+   - Host cpu stays about one core with 4 threads (cpu ≈ wall): the threads mostly wait.
+3. **Output falls with threads.** 48 bots place 42 % fewer blocks (1858 vs 3198), 24 bots 12 % fewer (1790 vs 2039). Running the passes in parallel is not just a different order; it builds less. That alone keeps the default at 1.
+4. **Speed at 24 bots: 0.85-0.90 steady on the serial loop, so the >= 1.0 target is not met.** The gap is 10-15 %, measured with the arms of a pair running at the same time on the VPS.
 
 ### What differs between W=1 and W=N, exactly
 
-- **Shared state in thread order, not bot order.** Every bot's driver reads and writes the crew's shared state through mutexes: `BuildJob` (`Crew::job`, 239 lock sites in build/drive), `DriveShared`, the pool, the item watch, the snapshots, the block watch, box locks. With N threads, the order in which bots reach these locks is the OS scheduler's. Claims, reports and reservations are then made in a different order, so bots get different tasks.
-- **The shared world store** (`world/store.rs`): which bot becomes a column's primary tracker, and the section versions from the world's clock, follow poll order.
-- **Check-then-act across lock releases** (likely cause of the lost output; not traced): code that reads the job, releases it and later acts was safe when no other bot ran in between. Under threads it can act on stale state.
-- **Thread-local caches** (`skills/planner.rs`, `stack/router.rs`, `build/rails.rs`) see a bot on whichever thread takes it. `aipcore::prof` spans on worker threads are not counted.
-- **Unchanged:** the 4-bot command scenario (no shared job) gave identical streams in 3 of 3 runs.
+- **Checked: thread-locals and the deferred holds and closes are not the cause.**
+  - A probe ran the round on one fresh scoped thread per round, in bot order, with holds and closes applied after the round (`AIPBOT_WORKERS_PROBE`, temporary, not committed).
+  - 24 bots, 5 game minutes, run `simci-1215-0308-cba6c800-msbb24-u099pr`.
+  - It gave the serial run's `[det]` lines: t=2400 `2a2576e2e8682f83`, t=4800 `6708ffedcde9ab57`.
+  - So the thread-locals starting empty each round change nothing. These are the per-kit table caches (`skills/planner.rs`, `nav/plan.rs`, `stack/router.rs`), aipcore's search slots (`crew.rs`, `walk.rs`, `nav.rs`), and the scoped budget override (`build/rails.rs`).
+- **The cause is concurrency itself:** two or more bots' passes running at the same time.
+  - **Crew state (by reading, not traced):** every bot's driver reads and writes the crew's shared state through mutexes. That covers `BuildJob` (`Crew::job`, 239 lock sites in build/drive), `DriveShared`, the pool, the item watch, the snapshots, the block watch and the box locks. With N threads, the order in which bots reach them is the OS scheduler's. Claims, reports and reservations come in another order, so bots get other tasks.
+  - **World store (by reading, not traced):** which bot becomes a column's primary tracker, and the section versions from the world's clock, follow poll order.
+  - **Check-then-act (unverified; a guess at the lost output):** code that reads the job, releases the lock and later acts was safe when no other bot ran in between. Under threads it can act on stale state.
+- `aipcore::prof` spans on worker threads are not counted (`SIM_PROF` keeps the loop serial anyway).
+- **No difference without a shared job:** the 4-bot command scenario gave identical streams in 3 of 3 runs.
 
 ### Why the gain is small
 
-- A round ends when its slowest pass ends. The heavy passes (a claim's stance search, tens of ms) are rare: about 0.2 claims per tick at 32 bots (unit-host-cpu). Most rounds have one heavy bot and many light ones.
+- A round ends when its slowest pass ends. The heavy passes (a claim's stance search, tens of ms) are rare: about 0.2 claims per tick at 32 bots (unit-host-cpu, a tree before t7's caches; not re-measured here). Most rounds have one heavy bot and many light ones.
 - The light bots' work in parallel saves little. The round still waits for the heavy one, and the driver turns contend for the job's lock.
 - Threads are spawned per round (scoped). That overhead is small but not zero.
 
