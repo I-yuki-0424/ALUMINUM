@@ -987,34 +987,49 @@ pub fn pick_box_spot(dx: &Dx, c: Cell, digging: bool, only: Option<Cell>, far: b
     Picked::One(None)
 }
 
-/// `quarry(job, name, bot, mv, cancel)`: natural ground near the chest dug for temporary blocks (up to 96, 150 s).
+/// How far around the blueprint's box the quarry may dig (cells beyond the box's edge): the ring from `QUARRY_KEEP + 1` to `QUARRY_RING`.
+pub const QUARRY_RING: i32 = 8;
+/// The cells next to the box the quarry leaves alone (the crew's stances and walkways).
+pub const QUARRY_KEEP: i32 = 3;
+
+/// The cells the quarry may dig: a ring around the blueprint's box (`bx`, `sz`), outside its `QUARRY_KEEP` margin and inside `QUARRY_RING`,
+/// from 4 below to 4 above the box's floor. Never anything far from the site: the chest may stand anywhere (unit-099: the owner's chest was
+/// 75 blocks from the site and the quarry dug next to it).
+pub fn quarry_cells(bx: [i32; 3], sz: [i32; 3]) -> Vec<Cell> {
+    let (k, r) = (QUARRY_KEEP, QUARRY_RING);
+    let mut out = Vec::new();
+    for x in bx[0] - r..bx[0] + sz[0] + r {
+        for z in bx[2] - r..bx[2] + sz[2] + r {
+            let inner = x >= bx[0] - k && x < bx[0] + sz[0] + k && z >= bx[2] - k && z < bx[2] + sz[2] + k;
+            if inner {
+                continue;
+            }
+            for y in bx[1] - 4..=bx[1] + 4 {
+                out.push((x, y, z));
+            }
+        }
+    }
+    out
+}
+
+/// `quarry(job, name, bot, mv, cancel)`: natural ground next to the blueprint's site dug for temporary blocks (up to 96, 150 s).
+/// (JS and the port before unit-099 dug around the chest, which may stand far from the site.)
 pub async fn quarry(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -> usize {
-    let (b, c) = {
+    let (bx, sz) = {
         let job = dx.crew.job();
-        let c = dx.crew.ds().sites.first().map(|s| (s.x, s.y, s.z));
-        ((job.t.bx, job.t.size), c)
+        (job.t.bx, job.t.size)
     };
-    let c = c.unwrap_or_else(|| B::feet(&dx.io.bot()));
-    let ((bx, sz), _) = (b, ());
-    let off = move |x: i32, z: i32| {
-        x < bx[0] - 3 || x > bx[0] + sz[0] + 2 || z < bx[2] - 3 || z > bx[2] + sz[2] + 2
-    };
+    let p = B::feet(&dx.io.bot());
+    let ring = quarry_cells(bx, sz);
     let cand: Vec<(Cell, f64)> = view_of(mv, |v| {
         let mut out = Vec::new();
-        for ddx in -14..=14 {
-            for ddz in -14..=14 {
-                for ddy in -3..=1 {
-                    let (x, y, z) = (c.0 + ddx, c.1 + ddy, c.2 + ddz);
-                    if !off(x, z) || ddx.abs() + ddz.abs() < 4 {
-                        continue;
-                    }
-                    let q = v.name(x, y, z);
-                    if !q.as_deref().is_some_and(pure::quarry_block) || !v.free(x, y + 1, z) {
-                        continue;
-                    }
-                    out.push(((x, y, z), js::hypot2(f64::from(ddx), f64::from(ddz))));
-                }
+        for (x, y, z) in ring {
+            let q = v.name(x, y, z);
+            if !q.as_deref().is_some_and(pure::quarry_block) || !v.free(x, y + 1, z) {
+                continue;
             }
+            let d = js::hypot2(f64::from(x - p.0), f64::from(z - p.2)) + f64::from((y - p.1).abs());
+            out.push(((x, y, z), d));
         }
         out
     });
@@ -1074,7 +1089,7 @@ pub async fn quarry(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -> usize 
     }
     dx.sleep(800.0, "other: drive sleep").await;
     dx.say(&format!(
-        "{}: dug {got} blocks of natural ground near the chest for temporary blocks (the chest has none)",
+        "{}: dug {got} blocks of natural ground next to the site for temporary blocks (the chests have none)",
         dx.name
     ));
     got
@@ -1142,4 +1157,28 @@ pub async fn bench(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -> bool {
 /// `job.sectorNeeds` etc. read through the job (for run.rs).
 pub fn job_of(dx: &Dx) -> std::sync::MutexGuard<'_, BuildJob> {
     dx.crew.job()
+}
+
+#[cfg(test)]
+mod unit099_tests {
+    use super::{quarry_cells, QUARRY_KEEP, QUARRY_RING};
+
+    /// unit-099 (2): the quarry digs only next to the blueprint's box (the owner's box at (312,68,235) size 45x23x46, chest 75 blocks
+    /// away at (302,73,354)), never inside the box's keep margin and never further than the ring.
+    #[test]
+    fn unit099_quarry_stays_next_to_the_site() {
+        let (bx, sz) = ([312, 68, 235], [45, 23, 46]);
+        let cells = quarry_cells(bx, sz);
+        assert!(!cells.is_empty());
+        let chest = (302, 73, 354);
+        for &(x, y, z) in &cells {
+            let dx = (bx[0] - x).max(x - (bx[0] + sz[0] - 1)).max(0);
+            let dz = (bx[2] - z).max(z - (bx[2] + sz[2] - 1)).max(0);
+            let d = dx.max(dz);
+            assert!(d > QUARRY_KEEP && d <= QUARRY_RING, "{x},{y},{z}: {d}");
+            assert!((y - bx[1]).abs() <= 4);
+        }
+        // nothing near the chest (it is 73 blocks past the box's far side)
+        assert!(cells.iter().all(|c| (c.2 - chest.2).abs() > 60));
+    }
 }

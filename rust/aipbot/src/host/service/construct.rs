@@ -273,15 +273,23 @@ impl super::Service {
                 }
             }
         }
-        if super::lock(&self.constructs).jobs.iter().any(|j| {
+        // a bot of a running construct job is refused whether its drive is live or not yet given back (after a restart the job is
+        // running with no drives until its bots come online: unit-099, the owner's second job j3 for the same blueprint and bot)
+        if let Some(j) = super::lock(&self.constructs).jobs.iter().find(|j| {
             j.state == "running"
-                && j.bots
+                && (j
+                    .bots
                     .iter()
                     .any(|b| b.ended.is_none() && spec.bots.contains(&b.name))
+                    || j.members.iter().any(|m| spec.bots.contains(m))
+                    || same_placement(&j.spec, spec))
         }) {
             return Err(Error::new(
                 "conflict",
-                "a bot is in a running construct job",
+                format!(
+                    "a bot is in running construct job {} (or it builds this placement)",
+                    j.id
+                ),
             ));
         }
         let t = target_of(&self.cfg.data, spec)?;
@@ -379,6 +387,7 @@ impl super::Service {
             let mut g = super::lock(&self.inner);
             let mut r = super::lock(&self.constructs);
             let jl = r.lines.clone();
+            let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
             for jb in r.jobs.iter_mut().filter(|j| j.state == "running") {
                 let Some((_, s)) = sites.iter().find(|(id, _)| *id == jb.id) else {
                     continue;
@@ -388,9 +397,19 @@ impl super::Service {
                         continue;
                     }
                     let Some(rec) = g.bots.get(n) else { continue };
-                    if rec.state != "online" || rec.job.str() != Some(jb.id.as_str()) {
+                    if rec.state != "online" {
                         continue;
                     }
+                    // a member whose record came back without a job (the roster is not saved with it) goes back to its first running job,
+                    // as long as it is idle; else the job stays running with no drive and the operator makes a second one (unit-099)
+                    let free = rec.job.is_null()
+                        && rec.script.is_none()
+                        && !rec.cmd.as_ref().is_some_and(|c| c.status == "running")
+                        && !taken.contains(n);
+                    if rec.job.str() != Some(jb.id.as_str()) && !free {
+                        continue;
+                    }
+                    taken.insert(n.clone());
                     let ctl = Arc::as_ptr(&rec.ctl) as usize;
                     if jb
                         .bots
@@ -436,13 +455,6 @@ impl super::Service {
             let portals = t.portals.len();
             let (crew, slot) = self.crew_for(t, id);
             let was = jj.get("state").str().unwrap_or("");
-            let state = if was == "finished" || was == "cancelled" {
-                was
-            } else if was == "running" && resume {
-                "running"
-            } else {
-                "paused"
-            };
             let members: Vec<String> = jj
                 .get("bots")
                 .items()
@@ -453,6 +465,29 @@ impl super::Service {
                         .map(str::to_string)
                 })
                 .collect();
+            // a second unfinished job of the same placement with a bot of an earlier one (made before the duplicate check of unit-099)
+            // comes back cancelled: one bot, one blueprint, one job
+            let dup = (was == "running" || was == "paused")
+                && spec_of(spec).is_ok_and(|cs| {
+                    super::lock(&self.constructs).jobs.iter().any(|o| {
+                        (o.state == "running" || o.state == "paused")
+                            && same_placement(&o.spec, &cs)
+                            && o.members.iter().any(|m| members.contains(m))
+                    })
+                });
+            let state = if was == "finished" || was == "cancelled" {
+                was
+            } else if dup {
+                self.note(
+                    "warn",
+                    &format!("job {id}: a duplicate of an earlier job of this placement and bot, restored cancelled"),
+                );
+                "cancelled"
+            } else if was == "running" && resume {
+                "running"
+            } else {
+                "paused"
+            };
             let jb = CJob {
                 id: id.to_string(),
                 name: jj.get("name").str().unwrap_or("litematic").to_string(),
@@ -1074,6 +1109,17 @@ pub fn saved(jb: &CJob) -> Json {
     ])
 }
 
+/// Whether a job's stored spec builds the same file at the same placement and dimension as `cs` (unit-099: one job per placement).
+pub fn same_placement(spec: &Json, cs: &ConstructSpec) -> bool {
+    spec_of(spec).is_ok_and(|o| {
+        o.file == cs.file
+            && o.pos == cs.pos
+            && o.rotation == cs.rotation
+            && o.mirror == cs.mirror
+            && canon(o.dim.as_deref().unwrap_or("overworld")) == canon(cs.dim.as_deref().unwrap_or("overworld"))
+    })
+}
+
 /// A construct job's saved spec back as the arguments it was created with (state.json: file, placement {pos, rotation, mirror}, dim).
 pub fn spec_of(s: &Json) -> Result<ConstructSpec, Error> {
     let file = s.get("file").str().unwrap_or("");
@@ -1151,5 +1197,132 @@ mod line_cap_tests {
         assert!(c
             .pass("parked scaffold 1,1,1 (outside): no stance")
             .is_some());
+    }
+}
+
+#[cfg(test)]
+mod unit099_tests {
+    use super::super::proto::ConstructSpec;
+    use super::super::{lock, Config, Ctl, PerBot, Rec, Rules, Service, Snap};
+    use crate::proto::json::Json;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    const FILE: &str = "sm-test-ironfarm.litematic";
+
+    fn svc(tag: &str) -> (Arc<Service>, std::path::PathBuf) {
+        let d = std::env::temp_dir().join(format!("aipbot-u099-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("jobs")).expect("tmp dir");
+        let fx = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/litematic/easy-ironfarm-fixd.litematic");
+        std::fs::copy(fx, d.join("jobs").join(FILE)).expect("fixture");
+        let cfg = Config::from_args(&[
+            "--socket".into(),
+            d.join("h.sock").display().to_string(),
+            "--data".into(),
+            d.display().to_string(),
+            "--server".into(),
+            "127.0.0.1:1".into(),
+        ])
+        .expect("config");
+        (Service::new(cfg).expect("service"), d)
+    }
+
+    fn job(id: &str, created: f64) -> String {
+        format!(
+            r#"{{"id":"{id}","kind":"construct","name":"easy-ironfarm-lowcost","spec":{{"file":"{FILE}","placement":{{"pos":{{"x":334,"y":69,"z":260}},"rotation":"CLOCKWISE_180","mirror":"NONE"}},"dim":"overworld","origin":{{"x":312,"y":68,"z":235}}}},"state":"running","bots":["Work1"],"created":{created}}}"#
+        )
+    }
+
+    /// The bot as it comes back after a restart: online, its record without a job (the owner's state.json saved no roster).
+    fn online(s: &Service, name: &str) {
+        lock(&s.inner).bots.insert(
+            name.into(),
+            Rec {
+                name: name.into(),
+                state: "online",
+                job: Json::Null,
+                ctl: Ctl::new(name),
+                rules: Arc::new(Mutex::new(Arc::new(Rules::default()))),
+                cmd: None,
+                history: VecDeque::new(),
+                attempts: 0,
+                retry_at: None,
+                error: None,
+                since: 0.0,
+                snap: Snap::default(),
+                script: None,
+                per_bot: PerBot::default(),
+            },
+        );
+    }
+
+    fn spec() -> ConstructSpec {
+        ConstructSpec {
+            file: FILE.into(),
+            pos: [334, 69, 260],
+            rotation: "CLOCKWISE_180".into(),
+            mirror: "NONE".into(),
+            name: Some("easy-ironfarm-lowcost".into()),
+            bots: vec!["Work1".into()],
+            dim: Some("overworld".into()),
+        }
+    }
+
+    fn running(s: &Service) -> Vec<String> {
+        lock(&s.constructs)
+            .jobs
+            .iter()
+            .filter(|j| j.state == "running")
+            .map(|j| j.id.clone())
+            .collect()
+    }
+
+    /// unit-099 (3): after a restart the one job comes back and its bot goes back to it; a second create for the same bot or placement is
+    /// refused; a state.json that already holds the duplicate (the owner's j2 + j3) restores one running job.
+    #[test]
+    fn unit099_restarted_build_keeps_one_job() {
+        // the owner's case: j2 running, restart, no drive (the record came back without a job), a second create made j3
+        let (s, d) = svc("one");
+        let st = format!(r#"{{"settings":{{}},"seq":2,"sites":[],"placed":[],"temps":[],"bots":[],"jobs":[{}]}}"#, job("j2", 1.0));
+        std::fs::write(d.join("state.json"), st).expect("state");
+        s.restore().expect("restore");
+        assert_eq!(running(&s), vec!["j2".to_string()]);
+        online(&s, "Work1");
+        let e = s.create_construct(&spec()).expect_err("a second job for the same bot and placement");
+        assert_eq!(e.code, "conflict");
+        let mut other = spec();
+        other.bots = vec!["Work2".into()];
+        online(&s, "Work2");
+        assert!(s.create_construct(&other).is_err(), "the same placement twice");
+        // the bot comes online: it goes back to j2 (its drive given), still one job
+        s.construct_resume(&["Work1".to_string()]);
+        assert_eq!(lock(&s.inner).bots["Work1"].job.str(), Some("j2"));
+        {
+            let c = lock(&s.constructs);
+            let j2 = c.jobs.iter().find(|j| j.id == "j2").expect("j2");
+            assert!(j2.bots.iter().any(|b| b.name == "Work1" && b.ended.is_none()));
+            assert_eq!(c.jobs.len(), 1);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+
+        // a state.json that holds both (as the owner's does now): one running job after the restore
+        let (s, d) = svc("dup");
+        let st = format!(
+            r#"{{"settings":{{}},"seq":3,"sites":[],"placed":[],"temps":[],"bots":[],"jobs":[{},{}]}}"#,
+            job("j2", 1.0),
+            job("j3", 2.0)
+        );
+        std::fs::write(d.join("state.json"), st).expect("state");
+        s.restore().expect("restore");
+        assert_eq!(running(&s), vec!["j2".to_string()]);
+        let c = lock(&s.constructs);
+        assert_eq!(c.jobs.iter().find(|j| j.id == "j3").map(|j| j.state.as_str()), Some("cancelled"));
+        drop(c);
+        online(&s, "Work1");
+        s.construct_resume(&["Work1".to_string()]);
+        assert_eq!(lock(&s.inner).bots["Work1"].job.str(), Some("j2"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
