@@ -88,6 +88,11 @@ survey_one() {
   if [ "$blocks" -lt 500 ]; then bots=1; elif [ "$blocks" -lt 5000 ]; then bots=4; else bots=12; fi
   gmin=$(( blocks / (bots * 5) + 10 )); [ "$gmin" -le "${GMIN_MAX:-120}" ] || gmin=${GMIN_MAX:-120}
   cap=$(( gmin * 3 / 2 + 20 )); [ "$cap" -le "$CAP_MAX" ] || cap=$CAP_MAX
+  # a box of over a million cells: build_t.js's Target and judge outgrow node's default 2 GB heap (Temp_Storage, 1.6M cells: OOM before the first progress line),
+  # so its run gets NODE_HEAP=8192 MB and the container 8 GB more than msbench's default (BPS_HEAP=<MB> sets the heap for every run)
+  local vol heap=${BPS_HEAP:-} mem=; vol=0; [[ $box =~ ^[0-9]+x[0-9]+x[0-9]+$ ]] && vol=$(( ${box//x/*} ))
+  [ -z "$heap" ] && [ "${vol:-0}" -gt 1000000 ] && heap=8192
+  [ -n "$heap" ] && mem=$(( 4 + (bots + 3) / 4 + heap / 1024 ))g
   # (1)+(2) the Rust reader and the dry build
   timeout "$DRY_S" "$AIPBOT" sequence static "$f" --bots "$bots" --out "$R/plan.txt" > "$R/static.txt" 2>&1; local src=$?
   dry=-
@@ -106,13 +111,13 @@ survey_one() {
       # one PC start at a time, until it holds a slot (msbench-pc.sh ships the tree once per content: two shipping the same tree at once broke both)
       exec 7>"$OUT/pcstart.lock"; flock 7
       while [ "$(pgrep -fxc "bash $HERE/scripts/sim/msbench-pc.sh")" -ge "${PC_MAX:-3}" ]; do sleep 20; done
-      MSBENCH_ON=pc MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks GOAL_MIN=${BPS_GOAL:+$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
+      NODE_HEAP=$heap CI_MEM=$mem MSBENCH_ON=pc MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks GOAL_MIN=${BPS_GOAL:+$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
       local mp=$!; until grep -q ' min: \|result in' "$R/err.txt" 2>/dev/null || ! kill -0 $mp 2>/dev/null; do sleep 5; done
       flock -u 7; exec 7>&-
       wait $mp; rc=$?
       local pco; pco=$(sed -n 's/^msbench-pc: result in \([^ ]*\) (exit.*/\1/p' "$R/err.txt" | tail -1); [ -n "$pco" ] && [ -f "$pco/msbench-fixed.log" ] && rlog=$pco/msbench-fixed.log
     else
-      MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks GOAL_MIN=${BPS_GOAL:+$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
+      NODE_HEAP=$heap CI_MEM=$mem MS_LITEMATIC=$f MS_TAG=$TAG JUDGE=1 BOTS=$bots GAME_MIN=$gmin CAP=$cap CKPT=0 MS_TOOL_VOL=$blocks GOAL_MIN=${BPS_GOAL:+$gmin} "$HERE/scripts/sim/msbench.sh" > "$R/line.txt" 2> "$R/err.txt" 7>&- &
       local vp=$!; sleep 10; flock -u 7; exec 7>&-; wait $vp; rc=$?
       rlog=$(sed -n 's/^msbench: log \([^ ]*\) (wall.*/\1/p' "$R/err.txt" | tail -1)
     fi

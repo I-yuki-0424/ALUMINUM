@@ -188,6 +188,9 @@ async function main() {
     if (!C) throw new Error('no place for the chest');
     // materials: the blueprint's items plus the lighter and the buckets, in shulker boxes of 27 stacks, the boxes in a double chest (54 slots, a second double chest if needed)
     const items = new Map([...target.items].map(([k, n]) => [k, Math.ceil(n * 1.05)]));
+    // container stacks whose only components are a zero damage (Litematica's unused tools, `tag: {Damage: 0}`): the Rust target makes them goals
+    // (rust/aipbot/src/build/contents.rs plain_extra), the frozen JS Target skips them, so they are added to the stock here (bp-survey contents_wrong)
+    for (const [k, n] of plainTagged(placedBp)) items.set(k, (items.get(k) || 0) + Math.ceil(n * 1.05));
     if (target.portals.length) items.set('flint_and_steel', Math.max(items.get('flint_and_steel') || 0, 2 + Math.ceil(target.portals.length / 20)));
     // temporary blocks (pillars, bridges, supports, fluid fills): the first scaffold block the blueprint does not use (a blueprint with dirt in it left the crew without any)
     // (the test worlds: pumpkins, owner list 5 Small 4)
@@ -501,6 +504,22 @@ function snbtStack(c) {
     const nm = /"minecraft:custom_name": ?(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(c);
     const raw = nm ? (nm[1] !== undefined ? nm[1] : nm[2]).replace(/\\(.)/g, '$1') : null;
     return slot && id ? { slot: Number(slot[1]), item: id[1], count: n ? Number(n[1]) : 1, name: raw === null ? '' : nameText(raw) } : null;
+}
+/** The container stacks of `bp` whose components or tag hold only a zero damage or repair cost, by item (rust/aipbot/src/build/contents.rs plain_extra). */
+function plainTagged(bp) {
+    const out = new Map(), ZERO = new Set(['Damage', 'RepairCost', 'minecraft:damage', 'minecraft:repair_cost']);
+    for (const b of bp.blocks || []) {
+        if (!b.nbt) continue;
+        const be = b.nbt.type ? require('prismarine-nbt').simplify(b.nbt) : b.nbt, items = Array.isArray(be.Items) ? be.Items : [];
+        for (const it of items) {
+            if (!it || !it.id) continue;
+            const ex = it.components || it.tag, ks = ex && typeof ex === 'object' ? Object.keys(ex) : [];
+            if (!ks.length || !ks.every((k) => ZERO.has(k) && Number(ex[k]) === 0)) continue;
+            const item = String(it.id).replace(/^minecraft:/, ''), n = Number(it.count ?? it.Count ?? 1);
+            if (n > 0) out.set(item, (out.get(item) || 0) + n);
+        }
+    }
+    return out;
 }
 /** The blueprint survey's contents verdict (TASK-20261214-098): every stack the placed blueprint's block entities hold (renamed items included), against the server's `data get block`. */
 async function judgeStacks(srv, bp, M) {
