@@ -5,7 +5,7 @@
 # or disturbs the regression CI): the working tree of THIS checkout (committed or not: a snapshot commit of it, nothing is pushed and no branch is made) is fetched into the bench's own clone,
 # built there, and run in a container. No real server, no world of scripts/t26 is touched.
 # Env:
-#   MSBENCH_ON=pc runs the bench on the owner's PC instead (scripts/sim/msbench-pc.sh: ships the tree, builds and runs there, brings the line and the logs back; MS_LITEMATIC is the VPS path, copied to the PC)
+#   MSBENCH_ON=auto (default; pc | vps pin a host) runs the bench on the owner's PC when it answers, else here; on the PC (scripts/sim/msbench-pc.sh: ships the tree, builds and runs there, brings the line and the logs back; MS_LITEMATIC is the VPS path, copied to the PC)
 #   MS_LITEMATIC  REQUIRED  host path of the blueprint (a file of the owner's; NOT in the repository: the repository is public). It is copied to $OUTROOT/msbench/bp/main-<sha256 12>.litematic.
 #   BOTS=12       crew size (1..64; the real run: 12)
 #   GAME_MIN=30   game minutes the build runs (LIMIT_MIN; the survey and the first trips are part of it)
@@ -46,7 +46,8 @@ set -uo pipefail
 # the whole script is one function, called last: bash reads a script while it runs, so an edit of this file during a run (a second checkout, a new snapshot) cannot break a run that is going
 main() {
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-[ "${MSBENCH_ON:-}" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
+# MSBENCH_ON=auto (default since owner 2026-12-14) | pc | vps: auto = the PC when it answers (scripts/pc/host.sh), else the VPS; prints `[host] pc|vps (reason)`; msbench-pc.sh sets vps on the PC side
+. "$HERE/scripts/pc/host.sh"; pc_pick "${MSBENCH_ON:-auto}" || exit 2; [ "$PICK" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
 . "$HERE/scripts/env.sh"    # AIP_DATA: the VPS's /mnt/data/forgeaip-play, the PC's /root/aip/data
 [ -n "${MS_LITEMATIC:-}" ] || { echo "msbench: MS_LITEMATIC is not set: it must be the host path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
 [ -f "$MS_LITEMATIC" ] || { echo "msbench: MS_LITEMATIC=$MS_LITEMATIC is not a file" >&2; exit 2; }

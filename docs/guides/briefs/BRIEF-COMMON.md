@@ -14,8 +14,9 @@ operations and random draws included. You port vanilla Java code to Rust.
   serve/mod.rs, commands.rs) small: a hook line or a match arm, so parallel units merge cleanly. Do not reformat or reorder existing code.
 - Other units are being written in parallel on other branches. Do not port what belongs to another unit (your brief lists your scope);
   where you need it, leave a one-line `// UNIT <x>:` comment at the call site and move on.
-- Builds and tests run ONLY through scripts/pc/rust.sh (on the VPS at nice 10 since 2026-12-07; never RUST_ON=pc, the owner's PC is for the
-  owner's own work; never plain cargo outside the script): `scripts/pc/gate.sh FILTER MIN` (sends your
+- Builds and tests run ONLY through scripts/pc/rust.sh (the owner's PC by default since 2026-12-14, the owner's instruction; RUST_ON=auto falls back to the VPS at nice 10 only when the PC does
+  not answer, and prints `[host] pc|vps (reason)`; the PC takes RUST_JOBS=8 threads and a queue slot, exit 75 = busy: retry later, never raise the thread count, never kill processes there by pattern;
+  never plain cargo outside the script): `scripts/pc/gate.sh FILTER MIN` (sends your
   working tree; build without warnings, all tools/sim tests pass, >= MIN test names contain FILTER, rust/aipbot builds) and for anything
   else `DIRTY=1 scripts/pc/rust.sh run 'cd tools/sim && cargo +1.99.1 test --release -q NAME'`. A run takes several minutes: do not test
   every small piece; write a reasonably large batch of code, then build and test. Run them in the FOREGROUND with the Bash timeout 600000;
