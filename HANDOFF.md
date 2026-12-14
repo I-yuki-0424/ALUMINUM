@@ -1,5 +1,12 @@
 # HANDOFF: current session state (TASK-20261212-097, updated 2026-12-13 14:15 JST)
 
+## 2026-12-14 13:10 JST: START HERE (plan "survey every owner blueprint, sorter rule, builder speed toward 1,002/min"; main 90e4afa9)
+- **Blueprints:** 7 of the owner's 52 non-main-storage blueprints build exactly (redstone lines of 21-57 blocks); nothing of 100+ blocks, and no main-storage crop, is built correctly (`docs/proposed/build-order/unit-bp-survey.md`, `unit-bp-sizes.md`). Largest classes: unreachable (no stance), stall (rails/observers/bubble columns), timeout; renamed container items 0/316.
+- **Sorter rule:** `rust/aipbot/src/circuits/rules.rs` + builder and planner fill order (`build-order/unit-rule-sorter.md`).
+- **Where the time goes:** path search is 10 % of the host loop at 32 bots; driver 35 %, claim stance search 25 %, server tick 19 % (`sim-real/unit-host-cpu.md`). Bot time at 12 bots: walking + climbing 44.6 %, placing 27.6 %. Both waits of `unit-waits.md` lost and were reverted.
+- **Speed:** N* = 12, default old builder; dense-seed claim kept: 270 per game minute steady (290 late), 3.5-3.7x short of 1,002 (`sim-real/unit-scale.md`). The 300-minute run on 90e4afa9 stopped `state=below` at 15.5 game min, 1,583 placed, projected minute 1,434 (`sim-real/unit-loadcurve.md`, last section; resume id `1214-124757-b12` on the PC). **5-hour goal not met.**
+- Next: `docs/proposed/PLAN-20261212.md` section 9 and REMAINING-WORK A5.
+
 ## 2026-12-13 14:15 JST: START HERE (project renamed ALUMINUM; repo github.com/I-yuki-0424/ALUMINUM)
 Goal (owner 2026-12-12): main storage blueprint (369x57x369, 300,650 blocks) in 4 h with 50 bots = 25 blocks per bot-minute (crew size may be lowered to where
 load and speed balance); B2 acceptance = every T26 test >= 80 % and runs through; portable dev container; README; debug plan. Schedule: task `sch_5zfANAE18q9_Kpg1`,
