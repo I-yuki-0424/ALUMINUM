@@ -97,7 +97,9 @@ pub fn pit_stall_ms() -> f64 {
 }
 /// `SUPPLY_PAR = Math.max(1, Number(process.env.BUILD_SUPPLY_PAR || 2))` (NaN stays NaN, as Math.max)
 pub fn supply_par() -> f64 {
-    aipcore::jsmath::max(1.0, js::number_or(env("BUILD_SUPPLY_PAR").as_deref(), 2.0))
+    // (TASK-099) with the parallel supply a chest takes as many bots as stand round it without blocking each other (6 of its 8 cells)
+    let dflt = if crate::build::supply::spread_on() { 6.0 } else { 2.0 };
+    aipcore::jsmath::max(1.0, js::number_or(env("BUILD_SUPPLY_PAR").as_deref(), dflt))
 }
 /// `PEER = process.env.BUILD_PEER !== '0'`
 pub fn peer() -> bool {
@@ -149,6 +151,12 @@ impl Gate {
     pub fn delete(&mut self, n: &str) {
         self.inside.retain(|x| x != n);
         self.at.remove(n);
+    }
+    /// Bot `name`, `order` the bots waiting for chest `c` best first, gets a turn: fewer than `par` bots ahead of it and inside at `c`
+    /// (the turn is per chest: bots at other chests never count).
+    pub fn admits(&self, order: &[String], name: &str, c: Cell, par: f64) -> bool {
+        let idx = order.iter().position(|n| n == name).map_or(-1.0, |i| i as f64);
+        idx < par - self.inside_at(c).len() as f64
     }
     /// The bots inside at chest `c`.
     pub fn inside_at(&self, c: Cell) -> Vec<String> {
@@ -256,6 +264,8 @@ pub struct DriveShared {
     pub columns: Option<Vec<column::Column>>,
     pub column_by: Option<String>,
     pub column_fail: OrdMap<String, f64>,
+    /// (TASK-099, BUILD_SUPPLY_SPREAD) the stock index's reservations: one per bot on a supply leg, in the order they were made
+    pub reserved: Vec<pure::Reserve>,
 }
 
 /// The bot made progress now (drive.js `job.progressAt[name] = Date.now()`).
