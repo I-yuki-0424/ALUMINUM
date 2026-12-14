@@ -1272,6 +1272,10 @@ fn fix_opts(fx: Option<&crate::build::task::Fix>) -> ClickOpts {
 pub async fn pour(dx: &Dx, mv: &mut Mover<DriveHooks>, l: &Task) -> bool {
     let item = dx.crew.job().recipe(l).and_then(|r| r.item);
     let Some(item) = item else { return false };
+    // (TASK-099) only empty buckets carried: one is filled at a water source on the way
+    if item == "water_bucket" && !super::refill::water(dx, mv, (l.x, l.y, l.z)).await {
+        return false;
+    }
     if !mv.hold(&item).await {
         return false;
     }

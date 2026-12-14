@@ -429,6 +429,9 @@ pub fn needs_for(i: &NeedsIn<'_>, need: &Counts) -> Counts {
         if (i.stack_of)(it) == 1.0 {
             cap = jsmath::min(cap, 9.0);
         }
+        if let Some(b) = bucket_cap(it, i.have) {
+            cap = jsmath::min(cap, b + get_count(i.have, it));
+        }
         let want = cap - get_count(i.have, it);
         if want > 0.0 {
             set_count(&mut out, it, want);
@@ -465,6 +468,25 @@ pub fn needs_for(i: &NeedsIn<'_>, need: &Counts) -> Counts {
     out
 }
 
+/// (TASK-099) The most filled buckets of one kind a bot carries at once: each takes a slot of its own, and a trip that took a bucket per
+/// upcoming fluid cell filled the pack with them. Water is refilled on the way (an empty bucket at a water source), so a few are enough.
+pub const BUCKETS_MAX: f64 = 3.0;
+
+/// (TASK-099) For a filled bucket item: how many more of it the bot may take, carried empty buckets and the other filled kinds counted
+/// (None: not a bucket item, no cap). Per kind for buckets only: the bill of every other item is not capped (unit-limit-1.md).
+pub fn bucket_cap(it: &str, have: &Counts) -> Option<f64> {
+    if !(it.ends_with("_bucket") && it != "bucket") {
+        return None;
+    }
+    let held: f64 = have
+        .iter()
+        .filter(|(k, _)| k.as_str() == "bucket" || (k.ends_with("_bucket") && k.as_str() != it))
+        .map(|e| e.1)
+        .sum::<f64>()
+        + get_count(have, it);
+    Some(jsmath::max(0.0, BUCKETS_MAX - held))
+}
+
 /// The pack slots `count` of `it` fill when `have` of it are carried already (a partial stack tops up for free).
 fn bill_slots(count: f64, have: f64, stack: f64) -> f64 {
     (jsmath::max(0.0, count - have) / jsmath::max(stack, 1.0)).ceil()
@@ -490,6 +512,16 @@ pub fn pack_bill(
         }
         let (st, h) = (stack_of(&it), get_count(have, &it));
         let cur = get_count(&bill, &it);
+        // (TASK-099) filled buckets: at most BUCKETS_MAX carried, the rest of the bill goes on (it is not a full pack)
+        if let Some(b) = bucket_cap(&it, have) {
+            let m = jsmath::min(n, jsmath::max(0.0, b - cur));
+            if m > 0.0 && used + 1.0 <= slots {
+                let add = jsmath::min(m, slots - used);
+                used += add;
+                set_count(&mut bill, &it, cur + add);
+            }
+            continue;
+        }
         let cur_slots = bill_slots(cur, h, st);
         // the most of it the slots left hold: (slots left + its own) stacks, less what is carried
         let top = h + (slots - used + cur_slots) * jsmath::max(st, 1.0);
@@ -626,6 +658,8 @@ pub fn out_of_stock(i: &StockIn<'_>) -> Vec<String> {
             && !(get_count(i.ground, it) > 0.0)
             && !crate::build::supply::is_tool(it)
             && !out.contains(it)
+            // (TASK-099) water is refilled at a water source: an empty bucket in a chest or a pack keeps the water cells going
+            && !(it == "water_bucket" && (held.contains("bucket") || get_count(&packs, "bucket") > 0.0))
         {
             out.push(it.clone());
         }

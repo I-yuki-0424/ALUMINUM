@@ -147,7 +147,9 @@ impl BuildJob {
                     let tr = TaskRef::new(tk);
                     self.park(&tr, &format!("out of stock: {it}"));
                 } else {
-                    self.parked.set(tk.k.clone(), format!("missing_item {it}"));
+                    // (TASK-099) kept with its task, so that stock coming back brings it back (`stock`), not only the next survey
+                    let tr = TaskRef::new(tk);
+                    self.park(&tr, &format!("missing_item {it}"));
                 }
                 continue;
             }
@@ -1072,7 +1074,7 @@ impl BuildJob {
             if self
                 .parked
                 .get(&k)
-                .is_some_and(|w| w.starts_with("out of stock: "))
+                .is_some_and(|w| stock_park(w))
             {
                 continue;
             }
@@ -1160,7 +1162,7 @@ impl BuildJob {
             .collect();
         for (k, tr) in list {
             let why = self.parked.get(&k).cloned().unwrap_or_default();
-            if !(why.starts_with("out of stock: ") || why.starts_with("missing_item "))
+            if !stock_park(&why)
                 || self.has_task(&k)
             {
                 continue;
@@ -1299,7 +1301,7 @@ impl BuildJob {
                 if !self
                     .parked
                     .get(&k)
-                    .is_some_and(|w| w.starts_with("out of stock: "))
+                    .is_some_and(|w| stock_park(w))
                 {
                     self.unpark(&k, &tk);
                 }
@@ -1309,7 +1311,7 @@ impl BuildJob {
                 if !self
                     .parked
                     .get(&k)
-                    .is_some_and(|w| w.starts_with("out of stock: "))
+                    .is_some_and(|w| stock_park(w))
                 {
                     self.parked.delete(&k);
                 }
@@ -1707,4 +1709,10 @@ mod a2_tests {
         assert!(!repair_wanted("slime_block", "air", "slime_block"));
         assert!(moves_blocks("sticky_piston") && !moves_blocks("observer"));
     }
+}
+
+/// (TASK-099) A cell parked for want of its item (none in any chest, or never in the supply): it comes back when the stock does
+/// (`stock`), never by the revive timer or a quiet round, which would only park it again.
+pub(crate) fn stock_park(why: &str) -> bool {
+    why.starts_with("out of stock: ") || why.starts_with("missing_item ")
 }
