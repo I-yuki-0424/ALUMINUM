@@ -61,7 +61,26 @@ Over the whole run (game 160-675 s), host cpu per game second was 0.715 for A an
 
 ## Speed: 24 bots
 
-24BOTS
+These runs used `BOTS=24` with the other settings unchanged, on the VPS, one after the other. They were simci-1215-0019-241a1900-msbb24-u099t7a (A) and simci-1215-0038-e07e09ba-msbb24-u099t7b (B). B's commit e07e09ba adds only this page to 05c74872.
+
+**Identity:** every `[det] t=` line is equal (t=14400 `84ad1c24fb7c0ffa`). The final hash `2f2979d54dc782a7` (15,086 ticks) is equal. `placed=995` and `right` are equal, and so is the whole MSBENCH line apart from `wall_s` and `speed`.
+
+Window: game 480-720 s, in seconds per game second.
+
+| part | A (main) | B (this branch) | change |
+| --- | --- | --- | --- |
+| **host cpu** | **1.584** | **1.034** | **-35 %** |
+| `claimSeeds` (self) | 0.620 | 0.214 | -65 % |
+| `claim` (incl.) | 0.670 | 0.253 | -62 % |
+| `runTurns` self | 0.383 | 0.341 | -11 % |
+| `crewSearch` | 0.181 | 0.129 | -29 % |
+| server tick (load control) | 0.309 | 0.265 | -14 % |
+
+A ran on a busier VPS (load average 16 at its end, against 6 at B's end). Its server tick was 17 % slower, so part of the `runTurns` and `crewSearch` difference is load. Two measures correct for this:
+- Scaled by the server tick, host cpu falls by about 24 %.
+- The `claimSeeds` drop (-65 %) is far larger than the load difference.
+
+Over the whole run (game 160-720 s), host cpu per game second was 0.900 for A and 0.640 for B. The MSBENCH speed was 1.00 for A and 1.43 for B.
 
 ## How it was measured
 
