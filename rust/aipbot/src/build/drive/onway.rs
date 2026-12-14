@@ -9,7 +9,8 @@
 //! rotation the walk had (so the walk's own steering and its next movement packet are untouched); a held-item swap is undone the same tick.
 //! Nothing is recorded as done: the cell stays in the claim, and the stance's batch loop finds it built (`S::matches`, reported ok by the
 //! usual path) or, when the server did not take it, places it as before. Counters: `onwayClick`, `onwayTook`, `onwayMiss` in the job's stats.
-//! Off unless `BUILD_ONWAY=1` (the hook is not even armed then: main's behaviour, byte for byte).
+//! On by default since the simulated CI comparison of 2026-12-14 (unit-099-onway.md); `BUILD_ONWAY=0` turns it off (the hook is not even armed
+//! then: the old behaviour, byte for byte).
 
 use super::bot as B;
 use super::hooks::{Bw, DriveHooks};
@@ -25,10 +26,10 @@ use crate::proto::v767::{play_s, types};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-/// `BUILD_ONWAY=1`: placement on the way is on.
+/// Placement on the way is on unless `BUILD_ONWAY=0`.
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("BUILD_ONWAY").ok().as_deref() == Some("1"))
+    *ON.get_or_init(|| std::env::var("BUILD_ONWAY").ok().as_deref() != Some("0"))
 }
 
 /// Ray tests (`ways` calls) per tick at most: the host's CPU is the limit above 12 bots.

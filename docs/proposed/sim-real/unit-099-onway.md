@@ -1,7 +1,7 @@
 # Unit 099-onway: placing claimed cells on the way to the stance (TASK-20261214-099 t5, 2026-12-14)
 
 A bot of the default builder now places blocks while it walks or climbs to a claim's stance, without stopping or slowing the walk. The owner's words: "Ordinary players place blocks while moving; they rarely stop every time."
-Branch `u099-place-on-the-way`, code `eab31d8d`. Status: **on the whole blueprint the branch places 29 % more than main and no region falls more than 5 %; the switch stays off by default** (`BUILD_ONWAY=1` turns it on; see "Default").
+Branch `u099-place-on-the-way`, code `eab31d8d`. Status: **on the whole blueprint the branch places 29 % more than main and no region falls more than 5 %; the simulated CI gives the same verdict as main on all 11 tests, so the switch is ON by default** (`BUILD_ONWAY=0` turns it off; see "Default").
 
 ## What it does
 
@@ -76,11 +76,31 @@ R3 has the most misses per click (11 of 95). The cause of the small falls was no
 
 `DIRTY=1 RUST_ON=vps scripts/pc/rust.sh run 'cd rust/aipbot && cargo test --release -q build'`: rc 0. The largest group is 119 passed, 2 ignored (the two planner tests already `#[ignore]`d on main), and every other group passes.
 The PC attempt (`RUST_ON=pc`) produced no output for an hour and was stopped. `RUST_LOCK_WAIT` is not on this branch yet (t14).
+After the merge with main and with the switch on by default, `DIRTY=1 scripts/pc/rust.sh run 'cd rust/aipbot && cargo test --release -q build'` (auto host) gave rc 0. The largest group is 127 passed, 2 ignored, and every other group passes.
 
 ## Default
 
-The A/B wins, but the switch stays **off by default** for this unit. Turning it on changes the bots' packet streams, which changes the simulated CI's `[det]` hashes and the build tests' behaviour. The gate's "no test that passes on main may stop passing" has not been run with it on.
-Next step: run the simulated CI (`scripts/sim/ci.sh`) with `CI_ENV="BUILD_ONWAY=1"` on a stage ref. If nothing that passes on main fails, make `on()` default to true (`BUILD_ONWAY=0` would then turn it off).
+**On by default** (`onway::on()` is true unless `BUILD_ONWAY=0`), decided by the simulated CI on 2026-12-14. Both runs used test world 9, seed set fixed, Rust bot host:
+- **switch on**: `REF=origin/stage-u099-onway CI_ENV="BUILD_ONWAY=1" LABEL=onway-on scripts/sim/ci.sh`. This is the branch merged with main, `0b715ad8`, run `simci-1214-2257-0b715ad8-onway-on`.
+- **main**: `REF=origin/main LABEL=onway-main`, `241a1900`, run `simci-1214-2305-241a1900-onway-main`.
+
+| test | main | switch on | `[det]` |
+|---|---|---|---|
+| move_b | PASS 1/1 | PASS 1/1 | equal |
+| mine_b | PASS 1/1 | PASS 1/1 | equal |
+| tags | PASS 2/2 | PASS 2/2 | equal |
+| place_a | PASS 4/4 | PASS 4/4 | equal |
+| place_b | PASS 1/1 | PASS 1/1 | equal |
+| move_n | PASS 4/4 | PASS 4/4 | equal |
+| move_a | PASS 4/4 | PASS 4/4 | equal |
+| container_b | PASS 1/1 | PASS 1/1 | equal |
+| build_t | PASS 1/1, 0 wrong | PASS 1/1, 0 wrong | equal |
+| place_c | FAIL 0/1, 1,156 wrong | FAIL 0/1, 1,156 wrong | equal |
+| build_ci | FAIL 0/1 (timeout), 1,051 wrong | FAIL 0/1 (timeout), 974 wrong | differs |
+
+Both runs pass 9 of 11 tests, and no test that passes on main fails with the switch on.
+Only build_ci uses the builder's walk to a claim's stance, so it is the only test whose hash changes. In that run the bots made 54 clicks on the way; 53 took and 1 missed. The test still times out on both arms, but it ends with 77 fewer wrong cells.
+place_c and build_ci already fail on main; their causes are unrelated to this unit.
 
 ## Outside the brief's file list
 
