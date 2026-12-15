@@ -3,7 +3,7 @@
 `scripts/sim/msbench.sh` runs `build_t.js` on a superflat world of the Rust server with the owner's 369 x 57 x 369 main storage blueprint and prints ONE line: blocks placed per bot-minute of game time.
 **Since TASK-20261215-100 (2026-12-15, CLAUDE.md "Measurement validity")** `rate` and `steady` count cells the SERVER confirms (right at the end minus right at the start) and only a valid run has them
 (`valid=no`: `rate=none why=<reason>`, exit 5); `JUDGE` is on by default (`cells`); every rate below without `right_server=` is the **builder's own count**. `BENCH_MODE=place` measures without the
-material supply (it passes `BUILD_KIT=given`, which the host does not read yet) and is never compared with `supply`. Region `A1` (one arm, not in the default set) stands for the repetition.
+material supply (it passes `BUILD_KIT=given`, which only the sweep builder reads: the old one walks to the chests all the same) and is never compared with `supply`. Region `A1` (one arm, not in the default set) stands for the repetition.
 First line of the new kind (R1, 4 bots, 8 game minutes, VPS, judge under 1 s):
 `MSBENCH bots=4 game_min=8.0 placed=397 rate=12.75 steady=15.66 startup_s=96 state=done right_server=506 wrong_server=2612 right_start=98 judged_share=1.000 valid=yes mode=supply`
 (98 cells count as right before the first block: flowing water and piston heads, for which the judge accepts air; the rate takes them off).

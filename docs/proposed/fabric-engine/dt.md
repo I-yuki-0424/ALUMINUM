@@ -338,6 +338,9 @@ report-20261215-141400.json); the Rust server needed no change. A `move` entry o
 face's centre, `yaw` and `pitch` to the entry's; a use's look does not change the look of the entry's move packet. The hotbar is filled by a
 step `{"run": ["item replace entity dtp hotbar.0 with minecraft:stone 64"]}`. The results below are read from the real server's dumps.
 
+`n5_diodes_rim` was added on 2026-12-16 (report-20261216-022118.json, identical): comparators and repeaters on composters and a hopper stand when a block beside them is dug; the Rust server dropped
+them (fixed in sim.rs `pop_unsupported`). **Open, not in the catalogue:** when the block *under* a repeater is dug, the real server spawns the repeater's item before the dug block's, the Rust server after it.
+
 | scenario | what the real server did |
 |---|---|
 | n5_floor_run | a sprinting player lays 50 floor cells over a pit ahead of itself, up to 5 clicks a tick in a checkerboard: all placed |
