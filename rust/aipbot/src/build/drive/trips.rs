@@ -507,6 +507,34 @@ async fn supply_trip_in(
         let mut kr = keep_rubble(dx);
         supply::drop_rubble(&dx.hands, &mut |n, c| kr.keep(n, c), 12.0).await;
     }
+    // a pack full of what the strokes left over holds nothing more: that goes into the chest, or every trip comes back empty
+    if dx.hands.free_slots() <= FETCH_SLACK && dx.crew.job().f.hold.is_some() {
+        let temp = dx.crew.job().temp_item.clone();
+        let mut names: Vec<String> = dx
+            .hands
+            .pack()
+            .iter()
+            .filter(|i| {
+                !supply::is_shulker(&i.name)
+                    && !crate::build::sweep::kit::own(&i.name, temp.as_deref())
+                    && !need.iter().any(|(n, _)| *n == i.name)
+            })
+            .map(|i| i.name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        let mut s = site_of(dx, sc);
+        let r = supply::deposit(&dx.hands, &mut s, &names).await;
+        site_back(dx, &s);
+        let r = r?;
+        dx.say(&format!(
+            "{name}: the pack is full: puts {} back at {},{},{}",
+            super::work::head(&pure::counts_str(&r), 160),
+            sc.0,
+            sc.1,
+            sc.2
+        ));
+    }
     let wants = needs_for(dx, &trip_bill(dx, need));
     {
         let found: Vec<DepotBox> = {
