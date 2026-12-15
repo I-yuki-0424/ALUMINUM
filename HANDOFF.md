@@ -1,6 +1,6 @@
-# HANDOFF: current session state (TASK-20261214-099, updated 2026-12-16)
+# HANDOFF: current session state (TASK-20261215-100, updated 2026-12-16)
 
-## 2026-12-16: START HERE (TASK-20261215-100, sweep builder on the whole main storage; `docs/proposed/build-order/unit-sweep.md`)
+## 2026-12-16: START HERE (TASK-20261215-100, jobd plan p1215-1343, PRs 116-128, main c6ae27b1: sweep builder on the whole main storage; `docs/proposed/build-order/unit-sweep.md`)
 - **Speed, whole blueprint, items from the chests, 30 game min, `valid=yes`, server-judged new right cells per crew game minute:** old builder 12 bots **138**; sweep builder 12 bots **522** (3.8x), 24 bots
   **643**. 1,002 (5 hours) is **not reached**; projected 9.0 h (12 bots) and 6.5 h (24 bots), without the 45,725 cells outside the strokes, whose speed is not measured.
 - **Real server (one run, 4 bots, part of A1, valid):** 383.8 new right cells per crew game minute against 404.8 on the Rust server (-5.2 %); two strokes looped on the real server only (`unit-sweep.md` "Real server").
@@ -9,6 +9,9 @@
 - **Tried once each, not decided:** boxes at the site's edge (8,303 new right against 15,665) and one shelf in the middle of the site (10,242, disturbed by about 1,000 failed walks); both taken out.
 - **Next:** the way to the lanes (45 of 121 stroke runs at 12 bots ended `NoWay`, mostly to lanes high up; no access column per arm yet); fewer and shorter trips; a rule that sends small mixed blueprints to the old builder (measure sizes between 2,000 and 55,000 cells first), then the default; strokes that stop half way for want
   of an item (A1); natural terrain (the strokes ran on flat clear sites only). `scripts/bot/test.sh` and `validate.sh` were not run on this branch.
+- **Not gated:** the PRs were merged on GitHub, not through `main-stage`, and the gate's last verdict is for `0a264f9c` (12-13). So `scripts/bot/test.sh` and `validate.sh` have not judged any of PRs 116-128, while
+  `aip-deploy` follows main (hub and creative on `4b305c9f`, survival on `91ea4e94` at 08:00). Two changes reach the old builder and the Rust server: `state.rs` `decided`, `tools/sim/src/sim.rs` `pop_unsupported`.
+- **GitHub CI `node` is red since 2026-12-14, before this plan:** only `tests/test_blueprint_pure.js:93`; it expects the size limit to refuse a side of 1,004, and `a493c7c9` raised `MAX_SIDE` from 512 to 1024. Fix the test.
 
 ## 2026-12-15: earlier (TASK-20261214-099, jobd plan p1214-1746, PRs 101-114, main 97730dad)
 Owner instruction 2026-12-14: fix the survival Litematica build (unlisted Smooth_stone request, digging far from the site), build the rest when materials are short (buckets on demand),
