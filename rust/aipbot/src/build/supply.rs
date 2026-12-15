@@ -802,7 +802,7 @@ pub fn store_read(h: &Hands, site: &mut Site) {
 }
 
 /// The player slot `it.slot` of the pack as a slot of the open window (`win.inventoryStart + (it.slot - 9)`).
-fn win_slot(h: &Hands, pack_slot: usize) -> usize {
+pub fn win_slot(h: &Hands, pack_slot: usize) -> usize {
     let start =
         h.io.bot()
             .inv

@@ -103,6 +103,15 @@ pub fn allowed(cmd: &str) -> bool {
     }
 }
 
+/// The given kit's one command (kit_given.rs, sent with [`RconLink::command_if`]; not among the work env's forms, so nothing else can give
+/// items): `give <bot> minecraft:<item> <1..2304>`, at most a whole pack.
+pub fn give_allowed(cmd: &str) -> bool {
+    let w: Vec<&str> = cmd.split(' ').collect();
+    matches!(w.as_slice(), ["give", b, it, n]
+        if bot_name(b) && it.starts_with("minecraft:") && item_id(it)
+            && int(n) && n.parse::<u32>().is_ok_and(|n| (1..=2304).contains(&n)))
+}
+
 impl RconLink {
     /// The link to `host:port` with `password`; the thread connects on the first command.
     pub fn new(host: String, port: u16, password: String) -> RconLink {
@@ -215,6 +224,29 @@ mod tests {
             "",
         ] {
             assert!(!allowed(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn kit_give_is_one_closed_form_outside_the_work_envs_list() {
+        for ok in ["give Bd0a minecraft:stone 340", "give B_1 minecraft:bread 2304"] {
+            assert!(give_allowed(ok), "{ok}");
+            assert!(!allowed(ok), "{ok}: not for the work env");
+        }
+        for bad in [
+            "give @a minecraft:stone 1",
+            "give Bd0a stone 1",
+            "give Bd0a other:stone 1",
+            "give Bd0a minecraft:stone",
+            "give Bd0a minecraft:stone 0",
+            "give Bd0a minecraft:stone -1",
+            "give Bd0a minecraft:stone 2305",
+            "give Bd0a minecraft:stone[damage=1] 1",
+            "give Bd0a minecraft:stone 1\nop Bd0a",
+            "give Bd0a minecraft:stone 1 1",
+            "op Bd0a",
+        ] {
+            assert!(!give_allowed(bad), "{bad:?}");
         }
     }
 
