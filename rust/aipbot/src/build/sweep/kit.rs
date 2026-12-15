@@ -744,6 +744,8 @@ pub struct Shelf {
     pub depot: supply::Depot,
     pub lo: [i32; 3],
     pub hi: [i32; 3],
+    /// the middle and the half width of ground inside the site that the build leaves free: the crew's boxes stand there, not at the chests
+    pub yard: Option<([i32; 3], i32)>,
 }
 
 /// The survival supply of one bot over the crew's stock.
@@ -780,29 +782,9 @@ fn way(a: [i32; 3], b: [i32; 3]) -> i32 {
     (a[0] - b[0]).abs() + (a[2] - b[2]).abs()
 }
 
-/// How far apart the crew's shelves along an edge of the site are, how far outside it, and how much nearer than the chests one has to be.
+/// How near the crew's shelf inside the site a box has to stand to belong to it, and how much further than that the chests have to be.
 const BASE_STEP: i32 = 48;
-const BASE_OUT: i32 = 8;
 const BASE_GAIN: i32 = 40;
-
-/// Where the boxes for work at `to` are set down: beside the edge of the site nearest to it. None: the chests (the nearest at `chest`) are
-/// about as near.
-fn base(s: &Shelf, chest: [i32; 3], to: [i32; 3]) -> Option<[i32; 3]> {
-    let mid = |k: usize| {
-        let v = (to[k] - s.lo[k]).div_euclid(BASE_STEP) * BASE_STEP + BASE_STEP / 2 + s.lo[k];
-        v.clamp(s.lo[k], s.hi[k].max(s.lo[k]))
-    };
-    let (x, y, z) = (mid(0), chest[1], mid(2));
-    let all = [
-        [s.lo[0] - BASE_OUT, y, z],
-        [s.hi[0] + BASE_OUT, y, z],
-        [x, y, s.lo[2] - BASE_OUT],
-        [x, y, s.hi[2] + BASE_OUT],
-    ];
-    all.into_iter()
-        .min_by_key(|c| way(*c, to))
-        .filter(|c| way(*c, to) + BASE_GAIN < way(chest, to))
-}
 
 fn count_boxes(h: &Hands) -> usize {
     h.pack().iter().filter(|i| is_shulker(&i.name)).count()
@@ -897,8 +879,10 @@ fn shelf_cell(
     let (p, v) = (b.hands.pos(), b.mover.view());
     let who = others(b.hands);
     let mut l: Vec<(i32, [i32; 3])> = Vec::new();
-    for dx in -SHELF..=SHELF {
-        for dz in -SHELF..=SHELF {
+    let yard = s.yard.filter(|y| y.0 == at);
+    let r = yard.map_or(SHELF, |y| y.1.min(SHELF));
+    for dx in -r..=r {
+        for dz in -r..=r {
             let c = [at[0] + dx, at[1], at[2] + dz];
             if c[2].rem_euclid(3) != 1 && c[0].rem_euclid(8) != 7 {
                 let d = (f64::from(c[0]) + 0.5 - p[0]).abs() + (f64::from(c[2]) + 0.5 - p[2]).abs();
@@ -911,7 +895,7 @@ fn shelf_cell(
         // the aisle beside it: where a bot stands to take from it
         let aisle = c[2] + if c[2].rem_euclid(3) == 0 { 1 } else { -1 };
         let site = |k: usize| c[k] >= s.lo[k] - 2 && c[k] <= s.hi[k] + 2;
-        !(site(0) && site(2))
+        (yard.is_some() || !(site(0) && site(2)))
             && !taken.contains(c)
             && !(-2..=3).any(|x| (-2..=2).any(|z| chests.contains(&[c[0] - x, c[1], c[2] - z])))
             && v.stands(c[0], c[1] - 1, c[2])
@@ -1352,9 +1336,12 @@ impl Boxes {
             let p = h.pos().map(|v| v.floor() as i32);
             let k = lk(&self.stock);
             let l = k.chests.iter().map(|c| c.at);
-            l.min_by_key(|c| way(*c, self.to.unwrap_or(p)))
+            l.min_by_key(|c| way(*c, s.yard.map(|y| y.0).or(self.to).unwrap_or(p)))
         };
-        let base = chest.zip(self.to).and_then(|(c, to)| base(s, c, to));
+        let base = s
+            .yard
+            .map(|y| y.0)
+            .filter(|y| chest.is_some_and(|c| way(c, *y) > BASE_GAIN));
         let size = |k: &str| supply::stack_of_bot(&h.io.bot(), k);
         // what the strokes before left over goes back first when its slots are needed
         {
@@ -1457,6 +1444,14 @@ impl Boxes {
             }
             if picks.is_empty() {
                 if h.date_now() - t0 < 2.0 * LENT_MS && lk(&self.stock).lent_out(&self.me, &miss) {
+                    // (there, not at the chests)
+                    if let Some(c) = base {
+                        let p = h.pos().map(|v| v.floor() as i32);
+                        if way(p, c) > BASE_STEP {
+                            let _ = go(b, c).await;
+                            t0 = h.date_now();
+                        }
+                    }
                     h.sleep(250.0, "wait: a box another bot sets down").await;
                     continue;
                 }
