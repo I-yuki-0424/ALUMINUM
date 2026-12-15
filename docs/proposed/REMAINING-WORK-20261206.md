@@ -52,7 +52,7 @@ Server completeness (C1..C9) and efficiency leftovers (E1..E3) hang on nothing a
 | A2 | Temporary blocks left, wrong cells not repaired, no clean finish | P1 | 2-4 days | A1 | A4, A5 |
 | A3 | Builds from the Rust console (start, resume after restart, structure library) | P1 | 2-3 days | none | A5, the owner's own use |
 | A4 | CI-build on a real Fabric 1.21.1 test world | P1 | 1-2 days | A1, A2, B1 | goal G |
-| A5 | Main storage build (5 h = 1,002 per game min; 270 reached on 2026-12-14, 3.7x short) | P1 | weeks | A1, A2, A3 | none |
+| A5 | Main storage build (5 h = 1,002 per game min; sweep builder, opt-in, 2026-12-16: 522 at 12 bots, 643 at 24, 1.6x short) | P1 | weeks | A1, A2, A3 | none |
 | B1 | T26 suite for the Rust bots on main | P1 | 1 day machine + 0.5 day reading | none | A4, B2, B4, F2 |
 | B2 | Bring the T26 rates to the required values | P1 | 3-10 days (unknown until B1) | B1 | A4 on natural terrain |
 | B3 | A real Fabric client on the Rust server; command parity rest | P2 | 2-4 days | none | people using the Rust server directly |
@@ -231,6 +231,14 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Scope and time:** weeks; needs a pace of 27 blocks per bot per minute against about 8 measured.
 - **Priority:** P2 until A1 to A3 hold.
 - **Dependencies:** A1, A2, A3.
+
+**State 2026-12-16 (`build-order/unit-sweep.md`).** The sweep builder (`BUILD_SWEEP=1`) puts 522 (12 bots) and 643 (24 bots) new right cells per game minute on the whole blueprint with supply, the old
+builder 138 (12 bots); server-judged, valid, 30 minutes, one run each. Open, in this order:
+1. Trips to the chests take 62 % of the crew's time (walking 150 to 500 blocks).
+2. The default is off because `build_ci` gets worse (919 to 1,078 wrong cells against 921): find by measurement which sizes go to the old builder.
+3. Strokes with more kinds than a pack holds stop half way and block those after them (A1 stalls after four minutes).
+4. 45,725 cells outside the strokes: floors missing 20,580, powered rails 6,281; the ordinary builder's speed on them is not measured.
+5. Natural terrain, a run to the end, and empty trips (counted, not printed) are not checked.
 
 **State 2026-12-14 (`PLAN-20261212.md` section 9).** Goal now 5 hours = 1,002 blocks per game minute for the crew.
 - Closed: N\* = 12 chosen and the default path kept (`sim-real/unit-scale.md`); sorter rule 1 (`build-order/unit-rule-sorter.md`); host profile, path search 10 % (`sim-real/unit-host-cpu.md`); the two waits measured and reverted (`build-order/unit-waits.md`); the blueprint survey and size ladders (`unit-bp-survey.md`, `unit-bp-sizes.md`); the 300-minute run (`sim-real/unit-loadcurve.md`, last section: `state=below` at 15.5 game min, projected minute 1,434).

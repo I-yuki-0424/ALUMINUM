@@ -7,6 +7,12 @@ Code: `rust/aipbot/src/build/sweep/kit.rs`, the given kit `rust/aipbot/src/host/
 Why: a pack of 36 stacks is 2,304 blocks, one or two minutes of sweeping; one box holds 1,728. In the old builder 82-89 % of the trips at 24 and 48 bots came back empty
 (`../sim-real/unit-099-result.md` section 2).
 
+## In a build job: the shelf (2026-12-16)
+
+A build job's bots do not carry most boxes off: they set them down once on a shelf beside the chests (`Shelf`, `shelf_trip`; the old builder's depot, so it finds them again and puts them away), and everybody takes
+loose stacks out of them. Only what does not fit loose (`split`) goes along in closed boxes, four stacks of the kind loose. Leftovers go back into a chest when their slots are needed.
+What follows describes the kit without a shelf (`Boxes.shelf` = None, the test below). Rates: `unit-sweep.md`.
+
 ## How it works
 
 - **`need(strokes)`**: per item, its clicks x the slices (length / period, a begun period counts whole), summed over the strokes, plus 2 %, rounded up once.
@@ -43,7 +49,6 @@ Each refill opened four boxes for about 1,360 blocks and took about 183 game tic
 
 ## Limits
 
-- `BUILD_KIT` has no effect yet: the executor has to pick the source with `kit::kind_of` and make the given one with `Given::of(svc)`, which checks the world (`Given::new` trusts its caller).
 - Whole boxes go to the first bot that asks. If a kind has fewer boxes than bots that need a lot of it, the later ones get a short list back until the rest is returned on a next trip.
 - The lane's end needs a free cell with a floor beside the bot, level with its feet; otherwise `refill` returns an error.
 - Not tried on the simulator: the return of empty boxes on a second trip, a full pack (stowing into the open box), a mixed box, a real server.

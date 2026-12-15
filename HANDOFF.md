@@ -1,6 +1,15 @@
-# HANDOFF: current session state (TASK-20261214-099, updated 2026-12-15)
+# HANDOFF: current session state (TASK-20261214-099, updated 2026-12-16)
 
-## 2026-12-15: START HERE (TASK-20261214-099, jobd plan p1214-1746, PRs 101-114, main 97730dad)
+## 2026-12-16: START HERE (TASK-20261215-100, sweep builder on the whole main storage; `docs/proposed/build-order/unit-sweep.md`)
+- **Speed, whole blueprint, items from the chests, 30 game min, `valid=yes`, server-judged new right cells per crew game minute:** old builder 12 bots **138**; sweep builder 12 bots **522** (3.8x), 24 bots
+  **643**. 1,002 (5 hours) is **not reached**; projected 9.0 h (12 bots) and 6.5 h (24 bots), without the 45,725 cells outside the strokes, whose speed is not measured.
+- **Default: off** (`BUILD_SWEEP=1` = on). `build_ci` gets worse with it: 919 to 1,078 wrong cells in 5 runs, main 921.
+- **Where the time goes (12 bots):** trips to the chests 62 %, way between strokes 20 %, the rest 12 %, running strokes 4 %.
+- **Lost, do not retry as is:** boxes at the site's edge (8,303 new right against 15,665) and one shelf in the middle of the site (10,242; not tried over more than 30 minutes).
+- **Next:** fewer and shorter trips; a rule that sends small mixed blueprints to the old builder (measure sizes between 2,000 and 55,000 cells first), then the default; strokes that stop half way for want
+  of an item (A1); natural terrain (the strokes ran on flat clear sites only). `scripts/bot/test.sh` and `validate.sh` were not run on this branch.
+
+## 2026-12-15: earlier (TASK-20261214-099, jobd plan p1214-1746, PRs 101-114, main 97730dad)
 Owner instruction 2026-12-14: fix the survival Litematica build (unlisted Smooth_stone request, digging far from the site), build the rest when materials are short (buckets on demand),
 the Pit keep column, the Tag page's My position, Pit that "keeps moving around the same spot"; speed up building (place while walking, path quality, chest waits, host load, memory).
 Result page: `docs/proposed/sim-real/unit-099-result.md` (before `c195a931` vs main `85b41534`, one real run on test world 6).
@@ -11,7 +20,7 @@ Result page: `docs/proposed/sim-real/unit-099-result.md` (before `c195a931` vs m
   two bots dug 8-9 blocks below ground in 18 min, two lost their kit to skeletons at night and never worked. Keep rank (`keepMin`, 0/10/40/60) is shown and saved for every pit; its effect was not observed.
 - **Build:** `item_of` asks only for listed or stocked items, the quarry is next to the box, skip-missing parks out-of-stock kinds, buckets capped at 3 (`unit-099-survival.md`, `unit-099-skip-missing.md`).
   NOT decided in the real run: the placing stage was never reached (36 game min of site clearing on natural terrain).
-- **Speed (builder's own count): no measurable gain.** Whole blueprint 12 bots 4,379 -> 4,421 (+1.0 %), 24 bots -6.1 %, 48 bots +2.3 %; R1..R6 1.00x; 201 per game minute at 12 bots = 5.0x short of 1,002.
+- **Old builder's switches** (their speeds are replaced by the section above):
   Defaults: placement on the way ON (`BUILD_ONWAY=0` off; +29 % on its own branch, +4 % on main, see result page 2.1), look-ahead ON (`BUILD_SMOOTH=0` off), parallel supply OFF
   (`BUILD_SUPPLY_SPREAD`, lost at 24 bots), worker rounds OFF (`AIPBOT_WORKERS=1`; not deterministic across worker counts, no wall gain), host caches on (identical `[det]`, unit-099-host-cache.md).
 - **Ops:** limits follow the crew (`scripts/t26/limits.sh BOTS`, standing worlds sized for 60 bots); heavy jobs spread over the VPS and the PC by free capacity (`scripts/pc/host.sh`, `--selftest`).
