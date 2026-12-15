@@ -306,7 +306,7 @@ pub struct Crew {
     /// `TB.only()`: the operator's only temporary blocks (test worlds), else empty
     pub temp_only: Vec<String>,
     pub log: Log,
-    /// the sweep builder of this build (BUILD_SWEEP=1, build/sweep/drive.rs); empty: the crew is this drive's alone
+    /// the sweep builder of this build (build/sweep/drive.rs; BUILD_SWEEP=0 = off); empty: the crew is this drive's alone
     pub sweep: std::sync::OnceLock<Arc<crate::build::sweep::drive::Sweep>>,
 }
 

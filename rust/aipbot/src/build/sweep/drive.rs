@@ -1,6 +1,6 @@
-//! The sweep builder inside a build job (BUILD_SWEEP=1): the plan made once off the game loop, the strokes run by the whole crew, the cells
+//! The sweep builder inside a build job (the default; BUILD_SWEEP=0 turns it off): the plan made once off the game loop, the strokes run by the whole crew, the cells
 //! outside them left to the ordinary builder. The ordinary drive (`build/drive/run.rs`) calls [`Sweep::turn`] once per round of its loop: a turn
-//! runs one stroke (true) or has nothing for this bot (false), and the drive goes on with what [`Hold`] lets it have. Without BUILD_SWEEP a
+//! runs one stroke (true) or has nothing for this bot (false), and the drive goes on with what [`Hold`] lets it have. With BUILD_SWEEP=0 a
 //! crew has no [`Sweep`] and the drive never asks. Overview: docs/proposed/build-order/unit-sweep.md.
 
 use super::crew::{Board, Take};
@@ -38,7 +38,6 @@ const AWAY_MS: f64 = 10000.0;
 /// A stroke to which no way was found is left alone this long, and goes to the rest after so many tries in so long (ms).
 const PARK_MS: f64 = 8000.0;
 const WAY_TRIES: u32 = 20;
-const WAY_AGAIN: u32 = 3;
 const WAY_MS: f64 = 240000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
@@ -47,62 +46,12 @@ const CLIMB: i32 = 64;
 
 /// Is the sweep builder chosen? BUILD_PLAN goes before it.
 pub fn selected() -> bool {
-    crate::build::line::selected().is_none() && std::env::var("BUILD_SWEEP").is_ok_and(|v| v == "1")
+    let v = std::env::var("BUILD_SWEEP").unwrap_or_default();
+    crate::build::line::selected().is_none() && on(&v)
 }
-
-/// Free ground in the site for the crew's boxes, as near to the ends of all strokes as there is: no cell of the target, no lane and no
-/// temporary block of the plan up to a bot's head over the ground `y` (world). Its middle and half width.
-fn yard_of(t: &Target, plan: &Plan, off: [i32; 3], y: i32) -> Option<([i32; 3], i32)> {
-    const TOP: i32 = 3;
-    let mut used: HashSet<(i32, i32)> = HashSet::new();
-    let mut put = |c: [i32; 3]| {
-        if (y - 1..=y + TOP).contains(&c[1]) {
-            used.insert((c[0], c[2]));
-        }
-    };
-    for (i, s) in t.t.iter().enumerate() {
-        if *s != 0 {
-            put(t.cell(i));
-        }
-    }
-    plan.temps
-        .iter()
-        .for_each(|c| put([0, 1, 2].map(|k| c[k] + off[k])));
-    let mut ends: Vec<[i32; 2]> = Vec::new();
-    for s in &plan.strokes {
-        for p in s.from.min(s.to) - 2..=s.from.max(s.to) + 2 {
-            let c = match s.axis {
-                Axis::X => [p, s.feet[0], s.feet[1]],
-                Axis::Z => [s.feet[1], s.feet[0], p],
-            };
-            let c = [0, 1, 2].map(|k| c[k] + off[k]);
-            put(c);
-            if p == s.from || p == s.to {
-                ends.push([c[0], c[2]]);
-            }
-        }
-    }
-    for r in [13, 9, 6] {
-        let mut best: Option<(i64, [i32; 3])> = None;
-        for x in (t.bx[0] + r..t.bx[0] + t.size[0] - r).step_by(4) {
-            for z in (t.bx[2] + r..t.bx[2] + t.size[2] - r).step_by(4) {
-                let far: i64 = ends
-                    .iter()
-                    .map(|e| i64::from((e[0] - x).abs() + (e[1] - z).abs()))
-                    .sum();
-                if best.is_none_or(|b| far < b.0)
-                    && !(-r - 1..=r + 1)
-                        .any(|a| (-r - 1..=r + 1).any(|b| used.contains(&(x + a, z + b))))
-                {
-                    best = Some((far, [x, y, z]));
-                }
-            }
-        }
-        if let Some((_, c)) = best {
-            return Some((c, r));
-        }
-    }
-    None
+/// On unless BUILD_SWEEP says otherwise (0, or anything that is not 1).
+fn on(v: &str) -> bool {
+    matches!(v, "" | "1")
 }
 
 // ---- what the strokes keep from the rest of the crew's work -------------------------------------------------------------------------------
@@ -121,8 +70,6 @@ pub struct Hold {
     /// (along x, y of the feet, cross coordinate) -> the strokes on that lane
     lanes: HashMap<(bool, i32, i32), Vec<u32>>,
     temps: HashSet<Cell>,
-    /// where the crew's open boxes stand in the site: nothing is taken away there meanwhile
-    yard: Option<([i32; 3], i32)>,
     /// plan temporary -> what hangs together with it, and per such group the strokes that stand on it: (stroke, y of the floor)
     group: HashMap<Cell, u32>,
     users: Vec<Vec<(u32, i32)>>,
@@ -155,7 +102,7 @@ fn cells_of(s: &Stroke) -> impl Iterator<Item = ([i32; 3], &Click)> {
 }
 
 impl Hold {
-    fn new(board: Arc<Board>, yard: Option<([i32; 3], i32)>) -> Hold {
+    fn new(board: Arc<Board>) -> Hold {
         let o = board.off;
         let w = |c: [i32; 3]| (c[0] + o[0], c[1] + o[1], c[2] + o[2]);
         let mut cells: HashMap<Cell, Vec<u32>> = HashMap::new();
@@ -192,7 +139,6 @@ impl Hold {
             }
         }
         Hold {
-            yard,
             temps,
             group,
             users,
@@ -310,14 +256,8 @@ impl Hold {
         match self.mode.load(SeqCst) {
             CLEARING => kind != Kind::Untemp && kind.stage() != Stage::Prepare,
             STROKES => {
-                let yard = self.yard.is_some_and(|(m, r)| {
-                    (c.0 - m[0]).abs() <= r + 1
-                        && (c.2 - m[2]).abs() <= r + 1
-                        && (m[1]..=m[1] + 1).contains(&c.1)
-                });
                 kind != Kind::Untemp
-                    && (yard
-                        || kind.stage() == Stage::Late
+                    && (kind.stage() == Stage::Late
                         || self.temps.contains(&c)
                         || self.open_cell(c)
                         || kind.stage() == Stage::Place && self.open_lane(c, -1, 2))
@@ -1048,16 +988,6 @@ impl Sweep {
         let temps: HashSet<[i32; 3]> = plan.temps.iter().copied().collect();
         let name = name_of(&plan, off);
         let board = Arc::new(Board::new(plan, off, Vec::new()));
-        let yard = {
-            let t = dx.crew.job().f.t.clone();
-            yard_of(&t, &board.plan, off, t.bx[1])
-        };
-        if let Some((c, r)) = yard {
-            dx.say(&format!(
-                "sweep: the crew's boxes may stand at {},{},{} (+-{r}) in the site",
-                c[0], c[1], c[2]
-            ));
-        }
         let cells = {
             let mut c: HashSet<[i32; 3]> = HashSet::new();
             for s in &board.plan.strokes {
@@ -1106,7 +1036,7 @@ impl Sweep {
                 dx.say("sweep: the saved progress is of another plan: from the start (what stands right is kept)");
             }
         }
-        let hold = Arc::new(Hold::new(board.clone(), yard));
+        let hold = Arc::new(Hold::new(board.clone()));
         st.plan = name;
         st.board = Some(board);
         st.hold = Some(hold.clone());
@@ -1318,9 +1248,7 @@ impl Sweep {
                         let e = st.noway.entry(i).or_insert((0, now, 0.0));
                         e.0 += 1;
                         e.2 = now + PARK_MS;
-                        // (back into a lane half done: what was built closes it for good)
                         e.0 >= WAY_TRIES && now - e.1 > WAY_MS
-                            || from != board.plan.strokes[i].from && e.0 >= WAY_AGAIN
                     };
                     if over {
                         board.give_up(i, w);
@@ -1517,7 +1445,6 @@ impl Sweep {
                     depot: dx.crew.depot.clone(),
                     lo: t.bx,
                     hi: [0, 1, 2].map(|k| t.bx[k] + t.size[k] - 1),
-                    yard: lk(&self.st).hold.as_ref().and_then(|h| h.yard),
                 });
                 Box::new(b)
             }
@@ -1772,18 +1699,7 @@ impl Sweep {
             })
             .collect();
         open.sort_unstable();
-        // what the crew comes to soon, for the one who brings boxes from the chests
-        if let Some(stock) = lk(&self.st).stock.clone() {
-            let near: Vec<&Stroke> = open
-                .iter()
-                .take(60)
-                .map(|e| &board.plan.strokes[e.1])
-                .collect();
-            let mut w = kit::wants(&near);
-            w.sort_by(|a, b| b.1.total_cmp(&a.1));
-            stock.lock().unwrap_or_else(|e| e.into_inner()).soon = w;
-        }
-        for (_, k) in open.into_iter().take(40) {
+        for (_, k) in open.into_iter().take(16) {
             out.push(board.plan.strokes[k].clone());
             let all: Vec<&Stroke> = out.iter().collect();
             let slots: f64 = {
@@ -1795,6 +1711,7 @@ impl Sweep {
             };
             if slots > room {
                 out.pop();
+                break;
             }
         }
         if let (Some(t), Some(k)) = (dx.crew.job().temp_item.clone(), first.clicks.first()) {
@@ -2016,6 +1933,12 @@ fn enough(s: &Stroke, have: &kit::Short) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sweep_is_on_unless_switched_off() {
+        assert!(on("") && on("1"));
+        assert!(!on("0") && !on("no"));
+    }
+
     /// Region A1, first run: strokes asked for `redstone_wire`, which is no item.
     #[test]
     fn strokes_ask_for_items_not_blocks() {
@@ -2049,7 +1972,7 @@ mod tests {
             [10, 60, 20],
             Vec::new(),
         ));
-        let h = Hold::new(b.clone(), None);
+        let h = Hold::new(b.clone());
         let used = |h: &Hold| (0..6).filter(|y| h.in_use((10, 60 + y, 21))).count();
         assert_eq!(used(&h), 6);
         b.give_up(0, "");

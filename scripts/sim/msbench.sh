@@ -18,7 +18,7 @@
 #   MS_PLAN=      the line executor (rust/aipbot/src/build/line, docs/proposed/build-order/unit-line.md): `auto` = the host runs the order planner on the job's .litematic
 #                 (aipbot sequence static, one area per bot; also with REGION: it plans the cropped file), or a host path of an AIPORDER file (copied to $OUTROOT/msbench/plans/);
 #                 unset = the old builder
-#   BUILD_SWEEP=1 the sweep builder in front of the old one (rust/aipbot/src/build/sweep/drive.rs, docs/proposed/build-order/unit-sweep.md); BUILD_KIT=boxes (default) | given: its items from the
+#   BUILD_SWEEP=1 (default; 0 = the old builder alone) the sweep builder in front of the old one (rust/aipbot/src/build/sweep/drive.rs, docs/proposed/build-order/unit-sweep.md); BUILD_KIT=boxes (default) | given: its items from the
 #                 chests or put into the pack (given = what BENCH_MODE=place sets). Both travel inside BENCH_ENV. BUILD_SWEEP_PLAN=<host path of an AIPSWEEP file> instead of the planner's plan
 #                 (copied to $OUTROOT/msbench/plans/; such a run stays on this host). Not together with MS_PLAN
 #   EARLY=1       early stop (EARLY=0: off): the run ends with state=stalled when `placed` has not changed for STALL_MIN=5 game minutes after its first placement, and with state=below
@@ -68,6 +68,7 @@ BENCH_MODE=$(sed -n 's/.* BENCH_MODE=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV ");
 # the sweep builder's switches travel the same way
 for k in BUILD_SWEEP BUILD_KIT; do case " $BENCH_ENV " in *" $k="*) ;; *) [ -z "${!k:-}" ] || BENCH_ENV="$BENCH_ENV $k=${!k}" ;; esac; done; export BENCH_ENV BENCH_MODE
 SWEEP=$(sed -n 's/.* BUILD_SWEEP=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV "); KITV=$(sed -n 's/.* BUILD_KIT=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV ")
+[ -n "$SWEEP" ] || { [ -n "${MS_PLAN:-}" ] && SWEEP=0 || SWEEP=1; }     # as the host decides it (sweep::selected): on unless BUILD_SWEEP=0; a plan of the line executor goes before it
 [[ $SWEEP =~ ^[01]?$ && $KITV =~ ^(boxes|given)?$ ]] || { echo "msbench: BUILD_SWEEP must be 0 or 1, BUILD_KIT boxes or given" >&2; exit 2; }
 [ "$BENCH_MODE" = place ] && [ "$KITV" = boxes ] && { echo "msbench: BENCH_MODE=place gives the kit: no BUILD_KIT=boxes" >&2; exit 2; }
 [ "$SWEEP" = 1 ] && [ -n "${MS_PLAN:-}" ] && { echo "msbench: MS_PLAN or BUILD_SWEEP=1, not both" >&2; exit 2; }
