@@ -9,6 +9,7 @@
 //! - [`fallguard`] (src/build/fallguard.js)
 //! - [`inputs`]: src/skills/body.js (one input frame per tick: keys, look, hotbar, Q / F, attack with the dig state machine, use with
 //!   placing and item use) and the mineflayer helpers it calls (swingArm, attack, useOn, activateItem, deactivateItem)
+//! - [`rush`]: not a port: the lane motor that runs and places several blocks per tick (TASK-20261215-100)
 //! - [`clock`]: src/transport/time_scale.js; [`conv`]: mineflayer's angle conversions; [`facts`]: what the body reads from the client
 //!
 //! Outgoing packets are the generated 767 types (`proto::v767::play_s::Packet`), in the order the JS writes them.
@@ -23,6 +24,7 @@ pub mod inputs;
 pub mod jsmath;
 pub mod overlay;
 pub mod physics;
+pub mod rush;
 
 pub use body::{Body, Clock, Out, Ticked};
 pub use clock::TimeScale;
