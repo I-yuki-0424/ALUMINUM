@@ -34,6 +34,20 @@ When cleaning worktrees, never remove one that a running jobd job uses (land job
   consoles with their bot hosts run from a release of main (not from a developer checkout), updated by the deploy timer; a world with a running
   job is updated when the job ends (at most 6 h later).
 
+## Measurement validity (owner 2026-12-15, binding)
+
+Owner: "Too many measurement results are overestimated or underestimated because of unrelated problems." A measurement counts only when its preconditions hold from start to end
+(`scripts/t26/validity.js`; the one check is `tests/test_t26_validity_pure.js`, whose sweep, msbench and compare cases need python3 and are skipped with a message without it):
+
+- **Before:** a test whose subject is not survival (build_t, mine_a, mine_b, pit_f, place_a, place_b) sets AND reads back peaceful, no mob spawning, no hostile mob left, fixed day, no weather,
+  keep inventory; then every bot online, alive, at its start, with its kit, and every tagged chest with its contents. One that did not take = exit 2. (The Rust server has no weather predicate: there the
+  command's own answer counts.) move_a, move_b, move_n have subject `survival`: Normal, a death IS the result.
+- **During:** a mob's kill, a lost tool, a disconnect, material the stock never had, a world edit by the harness, a host crash or a stall over 10 s, the wall cap or out of memory =
+  `[validity] INVALID <reason> bot=<name> at=<game min>` and **no rate**. A death by the thing under test (own pit, own lava; `OWN_CAUSES`, one table per test) is a FAIL and stays in the rate.
+- **Numbers come from the server:** msbench's `rate` and `steady` are cells the server's judge confirms; `placed` and every rate taken with `JUDGE=0` are the "builder's own count": say so when quoting one.
+- **Never compare** an invalid run, a run without a verdict, or `BENCH_MODE=place` with `supply` (`msbench-set.sh --compare` refuses). Sweeps leave invalid lines out and end `SWEEP-INCOMPLETE`: rerun
+  them (`RESUME=1`). A run by hand on a real server follows the same rule; a report names an INVALID result as such, with the reason.
+
 ## Where the work stands and what is open
 
 `docs/proposed/REMAINING-WORK-20261206.md` is the ordered list of everything still to do (overview, scope, priority, failures caused, dependencies per item).

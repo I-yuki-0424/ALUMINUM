@@ -3,6 +3,13 @@
 This page measures what the 13 merges of TASK-20261214-099 (PRs 101-113) changed in the simulated load curve, on natural terrain, in the pit reproduction and in one real-server run, and what is still missing to 1,002 blocks per game minute (300,650 blocks in 5 hours).
 **Short answer: only two owner fixes were shown to hold in the real run (one job after a restart, the Tag page's position); the build's other two fixes were not contradicted while the site was being cleared, but the placing stage never ran, so they are not decided; the pit keep rank is shown but its effect was not observed. The builder speed did not move: the whole blueprint at 12 bots places +1.0 % more than before, at 24 bots 6.1 % less, at 48 bots 2.3 % more. The unit page that claimed +29 % (placement on the way) reproduces on its own branch but not on merged main (+1.0 % whole blueprint, n = 1 per cell; the R1..R6 set shows 1.00x). The pit digs +67 % more on the forest reproduction, but in the real run half of the crew was out of work.**
 
+> **Read with the rule "Measurement validity" (CLAUDE.md, owner 2026-12-15, TASK-20261215-100), which this page predates:**
+> - **Every builder rate here (sections 2, 2.1, 3, 4.1, 7) is the builder's own count:** the runs had `JUDGE=0`, `placed` counts the builder's clicks, and no server confirmed the cells. They are not
+>   compared with rates taken since (`right_server`); `msbench-set.sh --compare` refuses them.
+> - **The real pit run (5.2) is INVALID:** Normal difficulty at night, two of four bots shot by skeletons in game minute 1-2, their kit lost, 18 minutes idle, and the host's loop stood still for 4.5 minutes. It says nothing about the pit.
+> - **The real build run (5.1) is INVALID as a measurement of speed or progress:** `/fill` by the harness during the run, a bot slain, the host stall. What it shows about the job list (one job after a restart) is a check, not a rate, and stands.
+> - The pit reproduction (4.2) has no validity verdict (its preconditions were not read back).
+
 ## 1. Method
 
 - **Arms.** Before = `c195a931` (main before the task) plus the movement-metric commits `32246007` and `f6e8c60d` (they only count; `[det]` equal) and the scripts of main (the bench clone's `origin` fix), in a throwaway worktree. After = main `85b41534` (all of PRs 101-113). Tags `u099base` / `u099new`.
@@ -11,7 +18,7 @@ This page measures what the 13 merges of TASK-20261214-099 (PRs 101-113) changed
 - **Hosts.** The owner's PC did not answer ssh for the first hour of this session, so the picker (`MSBENCH_ON` unset = auto) used the VPS alone; later runs went where the slot table had room. The host of each run is in the tables; speeds are compared only where both arms had the same host. Both arms of a pair ran concurrently with each other and with other runs of this page (bisect runs, pit sweeps, the real world): speeds are therefore lower than a quiet run's.
 - **Shares of bot time** are of the whole 30-minute run (bots x 1,800 s), start-up included (the first placement is at game second 480 in every run). "Crew steady per game minute" = steady blocks per bot-minute x bots (steady = after the first placement). `unit-scale.md`'s shares are over the steady window, so they are not the same numbers.
 
-## 2. The load curve: whole blueprint, 12 / 24 / 48 bots, 30 game minutes
+## 2. The load curve: whole blueprint, 12 / 24 / 48 bots, 30 game minutes (builder's own count, `JUDGE=0`)
 
 | bots | arm | host | placed | crew steady / game min | steady / bot-min | walk | climb | place | trip | idle | supply trips (empty) | temps / block | run speed (game min per wall min) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -28,7 +35,7 @@ This page measures what the 13 merges of TASK-20261214-099 (PRs 101-113) changed
 - **Host CPU and speed.** The host's CPU per game second (the `[host] simulated` line, `host_cpu_s` of the PC lines; 1,834 game s in each run): 12 bots on the VPS 0.592 -> 0.567 (-4 %), 48 bots on the PC 1.59 -> 1.55 (-3 %), 24 bots 0.83 after (no number for the VPS arm, other host). Wall speed at 12 bots on the VPS 1.61 -> 1.68 and at 48 bots on the PC 0.61 -> 0.63, both inside the noise of a loaded machine. The host-cache unit's -33 % host CPU (`unit-099-host-cache.md`, claimSeeds) is therefore not visible in a whole run here: the claim search is a small part of the host's time at these sizes, or the bench covers it with the server's own work.
 - **The "270 per game minute" of `unit-scale.md` (variant C) and the README is not what c195a931 gives.** The same bench on c195a931 places 4,379 with a crew steady of 199 per game minute; `unit-scale.md`'s C arm placed 5,955 (270). C was measured on main `1527fcef` plus the dense-seed claim; `1527fcef..c195a931` also holds the blueprint-fix merges (PRs 94-96: observers, pistons, fence gates, static order). So the loss of about 26 % at 12 bots came between that measurement and c195a931, not in this task. The commits in between (`1527fcef..c195a931`, among them PRs 94-96) were not bisected: which one costs it is not known.
 
-### 2.1 Where did the claimed +29 % of placement on the way go? (12 bots, whole blueprint, bisect by tree)
+### 2.1 Where did the claimed +29 % of placement on the way go? (12 bots, whole blueprint, bisect by tree; builder's own count)
 
 `unit-099-onway.md` measured +29.1 % (5,655 against 4,379). Merged main gives 4,421. Every row is a whole-blueprint 12-bot run of 30 game minutes with the same scripts; the trees are throwaway worktrees (merge reverted with `git revert -m 1`).
 
@@ -52,7 +59,7 @@ This page measures what the 13 merges of TASK-20261214-099 (PRs 101-113) changed
 - **n = 1 per cell.** Every whole-blueprint figure on this page (+1.0 %, -6.1 %, +2.3 %, the bisect rows) is one run of one deterministic trajectory: differences of a few percent are not shown to be more than which bots happened to claim which cell. The R1..R6 set (six regions, geometric mean 1.00x) is the sturdier evidence for "no gain".
 - The unit pages' separate measurements each held on their own branch (onway +29 %, look-ahead +2.7 % here); the merged result is +1.0 % over the base; the whole task is 6 % lower at 24 bots.
 
-## 3. R1..R6 x 12 bots, 30 game minutes (`scripts/sim/msbench-set.sh`, labels `u099base`, `u099new`)
+## 3. R1..R6 x 12 bots, 30 game minutes (`scripts/sim/msbench-set.sh`, labels `u099base`, `u099new`; builder's own count, `JUDGE=0`)
 
 | region | rate before | rate after | ratio | steady before | steady after | temps / block before | after |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -68,7 +75,7 @@ Rates are blocks placed per bot-minute. Hosts: the PC (slot waits made the wall 
 
 ## 4. Natural terrain (the t6 movement scenario) and the pit reproduction (t12)
 
-### 4.1 Natural terrain: `easy-ironfarm-lowcost` on seed 1910909542698516191, `BUILD_PIT=0`, 30 game minutes
+### 4.1 Natural terrain: `easy-ironfarm-lowcost` on seed 1910909542698516191, `BUILD_PIT=0`, 30 game minutes (builder's own count)
 
 | bots | arm | host | placed | cleared | walk s | climb s | `mv_waste` | `mv_ratio` | `mv_stopped` | breaks |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -109,6 +116,8 @@ The numbers equal `unit-099-pit.md`'s (its "before" was the pre-fix pit on the s
 
 ### 5.1 (a) Litematica build `easy-ironfarm-lowcost`, 2 bots, chest missing kinds, console restarted mid-build
 
+**INVALID as a measurement** (world edit by the harness: `/fill` after the start; Work2 slain; host stall 4.5 min): no rate and no statement on progress follows from it.
+
 Job `j1` (construct, bots Work1 and Work2, placement pos (-18,70,42), origin (-40,69,22), box 45 x 23 x 46 on a flat podzol forest at y 69-70, 1,263 cells, 18 kinds).
 
 | owner problem | verdict | evidence |
@@ -120,6 +129,8 @@ Job `j1` (construct, bots Work1 and Work2, placement pos (-18,70,42), origin (-4
 
 ### 5.2 (b) Pit over forest, about 64 x 64, 4 bots, no cobblestone in any chest
 
+**INVALID** (`death_mob` Pit3 and Pit4, shot by skeletons at game minute 1-2; `lost_tool`; `host_stall` 4.5 min; preconditions not met: Normal, night): the observations below are what was seen, not a result of the pit.
+
 Job `j2`: box x -100..-37, z -72..-9, top 72 (the highest block, trees included), bottom 42 (64 x 64 x 31), method expert, keep rank 40, 4 bots (Pit1-4) with an iron pickaxe x3, a shovel and bread each, no cobblestone given. The cobblestone slots of the one chest that held some were emptied first. It started at game tick 21,002 (night).
 
 - **No bot waited for cobblestone.** No `waiting for cobblestone`, no `short of an item`.
@@ -127,7 +138,7 @@ Job `j2`: box x -100..-37, z -72..-9, top 72 (the highest block, trees included)
 - **Two of the four bots were out of work, and the rest of the time is an owner problem again:**
   - Pit3 and Pit4 were **shot by skeletons at 18:42-18:43 (game minute 1-2 of the job)** while the host was spinning (5.5) and lost their kit. After the respawn Pit3 stood at the spawn (-0.5, 87, -6.6) for the rest of the run and logged `gave up its post c-3_-1 / c-4_-2: four units in a row failed on the way to it` 11 times, `cooling down after unreachable (try 4)`. Pit4 stood at (-40.5, 71, 31.6) on the build site and waited: `waiting for a pickaxe (to break mossy_cobblestone): give one in Inventory`; `replace-tool` found no usable pickaxe in the four tagged chests. Nobody gave them one, as an owner would have to.
   - The host's recovery of a dead bot's tools does not exist in this setup: only the operator's chest or `give`.
-- **Verdict (b): partly.** Two bots dug through about ten layers, no one circled for cobblestone; but half the crew was out for 18 minutes, and the host spun for the first 4.5 minutes (5.5). The 20-minute bar was passed in game time (tick 45,280 = 20.2 game minutes after the job start, 15.7 after the host restart).
+- **Verdict (b): INVALID, no verdict on the pit** (was: partly). Two bots dug through about ten layers, no one circled for cobblestone; but half the crew was out for 18 minutes, and the host spun for the first 4.5 minutes (5.5). The 20-minute bar was passed in game time (tick 45,280 = 20.2 game minutes after the job start, 15.7 after the host restart).
 
 ### 5.3 (c) The Pit page shows the keep rank, and the rank is applied
 
@@ -161,12 +172,12 @@ A plain client `ProbeUser` (mineflayer in its own container on the world's netwo
 | digging far from the site | the quarry ring is next to the box | **not contradicted**: no quarry line, positions inside the box margin, but the quarry only runs in the placing stage, which was not reached: not decided |
 | two jobs after a restart | `create_construct` refuses, `construct_resume` gives bots back | **holds**: one job after `docker restart` of host and console, a second create refused |
 | the build finishing the rest with the missing kinds parked | skip-missing | **not reached**: 0 cells placed in 36 minutes (the site clearing); parked kinds were right (`cobblestone`, `lava_bucket`) |
-| pit on forest circles and waits for cobblestone | canopy is no station, a rise with no block parks the unit | **partly**: repro +67 % dug (136 -> 227 per bot-minute), no cobblestone wait in the real run, two bots dug about 8-9 blocks below the ground in 18 minutes; two bots lost their kit at night and never worked, and the host spun 4.5 minutes |
+| pit on forest circles and waits for cobblestone | canopy is no station, a rise with no block parks the unit | **real run INVALID** (two bots shot by skeletons, kit lost; host stall): no verdict from it; repro +67 % dug (136 -> 227 per bot-minute), no cobblestone wait in the real run, two bots dug about 8-9 blocks below the ground in 18 minutes; two bots lost their kit at night and never worked, and the host spun 4.5 minutes |
 | Pit page keep rank ignored | the rank applies with or without a carried container | **shown and saved**, effect **not observed** (no toss, no deposit in 20 minutes) |
 | Tag page My position is wrong | the page picks the operator in its dimension | **holds** (API and pick logic, Overworld and Nether) |
-| the builder is slow | look-ahead, placement on the way, supply, caches, workers | **no measurable gain**: whole blueprint +1.0 % (12 bots), -6.1 % (24), +2.3 % (48); R1..R6 x 12 1.00x; natural terrain placed 0 both; walking + climbing share 34.1 % -> 32.4 % at 12 bots |
+| the builder is slow | look-ahead, placement on the way, supply, caches, workers | **no measurable gain** (builder's own count): whole blueprint +1.0 % (12 bots), -6.1 % (24), +2.3 % (48); R1..R6 x 12 1.00x; natural terrain placed 0 both; walking + climbing share 34.1 % -> 32.4 % at 12 bots |
 
-## 7. The remaining gap to 1,002 blocks per game minute
+## 7. The remaining gap to 1,002 blocks per game minute (builder's own count, `JUDGE=0`)
 
 | bots | crew steady per game minute (after) | short by | projected finish (game min, steady rate since the first placement) | run speed |
 | --- | --- | --- | --- | --- |

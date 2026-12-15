@@ -62,23 +62,26 @@ BOTS=12 GAME_MIN=30 CAP=25 scripts/sim/msbench.sh                               
 BOTS=12 GAME_MIN=30 REGION=138,0,138,233,56,233 scripts/sim/msbench.sh             # a 96 x 57 x 96 box of it
 ```
 
-It prints one line: `MSBENCH bots=.. placed=.. rate=.. steady=.. startup_s=.. temps_per_block=.. trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. speed=.. state=..`
-(`rate` counts the whole run, `steady` only what was placed after the first placement). It runs through `scripts/sim/ci.sh`, so it is **VPS-bound** (see PORTABLE.md,
+It prints one line: `MSBENCH bots=.. placed=.. right_server=.. valid=yes|no rate=.. steady=.. startup_s=.. temps_per_block=.. trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. speed=.. state=..`
+(`rate` = cells the server confirms per bot-minute over the whole run, `steady` = after the first placement; `placed` is the builder's own count. A run that something unrelated disturbed
+prints `valid=no rate=none why=..` and exits 5: CLAUDE.md "Measurement validity"). It runs through `scripts/sim/ci.sh`, so it is **VPS-bound** (see PORTABLE.md,
 "Files that follow this guide, and those that do not"). It also needs a main storage blueprint. Method and baselines are in `docs/proposed/sim-real/unit-msbench.md`.
 The blueprint-free builder regression test is the `build_ci` line of `scripts/ci/plan.txt` (`tests/fixtures/CI-build.litematic`, 1,908 cells). Whether `scripts/dev.sh sim build_ci` runs it is unverified.
 
 ## Status (measured on 2026-12-12 unless a date is given; every number has a file behind it or is marked)
 
+All builder rates in this table were taken with `JUDGE=0`: they are the **builder's own count**, not cells the server confirmed, and are not comparable with rates taken since 2026-12-15.
+
 | Item | Measure | Value | Where |
 | :-- | :-- | :-- | :-- |
-| Builder throughput, whole blueprint, Rust server, steady state | blocks per bot-minute, 1 / 12 / 50 bots | 16.0 / 4.1 / 4.1 (target 25) | the `steady=` column of `msbench.sh`; whole-run rates including start-up are in `unit-msbench.md`: 11.8 / 3.0 / 2.0 |
-| Builder, real server, 12 bots, whole blueprint | blocks per bot-minute | 0.66 (1,676 blocks in 211 minutes; the host was killed by the OOM killer at 3 GB) | `unit-msbench.md` |
+| Builder throughput, whole blueprint, Rust server, steady state | blocks per bot-minute (builder's own count), 1 / 12 / 50 bots | 16.0 / 4.1 / 4.1 (target 25) | the `steady=` column of `msbench.sh`; whole-run rates including start-up are in `unit-msbench.md`: 11.8 / 3.0 / 2.0 |
+| Builder, real server, 12 bots, whole blueprint | blocks per bot-minute (builder's own count) | 0.66 (1,676 blocks in 211 minutes; the host was killed by the OOM killer at 3 GB) | `unit-msbench.md` |
 | Where real bot time went (the run above, 12 bots) | share of counted bot time | supply trips 35 %, idle 29 %, walking 32 %, placing 0.9 % | design notes of 12-12, summarised in `PLAN-20261212.md` |
 | Static order planner | dry-build faults on a small CI blueprint packed with circuit components and the like (8 areas) | 58, not clean; rails are the main open class | `docs/proposed/build-order/unit-plan.md` |
 | Static order planner, main storage (64 areas) | plan time; dry build | plan 6.6 s; dry build not passed (a 12-area sample gave 15,474 raw faults, most of them rails) | same page |
 
 | T26 acceptance (owner 2026-12-12) | each test about 80 %, with a run that gets through to the end | mine_b reached it on 2026-12-13: 24/30 = 80 % on an equal-seed Rust-server sweep (was 23/30); the one real run is still to do | `PLAN-20261212.md` section 6, `docs/proposed/sim-real/unit-mineb-water.md` |
-| Builder after 2026-12-14, whole blueprint, 12 bots (the crew size the Rust server runs in real time) | crew blocks per game minute, steady | 201 on main `85b41534` and 199 on `c195a931` in 30-minute runs (the 270 of `unit-scale.md`'s variant C is not reproduced: measured before PRs 94-96); 1,002 are needed for 5 hours, so 5.0x short (24 bots 327, 48 bots 383 per minute, the latter below real time); the 300-minute run on main 90e4afa9 was stopped early at 15.5 game minutes (211 per minute so far), projected finish minute 1,434 | `docs/proposed/sim-real/unit-099-result.md`, `docs/proposed/sim-real/unit-scale.md`, `docs/proposed/sim-real/unit-loadcurve.md` |
+| Builder after 2026-12-14, whole blueprint, 12 bots (the crew size the Rust server runs in real time) | crew blocks per game minute, steady (builder's own count) | 201 on main `85b41534` and 199 on `c195a931` in 30-minute runs (the 270 of `unit-scale.md`'s variant C is not reproduced: measured before PRs 94-96); 1,002 are needed for 5 hours, so 5.0x short (24 bots 327, 48 bots 383 per minute, the latter below real time); the 300-minute run on main 90e4afa9 was stopped early at 15.5 game minutes (211 per minute so far), projected finish minute 1,434 | `docs/proposed/sim-real/unit-099-result.md`, `docs/proposed/sim-real/unit-scale.md`, `docs/proposed/sim-real/unit-loadcurve.md` |
 | Owner blueprints on the Rust server (2026-12-14) | built exactly | 8 of 52 after the fix units (redstone lines and one box loader, up to 57 blocks); nothing of 100 blocks or more; no main-storage crop (best: 0.7 % cells wrong at 16 wide, contents wrong) | `docs/proposed/build-order/unit-bp-survey.md`, `unit-bp-sizes.md` |
 | Where the host time goes, 32 bots (2026-12-14) | share of the game loop | path search 10 %, builder driver 35 %, claim stance search 25 %, server tick 19 % | `docs/proposed/sim-real/unit-host-cpu.md` |
 | Sorter rule (owner rule 1) | lower hopper filled before the filter | in the builder and the planner; 129 sorters in the main storage | `docs/proposed/build-order/unit-rule-sorter.md` |
