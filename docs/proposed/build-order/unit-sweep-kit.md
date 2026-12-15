@@ -38,10 +38,12 @@ and refill before each of three strokes; the server's pack counts are compared w
 SWEEP-KIT bots=2 trips=2 empty=0 refills=6 items_ok=yes
 ```
 
+Only the pack counts come from the server; `trips`, `empty` and `refills` are the kit's own counters. A trip is one fetch that walked, however many chests it opened.
 Each refill opened four boxes for about 1,360 blocks and took about 183 game ticks (9 s).
 
 ## Limits
 
+- `BUILD_KIT` has no effect yet: the executor has to pick the source with `kit::kind_of` and make the given one with `Given::of(svc)`, which checks the world (`Given::new` trusts its caller).
 - Whole boxes go to the first bot that asks. If a kind has fewer boxes than bots that need a lot of it, the later ones get a short list back until the rest is returned on a next trip.
 - The lane's end needs a free cell with a floor beside the bot, level with its feet; otherwise `refill` returns an error.
 - Not tried on the simulator: the return of empty boxes on a second trip, a full pack (stowing into the open box), a mixed box, a real server.
