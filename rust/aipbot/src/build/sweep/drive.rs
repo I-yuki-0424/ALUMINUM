@@ -347,6 +347,7 @@ fn make(
     let later: HashSet<[i32; 3]> = p.rest.iter().copied().collect();
     for s in &mut p.strokes {
         with_taps(t, s);
+        pulled_last(t, s);
     }
     for s in &p.strokes {
         if let Some(w) = fault(t, &p, &temps, &later, s) {
@@ -401,6 +402,37 @@ fn with_taps(t: &Target, s: &mut Stroke) {
                 s.states.len() - 1
             });
             k.state = i as u16;
+        }
+    }
+}
+
+/// A block with one cell of air between it and the face of a sticky piston is pulled away when that piston fires once, and what the stroke
+/// places beside it fires it (an observer's pulse: 4 ticks). Such a block comes some cells behind the body, when the slice is quiet again.
+fn pulled_last(t: &Target, s: &mut Stroke) {
+    const BEHIND: i16 = -2;
+    let all = s.clone();
+    for (n, k) in s.clicks.iter_mut().enumerate() {
+        let one = Stroke {
+            clicks: vec![all.clicks[n].clone()],
+            ..all.clone()
+        };
+        let pulled = cells_of(&one).any(|(c, _)| {
+            ["up", "down", "north", "south", "west", "east"]
+                .iter()
+                .any(|f| {
+                    let d = crate::build::mover::sight::vec_of(f);
+                    let at = |n: i32| {
+                        let v = [0, 1, 2].map(|a| c[a] + t.bx[a] - n * d[a]);
+                        t.at(v[0], v[1], v[2])
+                    };
+                    at(1).is_none_or(|w| S::is_air(S::bare(&w.name)))
+                        && at(2).is_some_and(|w| {
+                            S::bare(&w.name) == "sticky_piston" && w.prop("facing") == Some(f)
+                        })
+                })
+        });
+        if pulled {
+            k.lead = k.lead.min(BEHIND);
         }
     }
 }
@@ -1368,6 +1400,48 @@ mod tests {
         assert_eq!(s.items, ["redstone", "redstone_torch"]);
         let k: Vec<u8> = s.clicks.iter().map(|k| k.item).collect();
         assert_eq!(k, [0, 1, 1]);
+    }
+
+    /// Region A1, observers one cell too low: the sticky piston under them fired while the slice was built and pulled them down.
+    #[test]
+    fn what_a_piston_can_pull_comes_late() {
+        let st = |n: &str, p: &[(&str, &str)]| PState {
+            name: n.into(),
+            props: p.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect(),
+        };
+        let mut blocks = Vec::new();
+        for x in 0..6 {
+            for (y, s) in [(0, 1), (2, 2)] {
+                blocks.push(BpBlock {
+                    x,
+                    y,
+                    z: 0,
+                    s,
+                    nbt: None,
+                });
+            }
+        }
+        let bp = Blueprint {
+            size: [6, 4, 2],
+            palette: vec![
+                st("air", &[]),
+                st("sticky_piston", &[("facing", "up"), ("extended", "false")]),
+                st("observer", &[("facing", "south"), ("powered", "false")]),
+            ],
+            blocks,
+            entities: Vec::new(),
+            data_version: 0,
+            offset: None,
+        };
+        let t = Target::new(&bp, [10, 64, 20]).expect("target");
+        let mut p = text::read(
+            "AIPSWEEP 1\nsize 6 4 2\nbots 1\ntemp dirt\nstroke 1 0 0 X 1 0 5 1 1 0 1 ground 2 2 2 0\nitems sticky_piston observer\n\
+state sticky_piston facing=up\nstate observer facing=south\nclick 0 1 0 0 0 0 1 0.5 0 0.5 0 0 0 e\nclick 0 1 2 0 1 1 1 0.5 0 0.5 0 0 0 e\nend\n",
+        )
+        .expect("plan");
+        pulled_last(&t, &mut p.strokes[0]);
+        let l: Vec<i16> = p.strokes[0].clicks.iter().map(|k| k.lead).collect();
+        assert_eq!(l, [1, -2]);
     }
 
     #[test]

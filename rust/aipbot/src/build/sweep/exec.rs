@@ -52,8 +52,6 @@ const BACK_MIN: usize = 4;
 const BACK_PER: i32 = 8;
 /// Ticks a body waits for clicks that only wait for their head yaw or their stack before it goes on without them.
 const HOLD: u32 = 20;
-/// Cells of the search for the way to a lane.
-const NODES: f64 = 150000.0;
 /// Ticks in one place without a click going out before the stroke is given back.
 const STILL: u32 = 400;
 /// Ticks in the last cell without a click going out before what is left counts as missed (a change of head yaw takes one).
@@ -1035,6 +1033,65 @@ fn on_lane(bot: &Bot, s: &Stroke, off: [i32; 3], lo: i32, hi: i32) -> bool {
         && (lo..=hi).contains(&step)
 }
 
+/// Ground cells beside the box, on the side nearest to `to`, and the column of space from there to it.
+fn foot(to: [i32; 3], off: [i32; 3], size: [i32; 3]) -> (Vec<[i32; 3]>, [f64; 6]) {
+    let side = |a: usize| {
+        let (lo, hi) = (to[a] - off[a], off[a] + size[a] - 1 - to[a]);
+        if lo <= hi {
+            (lo, off[a] - 2, -1)
+        } else {
+            (hi, off[a] + size[a] + 1, 1)
+        }
+    };
+    let (x, z) = (side(0), side(2));
+    let (a, b, (_, edge, out)) = if x.0 <= z.0 { (0, 2, x) } else { (2, 0, z) };
+    let mut spots = Vec::new();
+    for far in 0..2 {
+        for k in [0, 1, -1, 2, -2, 3, -3] {
+            let mut c = [0, off[1], 0];
+            c[a] = edge + far * out;
+            c[b] = to[b] + k;
+            spots.push(c);
+        }
+    }
+    let mut bx = [0.0; 6];
+    for (i, (lo, hi)) in [
+        (a, (to[a].min(edge - 3), to[a].max(edge + 3))),
+        (b, (to[b] - 4, to[b] + 4)),
+        (1, (off[1] - 1, to[1] + 3)),
+    ] {
+        bx[i] = f64::from(lo);
+        bx[i + 3] = f64::from(hi);
+    }
+    (spots, bx)
+}
+
+/// The mover to one of `cells`; `bx`: the space its search stays in.
+async fn go<H: MoverHooks>(
+    mv: &mut Mover<H>,
+    to: [i32; 3],
+    cells: &[[i32; 3]],
+    bx: Option<[f64; 6]>,
+    cancel: &Cancel,
+) -> crate::build::mover::GotoResult {
+    let cells = cells.to_vec();
+    let mut g =
+        Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| cells.contains(&[x, y, z]));
+    let max_drop = Some(drop_of(&mv.io));
+    mv.goto(
+        to,
+        GotoOpts {
+            goal: Some(&mut *g),
+            cancel: cancel.clone(),
+            tries: 3,
+            bx,
+            max_drop,
+            ..GotoOpts::default()
+        },
+    )
+    .await
+}
+
 /// How deep a bot lets itself fall on the way to a lane (blocks): the strokes end high up, and a column down costs more than the hearts.
 fn drop_of(io: &Arc<Io>) -> f64 {
     match io.bot().session.state.health.unwrap_or(0.0) {
@@ -1099,26 +1156,20 @@ pub async fn run_stroke<H: MoverHooks>(
     if !near {
         let at = |st: i32| world(s.axis, off, s.from + st * dir, s.feet[0], s.feet[1]);
         let cells: Vec<[i32; 3]> = (lo..=hi).map(at).collect();
-        let mut g =
-            Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| cells.contains(&[x, y, z]));
         let to = at(if matches!((s.floor, step), (Floor::Own, 0)) {
             -1
         } else {
             step
         });
-        let r = mv
-            .goto(
-                to,
-                GotoOpts {
-                    goal: Some(&mut *g),
-                    cancel: cancel.clone(),
-                    tries: 3,
-                    max_nodes: NODES,
-                    max_drop: Some(drop_of(&io)),
-                    ..GotoOpts::default()
-                },
-            )
-            .await;
+        let mut r = go(mv, to, &cells, None, cancel).await;
+        // a tall climb is lost in the search of the whole site: to the ground beside the box first, then up in a narrow column
+        if !r.ok && !cancel.is_set() && r.why.as_deref().is_some_and(|w| w.contains("(nodes")) {
+            let (spots, bx) = foot(to, off, board.plan.size);
+            let below = go(mv, spots[0], &spots, None, cancel).await;
+            if below.ok && !cancel.is_set() {
+                r = go(mv, to, &cells, Some(bx), cancel).await;
+            }
+        }
         if cancel.is_set() {
             return ended(Stop::Cancelled);
         }
@@ -1242,5 +1293,24 @@ click 0 2 0 0 0 0 1 0.5 1 0.5 90 30 0 e\nclick 1 -1 0 0 1 1 1 0.5 1 0.5 90 30 0 
             assert_eq!(at, (c.step - lead).clamp(-1, 7));
         }
         assert_eq!(t.cells[0].touch, Some([106, 60, 200]));
+    }
+
+    /// The climb to a lane's end starts on the ground beside that end, whatever the axis, and its space holds both.
+    #[test]
+    fn the_climb_starts_beside_the_nearest_side() {
+        for (to, edge, a) in [
+            ([163, 80, 12], 166, 0),
+            ([60, 80, 22], 26, 2),
+            ([0, 70, 9], -2, 0),
+        ] {
+            let (spots, bx) = foot(to, [0, 60, 0], [165, 24, 25]);
+            assert_eq!(
+                (spots[0][a], spots[0][1], spots[0][2 - a]),
+                (edge, 60, to[2 - a])
+            );
+            for c in spots.iter().chain([&to]) {
+                assert!((0..3).all(|i| bx[i] <= f64::from(c[i]) && f64::from(c[i]) <= bx[i + 3]));
+            }
+        }
     }
 }
