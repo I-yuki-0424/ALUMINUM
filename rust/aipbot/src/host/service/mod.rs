@@ -18,6 +18,7 @@ pub mod clock;
 pub mod construct;
 mod go;
 mod inventory;
+pub mod kit_given;
 pub mod litematica;
 pub mod operator;
 pub mod pit;
@@ -233,6 +234,8 @@ pub struct Service {
     started: f64,
     /// the RCON link (`--rcon` with AIPBOT_RCON_PASSWORD set)
     rcon: Option<Arc<rcon_link::RconLink>>,
+    /// the game server is the in-process simulator (`aipbot sim serve`)
+    simulated: bool,
     /// the construct jobs (construct.rs)
     constructs: Mutex<construct::Registry>,
     /// the station builder's build jobs (builder.rs)
@@ -333,6 +336,7 @@ impl Service {
                     .ok()
                     .filter(|p| !p.is_empty())
             });
+        let simulated = direct.is_some();
         let rcon = match (&cfg.rcon, pw, direct) {
             (Some(_), Some(_), Some(d)) => Some(Arc::new(d)),
             (Some((h, p)), Some(pw), None) => {
@@ -446,6 +450,7 @@ impl Service {
             gate: clock::Gate::default(),
             started: t0,
             rcon,
+            simulated,
             constructs: Mutex::new(construct::Registry::default()),
             builds: Mutex::new(builder::Registry::default()),
             pits: Mutex::new(pit::Registry::default()),
