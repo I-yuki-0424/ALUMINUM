@@ -140,6 +140,9 @@ impl BuildJob {
                 bot.seen(c.0, c.1, c.2)
                     .map(|s| S::bare(&s.name).to_string())
             });
+        }
+        // also when the strokes are done and while the build ends: the rest dug the level-1 composters again and again, and what stands beside them went too
+        if self.f.hold.is_some() {
             // a composter's level is nothing a click of placing gives: dug and placed again it is the same, and what stands on it falls
             let t = self.t.clone();
             sv.tasks.retain(|tk| {
