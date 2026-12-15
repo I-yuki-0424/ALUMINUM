@@ -50,6 +50,8 @@ const CROWDED: u32 = 200;
 /// Cells a return pass must be for, and one per this many metres of it: fewer are the ordinary builder's.
 const BACK_MIN: usize = 4;
 const BACK_PER: i32 = 8;
+/// The same for a click the server has not answered at all: it may still come, and a second one would put a block on top of the first.
+const UNANSWERED: u64 = 60;
 /// Open cells at the end of a stroke that are worth a second run of it.
 const REDO: usize = 16;
 /// Ticks a body waits for clicks that only wait for their head yaw or their stack before it goes on without them.
@@ -767,7 +769,7 @@ impl Run {
                     self.t.cells[i as usize].tapped = self.tick;
                 }
                 open.push((i, at));
-            } else if self.tick - at < AGAIN {
+            } else if self.tick - at < if state.is_none() { UNANSWERED } else { AGAIN } {
                 open.push((i, at));
             } else {
                 // the prediction goes: the server never confirmed it
