@@ -166,6 +166,7 @@ async fn work(
             mover: &mut mv,
             cancel: Arc::new(|| false),
             log: &say,
+            temp: None,
         };
         let short = if i == 0 {
             src.fetch(&mut body, &all).await?

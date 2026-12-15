@@ -244,7 +244,8 @@ impl super::Service {
             match self.sweep_kit() {
                 Ok(kit) => {
                     let f = std::env::var_os("BUILD_SWEEP_PLAN").filter(|f| !f.is_empty());
-                    sweep::prepare(&jb.crew, jb.members.len(), kit, f.map(Into::into));
+                    let f = f.map(Into::into);
+                    sweep::prepare(&jb.crew, jb.members.len(), kit, f, self.simulated);
                 }
                 Err(e) => super::lock(lines).push_back(format!("job {}: no sweep: {e}", jb.id)),
             }

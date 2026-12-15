@@ -15,6 +15,7 @@ use crate::build::job::{JobBot, PIT_ROUNDS};
 use crate::build::ledger::{Cell, TempLedger};
 use crate::build::mover::Mover;
 use crate::build::state as S;
+use crate::build::supply;
 use crate::build::target::Target;
 use crate::build::task::{Kind, Stage, Task};
 use crate::proto::json::Json;
@@ -38,8 +39,9 @@ const AWAY_MS: f64 = 10000.0;
 const SHORTS: u32 = 3;
 /// Blocks one trip is for at most (27 stacks).
 const TRIP: u64 = 27 * 64;
-/// Loose blocks one refill is for at most (20 stacks): a longer stroke is refilled on the way (it stops there for want of an item).
-const LOOSE: u64 = 20 * 64;
+/// Pack slots of loose blocks one refill of the supply's boxes is for at most: a longer stroke is refilled on the way (it stops there for want
+/// of an item).
+const LOOSE: f64 = 20.0;
 /// The temporary blocks carried to climb to a lane.
 const CLIMB: i32 = 64;
 
@@ -232,7 +234,14 @@ pub fn blueprint_of(t: &Target) -> Blueprint {
 
 /// What is wrong with a stroke, if anything: a clicked cell the target wants otherwise (a temporary block of the plan may stand anywhere the
 /// target wants nothing or gets its own block later).
-fn fault(t: &Target, p: &Plan, temps: &HashSet<[i32; 3]>, s: &Stroke) -> Option<String> {
+/// A cell that is in the plan's rest as well gets a second click later (repeater delay, comparator mode): only its block counts here.
+fn fault(
+    t: &Target,
+    p: &Plan,
+    temps: &HashSet<[i32; 3]>,
+    later: &HashSet<[i32; 3]>,
+    s: &Stroke,
+) -> Option<String> {
     for (c, k) in cells_of(s) {
         let Some(st) = s.states.get(usize::from(k.state)) else {
             return Some(format!("no state {}", k.state));
@@ -246,10 +255,11 @@ fn fault(t: &Target, p: &Plan, temps: &HashSet<[i32; 3]>, s: &Stroke) -> Option<
         let want = t.at(c[0] + t.bx[0], c[1] + t.bx[1], c[2] + t.bx[2]);
         let same = want.is_some_and(|w| {
             S::bare(&w.name) == S::bare(&st.name)
-                && st
-                    .props
-                    .iter()
-                    .all(|(k, v)| w.prop(k).is_none_or(|x| x == v.as_str()))
+                && (later.contains(&c)
+                    || st
+                        .props
+                        .iter()
+                        .all(|(k, v)| w.prop(k).is_none_or(|x| x == v.as_str())))
         });
         if !same {
             return Some(format!(
@@ -323,8 +333,9 @@ fn make(
         ));
     }
     let temps: HashSet<[i32; 3]> = p.temps.iter().copied().collect();
+    let later: HashSet<[i32; 3]> = p.rest.iter().copied().collect();
     for s in &p.strokes {
-        if let Some(w) = fault(t, &p, &temps, s) {
+        if let Some(w) = fault(t, &p, &temps, &later, s) {
             bad.insert(s.id, w);
         }
     }
@@ -335,10 +346,36 @@ fn make(
         });
     }
     p.strokes.retain(|s| !bad.contains_key(&s.id));
+    for s in &mut p.strokes {
+        as_items(s);
+    }
     if p.strokes.is_empty() {
         return Err("no stroke to run".into());
     }
     Ok((p, log))
+}
+
+/// The planner names blocks, the pack holds items (redstone_wire is placed with redstone): the stroke's slots by item, each once.
+fn as_items(s: &mut Stroke) {
+    let mut items: Vec<String> = Vec::new();
+    let slot: Vec<u8> = s
+        .items
+        .iter()
+        .map(|b| {
+            let it = S::item_of(b, &[]).unwrap_or_else(|| b.clone());
+            let i = items.iter().position(|x| *x == it).unwrap_or_else(|| {
+                items.push(it);
+                items.len() - 1
+            });
+            i as u8
+        })
+        .collect();
+    for k in &mut s.clicks {
+        if let Some(i) = slot.get(usize::from(k.item)) {
+            k.item = *i;
+        }
+    }
+    s.items = items;
 }
 
 /// The name of a plan at a place (FNV-1a of its text): a saved progress counts only for the same one.
@@ -359,6 +396,8 @@ struct Setup {
     bots: usize,
     kit: Option<KitFn>,
     file: Option<PathBuf>,
+    /// the server's clock is stepped by this process (the simulated server): planning holds it at real time
+    paced: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -394,6 +433,8 @@ struct State {
     stock: Option<SharedStock>,
     bots: HashMap<String, BotSt>,
     look_at: f64,
+    /// (simulated server) the game time up to which planning has been paid in wall time
+    paced: f64,
     open_since: Option<f64>,
     /// item -> fetches in a row that did not bring it
     shorts: HashMap<String, u32>,
@@ -430,6 +471,7 @@ impl Default for Sweep {
                 stock: None,
                 bots: HashMap::new(),
                 look_at: 0.0,
+                paced: 0.0,
                 open_since: None,
                 shorts: HashMap::new(),
                 flushed: 0,
@@ -447,12 +489,20 @@ impl Default for Sweep {
 }
 
 /// The sweep of a crew, set up once (construct.rs, before a bot's drive starts). `file`: an AIPSWEEP plan instead of the planner's.
-pub fn prepare(crew: &Crew, bots: usize, kit: Option<KitFn>, file: Option<PathBuf>) -> Arc<Sweep> {
+/// `paced`: the simulated server.
+pub fn prepare(
+    crew: &Crew,
+    bots: usize,
+    kit: Option<KitFn>,
+    file: Option<PathBuf>,
+    paced: bool,
+) -> Arc<Sweep> {
     let sw = crew.sweep.get_or_init(Arc::default).clone();
     sw.setup.get_or_init(|| Setup {
         bots: bots.max(1),
         kit,
         file,
+        paced,
     });
     sw
 }
@@ -546,6 +596,9 @@ impl Sweep {
             }
             Phase::Planning => {
                 if !self.planned(dx, mv) {
+                    if setup.paced {
+                        self.pace(dx);
+                    }
                     dx.sleep(250.0, "wait: the sweep's plan").await;
                 }
                 true
@@ -591,6 +644,25 @@ impl Sweep {
             .unwrap_or_else(|_| Err("the planner failed".into()));
             *lk(&out) = Some(r);
         });
+    }
+
+    /// The simulated server's clock runs many times faster than the planning thread: while the plan is made a second of the game takes a second,
+    /// as on a real server. At most 250 ms in one call, so the host goes on answering.
+    fn pace(&self, dx: &Dx) {
+        const STEP: f64 = 250.0;
+        let out = {
+            let mut st = lk(&self.st);
+            let now = dx.now();
+            if now < st.paced {
+                return;
+            }
+            st.paced = now + STEP;
+            st.made.clone()
+        };
+        let t = std::time::Instant::now();
+        while lk(&out).is_none() && t.elapsed().as_millis() < STEP as u128 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     /// Takes the finished plan over; false while there is none.
@@ -883,7 +955,22 @@ impl Sweep {
         // what is left of it
         let mut all_s = board.plan.strokes[i].clone();
         all_s.from = from;
-        let now_s = part(&all_s, LOOSE);
+        let temp = dx.crew.job().temp_item.clone();
+        let room = if setup.kit.is_some() {
+            let own = dx.hands.pack();
+            let own = own
+                .iter()
+                .filter(|s| kit::own(&s.name, temp.as_deref()))
+                .count();
+            // a slot for the box on the ground or a rest, two for food and tools
+            33.0 - own as f64
+        } else {
+            LOOSE
+        };
+        let now_s = {
+            let b = dx.io.bot();
+            part(&all_s, room, &|k| supply::stack_of_bot(&b, k))
+        };
         let unfinished = board.unfinished();
         let later: Vec<&Stroke> = unfinished.iter().map(|&k| &board.plan.strokes[k]).collect();
         let mut ok = false;
@@ -895,6 +982,7 @@ impl Sweep {
                     mover: &mut *mv,
                     cancel: dx.cancel_fn(&dx.cancel),
                     log: &*dx.crew.log,
+                    temp: temp.clone(),
                 };
                 src.refill(&mut body, &[&now_s], &later, board.off).await
             };
@@ -915,6 +1003,7 @@ impl Sweep {
                     mover: &mut *mv,
                     cancel: dx.cancel_fn(&dx.cancel),
                     log: &*dx.crew.log,
+                    temp: temp.clone(),
                 };
                 src.fetch(&mut body, &list).await
             };
@@ -927,7 +1016,7 @@ impl Sweep {
         }
         let mut give = None;
         // not all of it to be had: what is there is placed as long as the next slice can be
-        let next = part(&all_s, 0);
+        let next = part(&all_s, 0.0, &|_| 64.0);
         ok = ok || enough(&next, &dx.hands.carried());
         {
             let have = dx.hands.carried();
@@ -1098,14 +1187,31 @@ fn exact(s: &Stroke) -> Vec<(String, f64)> {
     }
     out
 }
-/// The beginning of a stroke: whole periods of at most `max` clicks together, one period at least.
-fn part(s: &Stroke, max: u64) -> Stroke {
+/// The beginning of a stroke: as many whole periods as `slots` pack slots hold the items of (stack size `size`), one period at least.
+fn part(s: &Stroke, slots: f64, size: &dyn Fn(&str) -> f64) -> Stroke {
+    let mut per_item = vec![0.0; s.items.len()];
+    for k in &s.clicks {
+        if let Some(n) = per_item.get_mut(usize::from(k.item)) {
+            *n += 1.0;
+        }
+    }
+    let sizes: Vec<f64> = s.items.iter().map(|i| size(i).max(1.0)).collect();
+    let fits = |n: f64| {
+        // the kit's spare 2 %
+        let need = per_item.iter().zip(&sizes);
+        need.map(|(k, z)| ((k * n * 1.02).ceil() / z).ceil())
+            .sum::<f64>()
+            <= slots
+    };
     let per = i32::from(s.period.max(1));
-    let n = (max / s.clicks.len().max(1) as u64).max(1);
-    let len = i32::try_from(n).unwrap_or(i32::MAX).saturating_mul(per);
+    let all = ((s.to - s.from).abs() + per) / per;
+    let mut n = 1;
+    while n < all && fits(f64::from(n + 1)) {
+        n += 1;
+    }
     let mut o = s.clone();
-    if (s.to - s.from).abs() >= len {
-        o.to = s.from + i32::from(s.dir.signum()) * (len - 1);
+    if (s.to - s.from).abs() >= n * per {
+        o.to = s.from + i32::from(s.dir.signum()) * (n * per - 1);
     }
     o
 }
@@ -1117,6 +1223,21 @@ fn enough(s: &Stroke, have: &kit::Short) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Region A1, first run: strokes asked for `redstone_wire`, which is no item.
+    #[test]
+    fn strokes_ask_for_items_not_blocks() {
+        let mut t = String::from("AIPSWEEP 1\nsize 9 4 9\nbots 1\ntemp dirt\nstroke 1 0 0 X 1 0 8 1 1 0 1 ground 3 3 3 0\nitems redstone_wire redstone_torch redstone_wall_torch\nstate redstone_wire -\nstate redstone_torch -\nstate redstone_wall_torch -\n");
+        for k in 0..3 {
+            t += &format!("click 0 2 {k} 2 {k} {k} 1 0.5 0 0.5 0 0 0 0,-1,0\n");
+        }
+        let mut p = text::read(&(t + "end\n")).expect("plan");
+        let s = &mut p.strokes[0];
+        as_items(s);
+        assert_eq!(s.items, ["redstone", "redstone_torch"]);
+        let k: Vec<u8> = s.clicks.iter().map(|k| k.item).collect();
+        assert_eq!(k, [0, 1, 1]);
+    }
 
     #[test]
     fn a_long_stroke_is_supplied_in_parts() {
@@ -1130,13 +1251,16 @@ mod tests {
         }
         let p = text::read(&(t + "end\n")).expect("plan");
         let s = &p.strokes[0];
-        let a = part(s, LOOSE);
-        assert_eq!((a.from, a.to), (399, 80));
-        assert_eq!(exact(&a), vec![("stone".to_string(), 1280.0)]);
-        let b = part(s, 0);
+        let a = part(s, 20.0, &|_| 64.0);
+        // 1280 blocks with the spare 2 %
+        assert_eq!((a.from, a.to), (399, 86));
+        assert_eq!(exact(&a), vec![("stone".to_string(), 1252.0)]);
+        // a stack of one (a shulker box) takes a slot each
+        assert_eq!(part(s, 20.0, &|_| 1.0).to, 396);
+        let b = part(s, 0.0, &|_| 64.0);
         assert_eq!((b.from, b.to), (399, 398));
         let mut c = s.clone();
         c.from = 5;
-        assert_eq!(part(&c, LOOSE).to, 0);
+        assert_eq!(part(&c, 20.0, &|_| 64.0).to, 0);
     }
 }

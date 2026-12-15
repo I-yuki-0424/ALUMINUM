@@ -132,6 +132,15 @@ fn pack_now(h: &Hands) -> Vec<Stack> {
         })
         .collect()
 }
+/// Is the stack the bot's own (food, tools, a bed, its temporary block), whatever the strokes need?
+pub fn own(name: &str, temp: Option<&str>) -> bool {
+    Some(name) == temp
+        || FOOD.contains(&name)
+        || matches!(name, "shears" | "bucket" | "flint_and_steel")
+        || ["_pickaxe", "_shovel", "_axe", "_hoe", "_sword", "_bed"]
+            .iter()
+            .any(|e| name.ends_with(e))
+}
 /// What lies loose in the pack (a box with contents is not an item; an empty one is).
 pub fn loose(pack: &[Stack]) -> Counts {
     let mut o = Counts::new();
@@ -477,6 +486,8 @@ pub struct Body<'a> {
     pub mover: &'a mut dyn Walker,
     pub cancel: CancelFn,
     pub log: &'a (dyn Fn(&str) + Send + Sync),
+    /// the temporary block the bot climbs with: never cleared
+    pub temp: Option<String>,
 }
 /// What a fetch or a refill left missing (empty: all there).
 pub type Short = Counts;

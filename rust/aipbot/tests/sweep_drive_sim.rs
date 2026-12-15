@@ -337,7 +337,7 @@ fn sweep_drive_cancelled_and_started_again_builds_everything() {
         if let Some(s) = &saved {
             sweep::restore(&crew, &Json::parse(s).expect("saved"));
         }
-        let sw = sweep::prepare(&crew, NAMES.len(), None, Some(file.clone()));
+        let sw = sweep::prepare(&crew, NAMES.len(), None, Some(file.clone()), false);
         let cancel = Cancel::default();
         for (g, e) in go.iter().zip(&ended) {
             *e.lock().unwrap() = None;
