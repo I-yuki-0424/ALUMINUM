@@ -26,7 +26,7 @@ use crate::build::drive::bot::bodies;
 use crate::build::facts::seen_of;
 use crate::build::ledger::Cell;
 use crate::build::mover::plan::PathNode;
-use crate::build::mover::{GoalCx, GotoOpts, Mover, MoverHooks, MoverRef};
+use crate::build::mover::{GoalCx, GotoOpts, Mover, MoverHooks, MoverRef, PlanOpts};
 use crate::build::state::{bare, item_of, matches, St};
 use crate::build::survey::replaceable;
 use crate::data::Registry;
@@ -1068,37 +1068,80 @@ fn on_lane(bot: &Bot, s: &Stroke, off: [i32; 3], lo: i32, hi: i32) -> bool {
         && (lo..=hi).contains(&step)
 }
 
-/// Ground cells beside the box, on the side nearest to `to`, and the column of space from there to it.
-fn foot(to: [i32; 3], off: [i32; 3], size: [i32; 3]) -> (Vec<[i32; 3]>, [f64; 6]) {
-    let side = |a: usize| {
-        let (lo, hi) = (to[a] - off[a], off[a] + size[a] - 1 - to[a]);
-        if lo <= hi {
-            (lo, off[a] - 2, -1)
-        } else {
-            (hi, off[a] + size[a] + 1, 1)
+/// The ways up to `to` from the ground beside the box, the nearest side first: ground cells there, and the space from them to `to` (the side
+/// at a lane's end holds the lane as far as `to`: the start of a stroke in a tunnel is reached along it).
+fn feet_of(to: [i32; 3], off: [i32; 3], size: [i32; 3]) -> Vec<(Vec<[i32; 3]>, [f64; 6])> {
+    let mut sides: Vec<(i32, usize, i32, i32)> = Vec::new();
+    for a in [0, 2] {
+        sides.push((to[a] - off[a], a, off[a] - 2, -1));
+        sides.push((off[a] + size[a] - 1 - to[a], a, off[a] + size[a] + 1, 1));
+    }
+    sides.sort_by_key(|s| s.0);
+    let way = |&(_, a, edge, out): &(i32, usize, i32, i32)| {
+        let b = 2 - a;
+        let mut spots = Vec::new();
+        for far in 0..2 {
+            for k in [0, 1, -1, 2, -2, 3, -3] {
+                let mut c = [0, off[1], 0];
+                c[a] = edge + far * out;
+                c[b] = to[b] + k;
+                spots.push(c);
+            }
         }
+        let mut bx = [0.0; 6];
+        for (i, (lo, hi)) in [
+            (a, (to[a].min(edge - 3), to[a].max(edge + 3))),
+            (b, (to[b] - 4, to[b] + 4)),
+            (1, (off[1] - 1, to[1] + 3)),
+        ] {
+            bx[i] = f64::from(lo);
+            bx[i + 3] = f64::from(hi);
+        }
+        (spots, bx)
     };
-    let (x, z) = (side(0), side(2));
-    let (a, b, (_, edge, out)) = if x.0 <= z.0 { (0, 2, x) } else { (2, 0, z) };
-    let mut spots = Vec::new();
-    for far in 0..2 {
-        for k in [0, 1, -1, 2, -2, 3, -3] {
-            let mut c = [0, off[1], 0];
-            c[a] = edge + far * out;
-            c[b] = to[b] + k;
-            spots.push(c);
+    sides.iter().map(way).collect()
+}
+
+/// To one of `cells` by way of the ground beside the box: the way up is planned from there first, so no side is walked to in vain.
+async fn climb<H: MoverHooks>(
+    mv: &mut Mover<H>,
+    to: [i32; 3],
+    cells: &[[i32; 3]],
+    off: [i32; 3],
+    size: [i32; 3],
+    cancel: &Cancel,
+) -> Option<crate::build::mover::GotoResult> {
+    /// ground cells of a side tried
+    const SPOTS: usize = 3;
+    let mut last = None;
+    for (spots, bx) in feet_of(to, off, size) {
+        for foot in spots.into_iter().take(SPOTS) {
+            if cancel.is_set() {
+                return last;
+            }
+            let o = PlanOpts {
+                temps: mv.temps(),
+                bx: Some(bx),
+                max_drop: drop_of(&mv.io),
+                ..PlanOpts::default()
+            };
+            let own = cells.to_vec();
+            let mut g = move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| own.contains(&[x, y, z]);
+            if mv.plan(foot, &mut g, to, &o, 0, None).await.is_err() {
+                continue;
+            }
+            let below = go(mv, foot, &[foot], None, cancel).await;
+            if below.ok && !cancel.is_set() {
+                let r = go(mv, to, cells, Some(bx), cancel).await;
+                if r.ok {
+                    return Some(r);
+                }
+                last = Some(r);
+            }
+            break;
         }
     }
-    let mut bx = [0.0; 6];
-    for (i, (lo, hi)) in [
-        (a, (to[a].min(edge - 3), to[a].max(edge + 3))),
-        (b, (to[b] - 4, to[b] + 4)),
-        (1, (off[1] - 1, to[1] + 3)),
-    ] {
-        bx[i] = f64::from(lo);
-        bx[i + 3] = f64::from(hi);
-    }
-    (spots, bx)
+    last
 }
 
 /// The mover to one of `cells`; `bx`: the space its search stays in.
@@ -1216,12 +1259,10 @@ pub async fn run_stroke<H: MoverHooks>(
             step
         });
         let mut r = go(mv, to, &cells, None, cancel).await;
-        // a tall climb is lost in the search of the whole site: to the ground beside the box first, then up in a narrow column
-        if !r.ok && !cancel.is_set() && r.why.as_deref().is_some_and(|w| w.contains("(nodes")) {
-            let (spots, bx) = foot(to, off, board.plan.size);
-            let below = go(mv, spots[0], &spots, None, cancel).await;
-            if below.ok && !cancel.is_set() {
-                r = go(mv, to, &cells, Some(bx), cancel).await;
+        // a tall climb is lost in the search of the whole site: from the ground beside the box, up in a narrow space
+        if !r.ok && !cancel.is_set() && r.why.as_deref().is_some_and(|w| w.contains("no plan")) {
+            if let Some(c) = climb(mv, to, &cells, off, board.plan.size, cancel).await {
+                r = c;
             }
         }
         if cancel.is_set() {
@@ -1357,7 +1398,9 @@ click 0 2 0 0 0 0 1 0.5 1 0.5 90 30 0 e\nclick 1 -1 0 0 1 1 1 0.5 1 0.5 90 30 0 
             ([60, 80, 22], 26, 2),
             ([0, 70, 9], -2, 0),
         ] {
-            let (spots, bx) = foot(to, [0, 60, 0], [165, 24, 25]);
+            let ways = feet_of(to, [0, 60, 0], [165, 24, 25]);
+            assert_eq!(ways.len(), 4);
+            let (spots, bx) = ways[0].clone();
             assert_eq!(
                 (spots[0][a], spots[0][1], spots[0][2 - a]),
                 (edge, 60, to[2 - a])

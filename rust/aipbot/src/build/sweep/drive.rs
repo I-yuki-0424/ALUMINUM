@@ -12,7 +12,7 @@ use crate::build::drive::hooks::DriveHooks;
 use crate::build::drive::work::{dbot, pool_names};
 use crate::build::drive::{lk, progress_now, stat_add, stat_set, Crew, Dx};
 use crate::build::job::{JobBot, PIT_ROUNDS};
-use crate::build::ledger::{Cell, TempLedger};
+use crate::build::ledger::{Cell, Mark, TempLedger};
 use crate::build::mover::{block_at, DigTool, GoalCx, GotoOpts, Mover};
 use crate::build::state as S;
 use crate::build::supply;
@@ -70,6 +70,9 @@ pub struct Hold {
     /// (along x, y of the feet, cross coordinate) -> the strokes on that lane
     lanes: HashMap<(bool, i32, i32), Vec<u32>>,
     temps: HashSet<Cell>,
+    /// plan temporary -> what hangs together with it, and per such group the strokes that stand on it: (stroke, y of the floor)
+    group: HashMap<Cell, u32>,
+    users: Vec<Vec<(u32, i32)>>,
     temp: String,
     /// bots on the way to the start of their stroke, and what their climbing blocks may stand in ([`Climb`])
     climbs: RwLock<Vec<(String, Climb)>>,
@@ -117,8 +120,28 @@ impl Hold {
                 .or_default()
                 .push(i as u32);
         }
+        let temps: HashSet<Cell> = board.plan.temps.iter().map(|c| w(*c)).collect();
+        let group = groups(&temps);
+        let mut users = vec![Vec::new(); group.values().max().map_or(0, |n| *n as usize + 1)];
+        for (i, s) in board.plan.strokes.iter().enumerate() {
+            let mut seen = HashSet::new();
+            for p in s.from.min(s.to) - 1..=s.from.max(s.to) + 1 {
+                let y = s.feet[0] - 1;
+                let c = match s.axis {
+                    Axis::X => [p, y, s.feet[1]],
+                    Axis::Z => [s.feet[1], y, p],
+                };
+                if let Some(&g) = group.get(&w(c)) {
+                    if seen.insert(g) {
+                        users[g as usize].push((i as u32, y + o[1]));
+                    }
+                }
+            }
+        }
         Hold {
-            temps: board.plan.temps.iter().map(|c| w(*c)).collect(),
+            temps,
+            group,
+            users,
             temp: S::bare(&board.plan.temp_block).to_string(),
             mode: AtomicU8::new(CLEARING),
             climbs: RwLock::default(),
@@ -188,9 +211,41 @@ impl Hold {
         v.retain(|e| e.0 != bot);
         v.extend(how.map(|h| (bot.to_string(), h)));
     }
-    /// Is it a temporary block that is not the plan's?
+    /// Is it a temporary block of the plan that an unfinished stroke stands on (at its height or over it)?
+    pub fn in_use(&self, c: Cell) -> bool {
+        self.group.get(&c).is_some_and(|&g| {
+            self.users[g as usize]
+                .iter()
+                .any(|&(i, y)| y >= c.1 && !self.board.is_done(i as usize))
+        })
+    }
+    /// The plan's temporary blocks that no stroke needs any more become the crew's to take away. How many.
+    fn give_back(&self, l: &mut TempLedger, at: f64) -> usize {
+        let mut n = 0;
+        for c in &self.temps {
+            if self.in_use(*c) {
+                continue;
+            }
+            if let Some(e) = l
+                .map
+                .get_mut(c)
+                .filter(|e| &*e.by == OWNER && e.orphan.is_none())
+            {
+                let why = Some(Mark {
+                    at,
+                    why: Arc::from("the strokes on it are done"),
+                });
+                e.how = Arc::from("temp");
+                e.orphan.clone_from(&why);
+                e.released = e.released.take().or(why);
+                n += 1;
+            }
+        }
+        n
+    }
+    /// Is it a temporary block that is not the plan's, or not any more?
     pub fn loose_temp(&self, c: Cell, name: &str) -> bool {
-        S::bare(name) == self.temp && !self.temps.contains(&c)
+        S::bare(name) == self.temp && !self.in_use(c)
     }
     /// The mover never digs here: a cell of an unfinished stroke (it may be right already, or be about to be), the floor of its lane.
     pub fn no_dig(&self, c: Cell) -> bool {
@@ -222,7 +277,7 @@ impl Hold {
             .filter_map(|tk| {
                 let c = (tk.x, tk.y, tk.z);
                 if tk.kind == Kind::Clear
-                    && self.temps.contains(&c)
+                    && self.in_use(c)
                     && seen(c).as_deref() == Some(&self.temp)
                 {
                     return None;
@@ -237,7 +292,7 @@ impl Hold {
     /// The world shows `name` in a cell: a temporary block of the plan goes into the ledger as the plan's.
     pub fn seen_temp(&self, l: &mut TempLedger, c: Cell, name: &str) {
         if self.on()
-            && self.temps.contains(&c)
+            && self.in_use(c)
             && S::bare(name) == self.temp
             && l.get(c).is_none_or(|e| &*e.by != OWNER)
         {
@@ -245,6 +300,38 @@ impl Hold {
             l.observe(c, name);
         }
     }
+}
+
+/// Cells that hang together face to face -> the number of their group.
+fn groups(cells: &HashSet<Cell>) -> HashMap<Cell, u32> {
+    let mut out: HashMap<Cell, u32> = HashMap::new();
+    let mut all: Vec<Cell> = cells.iter().copied().collect();
+    all.sort_unstable();
+    let mut n = 0;
+    for c in all {
+        if out.contains_key(&c) {
+            continue;
+        }
+        let mut q = vec![c];
+        out.insert(c, n);
+        while let Some((x, y, z)) = q.pop() {
+            for d in [
+                (x - 1, y, z),
+                (x + 1, y, z),
+                (x, y - 1, z),
+                (x, y + 1, z),
+                (x, y, z - 1),
+                (x, y, z + 1),
+            ] {
+                if cells.contains(&d) && !out.contains_key(&d) {
+                    out.insert(d, n);
+                    q.push(d);
+                }
+            }
+        }
+        n += 1;
+    }
+    out
 }
 
 // ---- the plan -----------------------------------------------------------------------------------------------------------------------------
@@ -1107,6 +1194,13 @@ impl Sweep {
                     lk(&self.st).noway.remove(&i);
                     tk.ended(i, &r);
                 }
+                if let Some(h) = hold.as_ref().filter(|_| board.is_done(i)) {
+                    let mut job = dx.crew.job();
+                    let now = job.ms();
+                    if h.give_back(&mut job.f.ledger, now) > 0 {
+                        job.offer_temps(now, true);
+                    }
+                }
                 progress_now(dx);
                 self.rev.fetch_add(1, Relaxed);
                 let id = board.plan.strokes[i].id;
@@ -1155,23 +1249,27 @@ impl Sweep {
             .map(|(c, _)| c)
             .filter(|c| near(along(*c)))
             .collect();
-        for k in 0..STEPS {
+        // the body's space, from the cell before the start on: there an access column of a higher stroke may stand
+        let mut body: HashSet<[i32; 3]> = HashSet::new();
+        for k in -1..STEPS {
             let p = from + k * dir;
-            if !(s.from.min(s.to)..=s.from.max(s.to)).contains(&p) {
+            if k > 0 && !(s.from.min(s.to)..=s.from.max(s.to)).contains(&p) {
                 break;
             }
             for dy in 0..3 {
                 let (y, c) = (s.feet[0] + dy, s.feet[1]);
-                cells.push(match s.axis {
+                body.insert(match s.axis {
                     Axis::X => [p, y, c],
                     Axis::Z => [c, y, p],
                 });
             }
         }
+        cells.extend(&body);
         cells.sort_unstable_by_key(|c| (std::cmp::Reverse(c[1]), c[0], c[2]));
         cells.dedup();
         let mut n = 0;
         for c in cells {
+            let inside = body.contains(&c);
             let c = [c[0] + o[0], c[1] + o[1], c[2] + o[2]];
             let loose = |dx: &Dx| {
                 let want = dx
@@ -1182,7 +1280,8 @@ impl Sweep {
                     .at(c[0], c[1], c[2])
                     .map(|w| S::bare(&w.name).to_string());
                 block_at(&dx.io.bot(), c[0], c[1], c[2]).is_some_and(|b| {
-                    hold.loose_temp((c[0], c[1], c[2]), &b.name)
+                    (hold.loose_temp((c[0], c[1], c[2]), &b.name)
+                        || inside && S::bare(&b.name) == hold.temp)
                         && want.as_deref() != Some(S::bare(&b.name))
                 })
             };
@@ -1612,6 +1711,34 @@ mod tests {
         assert_eq!(s.items, ["redstone", "redstone_torch"]);
         let k: Vec<u8> = s.clicks.iter().map(|k| k.item).collect();
         assert_eq!(k, [0, 1, 1]);
+    }
+
+    /// Region A1: the access column of a finished stroke closed the end of the lane under it for the rest of the run.
+    #[test]
+    fn an_access_column_is_free_when_the_strokes_over_it_are_done() {
+        let mut t = String::from("AIPSWEEP 1\nsize 9 9 3\nbots 1\ntemp dirt\n");
+        for (id, y) in [(1, 6), (2, 3)] {
+            t += &format!(
+                "stroke {id} 0 0 X 1 1 8 {y} 1 0 1 own 1 1 1 0\nitems stone\nstate stone -\n"
+            );
+            t += &format!("click 0 1 {} 1 0 0 1 0.5 1 0.5 0 0 0 e\n", y - 1);
+        }
+        for y in 0..6 {
+            t += &format!("temp-cell 0 {y} 1\n");
+        }
+        let b = Arc::new(Board::new(
+            text::read(&(t + "end\n")).expect("plan"),
+            [10, 60, 20],
+            Vec::new(),
+        ));
+        let h = Hold::new(b.clone());
+        let used = |h: &Hold| (0..6).filter(|y| h.in_use((10, 60 + y, 21))).count();
+        assert_eq!(used(&h), 6);
+        b.give_up(0, "");
+        assert_eq!(used(&h), 3, "what is over the lower lane's floor is free");
+        assert!(h.loose_temp((10, 63, 21), "dirt") && !h.loose_temp((10, 62, 21), "dirt"));
+        b.give_up(1, "");
+        assert_eq!(used(&h), 0);
     }
 
     /// Region A1, observers one cell too low: the sticky piston under them fired while the slice was built and pulled them down.

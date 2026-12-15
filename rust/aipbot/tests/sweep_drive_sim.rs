@@ -80,8 +80,9 @@ click 0 2 1 3 0 0 1 0.5 0 1 180 40 0 0,-1,0\n";
     o + "end\n"
 }
 
+type Blocks = BTreeMap<[i32; 3], (String, Vec<(String, String)>)>;
 /// The blueprint: the strokes' cells without the temporary ones, and ten cells of glass outside them.
-fn blueprint() -> BTreeMap<[i32; 3], (String, Vec<(String, String)>)> {
+fn blueprint() -> Blocks {
     let p = text::read(&plan_text()).expect("plan");
     let mut m = BTreeMap::new();
     for s in &p.strokes {

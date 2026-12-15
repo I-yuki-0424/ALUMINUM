@@ -457,7 +457,8 @@ impl<H: MoverHooks> Mover<H> {
     fn build_block(&self, c: Cell) -> Option<String> {
         self.hooks.build_block(&self.bot(), c)
     }
-    fn temps(&self) -> f64 {
+    /// The temporary blocks carried.
+    pub fn temps(&self) -> f64 {
         match self.temp() {
             Some(t) => count_of(&self.bot(), &t),
             None => 0.0,

@@ -368,6 +368,7 @@ impl Rig {
             self.ls.step();
             each(&mut self.ls);
             t += 1;
+            #[allow(clippy::needless_range_loop)]
             for i in 0..self.names.len() {
                 let n = {
                     let k = self.talk[i].lock().unwrap();
