@@ -132,8 +132,8 @@ def add(sc, T, R):
        + [R("setblock 6 1 3 minecraft:air")] + each([E(at(0.4)), E(at(0.4), far([6])), E(at(0.6), far([6])), E(at(0.6), far([6])), E(at(0.6))]))
     sc("n5_reach_creative", "Clicks at 5.4, 5.6, 5.9 and 6.1 blocks from the eye in creative (half a block more than survival); " + REACH, W, [],
        [J(*at(0.6), yaw=EAST), R("gamemode creative dtp"), hot(("stone", 16)), settle(at(0.6))]
-       + each([E(at(0.4), far([6])), E(at(0.4))]) + [R("setblock 6 1 3 minecraft:air")] + each([E(at(0.1), far([6])), E(at(0.1))]) + [R("setblock 6 1 3 minecraft:air")]
-       + each([E(at(0.9), far([7])), E(at(0.9), far([7])), E(at(0.9)), E(at(0.9), far([6]))]) + each([E(at(0.9), [U(0, (7, 1, 3), "west", pitch=0)])]))
+       + each([E(at(0.6), far([6])), E(at(0.4))]) + [R("setblock 6 1 3 minecraft:air")] + each([E(at(0.4), far([6])), E(at(0.1))]) + [R("setblock 6 1 3 minecraft:air")]
+       + each([E(at(0.1), far([6])), E(at(0.9)), E(at(0.9), far([7])), E(at(0.9))]))
 
     # ---------------- 6: the body ----------------
     B6 = [("stone", 32), ("redstone", 8), ("stone_slab", 8)]

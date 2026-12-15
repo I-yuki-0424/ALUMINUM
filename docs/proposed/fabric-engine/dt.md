@@ -329,8 +329,8 @@ AbsorptionAmount, active_effects, Inventory, SelectedItemSlot, XpP, XpLevel, XpT
 
 ## Catalogue 5: placing while running (task t100)
 
-22 scenarios with ids `n5_` (scripts/dt/catalogue_n5.py), all identical in strict mode on the first run (real-20261215-140607,
-report-20261215-140607.json); the Rust server needed no change. A `move` entry of catalogue 3 may carry
+22 scenarios with ids `n5_` (scripts/dt/catalogue_n5.py), all identical in strict mode (real-20261215-141400,
+report-20261215-141400.json); the Rust server needed no change. A `move` entry of catalogue 3 may carry
 `"uses": [{"slot", "pos", "face", "cursor", "yaw", "pitch"}, ...]`: before the entry's own move packet, each use sends a look packet
 (ServerboundMovePlayerPacket.Rot with the last sent ground flag), a held-slot packet (when `slot` is there) and a use packet
 (ServerboundUseItemOnPacket, the cursor as floats, a new sequence number), in that order, on both sides (DtPlayer.java `use`, dt11.rs
@@ -357,7 +357,7 @@ step `{"run": ["item replace entity dtp hotbar.0 with minecraft:stone 64"]}`. Th
 | n5_chests | same yaw beside each other: a pair, in one tick or over two; a third, another yaw or a trapped chest stays single |
 | n5_chests_sneak | sneaking: single, except a side click whose opposite neighbour is a chest |
 | n5_reach | survival: 4.4 and 5.4 blocks placed, 5.6 not |
-| n5_reach_creative | creative: 5.6 and 5.9 blocks placed, 6.1 not |
+| n5_reach_creative | creative: 5.4, 5.6 and 5.9 blocks placed, 6.1 not |
 | n5_body | a full block or slab in a cell of the body is refused, redstone dust goes in; at x 3.29 the cell behind (2) is refused, at 3.3 placed |
 | n5_body_trail | a sprint with clicks on its own cell and the one behind: each is filled once the reported body is out of it |
 | n5_body_ahead | a block placed into the cell the same tick's move enters: the move is refused (teleport); a click before the confirm does nothing |
@@ -374,7 +374,7 @@ What a builder may rely on (both servers alike):
 - **Body yaw:** stairs, repeaters, comparators and chests take the yaw of the click's own look packet, so each click of a tick can have another facing.
 - **Face and cursor:** hoppers go by the clicked face alone; stairs and slabs take their half from the face, or from the cursor height on a side face.
 - **Neighbours:** a click on a replaceable cell places the block in that cell whether it has a face, edge or corner neighbour or none; only blocks that need support are refused.
-- **Full cells:** a click on a cell that is already full is an ordinary click on that block: it places in front of the clicked face, or uses a block such as a chest.
+- **Full cells:** a click on a cell that is already full is an ordinary click on that block: it places in front of the clicked face (a chest would open instead: from the game's source, not in these scenarios).
 - **Chests:** two chests beside each other with the same yaw pair up; to keep them single, sneak and click with the face `up`.
 - **Body:** a block with collision is refused in every cell the reported body box (0.3 to each side) reaches into, and accepted from the moment the box only touches it.
 - **Path:** a cell the body is about to enter is not protected: the block is placed, the move is refused, and clicks are ignored until the teleport is confirmed.
