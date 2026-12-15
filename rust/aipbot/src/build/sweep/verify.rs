@@ -674,6 +674,8 @@ pub fn race(w: &World, p: &Plan, bots: usize, seed: u64) -> Race {
         run: Option<(usize, f64, i32, usize)>,
         pace: f64,
         done: bool,
+        /// not before this tick to the board again
+        ask: u64,
     }
     let names: Vec<String> = (0..bots.max(1)).map(|i| format!("b{i}")).collect();
     let board = Board::new(p.clone(), [0; 3], names.clone());
@@ -700,6 +702,7 @@ pub fn race(w: &World, p: &Plan, bots: usize, seed: u64) -> Race {
             run: None,
             pace: 1.0,
             done: false,
+            ask: 0,
         })
         .collect();
     let (mut tick, mut busy) = (0u64, 0u64);
@@ -722,7 +725,7 @@ pub fn race(w: &World, p: &Plan, bots: usize, seed: u64) -> Race {
                 continue;
             }
             let Some((i, mut at_, mut k, mut next)) = b.run else {
-                if !(tick + b.name.len() as u64).is_multiple_of(5) {
+                if tick < b.ask || !(tick + b.name.len() as u64).is_multiple_of(5) {
                     continue;
                 }
                 match board.take(&b.name, b.pos) {
@@ -734,7 +737,8 @@ pub fn race(w: &World, p: &Plan, bots: usize, seed: u64) -> Race {
                         moved = true;
                     }
                     Take::Done => b.done = true,
-                    Take::Wait => {}
+                    // (asking looks at every stroke: a big plan with many bodies waiting took minutes to check)
+                    Take::Wait => b.ask = tick + 60,
                     Take::Stuck => {
                         out.faults.push(Fault {
                             kind: "Race",
@@ -1031,6 +1035,12 @@ pub fn check(bp: &Blueprint, p: &Plan) -> Report {
 
 /// [`check`] on a world that is read already. The races and the dry build only run when the plan is right on paper.
 pub fn check_in(w: &World, p: &Plan) -> Report {
+    check_of(w, p, true)
+}
+/// Cells of strokes over which a build job leaves the dry build out (it takes minutes, the crew would stand).
+pub const DRY: usize = 80_000;
+/// `all`: the dry build whatever the plan's size.
+pub fn check_of(w: &World, p: &Plan, all: bool) -> Report {
     let mut r = paper(w, p);
     if r.wrong == 0 {
         let even = race(w, p, p.bots, 0);
@@ -1042,7 +1052,10 @@ pub fn check_in(w: &World, p: &Plan) -> Report {
         r.faults.extend(even.faults);
         let uneven = race(w, p, p.bots, 7);
         r.faults.extend(uneven.faults);
-        if r.faults.is_empty() {
+        if !all && uneven.order.len() > DRY {
+            r.notes
+                .push(format!("no dry build: {} cells", uneven.order.len()));
+        } else if r.faults.is_empty() {
             r.faults.extend(dry(w, p, &uneven.order));
         }
         r.wrong = r.faults.len();

@@ -27,6 +27,7 @@ use crate::build::state::St;
 use crate::work::jobs::blueprint::Blueprint;
 use click::{Aim, Near};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
 use world::{span, World};
 
 /// Across and above / below the feet: how far a hit point can be at all.
@@ -86,7 +87,79 @@ impl L {
     }
 }
 
+/// What was found out about a line of cells, and when ([`Vers::tick`]).
+type Known<K, V> = Mutex<HashMap<K, (u32, V)>>;
+
+/// When the cells of every line of the grid last changed, in pieces of [`SEG`] cells: what was found out along a line holds until then.
+struct Vers {
+    size: [i32; 3],
+    tick: u32,
+    /// per axis: (y, cross, piece)
+    at: [Vec<u32>; 2],
+    /// the last change of a cell too far off the grid to have a line
+    far: u32,
+}
+const SEG: i32 = 16;
+/// Cells around the grid that have lines, too.
+const PAD: i32 = 8;
+
+impl Vers {
+    fn new(size: [i32; 3]) -> Vers {
+        let n = |a: usize, c: usize| {
+            ((size[1] + 2 * PAD) * (size[c] + 2 * PAD) * ((size[a] + 2 * PAD) / SEG + 1)) as usize
+        };
+        Vers {
+            size,
+            tick: 0,
+            at: [vec![0; n(0, 2)], vec![0; n(2, 0)]],
+            far: 0,
+        }
+    }
+    fn slot(&self, axis: Axis, p: i32, y: i32, c: i32) -> Option<usize> {
+        let (a, k) = if axis == Axis::X { (0, 2) } else { (2, 0) };
+        let (p, y, c) = (p + PAD, y + PAD, c + PAD);
+        let (np, ny, nc) = (
+            self.size[a] + 2 * PAD,
+            self.size[1] + 2 * PAD,
+            self.size[k] + 2 * PAD,
+        );
+        ((0..np).contains(&p) && (0..ny).contains(&y) && (0..nc).contains(&c))
+            .then(|| ((y * nc + c) * (np / SEG + 1) + p / SEG) as usize)
+    }
+    fn changed(&mut self, c: Cell) {
+        let t = self.tick;
+        for (i, axis, p, q) in [(0, Axis::X, c[0], c[2]), (1, Axis::Z, c[2], c[0])] {
+            match self.slot(axis, p, c[1], q) {
+                Some(k) => self.at[i][k] = t,
+                None => self.far = t,
+            }
+        }
+    }
+    /// The last change on these lines from `from` to `to`.
+    fn last(&self, axis: Axis, from: i32, to: i32, ys: [i32; 2], cs: [i32; 2]) -> u32 {
+        let v = &self.at[usize::from(axis == Axis::Z)];
+        let mut out = self.far;
+        for y in ys[0]..=ys[1] {
+            for c in cs[0]..=cs[1] {
+                let a = if axis == Axis::X { 0 } else { 2 };
+                let hi = self.size[a] + PAD - 1;
+                let (f, t) = (from.clamp(-PAD, hi), to.clamp(-PAD, hi));
+                // (a line off the grid: its changes are in `far`)
+                if let (Some(f), Some(t)) = (self.slot(axis, f, y, c), self.slot(axis, t, y, c)) {
+                    out = v[f..=t].iter().fold(out, |m, x| m.max(*x));
+                }
+            }
+        }
+        out
+    }
+}
+
 struct G {
+    /// found out earlier, per running lane: nothing in the way, what is under it, could a floor be there, the strip it needs
+    alive: Known<Run, bool>,
+    floor: Known<Run, Option<Floor>>,
+    ever: Known<Run, bool>,
+    strips: Known<Run, Option<Vec<bool>>>,
     axis: Axis,
     from: i32,
     to: i32,
@@ -102,6 +175,7 @@ type Run = (i32, i32);
 /// A pass before it is worked out: upper bound of its worth, running lane, floor, direction, lanes, access column, strip.
 type Idea = (f64, Run, Floor, i32, Vec<u32>, Vec<Cell>, Vec<bool>);
 
+#[derive(Clone)]
 struct Pass {
     group: usize,
     feet: Run,
@@ -138,6 +212,24 @@ struct Planner<'a> {
     /// the same for the later stages (1: temporaries cheap; 2: other lanes may be closed off too): what the groups would do, until something changes near them
     late: [Vec<Option<Option<Pass>>>; 2],
     boxes: Vec<([i32; 2], [i32; 2], [i32; 2])>,
+    vers: Vers,
+    /// per (lane, direction): [`Planner::touches`] as found last
+    touch: Vec<[Mutex<(u32, Vec<Option<Touch>>)>; 2]>,
+}
+
+fn lk<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// What `m` knows of `k` if nothing has changed since (`last`), else `f` again.
+fn known<V: Clone>(m: &Known<Run, V>, k: Run, last: u32, tick: u32, f: impl FnOnce() -> V) -> V {
+    if let Some((t, v)) = lk(m).get(&k) {
+        if *t >= last {
+            return v.clone();
+        }
+    }
+    let v = f();
+    lk(m).insert(k, (tick, v.clone()));
+    v
 }
 
 fn lcm(a: i32, b: i32) -> i32 {
@@ -165,6 +257,10 @@ impl<'a> Planner<'a> {
                     lanes: Vec::new(),
                     at: HashMap::new(),
                     wave: 0,
+                    alive: Mutex::default(),
+                    floor: Mutex::default(),
+                    ever: Mutex::default(),
+                    strips: Mutex::default(),
                 });
                 gs.len() - 1
             });
@@ -296,7 +392,10 @@ impl<'a> Planner<'a> {
                 (0..n).map(|_| None).collect(),
             ],
             boxes,
+            vers: Vers::new(w.g.size),
+            touch: Vec::new(),
         };
+        p.touch = p.ls.iter().map(|_| Default::default()).collect();
         p.spread();
         for id in (0..p.ls.len()).filter(|id| !p.ban[*id]) {
             for o in p.ls[id].all.clone() {
@@ -334,6 +433,7 @@ impl<'a> Planner<'a> {
         if let Some(k) = self.w.g.index(c) {
             self.tmp[k] = true;
         }
+        self.vers.changed(c);
         self.temps.insert(c);
     }
     /// Something stands in the cell (the ground counts).
@@ -374,7 +474,10 @@ impl<'a> Planner<'a> {
 
     /// Is the running lane (y, c) open over the group's whole range?
     fn alive(&self, g: &G, (y, c): Run) -> bool {
-        (g.from..=g.to).all(|p| (0..2).all(|h| self.clear(A::cell(g.axis, p, y + h, c))))
+        let last = self.vers.last(g.axis, g.from, g.to, [y, y + 1], [c, c]);
+        known(&g.alive, (y, c), last, self.vers.tick, || {
+            (g.from..=g.to).all(|p| (0..2).all(|h| self.clear(A::cell(g.axis, p, y + h, c))))
+        })
     }
 
     /// What a body would stand on along (y, c): now, or None.
@@ -382,22 +485,27 @@ impl<'a> Planner<'a> {
         if y == 0 {
             return Some(Floor::Ground);
         }
-        (g.from..=g.to)
-            .all(|p| self.walkable(A::cell(g.axis, p, y - 1, c)))
-            .then_some(Floor::Built)
+        let last = self.vers.last(g.axis, g.from, g.to, [y - 1, y - 1], [c, c]);
+        known(&g.floor, (y, c), last, self.vers.tick, || {
+            (g.from..=g.to)
+                .all(|p| self.walkable(A::cell(g.axis, p, y - 1, c)))
+                .then_some(Floor::Built)
+        })
     }
     /// Could a floor ever be there: blocks of the blueprint, or room for a temporary strip?
     fn floor_ever(&self, g: &G, (y, c): Run) -> bool {
         y == 0
-            || (g.from..=g.to).all(|p| {
-                let q = A::cell(g.axis, p, y - 1, c);
-                match self.w.g.index(q) {
-                    Some(k) => match self.w.of(k) {
-                        Some(i) => i.walk,
-                        None => !self.w.no_temp[k],
-                    },
-                    None => true,
-                }
+            || known(&g.ever, (y, c), 0, 0, || {
+                (g.from..=g.to).all(|p| {
+                    let q = A::cell(g.axis, p, y - 1, c);
+                    match self.w.g.index(q) {
+                        Some(k) => match self.w.of(k) {
+                            Some(i) => i.walk,
+                            None => !self.w.no_temp[k],
+                        },
+                        None => true,
+                    }
+                })
             })
     }
     /// A strip under the running lane: per phase of its own period, is a temporary needed? None: it cannot be laid, or nothing is missing.
@@ -405,6 +513,12 @@ impl<'a> Planner<'a> {
         if y == 0 {
             return None;
         }
+        let last = self.vers.last(g.axis, g.from, g.to, [y - 1, y - 1], [c, c]);
+        known(&g.strips, (y, c), last, self.vers.tick, || {
+            self.strip_now(g, (y, c))
+        })
+    }
+    fn strip_now(&self, g: &G, (y, c): Run) -> Option<Vec<bool>> {
         let mut v = Vec::new();
         for p in g.from..=g.to {
             let q = A::cell(g.axis, p, y - 1, c);
@@ -486,7 +600,20 @@ impl<'a> Planner<'a> {
     }
 
     /// A click option per lane among what stands: for every phase a face that stands at every position, or an edge; None: nothing.
-    fn touches(&self, l: &L, dir: i32) -> Vec<Option<Touch>> {
+    fn touches(&self, i: u32, dir: i32) -> Vec<Option<Touch>> {
+        let l = &self.ls[i as usize];
+        let near = |v: i32| [v - 1, v + 1];
+        let last = self
+            .vers
+            .last(l.axis, l.from - 1, l.to + 1, near(l.y), near(l.c));
+        let mut m = lk(&self.touch[i as usize][usize::from(dir > 0)]);
+        // (0: never)
+        if m.0 == 0 || m.0 <= last {
+            *m = (self.vers.tick + 1, self.touches_now(l, dir));
+        }
+        m.1.clone()
+    }
+    fn touches_now(&self, l: &L, dir: i32) -> Vec<Option<Touch>> {
         (0..l.period)
             .map(|ph| {
                 l.cells[ph as usize]?;
@@ -671,7 +798,7 @@ impl<'a> Planner<'a> {
         let len = f64::from(g.to - g.from + 1);
         let both = [want, -want].map(|dir| {
             open.iter()
-                .map(|&l| (l, self.touches(&self.ls[l as usize], dir)))
+                .map(|&l| (l, self.touches(l, dir)))
                 .collect::<HashMap<u32, Vec<Option<Touch>>>>()
         });
         for (dir, stand) in [want, -want].into_iter().zip(&both) {
@@ -680,7 +807,8 @@ impl<'a> Planner<'a> {
                     continue;
                 }
                 let start = if dir > 0 { g.from } else { g.to };
-                let (floor, column, strip) = match self.floor_now(g, run) {
+                let mut need = None;
+                let (floor, mut column, strip) = match self.floor_now(g, run) {
                     Some(f) => (f, Vec::new(), Vec::new()),
                     None => {
                         let under = A::cell(g.axis, start - dir, run.0 - 1, run.1);
@@ -695,10 +823,11 @@ impl<'a> Planner<'a> {
                         } else {
                             continue;
                         };
-                        let Some(col) = self.column(under).filter(|_| head) else {
+                        if !head {
                             continue;
-                        };
-                        (f, col, strip)
+                        }
+                        need = Some(under);
+                        (f, Vec::new(), strip)
                     }
                 };
                 let mut cand: Vec<u32> = Vec::new();
@@ -716,10 +845,29 @@ impl<'a> Planner<'a> {
                         cand.push(l);
                     }
                 }
-                let mut stand2;
+                if cand.is_empty() {
+                    continue;
+                }
+                // a strip serves all that can be placed from it later, too
+                let more = if floor == Floor::Temp && stage > 0 {
+                    self.promise(g, run, &served)
+                } else {
+                    0.0
+                };
+                if let Some(under) = need {
+                    // the column takes long to find: only where the pass can be worth its temporaries
+                    if self.value(&cand, &run) + more - cost * temps_of(&strip) as f64 <= 0.0 {
+                        continue;
+                    }
+                    let Some(col) = self.column(under) else {
+                        continue;
+                    };
+                    column = col;
+                }
+                let mut stand2: HashMap<u32, Vec<Option<Touch>>>;
                 let stand = if floor == Floor::Temp || !column.is_empty() {
                     // the strip and the column are something to click on
-                    stand2 = stand.clone();
+                    stand2 = cand.iter().map(|&l| (l, stand[&l].clone())).collect();
                     for &l in &cand {
                         let x = &self.ls[l as usize];
                         let (dy, dc) = (x.y - run.0 + 1, x.c - run.1);
@@ -742,12 +890,6 @@ impl<'a> Planner<'a> {
                 };
                 self.reachable(gi, run, &mut cand, stand);
                 let temps = column.len() + temps_of(&strip);
-                // a strip serves all that can be placed from it later, too
-                let more = if floor == Floor::Temp && stage > 0 {
-                    self.promise(g, run, &served)
-                } else {
-                    0.0
-                };
                 let ub = self.value(&cand, &run) + more - cost * temps as f64;
                 if !cand.is_empty() && ub > 0.0 {
                     v.push((ub, run, floor, dir, cand, column, strip));
@@ -758,6 +900,9 @@ impl<'a> Planner<'a> {
             }
         }
         v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(b.3.cmp(&a.3)));
+        if v.is_empty() {
+            return None;
+        }
         let ways = if kill { HashMap::new() } else { self.ways(gi) };
         let mut best: Option<Pass> = None;
         for (full, (ub, run, floor, dir, cand, column, strip)) in v.into_iter().enumerate() {
@@ -1432,6 +1577,7 @@ impl<'a> Planner<'a> {
 
     /// Takes a pass: the cells stand, the stroke is written down.
     fn take(&mut self, p: Pass, id: u32) -> Stroke {
+        self.vers.tick += 1;
         let (w, g) = (self.w, &mut self.gs[p.group]);
         g.wave += 1;
         let (from, to) = if p.dir > 0 {
@@ -1518,6 +1664,7 @@ impl<'a> Planner<'a> {
                     if let Some(k) = self.w.g.index(A::cell(axis, q, x.y, x.c)) {
                         if self.w.of(k).is_some_and(|i| !i.pass) {
                             self.placed[k] = false;
+                            self.vers.changed(self.w.cell(k));
                         }
                     }
                 }
@@ -1599,6 +1746,7 @@ impl<'a> Planner<'a> {
             if x.cells[q.rem_euclid(x.period) as usize].is_some() {
                 if let Some(k) = self.w.g.index(A::cell(x.axis, q, x.y, x.c)) {
                     self.placed[k] = true;
+                    self.vers.changed(A::cell(x.axis, q, x.y, x.c));
                 }
             }
         }
@@ -1619,9 +1767,19 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// Strokes until nothing more can be placed.
-    fn run(&mut self) -> Vec<Stroke> {
+    /// Strokes until nothing more can be placed, and the passes they were made of. `before`: the passes of a plan with fewer lanes left out;
+    /// they are taken again up to the first with a lane that is out now.
+    fn run(&mut self, before: Vec<Pass>) -> (Vec<Stroke>, Vec<Pass>) {
         let mut out: Vec<Stroke> = Vec::new();
+        let mut passes: Vec<Pass> = Vec::new();
+        for p in before {
+            if p.lanes.iter().any(|l| !self.open(*l)) {
+                break;
+            }
+            passes.push(p.clone());
+            let s = self.take(p, out.len() as u32 + 1);
+            out.push(s);
+        }
         loop {
             let todo: Vec<usize> = (0..self.gs.len()).filter(|k| !self.seen[*k]).collect();
             for (k, b) in self.look_all(&todo, 0) {
@@ -1657,13 +1815,13 @@ impl<'a> Planner<'a> {
                 }
             }
             if v.is_empty() {
-                return out;
+                return (out, passes);
             }
             v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-            // the best pass, and the best of every place it does not reach
             for (_, k) in v {
                 if let Some(p) = self.best[k].take() {
                     let id = out.len() as u32 + 1;
+                    passes.push(p.clone());
                     let s = self.take(p, id);
                     out.push(s);
                 }
@@ -1717,7 +1875,7 @@ impl<'a> Planner<'a> {
         } else if !runs.iter().any(|r| self.floor_now(g, *r).is_some()) {
             "no floor"
         } else if self
-            .touches(l, 1)
+            .touches(i as u32, 1)
             .iter()
             .zip(&l.cells)
             .any(|(t, c)| t.is_none() && c.is_some())
@@ -1948,9 +2106,13 @@ pub fn planned(bp: &Blueprint, f: &Features, bots: usize, temp: &str) -> Result<
     let f = &with_patches(bp, &w, f);
     let lanes = Lanes::new(bp, &w.g, &f.bundles);
     let mut ban = vec![false; lanes.list.len()];
+    let mut before: Vec<Pass> = Vec::new();
     for round in 1.. {
+        let t = std::time::Instant::now();
         let mut pl = Planner::new(&w, f, &lanes, temp, &ban);
-        let strokes = pl.run();
+        let strokes;
+        (strokes, before) = pl.run(std::mem::take(&mut before));
+        let ran = t.elapsed().as_secs_f64();
         let mut rest: Vec<Cell> = Vec::new();
         for k in 0..w.g.ids.len() {
             let on = pl.placed[k] || w.made_by(k).is_some_and(|low| pl.placed[low]);
@@ -1967,7 +2129,7 @@ pub fn planned(bp: &Blueprint, f: &Features, bots: usize, temp: &str) -> Result<
             rest,
         };
         link(&w, &mut plan);
-        let mut report = verify::check_in(&w, &plan);
+        let mut report = verify::check_of(&w, &plan, false);
         report.notes.extend(pl.left());
         let mut new = 0;
         for x in &report.faults {
@@ -1976,6 +2138,15 @@ pub fn planned(bp: &Blueprint, f: &Features, bots: usize, temp: &str) -> Result<
                 ban[l as usize] = true;
                 new += 1;
             }
+        }
+        if std::env::var_os("SWEEP_TIMES").is_some() {
+            eprintln!(
+                "sweep plan round {round}: {} groups, {} strokes in {ran:.1} s, checked at {:.1} s: {} wrong, {new} lanes banned",
+                pl.gs.len(),
+                plan.strokes.len(),
+                t.elapsed().as_secs_f64(),
+                report.wrong
+            );
         }
         if report.wrong == 0 || new == 0 || round >= ROUNDS {
             return Ok(Planned {

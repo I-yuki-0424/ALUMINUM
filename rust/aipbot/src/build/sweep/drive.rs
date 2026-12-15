@@ -41,11 +41,6 @@ const WAY_TRIES: u32 = 20;
 const WAY_MS: f64 = 240000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
-/// Blocks one trip is for at most (27 stacks).
-const TRIP: u64 = 27 * 64;
-/// Pack slots of loose blocks one refill of the supply's boxes is for at most: a longer stroke is refilled on the way (it stops there for want
-/// of an item).
-const LOOSE: f64 = 20.0;
 /// The temporary blocks carried to climb to a lane.
 const CLIMB: i32 = 64;
 
@@ -423,6 +418,7 @@ fn make(
     let bp = blueprint_of(t);
     let mut log = Vec::new();
     let given = file.is_some();
+    let mut checked = None;
     let mut p = match file {
         Some(f) => {
             let s = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
@@ -436,7 +432,9 @@ fn make(
             let g = analyze::Grid::new(&bp);
             let s = cli::summary(&f, g.cells, g.derived, n, 12);
             log.extend(s.lines().map(str::to_string));
-            order::plan(&bp, &f, bots, temp)?
+            let made = order::planned(&bp, &f, bots, temp)?;
+            checked = Some(made.report);
+            made.plan
         }
     };
     if p.size != t.size {
@@ -448,7 +446,9 @@ fn make(
     if S::bare(&p.temp_block).is_empty() {
         return Err("no temporary block".into());
     }
-    let rep = verify::check(&bp, &p);
+    // (the planner has checked its own; a big plan's dry build takes minutes)
+    let rep =
+        checked.unwrap_or_else(|| verify::check_of(&order::world::World::new(&bp), &p, false));
     log.push(format!("check: {} cells wrong", rep.wrong));
     log.extend(rep.notes.iter().take(40).map(|n| format!("check: {n}")));
     // a check that found faults names its strokes (`stroke <id>`)
@@ -798,6 +798,44 @@ impl Sweep {
         due
     }
 
+    /// Does the crew read the chests together (the supply is the sweep's source)?
+    pub fn reads(&self) -> bool {
+        self.setup.get().is_some_and(|s| s.kit.is_none())
+    }
+    /// The crew's stock index, made once.
+    fn stock(&self, dx: &Dx) -> SharedStock {
+        let sites: Vec<[i32; 3]> = {
+            let ds = dx.crew.ds();
+            ds.sites.iter().map(|s| [s.x, s.y, s.z]).collect()
+        };
+        lk(&self.st)
+            .stock
+            .get_or_insert_with(|| Stock::shared(&sites))
+            .clone()
+    }
+    /// The drive's supply read, shared out among the crew; the planning goes on meanwhile.
+    pub async fn read_supply(
+        &self,
+        dx: &Dx,
+        mv: &mut Mover<DriveHooks>,
+    ) -> crate::build::supply::SupplyRead {
+        if let Some(setup) = self.setup.get() {
+            self.plan(dx, setup);
+        }
+        let stock = self.stock(dx);
+        let b = Boxes::new(stock.clone(), &dx.name);
+        let mut body = Body {
+            hands: &dx.hands,
+            mover: &mut *mv,
+            cancel: dx.cancel_fn(&dx.cancel),
+            log: &*dx.crew.log,
+            temp: None,
+        };
+        b.read_all(&mut body).await;
+        let r = stock.lock().unwrap_or_else(|e| e.into_inner()).as_read();
+        r
+    }
+
     /// One round of a bot's drive. True: the round was the sweep's; false: nothing for this bot now.
     pub async fn turn(self: &Arc<Self>, dx: &Dx, mv: &mut Mover<DriveHooks>) -> bool {
         let Some(setup) = self.setup.get() else {
@@ -850,7 +888,11 @@ impl Sweep {
             (job.f.t.clone(), job.temp_item.clone())
         };
         let temp = temp
-            .or_else(|| dx.crew.temp_kinds().first().cloned())
+            // (not known before the chests are read: one the blueprint does not use, put right in `planned`)
+            .or_else(|| {
+                let l = dx.crew.temp_kinds();
+                l.into_iter().find(|k| !dx.crew.items.contains(k))
+            })
             .unwrap_or_else(|| "dirt".into());
         let out = {
             let mut st = lk(&self.st);
@@ -901,7 +943,20 @@ impl Sweep {
             return false;
         };
         let (plan, log) = match made {
-            Ok(x) => x,
+            Ok((mut p, log)) => {
+                // planned before the chests were read: the crew may climb with another block (neither is the blueprint's)
+                let temp = dx.crew.job().temp_item.clone();
+                if let Some(t) = temp.filter(|t| *t != p.temp_block) {
+                    let old = std::mem::replace(&mut p.temp_block, t.clone());
+                    for s in &mut p.strokes {
+                        let i = s.items.iter_mut().filter(|i| **i == old);
+                        i.for_each(|i| i.clone_from(&t));
+                        let k = s.states.iter_mut().filter(|k| k.name == old);
+                        k.for_each(|k| k.name.clone_from(&t));
+                    }
+                }
+                (p, log)
+            }
             Err(e) => {
                 st.phase = Phase::Closed;
                 drop(st);
@@ -1374,22 +1429,23 @@ impl Sweep {
         let mut src = src.unwrap_or_else(|| match &setup.kit {
             Some(f) => f(),
             None => {
-                let sites: Vec<[i32; 3]> = {
-                    let ds = dx.crew.ds();
-                    ds.sites.iter().map(|s| [s.x, s.y, s.z]).collect()
-                };
-                let stock = lk(&self.st)
-                    .stock
-                    .get_or_insert_with(|| Stock::shared(&sites))
-                    .clone();
-                Box::new(Boxes::new(stock, &dx.name))
+                let stock = self.stock(dx);
+                let mut b = Boxes::new(stock, &dx.name);
+                let job = dx.crew.job();
+                let t = &job.f.t;
+                b.shelf = Some(kit::Shelf {
+                    depot: dx.crew.depot.clone(),
+                    lo: t.bx,
+                    hi: [0, 1, 2].map(|k| t.bx[k] + t.size[k] - 1),
+                });
+                Box::new(b)
             }
         });
         // what is left of it
         let mut all_s = board.plan.strokes[i].clone();
         all_s.from = from;
         let temp = dx.crew.job().temp_item.clone();
-        let room = if setup.kit.is_some() {
+        let room = {
             let own = dx.hands.pack();
             let own = own
                 .iter()
@@ -1397,8 +1453,6 @@ impl Sweep {
                 .count();
             // a slot for the box on the ground or a rest, two for food and tools
             33.0 - own as f64
-        } else {
-            LOOSE
         };
         let now_s = {
             let b = dx.io.bot();
@@ -1428,7 +1482,7 @@ impl Sweep {
             if ok || round == 1 || dx.is(&dx.cancel) {
                 break;
             }
-            let group = self.group(dx, board, &all_s, i);
+            let group = self.group(dx, board, &now_s, i, room);
             let list: Vec<&Stroke> = group.iter().collect();
             let r = {
                 let mut body = Body {
@@ -1485,25 +1539,31 @@ impl Sweep {
         ok
     }
 
-    /// The strokes a trip is for: this one and the free ones after it, up to a pack and this bot's share, and blocks to climb with.
-    fn group(&self, dx: &Dx, board: &Board, first: &Stroke, i: usize) -> Vec<Stroke> {
-        let cells = |s: &Stroke| kit::slices(s) * s.clicks.len() as u64;
+    /// The strokes a trip is for: this one and the free ones after it, as many as `room` pack slots hold loose and this bot's share, and
+    /// blocks to climb with.
+    fn group(&self, dx: &Dx, board: &Board, first: &Stroke, i: usize, room: f64) -> Vec<Stroke> {
         let open = board.open();
         let crew = dx.crew.job().bots.len().max(1);
         let mut out = vec![first.clone()];
-        let mut n = cells(first);
         // after it in the plan's order, then around
         let next = open
             .iter()
             .filter(|k| **k > i)
             .chain(open.iter().filter(|k| **k < i));
         for &k in next.take(open.len().div_ceil(crew)) {
-            let s = &board.plan.strokes[k];
-            n += cells(s);
-            if n > TRIP {
+            out.push(board.plan.strokes[k].clone());
+            let all: Vec<&Stroke> = out.iter().collect();
+            let slots: f64 = {
+                let b = dx.io.bot();
+                let w = kit::wants(&all);
+                w.iter()
+                    .map(|(k, n)| (n / supply::stack_of_bot(&b, k).max(1.0)).ceil())
+                    .sum()
+            };
+            if slots > room {
+                out.pop();
                 break;
             }
-            out.push(s.clone());
         }
         if let (Some(t), Some(k)) = (dx.crew.job().temp_item.clone(), first.clicks.first()) {
             let mut s = first.clone();

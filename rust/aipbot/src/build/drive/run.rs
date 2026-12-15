@@ -320,13 +320,15 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 let untried = job.bots.keys().any(|n| !ds.supply_tried.contains(n));
                 (ds.supply_reading.clone(), tried_me, untried)
             };
-            if reading.is_none() && tried_me && untried {
+            // (the sweep builder) every bot reads the chests nearest to it
+            let shared = dx.crew.sweep.get().cloned().filter(|s| s.reads());
+            if shared.is_none() && reading.is_none() && tried_me && untried {
                 let t0 = dx.now();
                 dx.sleep(500.0, "wait: another bot reads the supply").await;
                 dx.time_since("supply_wait", t0);
                 continue;
             }
-            if reading.is_none() {
+            if reading.is_none() || shared.is_some() {
                 settle(dx, mv, None, "supply read").await;
                 let t0 = dx.now();
                 {
@@ -338,7 +340,14 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 }
                 let sites: Vec<[i32; 3]> = o.supply_sites.iter().map(|s| [s.x, s.y, s.z]).collect();
                 let log = dx.crew.log.clone();
-                let s = {
+                let s = if let Some(sw) = &shared {
+                    let s = sw.read_supply(dx, mv).await;
+                    if dx.crew.job().available.is_some() {
+                        dx.time_since("supply_read", t0);
+                        continue;
+                    }
+                    s
+                } else {
                     let mut rm = ReachMv {
                         mv,
                         cancel: dx.cancel.clone(),
