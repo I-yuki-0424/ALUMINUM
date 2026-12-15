@@ -102,6 +102,11 @@ pub struct Body {
     delayed: Option<Delayed>,
     /// src/native/index.js `told`: what the server was last told about sprinting
     told_sprint: bool,
+    /// The look the movement packets carry instead of the physics look (the game's degrees: yaw, pitch; act::rush): the body runs one way
+    /// and reports another (the server does not compare them). `None`: the physics look, mineflayer's packets.
+    pub report: Option<(f32, f32)>,
+    /// see [`Body::head_yaw`]
+    tick_yaw: Option<f64>,
     /// mineflayer's inventory plugin `sequence` (use_item)
     pub(crate) use_sequence: i32,
 }
@@ -130,6 +135,8 @@ impl Body {
             respawn_timer: 0.0,
             delayed: None,
             told_sprint: false,
+            report: None,
+            tick_yaw: None,
             use_sequence: 0,
         }
     }
@@ -142,6 +149,14 @@ impl Body {
     }
     pub fn last_sent_look(&self) -> (Option<f64>, Option<f64>) {
         (self.last_sent_yaw, self.last_sent_pitch)
+    }
+
+    /// The yaw (the game's degrees) the server's HEAD has now: the one this body's last position update left it with, which the server's
+    /// tick since then copied to yHeadRot. `None` when that is not certain (no update yet, or a teleport or another look since).
+    pub fn head_yaw(&self) -> Option<f32> {
+        self.tick_yaw
+            .filter(|y| *y == self.last_sent.yaw)
+            .map(|y| y as f32)
     }
 
     // ---- events
@@ -288,6 +303,7 @@ impl Body {
         let pos = self.entity.pos;
         let og = self.entity.on_ground;
         self.send_position_look(pos, new_yaw, new_pitch, og, out);
+        self.tick_yaw = None;
         self.should_use_physics = true;
         self.entity.jump_ticks = 0.0;
         self.last_sent_yaw = Some(self.entity.yaw);
@@ -300,6 +316,7 @@ impl Body {
             if clock.wall >= d.at {
                 self.delayed = None;
                 self.send_position_look(d.pos, d.yaw, d.pitch, d.on_ground, out);
+                self.tick_yaw = None;
                 self.should_use_physics = true;
                 self.entity.jump_ticks = 0.0;
                 self.last_sent_yaw = Some(self.entity.yaw);
@@ -513,8 +530,14 @@ impl Body {
         let lp = self.last_sent_pitch.unwrap_or(0.0) + clamp(-max_pitch, d_pitch, max_pitch);
         self.last_sent_yaw = Some(ly);
         self.last_sent_pitch = Some(lp);
-        let yaw = to_notchian_yaw(ly) as f32 as f64;
-        let pitch = to_notchian_pitch(lp) as f32 as f64;
+        let mut yaw = to_notchian_yaw(ly) as f32 as f64;
+        let mut pitch = to_notchian_pitch(lp) as f32 as f64;
+        if let Some((y, p)) = self.report {
+            (yaw, pitch) = (f64::from(y), f64::from(p));
+            // the turn back to the physics look starts from what was reported
+            self.last_sent_yaw = Some(from_notchian_yaw(yaw));
+            self.last_sent_pitch = Some(from_notchian_pitch(pitch));
+        }
         let pos = self.entity.pos;
         let og = self.entity.on_ground;
         let l = self.last_sent;
@@ -536,6 +559,16 @@ impl Body {
             out.push(Out::Flying(play_s::Flying { on_ground: og }));
         }
         self.last_sent.on_ground = og;
+        self.tick_yaw = Some(self.last_sent.yaw);
+    }
+
+    /// A look packet now, ahead of the tick's position update (act::rush: the look of one use), when it differs from the last one sent. The
+    /// body has not moved for the server yet, so it keeps the ground flag last sent.
+    pub(crate) fn look_now(&mut self, yaw: f32, pitch: f32, out: &mut Vec<Out>) {
+        let (y, p) = (f64::from(yaw), f64::from(pitch));
+        if self.last_sent.yaw != y || self.last_sent.pitch != p {
+            self.send_look(y, p, self.last_sent.on_ground, out);
+        }
     }
 
     fn finite(p: &[f64; 3]) -> bool {

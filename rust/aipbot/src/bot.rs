@@ -622,6 +622,29 @@ impl Bot {
     pub fn swing_arm(&mut self) {
         self.out.push(inputs::swing_arm());
     }
+    /// One precomputed use of act::rush: its look when it differs from the last one sent, its hotbar slot when it differs, the use packet on
+    /// the target cell itself, and the bot's prediction of the block there. No swing (one per tick, the caller's).
+    pub fn use_cell(&mut self, u: &crate::act::rush::Use, seq: &mut i32) {
+        self.act.body.look_now(u.yaw, u.pitch, &mut self.out);
+        self.select(i64::from(u.slot));
+        *seq += 1;
+        self.out
+            .push(play_s::Packet::BlockPlace(play_s::BlockPlace {
+                hand: 0,
+                location: types::Position {
+                    x: u.cell[0],
+                    y: u.cell[1],
+                    z: u.cell[2],
+                },
+                direction: i32::from(u.face),
+                cursor_x: u.cursor[0],
+                cursor_y: u.cursor[1],
+                cursor_z: u.cursor[2],
+                inside_block: false,
+                sequence: *seq,
+            }));
+        self.act.predict(u.cell, u.state);
+    }
     pub fn attack(&mut self, entity: i32) {
         self.out.push(inputs::use_entity(&self.act.body, entity, 1));
         self.out.push(inputs::swing_arm());
