@@ -746,6 +746,8 @@ pub struct Boxes {
     pub stats: Stats,
     /// boxes are set down once beside the chests and everybody takes loose stacks out of them (None: whole boxes are carried)
     pub shelf: Option<Shelf>,
+    /// the closed boxes in the pack belong to the trip under way
+    keep: bool,
 }
 impl Drop for Boxes {
     fn drop(&mut self) {
@@ -978,6 +980,7 @@ impl Boxes {
             me: me.to_string(),
             stats: Stats::default(),
             shelf: None,
+            keep: false,
         }
     }
 
@@ -1451,7 +1454,7 @@ impl Boxes {
                     temps += it.count;
                     keep = temps <= 128.0;
                 }
-                if !keep || full_box(&it) {
+                if !keep || full_box(&it) && !self.keep {
                     supply::shift(h, supply::win_slot(h, it.slot)).await?;
                 }
             }
@@ -1574,6 +1577,25 @@ impl Source for Boxes {
                     let r = self.shelf_trip(b, &want, &s).await;
                     if !packed.is_empty() && !(b.cancel)() {
                         self.carry(b, &packed, &want).await;
+                        // no closed box of a kind left in the chests (it stands open on the shelf): more of it loose
+                        let mut inside = Counts::new();
+                        for i in b.hands.pack().iter().filter(|i| full_box(i)) {
+                            for (k, n) in &i.holds {
+                                bump(&mut inside, k, *n);
+                            }
+                        }
+                        let miss = missing(&packed, &inside);
+                        if !miss.is_empty() && !(b.cancel)() {
+                            let mut more = want.clone();
+                            for (k, n) in &miss {
+                                bump(&mut more, k, *n);
+                            }
+                            self.keep = true;
+                            let r = self.shelf_trip(b, &more, &s).await;
+                            self.keep = false;
+                            lk(&self.stock).release(&self.me);
+                            return r;
+                        }
                     }
                     r
                 }

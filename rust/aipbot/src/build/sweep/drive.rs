@@ -660,6 +660,8 @@ struct State {
     open_since: Option<f64>,
     /// item -> fetches in a row that did not bring it
     shorts: HashMap<String, u32>,
+    /// trips after which a stroke not begun still lacked an item
+    short_all: HashMap<(usize, String), u32>,
     /// strokes without a way: tries, when the first one was, until when it is parked
     noway: HashMap<usize, (u32, f64, f64)>,
     /// the board's placed cells already in the job's stats
@@ -699,6 +701,7 @@ impl Default for Sweep {
                 began: 0.0,
                 open_since: None,
                 shorts: HashMap::new(),
+                short_all: HashMap::new(),
                 noway: HashMap::new(),
                 flushed: 0,
                 fetch: 0.0,
@@ -1504,8 +1507,12 @@ impl Sweep {
                 if let Err(e) = &r {
                     dx.say(&format!("sweep: {} refill: {e}", dx.name));
                 }
-                ok = enough(&now_s, &dx.hands.carried())
-                    || whole && enough(&few, &dx.hands.carried());
+                ok = if whole && !begun {
+                    ready(dx)
+                } else {
+                    enough(&now_s, &dx.hands.carried())
+                        || whole && enough(&few, &dx.hands.carried())
+                };
             }
             let t1 = dx.now();
             lk(&self.st).refill += t1 - t0;
@@ -1536,7 +1543,32 @@ impl Sweep {
         }
         let mut give = None;
         // not all of it to be had: what is there is placed as long as the next slice can be
-        ok = ok || enough(&next, &dx.hands.carried());
+        // (a lane not begun yet waits for all of it: who leaves it half way seldom gets back in; after some trips in vain it begins anyway)
+        let tried = {
+            let all = kit::carried_all(&dx.hands.pack());
+            let mut st = lk(&self.st);
+            let need = exact(&all_s);
+            let mut t = 0;
+            for (it, n) in &need {
+                if whole && !begun && !ok && get(&all, it) < *n && !dx.is(&dx.cancel) {
+                    let k = st.short_all.entry((i, it.clone())).or_default();
+                    *k += 1;
+                    t = t.max(*k);
+                    if *k == 1 {
+                        dx.say(&format!(
+                            "sweep: {} stroke {}: {} of {n} {it}",
+                            dx.name,
+                            now_s.id,
+                            get(&all, it)
+                        ));
+                    }
+                }
+            }
+            t
+        };
+        ok = ok
+            || (!whole || begun || tried == 0 || tried >= SHORTS)
+                && enough(&next, &dx.hands.carried());
         // an item that is somewhere in the stock is only slow to come
         let there = |it: &str| {
             let d = dx.crew.depot.lock().unwrap_or_else(|e| e.into_inner());
