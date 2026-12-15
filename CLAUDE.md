@@ -48,7 +48,7 @@ and a change is merged only when all three hold:
 ```bash
 # Rust builds and tests go through scripts/pc/rust.sh: heavy jobs are spread over the VPS and the owner's PC by free capacity (owner 2026-12-14, binding: "the server alone doesn't have enough resources,
 # so use the PCs too ... Distribute the load"): scripts/pc/host.sh keeps a slot table per machine, a job goes to the machine with the larger free share and waits only when both are full; prints
-# `[host] pc|vps (free: pc a/b, vps c/d)`; nice 10, RUST_JOBS 8 on the PC, 6 on the VPS, exit 75 = busy; RUST_ON=vps|pc pins a host (only for same-host speed comparisons; the same for MSBENCH_ON); `scripts/pc/host.sh --selftest`:
+# `[host] pc|vps (free: pc a/b, vps c/d)`; nice 10, RUST_JOBS 4 on the PC, 6 on the VPS; the PC has ONE shared budget (owner 2026-12-15, until told otherwise: all our job kinds together use at most 50 % of its threads and memory, `scripts/pc/share.sh`, PC_SHARE; a larger request is cut with a message), exit 75 = busy; RUST_ON=vps|pc pins a host (only for same-host speed comparisons; the same for MSBENCH_ON); `scripts/pc/host.sh --selftest`:
 scripts/pc/gate.sh FILTER MIN                 # the working tree: tools/sim builds without warnings, every test passes, >= MIN test names contain FILTER
 DIRTY=1 scripts/pc/rust.sh run 'cd tools/sim && cargo +1.99.1 test --release -q NAME'    # one test; `scripts/pc/rust.sh test` = the full suite (about 1 h)
 # 1. differential test (docs/proposed/fabric-engine/dt.md): the same scenario on a throwaway real server (docker, tools/dt-mod) and on the Rust server
