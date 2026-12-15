@@ -365,7 +365,13 @@ pub struct Bot {
     /// offline (replay): what was flushed, in order
     pub sent: Vec<play_s::Packet>,
     pub stats: Stats,
+    /// what runs in every tick between the physics step and the position update, under any driver ([`Motor`]; None: nothing)
+    pub motor: Option<Motor>,
 }
+
+/// A per-tick piece that must run before the tick's position update (act::rush: a use sent after it would be judged by a head yaw the server
+/// does not have yet), while the task that started it waits: called by [`Bot::update`]; false = done, it is dropped.
+pub type Motor = Box<dyn FnMut(&mut Bot) -> bool + Send>;
 
 impl Bot {
     /// A bot over a recorded or scripted stream (feed it with [`Bot::feed`]; flushed packets collect in [`Bot::sent`]).
@@ -389,6 +395,7 @@ impl Bot {
             out: Vec::new(),
             sent: Vec::new(),
             stats: Stats::default(),
+            motor: None,
         }
     }
 
@@ -426,6 +433,7 @@ impl Bot {
             out: Vec::new(),
             sent: Vec::new(),
             stats: Stats::default(),
+            motor: None,
         }
     }
 
@@ -529,6 +537,11 @@ impl Bot {
     /// The position update of the tick whose step ran (physics.js `updatePosition`, after the `physicsTick` listeners: [`Bot::step`]).
     pub fn update(&mut self, at: At) {
         self.act.at = at;
+        if let Some(mut m) = self.motor.take() {
+            if m(self) && self.motor.is_none() {
+                self.motor = Some(m);
+            }
+        }
         self.act.body.tick_update(&at.clock(), &mut self.out);
     }
 
