@@ -228,6 +228,10 @@ pub fn decided(name: &str, k: &str) -> bool {
     if k == "axis" && n == "nether_portal" {
         return true;
     }
+    // no click of placing gives a composter its level: one that differs stays, or it is dug and placed at level 0 again and again
+    if k == "level" && n == "composter" {
+        return false;
+    }
     if matches!(
         k,
         "age" | "stage" | "moisture" | "hatch" | "charges" | "honey_level" | "dusted"

@@ -141,19 +141,6 @@ impl BuildJob {
                     .map(|s| S::bare(&s.name).to_string())
             });
         }
-        // also when the strokes are done and while the build ends: the rest dug the level-1 composters again and again, and what stands beside them went too
-        if self.f.hold.is_some() {
-            // a composter's level is nothing a click of placing gives: dug and placed again it is the same, and what stands on it falls
-            let t = self.t.clone();
-            sv.tasks.retain(|tk| {
-                !(tk.wrong
-                    && t.at(tk.x, tk.y, tk.z)
-                        .is_some_and(|w| S::bare(&w.name) == "composter")
-                    && bot
-                        .seen(tk.x, tk.y, tk.z)
-                        .is_some_and(|s| S::bare(&s.name) == "composter"))
-            });
-        }
         let mut tasks: OrdMap<String, TaskRef> = OrdMap::new();
         for tk in std::mem::take(&mut sv.tasks) {
             if self.parked.has(&tk.k) {
