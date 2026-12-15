@@ -43,6 +43,7 @@ if [ "${1:-}" = --on-pc ]; then
   echo "holds $SHARE_T threads, $SHARE_MB MB" > "$J/slot"; date +%s > "$J/started"
   export AIP_DATA=$PCDATA AIP_NATIVE=0 NODE_MODULES=$NM MS_LITEMATIC=$BP CI_CPUS GIT_LFS_SKIP_SMUDGE=1
   export BOTS GAME_MIN CAP CI_CPUS; [ -n "$REGION" ] && export REGION; for v in RESUME EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN MS_TAG JUDGE MS_TOOL_VOL NODE_HEAP MS_SEED; do [ -n "${!v}" ] && export "$v"; done; [ -n "$MS_VIEW" ] && export MS_VIEW; [ -n "$CI_MEM" ] && export CI_MEM; [ -n "$BENCH_ENV" ] && export BENCH_ENV
+  export BUILD_CPUS=$CI_CPUS    # the build container of scripts/bot/build.sh gets the threads this bench holds
   export MSBENCH_ON=vps    # on the PC itself: no second hop
   # the PC's 1-minute load average every 30 s while the bench runs (other jobs share the box: the wall-time numbers (speed=) must be read with it)
   ( while :; do cut -d' ' -f1 /proc/loadavg >> "$J/load"; sleep 30; done ) & LP=$!
@@ -68,6 +69,7 @@ RESUME=${RESUME:-}; EARLY=${EARLY:-}; STALL_MIN=${STALL_MIN:-}; WARM_MIN=${WARM_
 for v in EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; do [[ ${!v} =~ ^([0-9]{1,4}(\.[0-9]{1,3})?)?$ ]] || { echo "msbench-pc: bad $v" >&2; exit 2; }; done
 THREADS=${MSBENCH_PC_THREADS:-8}; PCDATA=${MSBENCH_PC_DATA:-/root/aip/data}; PCROOT=/root/aip/sweep
 [[ $BOTS =~ ^[0-9]{1,2}$ && $BOTS -ge 1 && $BOTS -le 64 && $GAME_MIN =~ ^[0-9]{1,4}$ && $CAP =~ ^[0-9]{1,4}$ && $CI_CPUS =~ ^[1-8]$ && $THREADS =~ ^[0-9]{1,2}$ ]] || { echo "msbench-pc: bad BOTS, GAME_MIN, CAP, CI_CPUS or MSBENCH_PC_THREADS" >&2; exit 2; }
+[[ ${PC_SHARE:-} =~ ^([0-9]{1,3})?$ ]] || { echo "msbench-pc: bad PC_SHARE" >&2; exit 2; }
 [[ $REGION =~ ^([0-9]+(,[0-9]+){5})?$ && $CI_MEM =~ ^([0-9]{1,3}[gm])?$ && $MS_VIEW =~ ^([0-9]{1,2})?$ && $PCDATA =~ ^(/[A-Za-z0-9_.-]+){1,6}$ ]] || { echo "msbench-pc: bad REGION, CI_MEM, MS_VIEW or MSBENCH_PC_DATA" >&2; exit 2; }
 for a in $BENCH_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{0,100}$ ]] || { echo "msbench-pc: bad BENCH_ENV entry $a" >&2; exit 2; }; done
 OUTROOT=$AIP_DATA/t26/out; FLATW=$AIP_DATA/sim/worlds/88088; CAPFILE=$OUTROOT/simrec/capture-1.21.1.jsonl

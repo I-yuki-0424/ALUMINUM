@@ -66,8 +66,8 @@ run)
   name=${1:?name}; shift
   [[ $name =~ ^[a-z0-9_-]{1,40}$ ]] || { echo "bad name" >&2; exit 2; }
   for a in "$@"; do [[ $a =~ ^[A-Za-z0-9_.,:=/+-]+$ ]] || { echo "bad argument $a" >&2; exit 2; }; done
-  # the job takes its threads and memory from the PC's ONE shared budget (scripts/pc/share.sh, owner 2026-12-15: about half of the PC stays free; all our job kinds together): `train` takes 2 threads per --par pipeline
-  # (default 4: a trainer and its simulator shard), cut to the budget with a message; other subcommands take 2. The wrapper logs/NAME.sh holds the locks until the python process (exec) ends.
+  # the job takes its threads and memory from the PC's ONE shared budget (scripts/pc/share.sh, owner 2026-12-15: about half of the PC stays free; all our job kinds together): `train` takes 3 threads per --par pipeline
+  # (default 2: a trainer and its two simulator shards, jobs.py shards_up), cut to the budget with a message; other subcommands take 2. The wrapper logs/NAME.sh holds the locks until the python process (exec) ends.
   f=$(tmp); cat > "$f" <<EOS
 cd ~/moe; mkdir -p logs
 cat > share.sh <<'LIB'
@@ -77,11 +77,11 @@ cat > logs/$name.sh <<'W'
 . ~/moe/share.sh
 sub=\$1; shift
 if [ "\$sub" = train ]; then
-  par=4; rest=(); while [ \$# -gt 0 ]; do if [ "\$1" = --par ]; then par=\$2; shift 2; else rest+=("\$1"); shift; fi; done
+  par=2; rest=(); while [ \$# -gt 0 ]; do if [ "\$1" = --par ]; then par=\$2; shift 2; else rest+=("\$1"); shift; fi; done
   read -r bt bm <<<"\$(share_budget)"
-  [ \$((par * 2)) -le "\$bt" ] || { echo "[share] moe: --par \$par needs \$((par * 2)) threads, the PC's budget is \$bt: cut" >&2; par=\$((bt / 2)); }
+  [ \$((par * 3)) -le "\$bt" ] || { echo "[share] moe: --par \$par needs \$((par * 3)) threads, the PC's budget is \$bt: cut" >&2; par=\$((bt / 3)); }
   [ "\$par" -ge 1 ] || par=1
-  share_take \$((par * 2)) \$((par * 2 * 2048)) moe-$name || exit 75
+  share_take \$((par * 3)) \$((par * 3 * 1024)) moe-$name || exit 75
   set -- train "\${rest[@]}" --par "\$par"
 else
   share_take 2 4096 moe-$name || exit 75

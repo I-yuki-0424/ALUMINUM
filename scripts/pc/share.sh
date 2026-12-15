@@ -33,7 +33,7 @@ share_state() {
 }
 share_take() {
   local want=$1 mb=$2 tag=${3:-job} wait=${4:-${SHARE_WAIT:-1800}} bt bm t0=$SECONDS pf i f n fd ht hm ot m per got free fds
-  [[ $want =~ ^[0-9]{1,3}$ && $mb =~ ^[0-9]{1,7}$ ]] && [ "$want" -ge 1 ] || { echo "[share] $tag: bad request '$1' threads '$2' MB" >&2; return 2; }
+  [[ $want =~ ^[0-9]{1,3}$ && $mb =~ ^[0-9]{1,9}$ ]] && [ "$want" -ge 1 ] || { echo "[share] $tag: bad request '$1' threads '$2' MB" >&2; return 2; }
   read -r bt bm <<<"$(share_budget)"
   [ "$want" -le "$bt" ] || { echo "[share] $tag: $want threads requested, cut to the budget of $bt threads ($(share_pct) % of the PC)" >&2; want=$bt; }
   [ "$mb" -le "$bm" ] || { echo "[share] $tag: $mb MB requested, cut to the budget of $bm MB ($(share_pct) % of the PC)" >&2; mb=$bm; }
