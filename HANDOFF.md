@@ -3,6 +3,7 @@
 ## 2026-12-16: START HERE (TASK-20261215-100, sweep builder on the whole main storage; `docs/proposed/build-order/unit-sweep.md`)
 - **Speed, whole blueprint, items from the chests, 30 game min, `valid=yes`, server-judged new right cells per crew game minute:** old builder 12 bots **138**; sweep builder 12 bots **522** (3.8x), 24 bots
   **643**. 1,002 (5 hours) is **not reached**; projected 9.0 h (12 bots) and 6.5 h (24 bots), without the 45,725 cells outside the strokes, whose speed is not measured.
+- **Real server (one run, 4 bots, part of A1, valid):** 383.8 new right cells per crew game minute against 404.8 on the Rust server (-5.2 %); two strokes looped on the real server only (`unit-sweep.md` "Real server").
 - **Default: off** (`BUILD_SWEEP=1` = on). `build_ci` gets worse with it: 919 to 1,078 wrong cells in 5 runs, main 921.
 - **Where the time goes (12 bots):** trips to the chests 62 %, way between strokes 20 %, the rest 12 %, running strokes 4 %.
 - **Tried once each, not decided:** boxes at the site's edge (8,303 new right against 15,665) and one shelf in the middle of the site (10,242, disturbed by about 1,000 failed walks); both taken out.

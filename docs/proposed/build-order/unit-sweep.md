@@ -130,6 +130,43 @@ The runs differ because planning ends by wall time. At the end of one, 65 of 73 
 Next step for the default: a blueprint too small or too mixed for strokes should go straight to the old builder. The limit has to come from blueprints between 2,000 and 55,000 cells, which nobody
 has measured; a limit chosen to let CI-build through would prove nothing. A blueprint with no stroke goes to the old builder already.
 
+## Real server
+
+One run on a real Fabric 1.21.1 test world against the same run on the Rust server (TASK-20261215-100, 2026-12-16). Both at commit `4b305c9f`: region `202,30,172,281,53,196` (26,919 non-air cells),
+4 bots, `mode=supply`, `BUILD_SWEEP=1`, 30 game minutes, flat clear site, view distance 10 on both servers, the validity gate's preconditions (peaceful, fixed day, no weather, keep inventory).
+Right and wrong are the server judge's (`JUDGE=1`); 454 cells are right before the first block.
+
+| Server | Validity | Right / wrong (non-air) | To stay empty, are not | **New right per crew game min** | Per bot-min (`rate`, `steady`) | Placed (builder's own count) | Strokes done | Trips (ordinary builder) |
+|---|---|---|---|---|---|---|---|---|
+| Rust (`simci-1216-0720`) | VALID | 12,597 / 14,322 | 79 | **404.8** | 101.19, 98.17 | 12,229 | 32 / 66 | 182 |
+| real (test world 6, seed 4551526860609382075) | VALID | 11,967 / 14,952 | 286 | **383.8** | 95.93, 104.75 | 11,931 | 36 / 66 | 103 |
+
+**Verdict: the simulated speed is confirmed for this region and crew. The real server gave 5.2 % less** (inside the 15 % limit). One run each, and the spread between equal runs is not known (planning
+ends by wall time). This says nothing about the 12 and 24 bot runs of the whole blueprint above.
+
+**Wrong cells by kind** (real / Rust; the judge's full list, which also counts wrong states; most are cells not built yet): total 15,238 / 14,401. Observer 3,256 / 3,348, white concrete 1,799 / 1,996,
+dropper 1,583 / 1,376, hopper 900 / 639, chest 852 / 484, note block 776 / 734, sticky piston 642 / 775, comparator 640 / 568, powered rail 640 / 878, repeater 379 / 391, composter 377 / 394,
+dispenser 319 / 217, must stay empty 286 / 79, redstone wire 240 / 319, piston 81 / 13, blackstone wall 1 / 160. All 69 containers have wrong contents on both.
+Cells holding another block than wanted: real has 149 packed mud and 133 **observers** in cells to stay empty and 80 composters with the wrong state; Rust has 79 packed mud and the same 80 composters.
+Why the observers stand there on the real server only is open.
+
+**Server and movement, real run:**
+
+- Tick time (`tick query` every 15 s while the harness ran, setup and judge included): mean 2.26 ms, median 2.2, highest mean of a sample 6.0, p99 3.9 median and 186 at worst; 20.00 ticks/s over the
+  whole time, lowest 15 s window 19.87. The Rust server runs in lockstep: no comparable number.
+- `moved too quickly`: 12 log lines, all while the harness set the bots up; none during the build. `moved wrongly`: none. The Rust server's log showed neither.
+- Position corrections during the build (`player_position` packets after the first 40 s in the four server replays): **89, in 15 bursts**, 81 of them around the chests. The server log has no line
+  for them. The Rust run has no recording: not shown there.
+- **Missed clicks and repeats are not shown:** the job does not print the crew's `missed` / `again` counters (`sweep/crew.rs` `Stats::all` has no caller).
+
+**Open: two strokes go round in circles on the real server.** 66 stroke runs ended `Cancelled` there and none in the Rust run: 65 of them are strokes 21 and 64 (29 and 36), most after 20.1 s with no way
+walked, which fits the lane executor giving a stroke back after 400 ticks behind its limit (`sweep/exec.rs` `STILL`, an inference from the times). What held them is not in the log. Both strokes finished
+in the Rust run. The crew's `sweepWait` is 1,181 bot-seconds against 15, the ordinary builder's `sweepRest` 1,488 against 2,132.
+
+Logs, replays and tick samples (outside the repository): `/mnt/data/forgeaip-play/t13/` (`real.log`, `server.log`, `speed.jsonl`, `replays/`, `count.py`, `sim.log`; `w6-volume-before.tgz` is what test
+world 6 held before `--new`, the finished TASK-099 run). Run with `REPO=<checkout> MEM=5g scripts/t26/run.sh 6 build_t.js` and msbench's own arguments (`MSBENCH=1 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud
+AIPBOT_VIEW_DISTANCE=32 BUDGET_WALL_X=20 PROGRESS_MS=30000`); without `REPO` the harness runs the main checkout. The world is down, its volume kept.
+
 ## Region A1 (first measurements, 2026-12-16, before the section above)
 
 One arm of the main storage (`REGION=202,30,172,366,53,196`, 55,207 blocks), Rust server, flat clear site, 12 bots, 20 game minutes, every run `valid=yes`, right and wrong as the server's
