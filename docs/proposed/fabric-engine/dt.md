@@ -1,5 +1,7 @@
 # Differential test: the Rust server (tools/sim) against the real Fabric 1.21.1 server (unit DT1)
 
+> **2026-12-15:** 22 scenarios `n5_` added (placing while running, section "Catalogue 5"), all identical in STRICT mode.
+>
 > **State 2026-12-06 (main c5c007d6):** 361 scenarios (62 of the first catalogue + 2 saving, 117 blocks `n1_`, 93 entities and player actions `n2_`, 59 player movement `n3_`, 28 hanging entities `n4_`); 359 identical in STRICT mode. The two in `tools/sim/dt/KNOWN_DIFF.txt` (n3_dt13_mvs0, n3_dt13_swim) differ only in the food exhaustion of the first move packet after a join with the eyes under water. The per-unit sections below were written as the work went: where an earlier section names a scenario as differing, the later units (DT9, DT10, DT12, DT14: see their pages) closed it. What the catalogue cannot express yet (item components in a step, a held `use`) and everything else still open is in `docs/proposed/REMAINING-WORK-20261206.md`.
 
 The differential test runs one scenario file on the real Fabric 1.21.1 server and on the Rust server (tools/sim), dumps the same box after
@@ -31,7 +33,7 @@ STRICT=1 scripts/dt/check.sh $(cd tools/sim/dt && ls *.json | sed 's/\.json$//')
 `{"id", "doc", "box": [x0,y0,z0,x1,y1,z1], "seed" (default 1), "rules": {gamerule: value}, "setup": [commands], "steps": [...]}`; a step
 is `{"run": [commands]}`, `{"ticks": N}`, or a player action `{"use_on"|"use"|"break": {item, count, pos, face, hit, player, yaw, pitch,
 sneak}}` (a Fabric FakePlayer on the real side, a player `dt` that joins for the action on the Rust side; neither is in the level
-otherwise). Each command runs as its own request on the Rust side, so its drops and comparator readings happen before the next one.
+otherwise). The moving player's steps (`join`, `move`, `leave`) are in catalogue 3, its clicks (`uses`) in catalogue 5. Each command runs as its own request on the Rust side, so its drops and comparator readings happen before the next one.
 
 ### What one dump holds
 
@@ -324,6 +326,58 @@ AbsorptionAmount, active_effects, Inventory, SelectedItemSlot, XpP, XpLevel, XpT
 | n3_dt13_shallow | 3 | identical (unit DT13) |
 | n3_dt13_ladder_head | 5 | identical (unit DT13) |
 | n3_dt13_pillar | 9 | identical (unit DT13) |
+
+## Catalogue 5: placing while running (task t100)
+
+22 scenarios with ids `n5_` (scripts/dt/catalogue_n5.py), all identical in strict mode on the first run (real-20261215-140607,
+report-20261215-140607.json); the Rust server needed no change. A `move` entry of catalogue 3 may carry
+`"uses": [{"slot", "pos", "face", "cursor", "yaw", "pitch"}, ...]`: before the entry's own move packet, each use sends a look packet
+(ServerboundMovePlayerPacket.Rot with the last sent ground flag), a held-slot packet (when `slot` is there) and a use packet
+(ServerboundUseItemOnPacket, the cursor as floats, a new sequence number), in that order, on both sides (DtPlayer.java `use`, dt11.rs
+`click`). `pos` is the clicked cell; in these scenarios it is the replaceable target cell itself. `face` defaults to `up`, `cursor` to the
+face's centre, `yaw` and `pitch` to the entry's; a use's look does not change the look of the entry's move packet. The hotbar is filled by a
+step `{"run": ["item replace entity dtp hotbar.0 with minecraft:stone 64"]}`. The results below are read from the real server's dumps.
+
+| scenario | what the real server did |
+|---|---|
+| n5_floor_run | a sprinting player lays 50 floor cells over a pit ahead of itself, up to 5 clicks a tick in a checkerboard: all placed |
+| n5_every_tick | creative, 5 clicks in every tick of a sprint, two slots by turns, some cells already full: every free cell placed |
+| n5_twenty | 20 clicks in one tick and 20 in the next while sprinting: 40 blocks placed, no teleport, no kick |
+| n5_neighbours | cells with no neighbour, only an edge neighbour, only a corner neighbour: all 5 placed |
+| n5_slots | slots A B C D inside one tick, three ticks: 12 cells in the right order, each stack 3 shorter, slot 3 held at the end |
+| n5_slot_runs_out | a stack of 1 clicked twice, a tool, an empty slot: only the first click places; the next full slot works in the same tick |
+| n5_head_before | observer, piston, dropper, stairs with the yaw of the move packet one tick earlier: all follow it |
+| n5_head_same_tick | the yaw only in the click's own look packet: the stairs follow it, the other three keep the old head yaw |
+| n5_head_restored | the head takes the last look packet of the tick: the move packet's, or the click's when the entry has no move packet |
+| n5_head_pitch | a steep pitch in the click's own look packet: pistons, droppers and observers turn up or down at once |
+| n5_hoppers | by the six faces: the outlet points opposite a side face, down for `up` and `down` |
+| n5_stairs | facing = the click's yaw, half by the face or the cursor height, corner shapes with the neighbour |
+| n5_slabs | half by the face or the cursor height, double by a second click on the slab's own cell |
+| n5_diodes | repeaters and comparators face against the click's yaw; without a block below they are refused and cost nothing |
+| n5_chests | same yaw beside each other: a pair, in one tick or over two; a third, another yaw or a trapped chest stays single |
+| n5_chests_sneak | sneaking: single, except a side click whose opposite neighbour is a chest |
+| n5_reach | survival: 4.4 and 5.4 blocks placed, 5.6 not |
+| n5_reach_creative | creative: 5.6 and 5.9 blocks placed, 6.1 not |
+| n5_body | a full block or slab in a cell of the body is refused, redstone dust goes in; at x 3.29 the cell behind (2) is refused, at 3.3 placed |
+| n5_body_trail | a sprint with clicks on its own cell and the one behind: each is filled once the reported body is out of it |
+| n5_body_ahead | a block placed into the cell the same tick's move enters: the move is refused (teleport); a click before the confirm does nothing |
+| n5_body_jump | a click under a jumping player: placed in the first tick after feet at or above the cell's top were reported |
+
+What a builder may rely on (both servers alike):
+
+- **Clicks per tick:** the server sets no limit on use packets in a tick (20 tested while sprinting), and each is handled completely before the next.
+- **Slots:** a held-slot packet takes effect at once, so every click of a tick can use another slot; a refused click costs no item.
+- **Order:** clicks sent before the tick's move packet are judged from the position the previous move packet reported (reach and body alike).
+- **Reach:** the distance from the eye (feet + 1.62 standing) to the nearest point of the clicked cell must be under 5.5 blocks in survival and under 6.0 in creative.
+- **Head yaw:** pistons, droppers and observers take their horizontal direction from the last yaw the server had at its most recent tick, so it must be reported one tick before the click; the click's own look packet is too late.
+- **Pitch:** the pitch of the click's own look packet counts at once, so these blocks can be turned up or down in the same tick.
+- **Body yaw:** stairs, repeaters, comparators and chests take the yaw of the click's own look packet, so each click of a tick can have another facing.
+- **Face and cursor:** hoppers go by the clicked face alone; stairs and slabs take their half from the face, or from the cursor height on a side face.
+- **Neighbours:** a click on a replaceable cell places the block in that cell whether it has a face, edge or corner neighbour or none; only blocks that need support are refused.
+- **Full cells:** a click on a cell that is already full is an ordinary click on that block: it places in front of the clicked face, or uses a block such as a chest.
+- **Chests:** two chests beside each other with the same yaw pair up; to keep them single, sneak and click with the face `up`.
+- **Body:** a block with collision is refused in every cell the reported body box (0.3 to each side) reaches into, and accepted from the moment the box only touches it.
+- **Path:** a cell the body is about to enter is not protected: the block is placed, the move is refused, and clicks are ignored until the teleport is confirmed.
 
 ## What the test found and this unit fixed (each with a `dt_*` test in serve/dt.rs, or a vanilla-derived test updated)
 
