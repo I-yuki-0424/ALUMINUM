@@ -240,7 +240,7 @@ impl super::Service {
                 .join(jb.spec.get("file").str().unwrap_or(""));
             crate::build::line::prepare(&jb.crew, &jb.members, f);
         } else if sweep::selected() {
-            // the sweep builder (build/sweep/drive.rs; BUILD_SWEEP=0 = off) in front of the ordinary drive; a refused kit: no sweep, never another kit
+            // the sweep builder (BUILD_SWEEP=1, build/sweep/drive.rs) in front of the ordinary drive; a refused kit: no sweep, never another kit
             match self.sweep_kit() {
                 Ok(kit) => {
                     let f = std::env::var_os("BUILD_SWEEP_PLAN").filter(|f| !f.is_empty());

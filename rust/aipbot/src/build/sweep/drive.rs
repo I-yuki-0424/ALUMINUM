@@ -1,6 +1,6 @@
-//! The sweep builder inside a build job (the default; BUILD_SWEEP=0 turns it off): the plan made once off the game loop, the strokes run by the whole crew, the cells
+//! The sweep builder inside a build job (BUILD_SWEEP=1): the plan made once off the game loop, the strokes run by the whole crew, the cells
 //! outside them left to the ordinary builder. The ordinary drive (`build/drive/run.rs`) calls [`Sweep::turn`] once per round of its loop: a turn
-//! runs one stroke (true) or has nothing for this bot (false), and the drive goes on with what [`Hold`] lets it have. With BUILD_SWEEP=0 a
+//! runs one stroke (true) or has nothing for this bot (false), and the drive goes on with what [`Hold`] lets it have. Without BUILD_SWEEP a
 //! crew has no [`Sweep`] and the drive never asks. Overview: docs/proposed/build-order/unit-sweep.md.
 
 use super::crew::{Board, Take};
@@ -46,12 +46,7 @@ const CLIMB: i32 = 64;
 
 /// Is the sweep builder chosen? BUILD_PLAN goes before it.
 pub fn selected() -> bool {
-    let v = std::env::var("BUILD_SWEEP").unwrap_or_default();
-    crate::build::line::selected().is_none() && on(&v)
-}
-/// On unless BUILD_SWEEP says otherwise (0, or anything that is not 1).
-fn on(v: &str) -> bool {
-    matches!(v, "" | "1")
+    crate::build::line::selected().is_none() && std::env::var("BUILD_SWEEP").is_ok_and(|v| v == "1")
 }
 
 // ---- what the strokes keep from the rest of the crew's work -------------------------------------------------------------------------------
@@ -1932,12 +1927,6 @@ fn enough(s: &Stroke, have: &kit::Short) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sweep_is_on_unless_switched_off() {
-        assert!(on("") && on("1"));
-        assert!(!on("0") && !on("no"));
-    }
 
     /// Region A1, first run: strokes asked for `redstone_wire`, which is no item.
     #[test]
