@@ -38,6 +38,7 @@ const AWAY_MS: f64 = 10000.0;
 /// A stroke to which no way was found is left alone this long, and goes to the rest after so many tries in so long (ms).
 const PARK_MS: f64 = 8000.0;
 const WAY_TRIES: u32 = 20;
+const WAY_AGAIN: u32 = 3;
 const WAY_MS: f64 = 240000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
@@ -1243,7 +1244,9 @@ impl Sweep {
                         let e = st.noway.entry(i).or_insert((0, now, 0.0));
                         e.0 += 1;
                         e.2 = now + PARK_MS;
+                        // (back into a lane half done: what was built closes it for good)
                         e.0 >= WAY_TRIES && now - e.1 > WAY_MS
+                            || from != board.plan.strokes[i].from && e.0 >= WAY_AGAIN
                     };
                     if over {
                         board.give_up(i, w);
@@ -1694,7 +1697,18 @@ impl Sweep {
             })
             .collect();
         open.sort_unstable();
-        for (_, k) in open.into_iter().take(16) {
+        // what the crew comes to soon, for the one who brings boxes from the chests
+        if let Some(stock) = lk(&self.st).stock.clone() {
+            let near: Vec<&Stroke> = open
+                .iter()
+                .take(60)
+                .map(|e| &board.plan.strokes[e.1])
+                .collect();
+            let mut w = kit::wants(&near);
+            w.sort_by(|a, b| b.1.total_cmp(&a.1));
+            stock.lock().unwrap_or_else(|e| e.into_inner()).soon = w;
+        }
+        for (_, k) in open.into_iter().take(40) {
             out.push(board.plan.strokes[k].clone());
             let all: Vec<&Stroke> = out.iter().collect();
             let slots: f64 = {
@@ -1706,7 +1720,6 @@ impl Sweep {
             };
             if slots > room {
                 out.pop();
-                break;
             }
         }
         if let (Some(t), Some(k)) = (dx.crew.job().temp_item.clone(), first.clicks.first()) {
