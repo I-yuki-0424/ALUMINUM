@@ -120,6 +120,15 @@ after {after}\n"
         o += &format!("click {phase} 2 1 1 2 2 1 0.5 0 1 180 0 1 0,-1,0\n");
         o += &format!("click {phase} 2 2 1 {k} {k} 1 0.5 0 1 180 20 0 0,-1,0\n");
     }
+    // region A1's faults: a repeater's delay set in passing, a comparator on a composter (one bot: an idle one would stand in the way)
+    if bots == 1 {
+        o += &format!(
+        "stroke 4 0 3 X 1 0 {end} 1 4 0 1 built 3 3 3 1\nitems repeater composter comparator\n\
+state repeater delay=3;facing=south\nstate composter level=0\nstate comparator facing=south;mode=compare\nafter 3 -\n\
+click 0 1 1 3 0 0 1 0.5 0.5 0.5 180 0 0 0,-1,0\nclick 0 2 1 2 1 1 1 0.5 0.5 0.5 180 0 0 0,-1,0\n\
+click 0 0 2 2 2 2 1 0.5 0.5 0.5 180 0 0 0,-1,0\n"
+    );
+    }
     o + "end\n"
 }
 
@@ -216,6 +225,9 @@ fn case(bots: usize) -> Result<(), String> {
             ("observer", 1),
             ("bricks", 1),
             ("cobblestone", 1),
+            ("repeater", 1),
+            ("composter", 1),
+            ("comparator", 1),
         ] {
             for _ in 0..stacks {
                 cmds.push(format!("give {n} minecraft:{item} 64"));

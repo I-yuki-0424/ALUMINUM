@@ -12,9 +12,10 @@ use crate::build::drive::hooks::DriveHooks;
 use crate::build::drive::work::{dbot, pool_names};
 use crate::build::drive::{lk, progress_now, stat_add, stat_set, Crew, Dx};
 use crate::build::job::{JobBot, PIT_ROUNDS};
-use crate::build::ledger::{Cell, TempLedger};
-use crate::build::mover::Mover;
+use crate::build::ledger::{Cell, Mark, TempLedger};
+use crate::build::mover::{block_at, DigTool, GoalCx, GotoOpts, Mover};
 use crate::build::state as S;
+use crate::build::supply;
 use crate::build::target::Target;
 use crate::build::task::{Kind, Stage, Task};
 use crate::proto::json::Json;
@@ -22,7 +23,7 @@ use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// The owner of the plan's temporary blocks in the job's ledger (no bot's name: a `*` is not allowed in one).
 const OWNER: &str = "*sweep";
@@ -34,12 +35,17 @@ const LOOK_MS: f64 = 5000.0;
 const WAIT_MS: f64 = 5000.0;
 /// A bot whose stroke lacked items or food leaves the strokes for this long (ms).
 const AWAY_MS: f64 = 10000.0;
+/// A stroke to which no way was found is left alone this long, and goes to the rest after so many tries in so long (ms).
+const PARK_MS: f64 = 8000.0;
+const WAY_TRIES: u32 = 20;
+const WAY_MS: f64 = 240000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
 /// Blocks one trip is for at most (27 stacks).
 const TRIP: u64 = 27 * 64;
-/// Loose blocks one refill is for at most (20 stacks): a longer stroke is refilled on the way (it stops there for want of an item).
-const LOOSE: u64 = 20 * 64;
+/// Pack slots of loose blocks one refill of the supply's boxes is for at most: a longer stroke is refilled on the way (it stops there for want
+/// of an item).
+const LOOSE: f64 = 20.0;
 /// The temporary blocks carried to climb to a lane.
 const CLIMB: i32 = 64;
 
@@ -64,7 +70,21 @@ pub struct Hold {
     /// (along x, y of the feet, cross coordinate) -> the strokes on that lane
     lanes: HashMap<(bool, i32, i32), Vec<u32>>,
     temps: HashSet<Cell>,
+    /// plan temporary -> what hangs together with it, and per such group the strokes that stand on it: (stroke, y of the floor)
+    group: HashMap<Cell, u32>,
+    users: Vec<Vec<(u32, i32)>>,
     temp: String,
+    /// bots on the way to the start of their stroke, and what their climbing blocks may stand in ([`Climb`])
+    climbs: RwLock<Vec<(String, Climb)>>,
+}
+
+/// Where a bot that has a stroke to run may put the blocks it climbs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Climb {
+    /// in lanes nobody runs on
+    Lanes,
+    /// in cells of strokes nobody runs, too: there is no other way to the start
+    Cells,
 }
 
 /// A stroke's clicked cells (blueprint).
@@ -100,10 +120,31 @@ impl Hold {
                 .or_default()
                 .push(i as u32);
         }
+        let temps: HashSet<Cell> = board.plan.temps.iter().map(|c| w(*c)).collect();
+        let group = groups(&temps);
+        let mut users = vec![Vec::new(); group.values().max().map_or(0, |n| *n as usize + 1)];
+        for (i, s) in board.plan.strokes.iter().enumerate() {
+            let mut seen = HashSet::new();
+            for p in s.from.min(s.to) - 1..=s.from.max(s.to) + 1 {
+                let y = s.feet[0] - 1;
+                let c = match s.axis {
+                    Axis::X => [p, y, s.feet[1]],
+                    Axis::Z => [s.feet[1], y, p],
+                };
+                if let Some(&g) = group.get(&w(c)) {
+                    if seen.insert(g) {
+                        users[g as usize].push((i as u32, y + o[1]));
+                    }
+                }
+            }
+        }
         Hold {
-            temps: board.plan.temps.iter().map(|c| w(*c)).collect(),
+            temps,
+            group,
+            users,
             temp: S::bare(&board.plan.temp_block).to_string(),
             mode: AtomicU8::new(CLEARING),
+            climbs: RwLock::default(),
             board,
             cells,
             lanes,
@@ -120,6 +161,9 @@ impl Hold {
     }
     /// Is the cell on the lane of an unfinished stroke, `lo`..=`hi` over its feet?
     fn open_lane(&self, c: Cell, lo: i32, hi: i32) -> bool {
+        self.lane(c, lo, hi, &|i| !self.board.is_done(i))
+    }
+    fn lane(&self, c: Cell, lo: i32, hi: i32, is: &dyn Fn(usize) -> bool) -> bool {
         let o = self.board.off;
         (lo..=hi).any(|d| {
             [(true, c.2, c.0 - o[0]), (false, c.0, c.2 - o[2])]
@@ -128,8 +172,7 @@ impl Hold {
                     self.lanes.get(&(x, c.1 - d, cross)).is_some_and(|v| {
                         v.iter().any(|&i| {
                             let s = &self.board.plan.strokes[i as usize];
-                            !self.board.is_done(i as usize)
-                                && (s.from.min(s.to)..=s.from.max(s.to)).contains(&along)
+                            is(i as usize) && (s.from.min(s.to)..=s.from.max(s.to)).contains(&along)
                         })
                     })
                 })
@@ -137,7 +180,72 @@ impl Hold {
     }
     /// No other bot puts a block of its own here: a cell or the lane of an unfinished stroke.
     pub fn keeps(&self, c: Cell) -> bool {
-        self.mode.load(SeqCst) == STROKES && (self.open_cell(c) || self.open_lane(c, -1, 2))
+        self.mode.load(SeqCst) == STROKES
+            // the plan's access columns are the bots' to set
+            && !self.temps.contains(&c)
+            && (self.open_cell(c) || self.open_lane(c, -1, 2))
+    }
+    /// [`Hold::keeps`] for the climbing blocks of one bot: the start of a stroke is often in the middle of lanes and cells of later ones. What
+    /// is left there is dug by the bot that runs them ([`Sweep::clear_start`], [`Sweep::free_lane`]).
+    pub fn keeps_from(&self, bot: &str, c: Cell) -> bool {
+        let climb = {
+            let v = self.climbs.read().unwrap_or_else(|e| e.into_inner());
+            v.iter().find(|e| e.0 == bot).map(|e| e.1)
+        };
+        let Some(climb) = climb else {
+            return self.keeps(c);
+        };
+        if self.mode.load(SeqCst) != STROKES || self.temps.contains(&c) {
+            return false;
+        }
+        let cells = self.cells.get(&c).is_some_and(|v| {
+            v.iter().any(|&i| {
+                !self.board.is_done(i as usize)
+                    && (climb == Climb::Lanes || self.board.is_taken(i as usize))
+            })
+        });
+        cells || self.lane(c, -1, 2, &|i| self.board.is_taken(i))
+    }
+    fn climb(&self, bot: &str, how: Option<Climb>) {
+        let mut v = self.climbs.write().unwrap_or_else(|e| e.into_inner());
+        v.retain(|e| e.0 != bot);
+        v.extend(how.map(|h| (bot.to_string(), h)));
+    }
+    /// Is it a temporary block of the plan that an unfinished stroke stands on (at its height or over it)?
+    pub fn in_use(&self, c: Cell) -> bool {
+        self.group.get(&c).is_some_and(|&g| {
+            self.users[g as usize]
+                .iter()
+                .any(|&(i, y)| y >= c.1 && !self.board.is_done(i as usize))
+        })
+    }
+    /// The plan's temporary blocks that no stroke needs any more become the crew's to take away. How many.
+    fn give_back(&self, l: &mut TempLedger, at: f64) -> usize {
+        let mut n = 0;
+        for c in &self.temps {
+            if self.in_use(*c) {
+                continue;
+            }
+            if let Some(e) = l
+                .map
+                .get_mut(c)
+                .filter(|e| &*e.by == OWNER && e.orphan.is_none())
+            {
+                let why = Some(Mark {
+                    at,
+                    why: Arc::from("the strokes on it are done"),
+                });
+                e.how = Arc::from("temp");
+                e.orphan.clone_from(&why);
+                e.released = e.released.take().or(why);
+                n += 1;
+            }
+        }
+        n
+    }
+    /// Is it a temporary block that is not the plan's, or not any more?
+    pub fn loose_temp(&self, c: Cell, name: &str) -> bool {
+        S::bare(name) == self.temp && !self.in_use(c)
     }
     /// The mover never digs here: a cell of an unfinished stroke (it may be right already, or be about to be), the floor of its lane.
     pub fn no_dig(&self, c: Cell) -> bool {
@@ -169,7 +277,7 @@ impl Hold {
             .filter_map(|tk| {
                 let c = (tk.x, tk.y, tk.z);
                 if tk.kind == Kind::Clear
-                    && self.temps.contains(&c)
+                    && self.in_use(c)
                     && seen(c).as_deref() == Some(&self.temp)
                 {
                     return None;
@@ -184,7 +292,7 @@ impl Hold {
     /// The world shows `name` in a cell: a temporary block of the plan goes into the ledger as the plan's.
     pub fn seen_temp(&self, l: &mut TempLedger, c: Cell, name: &str) {
         if self.on()
-            && self.temps.contains(&c)
+            && self.in_use(c)
             && S::bare(name) == self.temp
             && l.get(c).is_none_or(|e| &*e.by != OWNER)
         {
@@ -192,6 +300,38 @@ impl Hold {
             l.observe(c, name);
         }
     }
+}
+
+/// Cells that hang together face to face -> the number of their group.
+fn groups(cells: &HashSet<Cell>) -> HashMap<Cell, u32> {
+    let mut out: HashMap<Cell, u32> = HashMap::new();
+    let mut all: Vec<Cell> = cells.iter().copied().collect();
+    all.sort_unstable();
+    let mut n = 0;
+    for c in all {
+        if out.contains_key(&c) {
+            continue;
+        }
+        let mut q = vec![c];
+        out.insert(c, n);
+        while let Some((x, y, z)) = q.pop() {
+            for d in [
+                (x - 1, y, z),
+                (x + 1, y, z),
+                (x, y - 1, z),
+                (x, y + 1, z),
+                (x, y, z - 1),
+                (x, y, z + 1),
+            ] {
+                if cells.contains(&d) && !out.contains_key(&d) {
+                    out.insert(d, n);
+                    q.push(d);
+                }
+            }
+        }
+        n += 1;
+    }
+    out
 }
 
 // ---- the plan -----------------------------------------------------------------------------------------------------------------------------
@@ -232,7 +372,14 @@ pub fn blueprint_of(t: &Target) -> Blueprint {
 
 /// What is wrong with a stroke, if anything: a clicked cell the target wants otherwise (a temporary block of the plan may stand anywhere the
 /// target wants nothing or gets its own block later).
-fn fault(t: &Target, p: &Plan, temps: &HashSet<[i32; 3]>, s: &Stroke) -> Option<String> {
+/// A cell that is in the plan's rest as well gets a second click later (repeater delay, comparator mode): only its block counts here.
+fn fault(
+    t: &Target,
+    p: &Plan,
+    temps: &HashSet<[i32; 3]>,
+    later: &HashSet<[i32; 3]>,
+    s: &Stroke,
+) -> Option<String> {
     for (c, k) in cells_of(s) {
         let Some(st) = s.states.get(usize::from(k.state)) else {
             return Some(format!("no state {}", k.state));
@@ -246,10 +393,11 @@ fn fault(t: &Target, p: &Plan, temps: &HashSet<[i32; 3]>, s: &Stroke) -> Option<
         let want = t.at(c[0] + t.bx[0], c[1] + t.bx[1], c[2] + t.bx[2]);
         let same = want.is_some_and(|w| {
             S::bare(&w.name) == S::bare(&st.name)
-                && st
-                    .props
-                    .iter()
-                    .all(|(k, v)| w.prop(k).is_none_or(|x| x == v.as_str()))
+                && (later.contains(&c)
+                    || st
+                        .props
+                        .iter()
+                        .all(|(k, v)| w.prop(k).is_none_or(|x| x == v.as_str())))
         });
         if !same {
             return Some(format!(
@@ -274,6 +422,7 @@ fn make(
 ) -> Result<(Plan, Vec<String>), String> {
     let bp = blueprint_of(t);
     let mut log = Vec::new();
+    let given = file.is_some();
     let mut p = match file {
         Some(f) => {
             let s = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
@@ -316,15 +465,26 @@ fn make(
             }
         }
     }
-    if rep.wrong > 0 && bad.is_empty() {
+    // (a plan given as a file is the caller's own: its findings are in the log)
+    if rep.wrong > 0 && bad.is_empty() && !given {
         return Err(format!(
             "the check counts {} wrong cells and names no stroke",
             rep.wrong
         ));
     }
     let temps: HashSet<[i32; 3]> = p.temps.iter().copied().collect();
+    let later: HashSet<[i32; 3]> = p.rest.iter().copied().collect();
+    let lanes: HashSet<(Axis, i32, i32)> = p
+        .strokes
+        .iter()
+        .map(|s| (s.axis, s.feet[0] - 1, s.feet[1]))
+        .collect();
+    for s in &mut p.strokes {
+        with_taps(t, s);
+        pulled_last(t, s, &lanes);
+    }
     for s in &p.strokes {
-        if let Some(w) = fault(t, &p, &temps, s) {
+        if let Some(w) = fault(t, &p, &temps, &later, s) {
             bad.insert(s.id, w);
         }
     }
@@ -335,10 +495,107 @@ fn make(
         });
     }
     p.strokes.retain(|s| !bad.contains_key(&s.id));
+    for s in &mut p.strokes {
+        as_items(s);
+    }
     if p.strokes.is_empty() {
         return Err("no stroke to run".into());
     }
     Ok((p, log))
+}
+
+/// A repeater's delay is set by uses of the standing block: where all the cells of a click want the same one, the stroke sets it as it passes
+/// (`exec::Run::uses_left`), else it is left to the rest.
+fn with_taps(t: &Target, s: &mut Stroke) {
+    let all = s.clone();
+    for (n, k) in s.clicks.iter_mut().enumerate() {
+        let Some(st) = s.states.get(usize::from(k.state)) else {
+            continue;
+        };
+        if !st.name.ends_with("repeater") {
+            continue;
+        }
+        let one = Stroke {
+            clicks: vec![all.clicks[n].clone()],
+            ..all.clone()
+        };
+        let mut d: Vec<Option<String>> = cells_of(&one)
+            .map(|(c, _)| {
+                t.at(c[0] + t.bx[0], c[1] + t.bx[1], c[2] + t.bx[2])
+                    .and_then(|w| w.prop("delay").map(str::to_string))
+            })
+            .collect();
+        d.dedup();
+        if let [Some(d)] = &d[..] {
+            let mut st = st.clone();
+            if let Some(p) = st.props.iter_mut().find(|(k, _)| k == "delay") {
+                p.1.clone_from(d);
+            }
+            let i = s.states.iter().position(|x| *x == st).unwrap_or_else(|| {
+                s.states.push(st);
+                s.states.len() - 1
+            });
+            k.state = i as u16;
+        }
+    }
+}
+
+/// A block with one cell of air between it and the face of a sticky piston is pulled away when that piston fires once, and what the stroke
+/// places beside it fires it (an observer's pulse: 4 ticks). Such a block comes some cells behind the body, when the slice is quiet again.
+fn pulled_last(t: &Target, s: &mut Stroke, lanes: &HashSet<(Axis, i32, i32)>) {
+    const BEHIND: i16 = -2;
+    let all = s.clone();
+    for (n, k) in s.clicks.iter_mut().enumerate() {
+        // the floor of a lane (`lanes`: axis, y, c) must lie before the body comes
+        if lanes.contains(&(all.axis, k.y, k.c)) {
+            continue;
+        }
+        let one = Stroke {
+            clicks: vec![all.clicks[n].clone()],
+            ..all.clone()
+        };
+        let pulled = cells_of(&one).any(|(c, _)| {
+            ["up", "down", "north", "south", "west", "east"]
+                .iter()
+                .any(|f| {
+                    let d = crate::build::mover::sight::vec_of(f);
+                    let at = |n: i32| {
+                        let v = [0, 1, 2].map(|a| c[a] + t.bx[a] - n * d[a]);
+                        t.at(v[0], v[1], v[2])
+                    };
+                    at(1).is_none_or(|w| S::is_air(S::bare(&w.name)))
+                        && at(2).is_some_and(|w| {
+                            S::bare(&w.name) == "sticky_piston" && w.prop("facing") == Some(f)
+                        })
+                })
+        });
+        if pulled {
+            k.lead = k.lead.min(BEHIND);
+        }
+    }
+}
+
+/// The planner names blocks, the pack holds items (redstone_wire is placed with redstone): the stroke's slots by item, each once.
+fn as_items(s: &mut Stroke) {
+    let mut items: Vec<String> = Vec::new();
+    let slot: Vec<u8> = s
+        .items
+        .iter()
+        .map(|b| {
+            let it = S::item_of(b, &[]).unwrap_or_else(|| b.clone());
+            let i = items.iter().position(|x| *x == it).unwrap_or_else(|| {
+                items.push(it);
+                items.len() - 1
+            });
+            i as u8
+        })
+        .collect();
+    for k in &mut s.clicks {
+        if let Some(i) = slot.get(usize::from(k.item)) {
+            k.item = *i;
+        }
+    }
+    s.items = items;
 }
 
 /// The name of a plan at a place (FNV-1a of its text): a saved progress counts only for the same one.
@@ -359,6 +616,8 @@ struct Setup {
     bots: usize,
     kit: Option<KitFn>,
     file: Option<PathBuf>,
+    /// the server's clock is stepped by this process (the simulated server): planning holds it at real time
+    paced: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -394,9 +653,15 @@ struct State {
     stock: Option<SharedStock>,
     bots: HashMap<String, BotSt>,
     look_at: f64,
+    /// (simulated server) the game time up to which planning has been paid in wall time
+    paced: f64,
+    /// when the strokes began
+    began: f64,
     open_since: Option<f64>,
     /// item -> fetches in a row that did not bring it
     shorts: HashMap<String, u32>,
+    /// strokes without a way: tries, when the first one was, until when it is parked
+    noway: HashMap<usize, (u32, f64, f64)>,
     /// the board's placed cells already in the job's stats
     flushed: u64,
     /// ms of all bots: fetch, refill, waiting for a stroke, the rest's work
@@ -430,8 +695,11 @@ impl Default for Sweep {
                 stock: None,
                 bots: HashMap::new(),
                 look_at: 0.0,
+                paced: 0.0,
+                began: 0.0,
                 open_since: None,
                 shorts: HashMap::new(),
+                noway: HashMap::new(),
                 flushed: 0,
                 fetch: 0.0,
                 refill: 0.0,
@@ -447,12 +715,20 @@ impl Default for Sweep {
 }
 
 /// The sweep of a crew, set up once (construct.rs, before a bot's drive starts). `file`: an AIPSWEEP plan instead of the planner's.
-pub fn prepare(crew: &Crew, bots: usize, kit: Option<KitFn>, file: Option<PathBuf>) -> Arc<Sweep> {
+/// `paced`: the simulated server.
+pub fn prepare(
+    crew: &Crew,
+    bots: usize,
+    kit: Option<KitFn>,
+    file: Option<PathBuf>,
+    paced: bool,
+) -> Arc<Sweep> {
     let sw = crew.sweep.get_or_init(Arc::default).clone();
     sw.setup.get_or_init(|| Setup {
         bots: bots.max(1),
         kit,
         file,
+        paced,
     });
     sw
 }
@@ -546,6 +822,9 @@ impl Sweep {
             }
             Phase::Planning => {
                 if !self.planned(dx, mv) {
+                    if setup.paced {
+                        self.pace(dx);
+                    }
                     dx.sleep(250.0, "wait: the sweep's plan").await;
                 }
                 true
@@ -591,6 +870,25 @@ impl Sweep {
             .unwrap_or_else(|_| Err("the planner failed".into()));
             *lk(&out) = Some(r);
         });
+    }
+
+    /// The simulated server's clock runs many times faster than the planning thread: while the plan is made a second of the game takes a second,
+    /// as on a real server. At most 250 ms in one call, so the host goes on answering.
+    fn pace(&self, dx: &Dx) {
+        const STEP: f64 = 250.0;
+        let out = {
+            let mut st = lk(&self.st);
+            let now = dx.now();
+            if now < st.paced {
+                return;
+            }
+            st.paced = now + STEP;
+            st.made.clone()
+        };
+        let t = std::time::Instant::now();
+        while lk(&out).is_none() && t.elapsed().as_millis() < STEP as u128 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     /// Takes the finished plan over; false while there is none.
@@ -641,6 +939,11 @@ impl Sweep {
             }
             c.len()
         };
+        if std::env::var("BUILD_SWEEP_CELLS").is_ok_and(|v| v == "1") {
+            for l in stroke_cells(&board.plan, &temps) {
+                dx.say(&format!("sweep: cells {l}"));
+            }
+        }
         let mut again = false;
         if let Some(s) = st.saved.take() {
             if s.get("plan").str() == Some(&name) {
@@ -750,6 +1053,7 @@ impl Sweep {
                 return false;
             }
             st.phase = Phase::Strokes;
+            st.began = now;
         }
         self.temps_standing(dx, mv, &hold);
         hold.mode.store(STROKES, SeqCst);
@@ -768,12 +1072,13 @@ impl Sweep {
     /// One stroke for this bot, or a short wait for one.
     async fn work(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, setup: &Setup) -> bool {
         let now = dx.now();
-        let (board, away) = {
+        let (board, away, began) = {
             let st = lk(&self.st);
             let Some(b) = st.board.clone() else {
                 return false;
             };
-            (b, st.bots.get(&dx.name).map_or(0.0, |b| b.away))
+            let away = st.bots.get(&dx.name).map_or(0.0, |b| b.away);
+            (b, away, st.began)
         };
         {
             // the cells the strokes keep are no reason for the quiet rule to park the rest
@@ -783,6 +1088,12 @@ impl Sweep {
         if away > now {
             return false;
         }
+        lk(&self.st).noway.iter_mut().for_each(|(i, e)| {
+            if e.2 > 0.0 && e.2 <= now {
+                e.2 = 0.0;
+                board.park(*i, false);
+            }
+        });
         let o = board.off.map(f64::from);
         let p = crate::build::drive::bot::pos(&dx.io.bot());
         match board.take(&dx.name, [p[0] - o[0], p[1] - o[1], p[2] - o[2]]) {
@@ -823,23 +1134,100 @@ impl Sweep {
                     tk.ended(i, &r);
                     return true;
                 }
-                let r = run_stroke(mv, &board, i, from, &dx.cancel.c).await;
-                tk.ended(i, &r);
+                let t1 = dx.now();
+                let hold = lk(&self.st).hold.clone();
+                let cleared = self.clear_start(dx, mv, i, from).await;
+                if cleared > 0 {
+                    dx.say(&format!(
+                        "sweep: {} took {cleared} blocks from the start of a lane at {from}",
+                        dx.name
+                    ));
+                }
+                let mut r = Ran {
+                    stop: Stop::Cancelled,
+                    at: from,
+                    left: Vec::new(),
+                };
+                for how in [Climb::Lanes, Climb::Cells] {
+                    if let Some(h) = &hold {
+                        h.climb(&dx.name, Some(how));
+                    }
+                    let _off = Climbing(hold.as_deref(), &dx.name);
+                    r = run_stroke(mv, &board, i, from, &dx.cancel.c).await;
+                    if !matches!(&r.stop, Stop::NoWay(w) if w.contains("no plan")) {
+                        break;
+                    }
+                }
+                if let (Stop::NoWay(_), Some(h)) = (&r.stop, &hold) {
+                    dx.say(&format!(
+                        "sweep: {}: {}",
+                        dx.name,
+                        around(h, &dx.io.bot(), i, from)
+                    ));
+                }
+                if matches!(r.stop, Stop::Blocked(_)) {
+                    let n = self.free_lane(dx, mv, i, r.at).await;
+                    if n > 0 {
+                        dx.say(&format!(
+                            "sweep: {} took {n} blocks out of a lane at {}",
+                            dx.name, r.at
+                        ));
+                        // the lane is free now: no fault of the stroke
+                        r.stop = Stop::Cancelled;
+                    }
+                }
+                let (way, all) = (board.way(i) as f64 / 20.0, (dx.now() - t1) / 1000.0);
+                if let (Stop::NoWay(w), true) = (&r.stop, r.at == from) {
+                    // as often the moment's or the runner's fault as the stroke's: later, perhaps by another bot
+                    let now = dx.now();
+                    let over = {
+                        let mut st = lk(&self.st);
+                        let e = st.noway.entry(i).or_insert((0, now, 0.0));
+                        e.0 += 1;
+                        e.2 = now + PARK_MS;
+                        e.0 >= WAY_TRIES && now - e.1 > WAY_MS
+                    };
+                    if over {
+                        board.give_up(i, w);
+                    } else {
+                        board.park(i, true);
+                    }
+                    let mut r = r.clone();
+                    r.stop = Stop::Cancelled;
+                    tk.ended(i, &r);
+                } else {
+                    lk(&self.st).noway.remove(&i);
+                    tk.ended(i, &r);
+                }
+                if let Some(h) = hold.as_ref().filter(|_| board.is_done(i)) {
+                    let mut job = dx.crew.job();
+                    let now = job.ms();
+                    if h.give_back(&mut job.f.ledger, now) > 0 {
+                        job.offer_temps(now, true);
+                    }
+                }
                 progress_now(dx);
                 self.rev.fetch_add(1, Relaxed);
                 let id = board.plan.strokes[i].id;
                 dx.say(&format!(
-                    "sweep: {} stroke {id} from {from}: {:?} at {}, {} cells left",
+                    "sweep: {} stroke {id} from {from}: {:?} at {}, {} cells left; t {:.0} s: items {:.1}, way {way:.1}, all {all:.1}{}",
                     dx.name,
                     r.stop,
                     r.at,
-                    r.left.len()
+                    r.left.len(),
+                    (now - began) / 1000.0,
+                    (t1 - now) / 1000.0,
+                    r.left
+                        .iter()
+                        .take(3)
+                        .map(|(c, w)| format!("; {},{},{} {w}", c[0], c[1], c[2]))
+                        .collect::<String>()
                 ));
+                // nothing to eat: the drive's own supply brings it; no way: the next stroke is as far for this bot
                 let food = r.stop == Stop::Food && r.at == from;
                 if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
                     b.waited = 0.0;
                     if food {
-                        // nothing to eat: the drive's own supply brings it
                         b.away = dx.now() + AWAY_MS;
                     }
                 }
@@ -849,6 +1237,123 @@ impl Sweep {
                 true
             }
         }
+    }
+
+    /// The blocks others climbed on that stand in the first cells of stroke `i` from `from` and in its lane there, taken away. How many.
+    async fn clear_start(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, i: usize, from: i32) -> usize {
+        const STEPS: i32 = 8;
+        let Some(hold) = lk(&self.st).hold.clone() else {
+            return 0;
+        };
+        let s = &hold.board.plan.strokes[i];
+        let o = hold.board.off;
+        let dir = i32::from(s.dir);
+        let near = |p: i32| (0..STEPS).contains(&((p - from) * dir));
+        let along = |c: [i32; 3]| if s.axis == Axis::X { c[0] } else { c[2] };
+        let mut cells: Vec<[i32; 3]> = cells_of(s)
+            .map(|(c, _)| c)
+            .filter(|c| near(along(*c)))
+            .collect();
+        // the body's space, from the cell before the start on: there an access column of a higher stroke may stand
+        let mut body: HashSet<[i32; 3]> = HashSet::new();
+        for k in -1..STEPS {
+            let p = from + k * dir;
+            if k > 0 && !(s.from.min(s.to)..=s.from.max(s.to)).contains(&p) {
+                break;
+            }
+            for dy in 0..3 {
+                let (y, c) = (s.feet[0] + dy, s.feet[1]);
+                body.insert(match s.axis {
+                    Axis::X => [p, y, c],
+                    Axis::Z => [c, y, p],
+                });
+            }
+        }
+        cells.extend(&body);
+        cells.sort_unstable_by_key(|c| (std::cmp::Reverse(c[1]), c[0], c[2]));
+        cells.dedup();
+        let mut n = 0;
+        for c in cells {
+            let inside = body.contains(&c);
+            let c = [c[0] + o[0], c[1] + o[1], c[2] + o[2]];
+            let loose = |dx: &Dx| {
+                let want = dx
+                    .crew
+                    .job()
+                    .f
+                    .t
+                    .at(c[0], c[1], c[2])
+                    .map(|w| S::bare(&w.name).to_string());
+                block_at(&dx.io.bot(), c[0], c[1], c[2]).is_some_and(|b| {
+                    (hold.loose_temp((c[0], c[1], c[2]), &b.name)
+                        || inside && S::bare(&b.name) == hold.temp)
+                        && want.as_deref() != Some(S::bare(&b.name))
+                })
+            };
+            if dx.is(&dx.cancel) || !loose(dx) {
+                continue;
+            }
+            let reach = move |x: i32, y: i32, z: i32| {
+                let d = [x - c[0], y - c[1], z - c[2]];
+                let eye = [0, 1, 2].map(|a| f64::from(d[a]) + if a == 1 { 1.12 } else { 0.0 });
+                eye.iter().map(|v| v * v).sum::<f64>() <= 14.0
+                    // not on it, not in it
+                    && !(d[0] == 0 && d[2] == 0 && (-1..=1).contains(&d[1]))
+            };
+            let mut g = Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| reach(x, y, z));
+            let r = mv
+                .goto(
+                    c,
+                    GotoOpts {
+                        goal: Some(&mut *g),
+                        cancel: dx.cancel.c.clone(),
+                        tries: 1,
+                        max_nodes: 10000.0,
+                        ..GotoOpts::default()
+                    },
+                )
+                .await;
+            if r.ok && loose(dx) && mv.dig(c, DigTool::Auto).await {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// The crew's own temporary blocks and wrong ones in the way of stroke `i` before and beside the body at `at`, taken away. How many.
+    async fn free_lane(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, i: usize, at: i32) -> usize {
+        let Some(hold) = lk(&self.st).hold.clone() else {
+            return 0;
+        };
+        let s = &hold.board.plan.strokes[i];
+        let o = hold.board.off;
+        let mut n = 0;
+        for k in 0..4 {
+            for dy in [1, 0, 2] {
+                let (p, y) = (at + k * i32::from(s.dir), s.feet[0] + dy);
+                let c = match s.axis {
+                    Axis::X => [o[0] + p, o[1] + y, o[2] + s.feet[1]],
+                    Axis::Z => [o[0] + s.feet[1], o[1] + y, o[2] + p],
+                };
+                let b = block_at(&dx.io.bot(), c[0], c[1], c[2]);
+                // a wrong block in a cell of the build that the body runs through (a click that went out with the stack before)
+                let wrong = |b: &str| {
+                    let job = dx.crew.job();
+                    let w = job.f.t.at(c[0], c[1], c[2]).map(|w| S::bare(&w.name));
+                    // where the blueprint wants nothing it is a click that went one cell too far: the site was clear
+                    !S::is_air(S::bare(b))
+                        && (hold.open_cell((c[0], c[1], c[2]))
+                            && w.is_some_and(|w| w != S::bare(b))
+                            || w.is_none_or(S::is_air) && !hold.temps.contains(&(c[0], c[1], c[2])))
+                };
+                if b.is_some_and(|b| hold.loose_temp((c[0], c[1], c[2]), &b.name) || wrong(&b.name))
+                    && mv.dig(c, DigTool::Auto).await
+                {
+                    n += 1;
+                }
+            }
+        }
+        n
     }
 
     /// The items of stroke `i` from `from` into the hotbar and the pack: what is carried first, then a trip for this and the next strokes.
@@ -883,7 +1388,22 @@ impl Sweep {
         // what is left of it
         let mut all_s = board.plan.strokes[i].clone();
         all_s.from = from;
-        let now_s = part(&all_s, LOOSE);
+        let temp = dx.crew.job().temp_item.clone();
+        let room = if setup.kit.is_some() {
+            let own = dx.hands.pack();
+            let own = own
+                .iter()
+                .filter(|s| kit::own(&s.name, temp.as_deref()))
+                .count();
+            // a slot for the box on the ground or a rest, two for food and tools
+            33.0 - own as f64
+        } else {
+            LOOSE
+        };
+        let now_s = {
+            let b = dx.io.bot();
+            part(&all_s, room, &|k| supply::stack_of_bot(&b, k))
+        };
         let unfinished = board.unfinished();
         let later: Vec<&Stroke> = unfinished.iter().map(|&k| &board.plan.strokes[k]).collect();
         let mut ok = false;
@@ -895,6 +1415,7 @@ impl Sweep {
                     mover: &mut *mv,
                     cancel: dx.cancel_fn(&dx.cancel),
                     log: &*dx.crew.log,
+                    temp: temp.clone(),
                 };
                 src.refill(&mut body, &[&now_s], &later, board.off).await
             };
@@ -915,6 +1436,7 @@ impl Sweep {
                     mover: &mut *mv,
                     cancel: dx.cancel_fn(&dx.cancel),
                     log: &*dx.crew.log,
+                    temp: temp.clone(),
                 };
                 src.fetch(&mut body, &list).await
             };
@@ -927,7 +1449,7 @@ impl Sweep {
         }
         let mut give = None;
         // not all of it to be had: what is there is placed as long as the next slice can be
-        let next = part(&all_s, 0);
+        let next = part(&all_s, 0.0, &|_| 64.0);
         ok = ok || enough(&next, &dx.hands.carried());
         {
             let have = dx.hands.carried();
@@ -1081,6 +1603,73 @@ impl Sweep {
     }
 }
 
+/// A bot on its way to a stroke: its leave to climb ends with the run.
+struct Climbing<'a>(Option<&'a Hold>, &'a str);
+impl Drop for Climbing<'_> {
+    fn drop(&mut self) {
+        if let Some(h) = self.0 {
+            h.climb(self.1, None);
+        }
+    }
+}
+
+/// The blueprint's cells the strokes build, one line per stroke and lane (`id along y c: positions`), for scripts/sim/sweep_wrong.py: which
+/// of the server's wrong cells are the strokes' and which the rest's.
+fn stroke_cells(p: &Plan, temps: &HashSet<[i32; 3]>) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in &p.strokes {
+        let mut lanes: std::collections::BTreeMap<(i32, i32), Vec<i32>> = Default::default();
+        for (c, _) in cells_of(s).filter(|(c, _)| !temps.contains(c)) {
+            let (a, b) = match s.axis {
+                Axis::X => (c[0], c[2]),
+                Axis::Z => (c[2], c[0]),
+            };
+            lanes.entry((c[1], b)).or_default().push(a);
+        }
+        for ((y, c), at) in lanes {
+            let at: Vec<String> = at.iter().map(i32::to_string).collect();
+            out.push(format!("{} {:?} {y} {c}: {}", s.id, s.axis, at.join(",")));
+        }
+    }
+    out
+}
+
+/// What stands around the start of stroke `i` (for the log when no way leads there): per cell of its first three steps from one behind, the
+/// floor level of the lane and one cell to each side: the block, `c` a cell of an open stroke, `C` of one being run, `l` / `L` the same for lanes.
+fn around(h: &Hold, bot: &crate::bot::Bot, i: usize, from: i32) -> String {
+    let s = &h.board.plan.strokes[i];
+    let o = h.board.off;
+    let mut out = format!("around the start ({:?}):", s.floor);
+    for k in -2..2 {
+        for dc in -1..2 {
+            let (p, y, c) = (from + k * i32::from(s.dir), s.feet[0] - 1, s.feet[1] + dc);
+            let w = match s.axis {
+                Axis::X => (o[0] + p, o[1] + y, o[2] + c),
+                Axis::Z => (o[0] + c, o[1] + y, o[2] + p),
+            };
+            let cells = h.cells.get(&w).map_or(&[][..], |v| v);
+            out += &format!(
+                " {}{}{}{}{}",
+                block_at(bot, w.0, w.1, w.2).map_or("?".into(), |b| S::bare(&b.name).to_string()),
+                if h.open_cell(w) { ":c" } else { "" },
+                if cells.iter().any(|&i| h.board.is_taken(i as usize)) {
+                    ":C"
+                } else {
+                    ""
+                },
+                if h.open_lane(w, -1, 2) { ":l" } else { "" },
+                if h.lane(w, -1, 2, &|i| h.board.is_taken(i)) {
+                    ":L"
+                } else {
+                    ""
+                },
+            );
+        }
+        out.push(';');
+    }
+    out
+}
+
 fn get(c: &kit::Short, it: &str) -> f64 {
     c.iter().find(|e| e.0 == it).map_or(0.0, |e| e.1)
 }
@@ -1098,14 +1687,31 @@ fn exact(s: &Stroke) -> Vec<(String, f64)> {
     }
     out
 }
-/// The beginning of a stroke: whole periods of at most `max` clicks together, one period at least.
-fn part(s: &Stroke, max: u64) -> Stroke {
+/// The beginning of a stroke: as many whole periods as `slots` pack slots hold the items of (stack size `size`), one period at least.
+fn part(s: &Stroke, slots: f64, size: &dyn Fn(&str) -> f64) -> Stroke {
+    let mut per_item = vec![0.0; s.items.len()];
+    for k in &s.clicks {
+        if let Some(n) = per_item.get_mut(usize::from(k.item)) {
+            *n += 1.0;
+        }
+    }
+    let sizes: Vec<f64> = s.items.iter().map(|i| size(i).max(1.0)).collect();
+    let fits = |n: f64| {
+        // the kit's spare 2 %
+        let need = per_item.iter().zip(&sizes);
+        need.map(|(k, z)| ((k * n * 1.02).ceil() / z).ceil())
+            .sum::<f64>()
+            <= slots
+    };
     let per = i32::from(s.period.max(1));
-    let n = (max / s.clicks.len().max(1) as u64).max(1);
-    let len = i32::try_from(n).unwrap_or(i32::MAX).saturating_mul(per);
+    let all = ((s.to - s.from).abs() + per) / per;
+    let mut n = 1;
+    while n < all && fits(f64::from(n + 1)) {
+        n += 1;
+    }
     let mut o = s.clone();
-    if (s.to - s.from).abs() >= len {
-        o.to = s.from + i32::from(s.dir.signum()) * (len - 1);
+    if (s.to - s.from).abs() >= n * per {
+        o.to = s.from + i32::from(s.dir.signum()) * (n * per - 1);
     }
     o
 }
@@ -1117,6 +1723,96 @@ fn enough(s: &Stroke, have: &kit::Short) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Region A1, first run: strokes asked for `redstone_wire`, which is no item.
+    #[test]
+    fn strokes_ask_for_items_not_blocks() {
+        let mut t = String::from("AIPSWEEP 1\nsize 9 4 9\nbots 1\ntemp dirt\nstroke 1 0 0 X 1 0 8 1 1 0 1 ground 3 3 3 0\nitems redstone_wire redstone_torch redstone_wall_torch\nstate redstone_wire -\nstate redstone_torch -\nstate redstone_wall_torch -\n");
+        for k in 0..3 {
+            t += &format!("click 0 2 {k} 2 {k} {k} 1 0.5 0 0.5 0 0 0 0,-1,0\n");
+        }
+        let mut p = text::read(&(t + "end\n")).expect("plan");
+        let s = &mut p.strokes[0];
+        as_items(s);
+        assert_eq!(s.items, ["redstone", "redstone_torch"]);
+        let k: Vec<u8> = s.clicks.iter().map(|k| k.item).collect();
+        assert_eq!(k, [0, 1, 1]);
+    }
+
+    /// Region A1: the access column of a finished stroke closed the end of the lane under it for the rest of the run.
+    #[test]
+    fn an_access_column_is_free_when_the_strokes_over_it_are_done() {
+        let mut t = String::from("AIPSWEEP 1\nsize 9 9 3\nbots 1\ntemp dirt\n");
+        for (id, y) in [(1, 6), (2, 3)] {
+            t += &format!(
+                "stroke {id} 0 0 X 1 1 8 {y} 1 0 1 own 1 1 1 0\nitems stone\nstate stone -\n"
+            );
+            t += &format!("click 0 1 {} 1 0 0 1 0.5 1 0.5 0 0 0 e\n", y - 1);
+        }
+        for y in 0..6 {
+            t += &format!("temp-cell 0 {y} 1\n");
+        }
+        let b = Arc::new(Board::new(
+            text::read(&(t + "end\n")).expect("plan"),
+            [10, 60, 20],
+            Vec::new(),
+        ));
+        let h = Hold::new(b.clone());
+        let used = |h: &Hold| (0..6).filter(|y| h.in_use((10, 60 + y, 21))).count();
+        assert_eq!(used(&h), 6);
+        b.give_up(0, "");
+        assert_eq!(used(&h), 3, "what is over the lower lane's floor is free");
+        assert!(h.loose_temp((10, 63, 21), "dirt") && !h.loose_temp((10, 62, 21), "dirt"));
+        b.give_up(1, "");
+        assert_eq!(used(&h), 0);
+    }
+
+    /// Region A1, observers one cell too low: the sticky piston under them fired while the slice was built and pulled them down.
+    #[test]
+    fn what_a_piston_can_pull_comes_late() {
+        let st = |n: &str, p: &[(&str, &str)]| PState {
+            name: n.into(),
+            props: p.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect(),
+        };
+        let mut blocks = Vec::new();
+        for x in 0..6 {
+            for (y, s) in [(0, 1), (2, 2)] {
+                blocks.push(BpBlock {
+                    x,
+                    y,
+                    z: 0,
+                    s,
+                    nbt: None,
+                });
+            }
+        }
+        let bp = Blueprint {
+            size: [6, 4, 2],
+            palette: vec![
+                st("air", &[]),
+                st("sticky_piston", &[("facing", "up"), ("extended", "false")]),
+                st("observer", &[("facing", "south"), ("powered", "false")]),
+            ],
+            blocks,
+            entities: Vec::new(),
+            data_version: 0,
+            offset: None,
+        };
+        let t = Target::new(&bp, [10, 64, 20]).expect("target");
+        let p = text::read(
+            "AIPSWEEP 1\nsize 6 4 2\nbots 1\ntemp dirt\nstroke 1 0 0 X 1 0 5 1 1 0 1 ground 2 2 2 0\nitems sticky_piston observer\n\
+state sticky_piston facing=up\nstate observer facing=south\nclick 0 1 0 0 0 0 1 0.5 0 0.5 0 0 0 e\nclick 0 1 2 0 1 1 1 0.5 0 0.5 0 0 0 e\nend\n",
+        )
+        .expect("plan");
+        let leads = |floor: (Axis, i32, i32)| -> Vec<i16> {
+            let mut s = p.strokes[0].clone();
+            pulled_last(&t, &mut s, &HashSet::from([floor]));
+            s.clicks.iter().map(|k| k.lead).collect()
+        };
+        assert_eq!(leads((Axis::X, 0, 1)), [1, -2]);
+        // it is the floor of a lane: in time, or the body stands still before it
+        assert_eq!(leads((Axis::X, 2, 0)), [1, 1]);
+    }
 
     #[test]
     fn a_long_stroke_is_supplied_in_parts() {
@@ -1130,13 +1826,16 @@ mod tests {
         }
         let p = text::read(&(t + "end\n")).expect("plan");
         let s = &p.strokes[0];
-        let a = part(s, LOOSE);
-        assert_eq!((a.from, a.to), (399, 80));
-        assert_eq!(exact(&a), vec![("stone".to_string(), 1280.0)]);
-        let b = part(s, 0);
+        let a = part(s, 20.0, &|_| 64.0);
+        // 1280 blocks with the spare 2 %
+        assert_eq!((a.from, a.to), (399, 88));
+        assert_eq!(exact(&a), vec![("stone".to_string(), 1248.0)]);
+        // a stack of one (a shulker box) takes a slot each
+        assert_eq!(part(s, 20.0, &|_| 1.0).to, 396);
+        let b = part(s, 0.0, &|_| 64.0);
         assert_eq!((b.from, b.to), (399, 398));
         let mut c = s.clone();
         c.from = 5;
-        assert_eq!(part(&c, LOOSE).to, 0);
+        assert_eq!(part(&c, 20.0, &|_| 64.0).to, 0);
     }
 }

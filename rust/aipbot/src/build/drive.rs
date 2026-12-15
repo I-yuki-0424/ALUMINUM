@@ -100,7 +100,11 @@ pub fn pit_stall_ms() -> f64 {
 /// `SUPPLY_PAR = Math.max(1, Number(process.env.BUILD_SUPPLY_PAR || 2))` (NaN stays NaN, as Math.max)
 pub fn supply_par() -> f64 {
     // (TASK-099) with the parallel supply a chest takes as many bots as stand round it without blocking each other (6 of its 8 cells)
-    let dflt = if crate::build::supply::spread_on() { 6.0 } else { 2.0 };
+    let dflt = if crate::build::supply::spread_on() {
+        6.0
+    } else {
+        2.0
+    };
     aipcore::jsmath::max(1.0, js::number_or(env("BUILD_SUPPLY_PAR").as_deref(), dflt))
 }
 /// `PEER = process.env.BUILD_PEER !== '0'`
@@ -157,7 +161,10 @@ impl Gate {
     /// Bot `name`, `order` the bots waiting for chest `c` best first, gets a turn: fewer than `par` bots ahead of it and inside at `c`
     /// (the turn is per chest: bots at other chests never count).
     pub fn admits(&self, order: &[String], name: &str, c: Cell, par: f64) -> bool {
-        let idx = order.iter().position(|n| n == name).map_or(-1.0, |i| i as f64);
+        let idx = order
+            .iter()
+            .position(|n| n == name)
+            .map_or(-1.0, |i| i as f64);
         idx < par - self.inside_at(c).len() as f64
     }
     /// The bots inside at chest `c`.

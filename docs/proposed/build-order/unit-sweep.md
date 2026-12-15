@@ -6,7 +6,7 @@ With `BUILD_SWEEP=1` a build job turns the blueprint into strokes ("run along th
 | Part | Code (`rust/aipbot/src/build/sweep/`) | Page |
 |---|---|---|
 | Features, levels, scaffold | `analyze.rs`, `levels.rs`, `scaffold.rs` | `unit-sweep-analyze.md` |
-| Plan and its check | `order.rs`, `verify.rs` | still stubs on this branch: without a plan file the job logs `no plan` and the ordinary builder does it all |
+| Plan and its check | `order.rs`, `verify.rs` | `unit-sweep-order.md` |
 | Running a stroke, the crew's board | `exec.rs`, `crew.rs` | `unit-sweep-exec.md` |
 | Items | `kit.rs` | `unit-sweep-kit.md` |
 | Inside the build job | `drive.rs` | this page |
@@ -17,6 +17,8 @@ With `BUILD_SWEEP=1` a build job turns the blueprint into strokes ("run along th
 - **`BUILD_KIT=given`**: items put into the pack by RCON (simulated and T26 test worlds only); else the supply's boxes. An unknown or refused value refuses the new job; a job
   brought back after a restart then runs without the sweep. It never falls back to the other kit.
 - **`BUILD_SWEEP_PLAN=<file>`**: an `AIPSWEEP 1` file instead of the planner's plan. Its size must be the blueprint's as placed (turned and mirrored).
+- **`BUILD_SWEEP_CELLS=1`** (off): the log gets every stroke's cells; with `JUDGE_ALL=1`, `scripts/sim/sweep_wrong.py LOG` splits the judge's wrong cells into those of strokes and
+  the rest (last line `SWEEP-WRONG in_strokes= wrong= share= ...`).
 - `scripts/sim/msbench.sh` passes all three on and adds `sweep_cells= rest_cells= run_share=`. A run with a plan file stays on the host it is started on.
 
 ## How a job runs
@@ -52,8 +54,58 @@ a lane. The job is cancelled with one stroke finished and one begun, and a new c
 ## Limits
 
 - The sweep starts after the drive's supply read: without a readable chest it never begins, with `BUILD_KIT=given` either.
-- While strokes run and no rest task is open, the job surveys the site every 5 s; its cost on a big blueprint is not measured. A stroke longer than one refill was not run on the simulator.
+- While strokes run and no rest task is open, the job surveys the site every 5 s; its cost on a big blueprint is not measured.
 - Planning ends by wall time, so the `[det]` hash of a run with `BUILD_SWEEP=1` need not repeat.
-- The check drives the crew, not the host service: the save to and restore from state.json in `construct.rs`, the given kit in a job and a run of `msbench.sh` with `BUILD_SWEEP=1` are not tested.
-- Clearing a natural site before the strokes is not tested (the test site is empty). No speed has been measured.
+- The check drives the crew, not the host service: the save to and restore from state.json in `construct.rs` are not tested (the given kit and `msbench.sh` are: section "Region A1").
+- Clearing a natural site before the strokes is not tested (the test site is empty).
 - After a restart no new pit is dug: blocks left by the crew are taken away as temporary blocks, other terrain is parked.
+
+## Region A1
+
+One arm of the main storage (`REGION=202,30,172,366,53,196`, 55,207 blocks), Rust server, flat clear site, 12 bots, 20 game minutes, every run `valid=yes`, right and wrong as the server's
+judge counts them at the end. MSBENCH's `rate` is per **bot**-minute; the crew's is that times 12. 51,524 cells are in the 73 strokes, 3,683 are the rest.
+
+| Run (`simci-1216-`) | Mode | Builder | Right / wrong | Wrong in strokes | Must stay empty, are not | Per bot-min | Crew per game min | Last stroke done (`t` + `all` of its log line, game time) |
+|---|---|---|---|---|---|---|---|---|
+| `0234-e3f66977` | place | sweep | 52,382 / 2,825 | 369 = 0.72 % | 764 | 214.37 | 2,572 | 702 s |
+| `0250-5571ca64` (same tree, on the PC) | place | sweep | 52,432 / 2,775 | 354 = 0.69 % | 763 | 214.57 | 2,575 | 639 s |
+| `0259-e3f66977` | place | old | 2,525 / 52,682 | - | 4 | 6.63 | 80 | - |
+| `0308-e3f66977` | supply | old | 2,525 / 52,682 | - | 4 | 6.63 | 80 | - |
+| `0312-64161bed` (same code, on the PC) | supply | sweep | 6,003 / 49,204 | 46,814 = 90.9 % | 69 | 21.12 | 253 | not built, see below |
+
+The rate is over all 20 minutes; the strokes themselves end in about half of them. The two sweep runs differ because planning ends by wall time. **The old builder does not read the given
+kit**: in `place` mode it walked to the chests (15 trips) and gave the same result as in `supply` mode, so the fair pair is the one in `supply` mode. The modes are not compared with each other.
+
+Bot-seconds of the two `place` sweep runs, since the strokes began: running strokes 1,755 / 1,755, between strokes 1,468 / 1,634, waiting 231 / 212, refill 53 / 56, **the ordinary builder's
+rest 9,708 / 9,589** for 377 / 389 blocks placed and 2,767 / 2,953 temporary blocks removed (of it: trips 2,448 / 2,420, climbing up 2,373 / 2,879, hand-overs between bots 1,395 / 859, walking
+644 / 901, digging temporaries 222 / 252).
+
+**Faults found on this region and fixed** (the last one in part):
+
+- A bot in a long path search holds the shared world's packets; another bot saw air where it had just placed and clicked a second layer into the lane. A bot now goes by the server's
+  own answer to its clicks (`act/overlay.rs`). This was also the 1-in-10 failure of `sweep_drive_sim`.
+- After a restart only the chests counted as stock, so cells whose items the crew carried were parked. The packs count now.
+- The crew stood still at 33 of 73 strokes: no climbing blocks were allowed in lanes nobody was running, strokes inside a tunnel were approached from one side only, and the access
+  columns of finished strokes closed lanes below them.
+- Composters: the blueprint wants level 1 for some, a click of placing gives level 0, and the ordinary builder dug and placed them again and again. The level is no longer a property
+  the builder decides (`state.rs` `decided`); this holds for the old builder too.
+- Comparators on composters vanished in whole lanes: a fault of the **Rust server**, which dropped a repeater or comparator on a rigid rim when any block beside it was dug
+  (`tools/sim/src/sim.rs` `pop_unsupported`). With the fix scenario `n5_diodes_rim` is identical to the real server (it was not run without it).
+- 191 of 194 empty supply trips came from bots with at most two free slots: the pack was full of what the strokes left over. That goes into the chest first now; about 100 a run are left (below).
+  The stock does hold the white shulker boxes asked for: no fault of the harness.
+
+**What is still wrong:**
+
+- **With items from the chests (`supply`) the sweep does not build A1.** It is 3.2 times the old builder there (253 against 80 per crew game minute) and 4 times short of 1,002. What the log of this one run
+  shows: 45 times `goes to the rest: no <item> to be had` (observer, composter and soul_soil first), then 63 times `Blocked("NoFloor ...")` (none in `place` mode). Likely the second follows
+  from the first (a stroke given away leaves no floor for the next). **Why the trips do not bring the items was not looked into**, nor whether this is older than this branch: A1 had no
+  `supply` run of the sweep before. The first three strokes were given up before any pack was put back into a chest, so that fix did not start it; whether its 12 uses made it worse is open.
+  `sweepStrokes 72/73` in that run means handed out, not built. Every good number above holds for the given kit only.
+- Empty supply trips at the end of the build: still 104 and 107 in the two 20-minute `place` runs, by a bot with 0 to 2 free slots that asks for one to four blocks again and again.
+- In strokes (`place`): 328 of the 369 / 354 cells are composters that stand at level 0 where the blueprint has level 1. Placing cannot give that level (it takes compost), so they are counted apart:
+  without them 41 / 26 cells (0.08 % / 0.05 %) are wrong: in the first run 23 of them in one lane (y 9, z 6, stairs missing), the others single cells.
+- In the rest, about 2,400 to 2,460 of 3,683: powered rails (about 800 missing, 78 in another state), observers (about 370), redstone wall torches 328, sea lanterns, comparators, white shulker
+  boxes, hoppers and composters (about 150 to 165 each), water and scaffolding (36 each). Many are enclosed by what the strokes built: `no way to the stance`, `no stance reaches it`.
+  They belong into the plan (left out there as `no floor`, `no click or lead`), not into a better rest.
+- About 760 blocks of packed mud of the plan's strips and columns are still there at 20 minutes. They are taken away one claim at a time; one pass along each lane is not written.
+- Not run for these changes: `scripts/bot/test.sh` and `scripts/pc/validate.sh`. Two of them reach beyond the sweep: `decided` (the old builder too) and `pop_unsupported` (the Rust server).

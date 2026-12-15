@@ -343,6 +343,22 @@ pub fn stocked(dx: &Dx) -> Option<std::collections::HashSet<String>> {
 pub fn materials(dx: &Dx) -> Vec<MatRow> {
     with_stock(dx, pure::materials)
 }
+/// What the crew's packs hold together (this bot's as it is now, the others' as last seen).
+pub fn carried(dx: &Dx) -> Counts {
+    let mut out: Counts = dx.hands.carried();
+    let ds = dx.crew.ds();
+    for (n, p) in ds.packs.iter() {
+        if *n != dx.name {
+            for (it, k) in p {
+                match out.iter_mut().find(|e| e.0 == *it) {
+                    Some(e) => e.1 += k,
+                    None => out.push((it.clone(), *k)),
+                }
+            }
+        }
+    }
+    out
+}
 /// `outOfStock(job)`
 pub fn out_of_stock(dx: &Dx) -> Vec<String> {
     let mut out = with_stock(dx, pure::out_of_stock);

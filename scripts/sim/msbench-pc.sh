@@ -96,7 +96,8 @@ if ! echo "test -f $PCDATA/msb/trees/$T/.ok && echo have" | timeout 60 "${PCSH[@
   pc_ship "$PCDATA/msb/trees/$T" "$D" . || { echo "msbench-pc: shipping the tree failed" >&2; exit 2; }
 fi
 rm -rf "$D"
-BPDIR=$PCDATA/msb/bp-$BPH; pc_ship "$BPDIR" "$(dirname "$MS_LITEMATIC")" "$(basename "$MS_LITEMATIC")" || { echo "msbench-pc: shipping the blueprint failed" >&2; exit 2; }
+BPN=$(basename "$MS_LITEMATIC"); BPDIR=$PCDATA/msb/bp-$BPH-$(printf %s "$BPN" | md5sum | cut -c1-4)   # content and name: the same file under another name is another directory
+pc_ship "$BPDIR" "$(dirname "$MS_LITEMATIC")" "$(basename "$MS_LITEMATIC")" || { echo "msbench-pc: shipping the blueprint failed" >&2; exit 2; }
 FLDIR=$PCDATA/msb/flat-$FLH; pc_ship "$FLDIR" "$FLATW" level.dat || { echo "msbench-pc: shipping level.dat failed" >&2; exit 2; }
 if [ -n "$MS_SEED" ]; then NATW=$AIP_DATA/sim/worlds/$MS_SEED; NATDIR=$PCDATA/msb/nat-$(cat "$NATW/level.dat" "$NATW/meta.json" | sha256sum | cut -c1-12)
   D2=$(mktemp -d "${TMPDIR:-/tmp}/msbpc-XXXXXX") && cp "$NATW/level.dat" "$NATW/meta.json" "$D2/" && pc_ship "$NATDIR" "$D2" . || { echo "msbench-pc: shipping the natural world failed" >&2; exit 2; }; rm -rf "$D2"; fi

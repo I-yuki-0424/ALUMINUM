@@ -26,8 +26,8 @@ use crate::build::drive::bot::bodies;
 use crate::build::facts::seen_of;
 use crate::build::ledger::Cell;
 use crate::build::mover::plan::PathNode;
-use crate::build::mover::{GoalCx, GotoOpts, Mover, MoverHooks, MoverRef};
-use crate::build::state::{item_of, matches, St};
+use crate::build::mover::{GoalCx, GotoOpts, Mover, MoverHooks, MoverRef, PlanOpts};
+use crate::build::state::{bare, item_of, matches, St};
 use crate::build::survey::replaceable;
 use crate::data::Registry;
 use crate::skills::exec::{Io, NextTick};
@@ -45,6 +45,19 @@ const PER_TICK: usize = 16;
 const AGAIN: u64 = 10;
 /// Ticks a blocked lane is tried before the stroke is given back.
 const BLOCKED: u32 = 30;
+/// The same while a body stands where the next block goes.
+const CROWDED: u32 = 200;
+/// Cells a return pass must be for, and one per this many metres of it: fewer are the ordinary builder's.
+const BACK_MIN: usize = 4;
+const BACK_PER: i32 = 8;
+/// The same for a click the server has not answered at all: it may still come, and a second one would put a block on top of the first.
+const UNANSWERED: u64 = 60;
+/// Open cells at the end of a stroke that are worth a second run of it.
+const REDO: usize = 16;
+/// Ticks a body waits for clicks that only wait for their head yaw or their stack before it goes on without them.
+const HOLD: u32 = 20;
+/// Ticks in one place without a click going out before the stroke is given back.
+const STILL: u32 = 400;
 /// Ticks in the last cell without a click going out before what is left counts as missed (a change of head yaw takes one).
 const IDLE: u32 = 3;
 /// Food at or below which the body cannot sprint.
@@ -95,8 +108,41 @@ struct Todo {
     solid: bool,
     /// the world cell that must hold a block
     touch: Option<[i32; 3]>,
+    /// uses of the standing block after the click (a repeater's delay), and the state they lead to
+    done: u32,
+    tapped: u64,
+    /// the block needs one under it
+    floor: bool,
+    /// clicks the server did not turn into the state
+    tries: u8,
     /// not right so far, and why
     why: &'static str,
+}
+
+/// Clicks a cell gets in the first pass and altogether: what the server refuses that often is the rest's.
+const CLICKS: (u8, u8) = (3, 5);
+
+/// Ticks between two rounds of uses on one block.
+const TAP: u64 = 5;
+
+/// The state a click gives on the way to `st` (a repeater stands at delay 1 first).
+fn clicked(st: &St) -> St {
+    let mut o = st.clone();
+    if st.name.ends_with("repeater") {
+        if let Some(d) = o.props.iter_mut().find(|(k, _)| k == "delay") {
+            d.1 = "1".into();
+        }
+    }
+    o
+}
+/// Does the block stand as wanted? A composter's level is no matter of placing it: taking it away and placing it again gives level 0 again, and
+/// drops the comparator on it.
+pub fn same(want: &St, have: &St) -> bool {
+    matches(want, have) || [want, have].iter().all(|s| bare(&s.name) == "composter")
+}
+/// Blocks that fall off without one under them.
+fn needs_floor(name: &str) -> bool {
+    matches!(name, "repeater" | "comparator" | "redstone_wire") || name.ends_with("rail")
 }
 
 /// A stroke compiled for the run (world coordinates). Arithmetic only.
@@ -120,19 +166,22 @@ impl Table {
         }
         let mut states = Vec::new();
         for st in &s.states {
-            let props: Vec<(&str, &str)> = st
-                .props
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str()))
-                .collect();
-            let id = reg
-                .block_id(&st.name)
-                .ok_or_else(|| format!("stroke {}: no block {}", s.id, st.name))?;
-            let id = reg
-                .state_from_properties(id, &props)
-                .map_err(|e| format!("stroke {}: {} {e:?}", s.id, st.name))?;
+            let id_of = |st: &St| {
+                let props: Vec<(&str, &str)> = st
+                    .props
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                let id = reg
+                    .block_id(&st.name)
+                    .ok_or_else(|| format!("stroke {}: no block {}", s.id, st.name))?;
+                reg.state_from_properties(id, &props)
+                    .map_err(|e| format!("stroke {}: {} {e:?}", s.id, st.name))
+            };
+            let id = id_of(&clicked(st))?;
             states.push((
                 id,
+                (id_of(st)?, needs_floor(&st.name)),
                 rush::reads_head(reg.state_name(id)),
                 reg.shapes(id).is_some_and(|b| !b.is_empty()),
             ));
@@ -148,13 +197,26 @@ impl Table {
             let phase = p.rem_euclid(i32::from(s.period));
             let mut n = [0u32; 9];
             for k in s.clicks.iter().filter(|k| i32::from(k.phase) == phase) {
-                let (Some(&(state, reads, solid)), true) = (
+                let (Some(&(state, (done, floor), reads, solid)), true) = (
                     states.get(usize::from(k.state)),
                     usize::from(k.item) < s.items.len(),
                 ) else {
                     return Err(format!("stroke {}: click index out of range", s.id));
                 };
                 let cell = world(s.axis, off, p, k.y, k.c);
+                // a wall torch takes the first wall in the player's looking order: look at the one it belongs to
+                let wall = s.states[usize::from(k.state)]
+                    .name
+                    .ends_with("wall_torch")
+                    .then(|| s.states[usize::from(k.state)].prop("facing"))
+                    .flatten();
+                let (yaw, pitch) = match wall {
+                    Some("north") => (0.0, 0.0),
+                    Some("east") => (90.0, 0.0),
+                    Some("south") => (180.0, 0.0),
+                    Some("west") => (-90.0, 0.0),
+                    _ => (k.yaw, k.pitch),
+                };
                 let at = (step - i32::from(k.lead)).clamp(-1, len - 1);
                 t.due[(at + 1) as usize].push(t.cells.len() as u32);
                 n[usize::from(k.item)] += 1;
@@ -164,8 +226,8 @@ impl Table {
                         cell,
                         face: k.face,
                         cursor: k.cursor,
-                        yaw: k.yaw,
-                        pitch: k.pitch,
+                        yaw,
+                        pitch,
                         slot: k.item,
                         state,
                     },
@@ -176,6 +238,10 @@ impl Table {
                         Touch::Face(d) => Some([cell[0] + d[0], cell[1] + d[1], cell[2] + d[2]]),
                         Touch::Edge => None,
                     },
+                    done,
+                    tapped: 0,
+                    floor,
+                    tries: 0,
                     why: "not reached",
                 });
             }
@@ -210,7 +276,7 @@ fn stack_of(bot: &Bot, item: &str, not: std::ops::Range<i64>) -> Option<(i64, i3
         .filter(|s| !not.contains(s))
         .filter_map(|s| {
             let i = bot.inv.inventory.slot(s)?;
-            (&*i.name == item).then_some((s, i32::try_from(i.count).unwrap_or(0)))
+            (&*i.name == item).then_some((s, i.count))
         })
         .max_by_key(|&(s, n)| (n, -s))
 }
@@ -226,7 +292,7 @@ fn in_slot(bot: &Bot, slot: usize, item: &str) -> i32 {
         .inventory
         .slot(36 + slot as i64)
         .filter(|i| &*i.name == item)
-        .map_or(0, |i| i32::try_from(i.count).unwrap_or(0))
+        .map_or(0, |i| i.count)
 }
 
 /// The hotbar in the order of the stroke's items: one number-key swap per slot that holds something else.
@@ -269,6 +335,15 @@ struct Run {
     rest: [u32; 9],
     blocked: u32,
     idle: u32,
+    /// a body stands in a due cell
+    crowded: bool,
+    /// the farthest step the body may take now: due clicks that only wait for their head yaw or their stack must stay in reach
+    hold: Option<i32>,
+    /// ticks since the body last got on or a click went out, and how far it was
+    still: u32,
+    far: i32,
+    /// the step a second run of the stroke starts from
+    redo: Option<i32>,
     tick: u64,
     seen: u64,
     /// is a world state right for a state of the stroke (the comparison is made once per pair)
@@ -319,6 +394,11 @@ impl Run {
             rest,
             blocked: 0,
             idle: 0,
+            crowded: false,
+            hold: None,
+            still: 0,
+            far: -2,
+            redo: None,
             tick: 0,
             seen: 0,
             right: HashMap::new(),
@@ -353,14 +433,20 @@ impl Run {
             self.board
                 .moved(self.i, k.clamp(0, self.t.len - 1), self.t.len);
         }
-        while self.next < self.t.due.len() && self.next as i32 <= k + 1 {
+        // (a body that stands on the edge of the cell before the start has its middle one cell farther back)
+        while self.next < self.t.due.len() && self.next as i32 <= k.max(-1) + 1 {
             self.pending.append(&mut self.t.due[self.next]);
             self.next += 1;
         }
         self.answers(bot);
+        bot.settle_held(false);
         self.refill(bot);
         let (batch, missing) = self.pick(bot);
         if let Some(m) = missing {
+            if self.back {
+                // what it carries is for the cells in front, not for those behind
+                return self.finish(bot);
+            }
             return self.stop(bot, Stop::Missing(m));
         }
         // the gap to the body in front
@@ -369,6 +455,10 @@ impl Run {
             self.rush.end
         } else {
             let lim = self.board.limit(self.i).map_or(last, |l| l.min(last));
+            let lim = self
+                .hold
+                .filter(|_| self.still < HOLD)
+                .map_or(lim, |h| lim.min(h.max(k)));
             self.origin + lim * self.dir
         };
         let held_up = !self.back && end != self.origin + last * self.dir;
@@ -395,6 +485,21 @@ impl Run {
         if sent > 0 {
             self.board.stats.clicked(bot.act.at.wall);
         }
+        if sent > 0 || k > self.far && !self.back {
+            self.still = 0;
+            self.far = self.far.max(k);
+        } else {
+            self.still += 1;
+        }
+        if self.still > STILL {
+            // behind a body that does not come on: somebody else's turn; else the lane's fault
+            let why = match (self.back, held_up) {
+                (true, _) => return self.finish(bot),
+                (_, true) => Stop::Cancelled,
+                _ => Stop::Blocked("no progress".into()),
+            };
+            return self.stop(bot, why);
+        }
         let food = bot.session.state.food.unwrap_or(20);
         if food <= NO_SPRINT {
             return self.stop(bot, Stop::Food);
@@ -403,7 +508,16 @@ impl Run {
             RushState::Fell => return self.stop(bot, Stop::Fell),
             RushState::Blocked(w) => {
                 self.blocked = if sent > 0 { 0 } else { self.blocked + 1 };
-                if self.blocked > BLOCKED {
+                let all = self.next >= self.t.due.len();
+                if all && self.pending.is_empty() && self.waiting.is_empty() && sent == 0 {
+                    // the lane ends early, nothing is left to place
+                    return self.pass_over(bot);
+                }
+                if self.blocked > BLOCKED && self.back {
+                    // the stroke's own blocks stand in the lane behind it
+                    return self.finish(bot);
+                }
+                if self.blocked > if self.crowded { CROWDED } else { BLOCKED } {
                     return self.stop(bot, Stop::Blocked(format!("{w:?}")));
                 }
             }
@@ -428,6 +542,7 @@ impl Run {
 
     fn release(&mut self, bot: &mut Bot) {
         self.rush.finish(bot);
+        bot.settle_held(true);
         for k in KEYS {
             bot.set_control(k, false);
         }
@@ -437,10 +552,21 @@ impl Run {
         self.release(bot);
         // a lane behind its body is done from the end on (only the return pass is left)
         let last = self.t.len - 1;
-        let k = if self.back {
+        let k = if let Some(k) = self.redo {
+            k.clamp(0, last)
+        } else if self.back {
             last
         } else {
-            self.step(bot).clamp(0, last)
+            let k = self.step(bot).clamp(0, last);
+            // what waits for its item is behind the body already
+            let open = self
+                .pending
+                .iter()
+                .map(|&i| &self.t.cells[i as usize])
+                .filter(|c| matches!(why, Stop::Missing(_)) && c.why == "no item in the hand")
+                .map(|c| c.step)
+                .min();
+            open.map_or(k, |o| k.min(o.max(0)))
         };
         let mut left: Vec<u32> = self.missed.clone();
         left.extend(&self.pending);
@@ -448,6 +574,36 @@ impl Run {
         left.extend(self.t.due[self.next..].iter().flatten());
         left.sort_unstable();
         let off = self.board.off;
+        let held = |c: [i32; 3]| {
+            bot.session
+                .world()
+                .and_then(|w| w.snapshot_for(bot.session.bot).state(c[0], c[1], c[2]))
+                .map_or("not loaded", |s| bot.kit.reg.state_name(s))
+        };
+        let why = match why {
+            // what is in the body's way, two cells on
+            Stop::Blocked(w) => {
+                let p = bot.act.body.entity.pos;
+                let at = [0, 1, 2].map(|k| p[k].floor() as i32);
+                let d = if self.back { -self.dir } else { self.dir };
+                let mut o = format!(
+                    "{w} at {:.2},{:.2},{:.2} {:?}:",
+                    p[0], p[1], p[2], self.rush.counts
+                );
+                for k in 0..3 {
+                    for dy in -1..2 {
+                        let c = match self.axis {
+                            Axis::X => [at[0] + k * d, self.rush.y + dy, self.rush.cross],
+                            Axis::Z => [self.rush.cross, self.rush.y + dy, at[2] + k * d],
+                        };
+                        o += &format!(" {}", held(c));
+                    }
+                    o.push(';');
+                }
+                Stop::Blocked(o)
+            }
+            w => w,
+        };
         self.out = Some(Ran {
             stop: why,
             at: (self.origin + k * self.dir)
@@ -465,12 +621,27 @@ impl Run {
                             c.u.cell[1] - off[1],
                             c.u.cell[2] - off[2],
                         ],
-                        c.why.to_string(),
+                        format!("{} ({})", c.why, held(c.u.cell)),
                     )
                 })
                 .collect(),
         });
         false
+    }
+
+    /// The end of the run; with many cells still open the stroke is run once more from the first of them, with items for it.
+    fn finish(&mut self, bot: &mut Bot) -> bool {
+        let open = self.missed.iter().chain(&self.pending);
+        let steps: Vec<i32> = open
+            .map(|&i| &self.t.cells[i as usize])
+            .filter(|c| c.why != "wrong block")
+            .map(|c| c.step)
+            .collect();
+        if steps.len() >= REDO && !self.board.lane_shared(self.i) && self.board.again(self.i) {
+            self.redo = steps.into_iter().min();
+            return self.stop(bot, Stop::Missing("a second run".into()));
+        }
+        self.stop(bot, Stop::Done)
     }
 
     /// The end of a pass: the return pass over the missed cells, or the end of the run.
@@ -481,13 +652,27 @@ impl Run {
             .missed
             .iter()
             .copied()
-            .filter(|&i| self.t.cells[i as usize].why != "wrong block")
+            .filter(|&i| {
+                let c = &self.t.cells[i as usize];
+                c.why != "wrong block" && (self.back || c.tries < CLICKS.1)
+            })
             .collect();
         if !self.back {
             add(&self.board.stats.missed, self.missed.len() as u64);
         }
-        if self.back || again.is_empty() {
-            return self.stop(bot, Stop::Done);
+        let far = again
+            .iter()
+            .map(|&i| self.t.len - 1 - self.t.cells[i as usize].step)
+            .max()
+            .unwrap_or(0);
+        let few = again.len() < BACK_MIN.max((far / BACK_PER) as usize)
+            && !again.iter().any(|&i| {
+                let c = self.t.cells[i as usize].u.cell;
+                self.board
+                    .is_floor([0, 1, 2].map(|k| c[k] - self.board.off[k]))
+            });
+        if self.back || again.is_empty() || few {
+            return self.finish(bot);
         }
         if self.board.lane_shared(self.i) {
             return self.stop(bot, Stop::Shared);
@@ -536,8 +721,20 @@ impl Run {
         *self.right.entry((want, state)).or_insert_with(|| {
             states
                 .get(usize::from(want))
-                .is_some_and(|w| matches(w, &seen_of(reg, state)))
+                .is_some_and(|w| same(w, &seen_of(reg, state)))
         })
+    }
+
+    /// The uses that turn the repeater standing there into the wanted one: None when it is no repeater.
+    fn uses_left(&self, reg: &Registry, want: u16, state: u32) -> Option<u8> {
+        let w = self.states.get(usize::from(want))?;
+        let now = seen_of(reg, state);
+        let d = |v: Option<&str>| v.and_then(|d| d.parse::<u8>().ok());
+        let (w, n) = (
+            d(w.prop("delay").filter(|_| w.name == "repeater"))?,
+            d(now.prop("delay").filter(|_| now.name == "repeater"))?,
+        );
+        Some((w + 4 - n) % 4).filter(|k| *k > 0)
     }
 
     /// The clicked cells the server has answered for.
@@ -545,10 +742,11 @@ impl Run {
         let reg = bot.kit.reg.clone();
         let mut open = Vec::with_capacity(self.waiting.len());
         for (i, at) in std::mem::take(&mut self.waiting) {
-            let c = &self.t.cells[i as usize];
+            let c = self.t.cells[i as usize].clone();
             let ([x, y, z], want, slot) = (c.u.cell, c.want, usize::from(c.u.slot));
-            let state = match bot.act.overlay.get(x, y, z) {
-                Some(_) => None,
+            let state = match bot.act.overlay.held(x, y, z) {
+                Some((s, true)) => Some(s),
+                Some((_, false)) => None,
                 None => bot
                     .session
                     .world()
@@ -556,14 +754,39 @@ impl Run {
             };
             if state.is_some_and(|s| self.is_right(&reg, want, s)) {
                 add(&self.board.stats.placed, 1);
-            } else if self.tick - at < AGAIN {
+            } else if let (Some(n), true) = (
+                state.and_then(|s| self.uses_left(&reg, want, s)),
+                self.tick - at < AGAIN + 2 * TAP,
+            ) {
+                // the block stands: the uses that set it, all in this tick; the world shows them a moment after the server's answer
+                if self.tick >= c.tapped + TAP {
+                    let mut seq = bot.act.body.use_sequence;
+                    let mut u = c.u;
+                    for k in 0..n {
+                        if k + 1 == n {
+                            u.state = c.done;
+                        }
+                        bot.use_cell(&u, &mut seq);
+                    }
+                    bot.act.body.use_sequence = seq;
+                    self.t.cells[i as usize].tapped = self.tick;
+                }
+                open.push((i, at));
+            } else if self.tick - at < if state.is_none() { UNANSWERED } else { AGAIN } {
                 open.push((i, at));
             } else {
                 // the prediction goes: the server never confirmed it
                 bot.act.overlay.server_cell([x, y, z]);
-                self.t.cells[i as usize].why = "refused by the server";
-                self.rest[slot] += 1;
-                self.pending.push(i);
+                let back = self.back;
+                let c = &mut self.t.cells[i as usize];
+                c.why = "refused by the server";
+                c.tries += 1;
+                if c.tries >= if back { CLICKS.1 } else { CLICKS.0 } {
+                    self.missed.push(i);
+                } else {
+                    self.rest[slot] += 1;
+                    self.pending.push(i);
+                }
                 add(&self.board.stats.again, 1);
             }
         }
@@ -620,8 +843,11 @@ impl Run {
         let mut batch: Vec<u32> = Vec::new();
         let mut keep: Vec<u32> = Vec::with_capacity(self.pending.len());
         let mut missing = None;
+        self.crowded = false;
+        self.hold = None;
         // the look for the next tick: the oldest click that only waits for its yaw, else the next one that comes into reach
-        let (mut turn, mut soon): (Option<(f32, f32)>, Option<(f32, f32)>) = (None, None);
+        let mut turn: Option<(f32, f32)> = None;
+        let mut soon: Option<(f32, f32)> = None;
         'due: for i in std::mem::take(&mut self.pending) {
             let c = self.t.cells[i as usize].clone();
             let [x, y, z] = c.u.cell;
@@ -664,9 +890,24 @@ impl Run {
                     break 'w "out of reach";
                 }
                 if let Some(t) = c.touch {
-                    let stands = batch.iter().any(|&j| self.t.cells[j as usize].u.cell == t)
-                        || state(bot, t).is_some_and(|s| !replaceable(reg.state_name(s)));
-                    if !stands {
+                    let stands = |t: [i32; 3]| {
+                        batch.iter().any(|&j| self.t.cells[j as usize].u.cell == t)
+                            || state(bot, t).is_some_and(|s| !replaceable(reg.state_name(s)))
+                    };
+                    let under = [x, y - 1, z];
+                    // the planner's neighbour may be a block that stands later (another stroke's access column): any other will do, but not
+                    // for what falls off without its floor
+                    let ok = if c.floor {
+                        stands(under)
+                    } else {
+                        stands(t)
+                            || t != under
+                                && (0..27).any(|k| {
+                                    k != 13
+                                        && stands([x + k % 3 - 1, y + k / 3 % 3 - 1, z + k / 9 - 1])
+                                })
+                    };
+                    if !ok {
                         break 'w "no block beside it";
                     }
                 }
@@ -675,6 +916,7 @@ impl Run {
                         // another body moves on before the click arrives
                         || others.iter().any(|p| hit(c.u.cell, p, 0.65)))
                 {
+                    self.crowded |= c.step >= self.step(bot);
                     break 'w "a body in the cell";
                 }
                 let s = usize::from(c.u.slot);
@@ -699,6 +941,24 @@ impl Run {
                 batch.push(i);
                 continue 'due;
             };
+            if matches!(
+                why,
+                "head yaw" | "too many in one tick" | "no item in the hand"
+            ) {
+                // how far along the lane the click still reaches
+                let side: f64 = (0..3)
+                    .filter(|a| {
+                        *a != match self.axis {
+                            Axis::X => 0,
+                            Axis::Z => 2,
+                        }
+                    })
+                    .map(|a| (f64::from(c.u.cell[a]) + f64::from(c.u.cursor[a]) - eye[a]).powi(2))
+                    .sum();
+                let on = (REACH * REACH - side).max(0.0).sqrt() - 0.3;
+                let lim = c.step + on.max(0.0) as i32;
+                self.hold = Some(self.hold.map_or(lim, |h| h.min(lim)));
+            }
             self.t.cells[i as usize].why = why;
             keep.push(i);
         }
@@ -808,6 +1068,135 @@ fn on_lane(bot: &Bot, s: &Stroke, off: [i32; 3], lo: i32, hi: i32) -> bool {
         && (lo..=hi).contains(&step)
 }
 
+/// The ways up to `to` from the ground beside the box, the nearest side first: ground cells there, and the space from them to `to` (the side
+/// at a lane's end holds the lane as far as `to`: the start of a stroke in a tunnel is reached along it).
+fn feet_of(to: [i32; 3], off: [i32; 3], size: [i32; 3]) -> Vec<(Vec<[i32; 3]>, [f64; 6])> {
+    let mut sides: Vec<(i32, usize, i32, i32)> = Vec::new();
+    for a in [0, 2] {
+        sides.push((to[a] - off[a], a, off[a] - 2, -1));
+        sides.push((off[a] + size[a] - 1 - to[a], a, off[a] + size[a] + 1, 1));
+    }
+    sides.sort_by_key(|s| s.0);
+    let way = |&(_, a, edge, out): &(i32, usize, i32, i32)| {
+        let b = 2 - a;
+        let mut spots = Vec::new();
+        for far in 0..2 {
+            for k in [0, 1, -1, 2, -2, 3, -3] {
+                let mut c = [0, off[1], 0];
+                c[a] = edge + far * out;
+                c[b] = to[b] + k;
+                spots.push(c);
+            }
+        }
+        let mut bx = [0.0; 6];
+        for (i, (lo, hi)) in [
+            (a, (to[a].min(edge - 3), to[a].max(edge + 3))),
+            (b, (to[b] - 4, to[b] + 4)),
+            (1, (off[1] - 1, to[1] + 3)),
+        ] {
+            bx[i] = f64::from(lo);
+            bx[i + 3] = f64::from(hi);
+        }
+        (spots, bx)
+    };
+    sides.iter().map(way).collect()
+}
+
+/// To one of `cells` by way of the ground beside the box: the way up is planned from there first, so no side is walked to in vain.
+async fn climb<H: MoverHooks>(
+    mv: &mut Mover<H>,
+    to: [i32; 3],
+    cells: &[[i32; 3]],
+    off: [i32; 3],
+    size: [i32; 3],
+    cancel: &Cancel,
+) -> Option<crate::build::mover::GotoResult> {
+    /// ground cells of a side tried
+    const SPOTS: usize = 3;
+    let mut last = None;
+    for (spots, bx) in feet_of(to, off, size) {
+        for foot in spots.into_iter().take(SPOTS) {
+            if cancel.is_set() {
+                return last;
+            }
+            let o = PlanOpts {
+                temps: mv.temps(),
+                bx: Some(bx),
+                max_drop: drop_of(&mv.io),
+                ..PlanOpts::default()
+            };
+            let own = cells.to_vec();
+            let mut g = move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| own.contains(&[x, y, z]);
+            if mv.plan(foot, &mut g, to, &o, 0, None).await.is_err() {
+                continue;
+            }
+            let below = go(mv, foot, &[foot], None, cancel).await;
+            if below.ok && !cancel.is_set() {
+                let r = go(mv, to, cells, Some(bx), cancel).await;
+                if r.ok {
+                    return Some(r);
+                }
+                last = Some(r);
+            }
+            break;
+        }
+    }
+    last
+}
+
+/// The mover to one of `cells`; `bx`: the space its search stays in.
+async fn go<H: MoverHooks>(
+    mv: &mut Mover<H>,
+    to: [i32; 3],
+    cells: &[[i32; 3]],
+    bx: Option<[f64; 6]>,
+    cancel: &Cancel,
+) -> crate::build::mover::GotoResult {
+    let cells = cells.to_vec();
+    let mut g =
+        Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| cells.contains(&[x, y, z]));
+    let max_drop = Some(drop_of(&mv.io));
+    mv.goto(
+        to,
+        GotoOpts {
+            goal: Some(&mut *g),
+            cancel: cancel.clone(),
+            tries: 3,
+            bx,
+            max_drop,
+            ..GotoOpts::default()
+        },
+    )
+    .await
+}
+
+/// How deep a bot lets itself fall on the way to a lane (blocks): the strokes end high up, and a column down costs more than the hearts.
+fn drop_of(io: &Arc<Io>) -> f64 {
+    match io.bot().session.state.health.unwrap_or(0.0) {
+        h if h >= 18.0 => 12.0,
+        h if h >= 14.0 => 8.0,
+        _ => 4.0,
+    }
+}
+
+/// Is there a floor all the way from the body to step `lo` of its lane?
+fn floor_to(bot: &Bot, s: &Stroke, off: [i32; 3], lo: i32) -> bool {
+    let p = bot.act.body.entity.pos;
+    let along = match s.axis {
+        Axis::X => p[0].floor() as i32 - off[0],
+        Axis::Z => p[2].floor() as i32 - off[2],
+    };
+    let dir = i32::from(s.dir);
+    let step = (along - s.from) * dir;
+    (step + 1..=lo).all(|st| {
+        let [x, y, z] = world(s.axis, off, s.from + st * dir, s.feet[0] - 1, s.feet[1]);
+        bot.session
+            .world()
+            .and_then(|w| w.snapshot_for(bot.session.bot).state(x, y, z))
+            .is_some_and(|v| !replaceable(bot.kit.reg.state_name(v)))
+    })
+}
+
 /// Stops the motor when the task that waits for it is dropped.
 struct Shared(Arc<Mutex<Option<Ran>>>);
 
@@ -845,31 +1234,37 @@ pub async fn run_stroke<H: MoverHooks>(
     let dir = i32::from(s.dir);
     let step = (from - s.from) * dir;
     let (lo, hi) = match (s.floor, step) {
-        (Floor::Own, 0) => (-2, -1),
+        // the first floor block is clicked against the one under this cell: no other cell will do
+        (Floor::Own, 0) => (-1, -1),
         _ => (step - 1, (step + 1).min(len - 1)),
     };
-    let near = on_lane(&io.bot(), s, off, lo - 3, hi);
+    let near = {
+        let b = io.bot();
+        on_lane(&b, s, off, lo - 3, hi)
+            && floor_to(&b, s, off, lo)
+            && (lo..=hi).any(|st| {
+                let [x, y, z] = world(s.axis, off, s.from + st * dir, s.feet[0] - 1, s.feet[1]);
+                b.session
+                    .world()
+                    .and_then(|w| w.snapshot_for(b.session.bot).state(x, y, z))
+                    .is_some_and(|v| !replaceable(b.kit.reg.state_name(v)))
+            })
+    };
     if !near {
         let at = |st: i32| world(s.axis, off, s.from + st * dir, s.feet[0], s.feet[1]);
         let cells: Vec<[i32; 3]> = (lo..=hi).map(at).collect();
-        let mut g =
-            Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| cells.contains(&[x, y, z]));
         let to = at(if matches!((s.floor, step), (Floor::Own, 0)) {
             -1
         } else {
             step
         });
-        let r = mv
-            .goto(
-                to,
-                GotoOpts {
-                    goal: Some(&mut *g),
-                    cancel: cancel.clone(),
-                    tries: 3,
-                    ..GotoOpts::default()
-                },
-            )
-            .await;
+        let mut r = go(mv, to, &cells, None, cancel).await;
+        // a tall climb is lost in the search of the whole site: from the ground beside the box, up in a narrow space
+        if !r.ok && !cancel.is_set() && r.why.as_deref().is_some_and(|w| w.contains("no plan")) {
+            if let Some(c) = climb(mv, to, &cells, off, board.plan.size, cancel).await {
+                r = c;
+            }
+        }
         if cancel.is_set() {
             return ended(Stop::Cancelled);
         }
@@ -898,7 +1293,7 @@ pub async fn run_stroke<H: MoverHooks>(
             on
         }));
     }
-    add(&board.stats.between_ticks, io.sig().ticks - t0.ticks);
+    board.came(i, io.sig().ticks - t0.ticks);
     loop {
         next_tick(&io).await;
         if let Some(r) = out.0.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -993,5 +1388,36 @@ click 0 2 0 0 0 0 1 0.5 1 0.5 90 30 0 e\nclick 1 -1 0 0 1 1 1 0.5 1 0.5 90 30 0 
             assert_eq!(at, (c.step - lead).clamp(-1, 7));
         }
         assert_eq!(t.cells[0].touch, Some([106, 60, 200]));
+    }
+
+    /// The climb to a lane's end starts on the ground beside that end, whatever the axis, and its space holds both.
+    #[test]
+    fn the_climb_starts_beside_the_nearest_side() {
+        for (to, edge, a) in [
+            ([163, 80, 12], 166, 0),
+            ([60, 80, 22], 26, 2),
+            ([0, 70, 9], -2, 0),
+        ] {
+            let ways = feet_of(to, [0, 60, 0], [165, 24, 25]);
+            assert_eq!(ways.len(), 4);
+            let (spots, bx) = ways[0].clone();
+            assert_eq!(
+                (spots[0][a], spots[0][1], spots[0][2 - a]),
+                (edge, 60, to[2 - a])
+            );
+            for c in spots.iter().chain([&to]) {
+                assert!((0..3).all(|i| bx[i] <= f64::from(c[i]) && f64::from(c[i]) <= bx[i + 3]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_composter_stands_at_any_level() {
+        let st = |n: &str, l: &str| St {
+            name: n.into(),
+            props: vec![("level".into(), l.into())],
+        };
+        assert!(same(&st("composter", "1"), &st("composter", "0")));
+        assert!(!same(&st("composter", "1"), &st("cauldron", "1")));
     }
 }

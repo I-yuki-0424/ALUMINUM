@@ -507,6 +507,34 @@ async fn supply_trip_in(
         let mut kr = keep_rubble(dx);
         supply::drop_rubble(&dx.hands, &mut |n, c| kr.keep(n, c), 12.0).await;
     }
+    // a pack full of what the strokes left over holds nothing more: that goes into the chest, or every trip comes back empty
+    if dx.hands.free_slots() <= FETCH_SLACK && dx.crew.job().f.hold.is_some() {
+        let temp = dx.crew.job().temp_item.clone();
+        let mut names: Vec<String> = dx
+            .hands
+            .pack()
+            .iter()
+            .filter(|i| {
+                !supply::is_shulker(&i.name)
+                    && !crate::build::sweep::kit::own(&i.name, temp.as_deref())
+                    && !need.iter().any(|(n, _)| *n == i.name)
+            })
+            .map(|i| i.name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        let mut s = site_of(dx, sc);
+        let r = supply::deposit(&dx.hands, &mut s, &names).await;
+        site_back(dx, &s);
+        let r = r?;
+        dx.say(&format!(
+            "{name}: the pack is full: puts {} back at {},{},{}",
+            super::work::head(&pure::counts_str(&r), 160),
+            sc.0,
+            sc.1,
+            sc.2
+        ));
+    }
     let wants = needs_for(dx, &trip_bill(dx, need));
     {
         let found: Vec<DepotBox> = {
@@ -705,7 +733,12 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
             });
             ws.into_iter().map(|w| w.0).collect::<Vec<_>>()
         };
-        if dx.crew.ds().gate.admits(&order, &name, site, super::supply_par()) {
+        if dx
+            .crew
+            .ds()
+            .gate
+            .admits(&order, &name, site, super::supply_par())
+        {
             dx.crew.ds().gate.add(&name);
             break true;
         }
@@ -1083,7 +1116,8 @@ pub fn quarry_cells(bx: [i32; 3], sz: [i32; 3]) -> Vec<Cell> {
     let mut out = Vec::new();
     for x in bx[0] - r..bx[0] + sz[0] + r {
         for z in bx[2] - r..bx[2] + sz[2] + r {
-            let inner = x >= bx[0] - k && x < bx[0] + sz[0] + k && z >= bx[2] - k && z < bx[2] + sz[2] + k;
+            let inner =
+                x >= bx[0] - k && x < bx[0] + sz[0] + k && z >= bx[2] - k && z < bx[2] + sz[2] + k;
             if inner {
                 continue;
             }

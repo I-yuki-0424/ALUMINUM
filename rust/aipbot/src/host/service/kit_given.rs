@@ -37,8 +37,6 @@ pub fn allowed_on(
 #[derive(Clone)]
 pub struct Given {
     rcon: Arc<RconLink>,
-    /// what it gave: leftovers of these kinds may be cleared when the pack is full
-    gave: Vec<String>,
 }
 
 /// The reply of a command, waited for tick by tick (the simulator answers between two ticks).
@@ -56,10 +54,7 @@ impl Given {
     /// Refused outside the simulated server and the test worlds ([`allowed_on`]).
     pub fn new(rcon: Arc<RconLink>, world: Result<(), String>) -> Result<Given, String> {
         world?;
-        Ok(Given {
-            rcon,
-            gave: Vec::new(),
-        })
+        Ok(Given { rcon })
     }
     /// The given kit on this service's server.
     pub fn of(svc: &Service) -> Result<Given, String> {
@@ -79,44 +74,66 @@ impl Given {
         )
     }
 
-    /// The pack's loose stacks brought up to `want`, no more than fits.
+    /// The pack's loose stacks brought up to `want`, no more than fits; what is not wanted goes when the pack is full (never the bot's own).
+    /// The commands of one refill go out together.
     async fn top_up(&mut self, b: &mut Body<'_>, want: &Counts) -> Result<(), String> {
         let h = b.hands;
         let size = |k: &str| supply::stack_of_bot(&h.io.bot(), k);
         let miss = kit::missing(want, &kit::loose(&h.pack()));
         let slots: f64 = miss.iter().map(|(k, n)| (n / size(k)).ceil()).sum();
+        let mut open = Vec::new();
         if slots + 1.0 > h.free_slots() {
-            for k in self.gave.iter().filter(|k| !supply::has(want, k)) {
-                if get(&h.carried(), k) > 0.0 {
-                    answer(
-                        h,
-                        self.rcon
-                            .command(&format!("clear {} minecraft:{k} 2304", h.name)),
-                    )
-                    .await?;
+            for (k, _) in kit::loose(&h.pack()) {
+                if !supply::has(want, &k) && !kit::own(&k, b.temp.as_deref()) {
+                    let c = format!("clear {} minecraft:{k} 2304", h.name);
+                    open.push(self.rcon.command(&c));
                 }
             }
-            h.sleep(200.0, "server: given kit").await;
+            let any = !open.is_empty();
+            for rx in open.drain(..) {
+                answer(h, rx).await?;
+            }
+            if any {
+                h.sleep(100.0, "server: given kit").await;
+            }
         }
+        let mut log = Vec::new();
+        let mut free = h.free_slots() - 1.0;
         for (k, n) in &miss {
-            let n = n.min(kit::room(&h.pack(), k, size(k))).floor();
+            let st = size(k);
+            // what fits into begun stacks, then whole slots
+            let part = kit::room(&h.pack(), k, st) - (h.free_slots() - 1.0).max(0.0) * st;
+            let n = n.min(part + free.max(0.0) * st).floor();
             if n < 1.0 {
                 continue;
             }
+            free -= ((n - part) / st).ceil().max(0.0);
             let cmd = format!("give {} minecraft:{k} {n}", h.name);
-            let r = answer(h, self.rcon.command_if(&cmd, give_allowed)).await?;
+            let rx = self.rcon.command_if(&cmd, give_allowed);
+            open.push(rx);
+            log.push((cmd, k.clone(), n));
+        }
+        for (rx, (cmd, ..)) in open.into_iter().zip(&log) {
+            let r = answer(h, rx).await?;
             if !r.contains("Gave ") {
                 return Err(format!("{cmd}: {r}"));
             }
-            (b.log)(&format!("[kit] given: {} {n} {k}", h.name));
-            if !self.gave.contains(k) {
-                self.gave.push(k.clone());
+        }
+        if !log.is_empty() {
+            let l: Vec<String> = log.iter().map(|(_, k, n)| format!("{n} {k}")).collect();
+            (b.log)(&format!("[kit] given: {} {}", h.name, l.join(", ")));
+        }
+        // the pack shows it a moment later
+        let t = h.date_now() + 1000.0;
+        while !log.is_empty() && h.date_now() < t {
+            let now = kit::missing(want, &kit::loose(&h.pack()));
+            if log
+                .iter()
+                .all(|(_, k, n)| get(&miss, k) - get(&now, k) >= *n || get(&now, k) <= 0.0)
+            {
+                break;
             }
-            // the pack shows it a moment later
-            let t = h.date_now() + 3000.0;
-            while get(&kit::missing(want, &kit::loose(&h.pack())), k) > 0.0 && h.date_now() < t {
-                h.sleep(50.0, "server: given kit").await;
-            }
+            h.sleep(50.0, "server: given kit").await;
         }
         Ok(())
     }
@@ -143,7 +160,17 @@ impl Source for Given {
     ) -> Step<'a, Result<Short, String>> {
         Box::pin(async move {
             let want = kit::wants(next);
-            self.top_up(b, &want).await?;
+            let mut all = want.clone();
+            let have = kit::loose(&b.hands.pack());
+            // blocks to climb to a lane with
+            let climb = b.temp.clone().map(|t| (t, 128.0));
+            for (k, n) in kit::extras().into_iter().chain(climb) {
+                // food for the next strokes, a pickaxe for a block in the way
+                if get(&have, &k) < (n / 2.0).max(1.0) {
+                    kit::raise(&mut all, &k, n);
+                }
+            }
+            self.top_up(b, &all).await?;
             if let Some(s) = next.first() {
                 kit::arrange(b.hands, &s.items).await?;
             }

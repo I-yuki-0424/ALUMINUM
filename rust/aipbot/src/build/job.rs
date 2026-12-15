@@ -1102,7 +1102,10 @@ impl BuildJob {
             // seal item only when the stock index holds it, else nothing (was: 'smooth_stone' asked for whatever the chests held, unit-099)
             Kind::Fill | Kind::Seal | Kind::Scaffold => self.temp_item.clone().or_else(|| {
                 (!self.seal_item.is_empty()
-                    && self.available.as_ref().is_some_and(|a| a.has(&self.seal_item)))
+                    && self
+                        .available
+                        .as_ref()
+                        .is_some_and(|a| a.has(&self.seal_item)))
                 .then(|| self.seal_item.clone())
             }),
             Kind::Ignite => Some("flint_and_steel".into()),
@@ -1348,7 +1351,10 @@ mod unit099_tests {
             // an operator's seal item counts only when a chest holds it
             j.seal_item = "smooth_stone".into();
             assert_eq!(j.item_of(&tk), None);
-            j.available.as_mut().expect("av").set("smooth_stone".into(), ());
+            j.available
+                .as_mut()
+                .expect("av")
+                .set("smooth_stone".into(), ());
             assert_eq!(j.item_of(&tk).as_deref(), Some("smooth_stone"));
             j = job(&held);
         }

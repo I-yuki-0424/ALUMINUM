@@ -303,10 +303,10 @@ impl Server {
         let tn = self.d.block(tb).name.clone();
         // the neighbour in `dn` holds up a block at `t` with its full face (isFaceSturdy), `solid`: with the rules of the families that ask only for a solid block
         // DiodeBlock.canSurvive (canSupportRigidBlock) and RedStoneWireBlock.canSurviveOn (isFaceSturdy UP, or a hopper) ask for a sturdy top
-        // below, not a solid block: a repeater on a top slab stands (bp-survey: repeaters and dust over slabs were refused, `got air`)
+        // below (a diode for its rim only, SupportType.RIGID: a comparator on a composter stands), not a solid block: a repeater on a top slab stands (bp-survey: repeaters and dust over slabs were refused, `got air`)
         let diode = matches!(item.as_str(), "repeater" | "comparator" | "redstone_wire");
         let solid = |dn: &str| { let v = DIRS.iter().find(|d| d.0 == dn).map(|d| d.1).unwrap_or([0, -1, 0]); let q = [t[0] + v[0], t[1] + v[1], t[2] + v[2]];
-            if diode && dn == "down" { self.face_sturdy(q, "up", false) || (item == "redstone_wire" && self.name_at(q) == "hopper") } else { self.solid(q[0], q[1], q[2]) } };
+            if diode && dn == "down" { (if item == "redstone_wire" { self.face_sturdy(q, "up", false) } else { self.s.blk(q[0], q[1], q[2]).is_some_and(|b| self.d.sturdy_rigid(b, 1)) }) || (item == "redstone_wire" && self.name_at(q) == "hopper") } else { self.solid(q[0], q[1], q[2]) } };
         let sturdy = |dn: &str, centre: bool| { let v = DIRS.iter().find(|d| d.0 == dn).map(|d| d.1).unwrap_or([0, -1, 0]); self.face_sturdy([t[0] + v[0], t[1] + v[1], t[2] + v[2]], opp(dn), centre) };
         let Some((name, mut props)) = (if merge { Some((item.clone(), vec![("type".to_string(), "double".to_string())])) }
             else if grow { stack.map(|(p, _)| (item.clone(), vec![(p.to_string(), (self.prop(t, p).parse::<u32>().unwrap_or(1) + 1).to_string())])) }

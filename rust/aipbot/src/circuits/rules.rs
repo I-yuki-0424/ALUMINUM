@@ -513,7 +513,7 @@ mod tests {
         let up = goal((102, 66, 101));
         assert_eq!((lo.len(), up.len()), (1, 1), "{:?}", t.contents);
         assert_eq!(t.contents_first.get(&up[0]), Some(&lo));
-        assert!(t.contents_first.get(&lo[0]).is_none());
+        assert!(!t.contents_first.contains_key(&lo[0]));
         let mut job = BuildJob::new(Arc::new(t), Arc::new(|| 0.0), Arc::new(|_: &str| {}));
         assert_eq!(job.contents_first_open(up[0], &|_| false), lo);
         let lk = job.t.contents[lo[0]].k.clone();

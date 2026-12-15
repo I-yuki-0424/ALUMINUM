@@ -6,7 +6,7 @@ use super::types::{Plan, Stroke};
 use crate::build::mover::{Mover, MoverHooks};
 use crate::skills::exec::NextTick;
 use crate::skills::runner::Cancel;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -112,6 +112,10 @@ struct Inner {
     last: HashMap<String, (u32, i8)>,
     /// cells given up, with the reason (blueprint)
     rest: Vec<([i32; 3], String)>,
+    /// strokes given up with open cells: what stands on them comes last
+    gone: Vec<bool>,
+    /// not handed out for now (no way to it was found)
+    parked: Vec<bool>,
 }
 
 /// What [`Board::take`] gives.
@@ -138,10 +142,17 @@ pub struct Board {
     /// per stroke: the body's position along the axis (blueprint), never going back
     pos: Vec<AtomicI32>,
     done: Vec<AtomicBool>,
+    redone: Vec<AtomicBool>,
     /// per stroke: how many bodies run on its lane (itself not counted)
     beside: Vec<AtomicU32>,
+    /// per stroke: is it handed out?
+    taken: Vec<AtomicBool>,
+    /// per stroke: ticks its last runner took to its start
+    way: Vec<AtomicU64>,
     /// per stroke its `After` rules: (index, gap); an unknown stroke counts as finished
     after: Vec<Vec<(usize, Option<u16>)>>,
+    /// the cells under the lanes (blueprint)
+    floors: HashSet<[i32; 3]>,
     inner: Mutex<Inner>,
 }
 
@@ -179,14 +190,29 @@ impl Board {
             stats: Stats::default(),
             pos: (0..n).map(|_| AtomicI32::new(NOT_STARTED)).collect(),
             done: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            redone: (0..n).map(|_| AtomicBool::new(false)).collect(),
             beside: (0..n).map(|_| AtomicU32::new(0)).collect(),
+            taken: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            way: (0..n).map(|_| AtomicU64::new(0)).collect(),
             after,
+            floors: plan
+                .strokes
+                .iter()
+                .flat_map(|s| {
+                    (s.from.min(s.to)..=s.from.max(s.to)).map(|p| match s.axis {
+                        super::types::Axis::X => [p, s.feet[0] - 1, s.feet[1]],
+                        super::types::Axis::Z => [s.feet[1], s.feet[0] - 1, p],
+                    })
+                })
+                .collect(),
             inner: Mutex::new(Inner {
                 hold: vec![Hold::Open; n],
                 from: plan.strokes.iter().map(|s| s.from).collect(),
                 fails: vec![0; n],
                 last: HashMap::new(),
                 rest: Vec::new(),
+                gone: vec![false; n],
+                parked: vec![false; n],
             }),
             plan,
             off,
@@ -208,6 +234,15 @@ impl Board {
             self.pos[i].store(s.from + k * d, Relaxed);
         }
     }
+    /// A body is at the start of stroke `i` after `ticks`.
+    pub(crate) fn came(&self, i: usize, ticks: u64) {
+        add(&self.stats.between_ticks, ticks);
+        self.way[i].store(ticks, Relaxed);
+    }
+    /// The ticks of [`Board::came`], once.
+    pub(crate) fn way(&self, i: usize) -> u64 {
+        self.way[i].swap(0, Relaxed)
+    }
     /// Where the body of stroke `i` is (blueprint, along the axis); None: it has not started.
     pub fn at(&self, i: usize) -> Option<i32> {
         Some(self.pos[i].load(Relaxed)).filter(|p| *p != NOT_STARTED)
@@ -219,14 +254,20 @@ impl Board {
         self.after[i]
             .iter()
             .filter(|(o, _)| !self.done[*o].load(SeqCst))
-            .filter_map(|&(o, gap)| {
-                // against the other's direction: its start was behind the other already, and so is all that follows
-                (self.plan.strokes[o].dir == s.dir).then(|| {
-                    self.at(o)
-                        .map_or(-1, |p| (p - s.from) * d - i32::from(gap.unwrap_or(0)))
-                })
+            .filter(|&&(o, _gap)| self.plan.strokes[o].dir == s.dir)
+            .map(|&(o, gap)| {
+                self.at(o)
+                    .map_or(-1, |p| (p - s.from) * d - i32::from(gap.unwrap_or(0)))
             })
             .min()
+    }
+    /// May stroke `i` be run a second time for the cells it missed? Once.
+    pub(crate) fn again(&self, i: usize) -> bool {
+        !self.redone[i].swap(true, SeqCst)
+    }
+    /// Does a lane run over this cell?
+    pub(crate) fn is_floor(&self, c: [i32; 3]) -> bool {
+        self.floors.contains(&c)
     }
     /// Is another body on the lane of stroke `i`?
     pub(crate) fn lane_shared(&self, i: usize) -> bool {
@@ -273,9 +314,11 @@ impl Board {
             return Take::Run { i, from: h.from[i] };
         }
         let last = h.last.get(name).copied();
-        let mut best: Option<((u16, bool, f64, u32), usize)> = None;
+        type Key = (bool, bool, u16, bool, f64, u32);
+        let mut best: Option<(Key, usize)> = None;
+        let waits = self.gone_below(&h);
         for (i, s) in self.plan.strokes.iter().enumerate() {
-            if h.hold[i] != Hold::Open || !self.ready(&h, i) {
+            if h.hold[i] != Hold::Open || h.parked[i] || !self.ready(&h, i) {
                 continue;
             }
             let (a, c) = match s.axis {
@@ -290,7 +333,15 @@ impl Board {
                 } else {
                     0.0
                 };
-            let key = (s.level, last.is_some_and(|l| l.0 != s.bundle), d, s.id);
+            // begun ones first: others wait behind them
+            let key = (
+                waits[i],
+                h.from[i] == s.from,
+                s.level,
+                last.is_some_and(|l| l.0 != s.bundle),
+                d,
+                s.id,
+            );
             if best.as_ref().is_none_or(|b| key < b.0) {
                 best = Some((key, i));
             }
@@ -304,10 +355,30 @@ impl Board {
         }
         if h.hold.iter().all(|x| *x == Hold::Done) {
             Take::Done
-        } else if h.hold.iter().any(|x| matches!(x, Hold::Taken(_))) {
+        } else if h.hold.iter().any(|x| matches!(x, Hold::Taken(_))) || h.parked.contains(&true) {
             Take::Wait
         } else {
             Take::Stuck
+        }
+    }
+
+    /// Per stroke: does it stand, directly or not, on one that was given up?
+    fn gone_below(&self, h: &Inner) -> Vec<bool> {
+        let mut v = vec![false; h.gone.len()];
+        if !h.gone.contains(&true) {
+            return v;
+        }
+        loop {
+            let mut more = false;
+            for i in 0..v.len() {
+                if !v[i] && self.after[i].iter().any(|&(o, _)| h.gone[o] || v[o]) {
+                    v[i] = true;
+                    more = true;
+                }
+            }
+            if !more {
+                return v;
+            }
         }
     }
 
@@ -322,6 +393,7 @@ impl Board {
                 0
             };
             self.beside[i].store(n as u32, SeqCst);
+            self.taken[i].store(on(i), SeqCst);
         }
     }
 
@@ -336,6 +408,11 @@ impl Board {
             Stop::Done => None,
             Stop::Blocked(w) | Stop::NoWay(w) | Stop::Plan(w) => Some(w.clone()),
             Stop::Fell => Some("fell".into()),
+            // it got on and wants its next items: the same bot goes on, nobody else is on the lane
+            Stop::Missing(_) if r.at != h.from[i] && matches!(h.hold[i], Hold::Taken(_)) => {
+                h.from[i] = r.at;
+                return;
+            }
             // not the stroke's fault: the next run goes on from there
             Stop::Missing(_) | Stop::Food | Stop::Shared | Stop::Died | Stop::Cancelled => {
                 h.hold[i] = Hold::Open;
@@ -353,6 +430,7 @@ impl Board {
                 return;
             }
             let left = self.open_cells(i, r);
+            h.gone[i] = true;
             h.rest
                 .extend(left.into_iter().map(|(c, w)| (c, format!("{why}: {w}"))));
         } else {
@@ -402,6 +480,14 @@ impl Board {
 
     // ---- for the build job (drive.rs)
 
+    /// Stroke `i` is not handed out (`on`), or is again.
+    pub fn park(&self, i: usize, on: bool) {
+        self.lock().parked[i] = on;
+    }
+    /// Is stroke `i` handed out to a bot? No lock.
+    pub fn is_taken(&self, i: usize) -> bool {
+        self.taken[i].load(SeqCst)
+    }
     /// Is stroke `i` finished (or given up)? No lock.
     pub fn is_done(&self, i: usize) -> bool {
         self.done[i].load(SeqCst)

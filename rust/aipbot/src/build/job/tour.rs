@@ -354,7 +354,12 @@ impl BuildJob {
         // area that holds a cell is the first that does, and the last hit is tried first (same sums, in the same order)
         let disjoint = areas.iter().enumerate().all(|(i, a)| {
             areas[i + 1..].iter().all(|b| {
-                a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0 || a.z1 < b.z0 || b.z1 < a.z0
+                a.x1 < b.x0
+                    || b.x1 < a.x0
+                    || a.y1 < b.y0
+                    || b.y1 < a.y0
+                    || a.z1 < b.z0
+                    || b.z1 < a.z0
             })
         });
         let mut last = usize::MAX;

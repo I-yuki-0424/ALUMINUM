@@ -112,6 +112,12 @@ def add(sc, T, R):
         M(E(Q1, [U(0, (1 + 2 * i, 0, 1), "up", yaw=y) for i, y in enumerate(yaws)] + [U(0, (2, 2, 1), "up")])),
         M(E(Q1, [U(1, (1 + 2 * i, 0, 6), "north", yaw=y) for i, y in enumerate(yaws)] + [U(1, (2, 2, 6), "north")])),
         M(E(Q1, [U(2, (2 + 2 * i, 0, 1), "up") for i in range(3)] + [U(2, (3, 2, 4), "up")])), M(E(Q1)), T(6)])
+    # (region A1 of the main storage: comparators on composters fell when a block beside them was dug)
+    sc("n5_diodes_rim", "Comparators and repeaters on composters (a rigid rim, no full top) and on a hopper: placed by a click, they stand when a block beside them is dug.", W, [],
+       [J(*Q), hot(("comparator", 8), ("repeater", 8)),
+        R("fill 1 0 1 5 0 1 minecraft:composter", "setblock 9 0 1 minecraft:hopper", "setblock 3 1 1 minecraft:packed_mud", "setblock 2 1 2 minecraft:packed_mud"), settle(Q),
+        M(E(Q1, [U(0, (2, 1, 1), yaw=SOUTH), U(1, (4, 1, 1), yaw=SOUTH), U(0, (5, 1, 1), yaw=EAST), U(1, (9, 1, 1), yaw=SOUTH)])), M(E(Q1)), T(4),
+        {"break": {"pos": [3, 1, 1], "player": [3.5, 0, 3.5]}}, T(4), {"break": {"pos": [2, 1, 2], "player": [3.5, 0, 3.5]}}, T(4)])
     C = [("chest", 32), ("trapped_chest", 8)]
     sc("n5_chests", "Chests beside each other: the same yaw in one tick and over two ticks pairs, a third stays single, another yaw stays single, a trapped chest does not pair with a chest.", W, [],
        [J(*Q), hot(*C), settle(Q),

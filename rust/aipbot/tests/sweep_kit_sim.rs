@@ -46,7 +46,7 @@ fn stroke(id: u32, len: i32, c: i32) -> Stroke {
         phase: 0,
         lead: 2,
         y: (i / 2) as i32,
-        c: c + if i % 2 == 0 { 1 } else { -1 },
+        c: c + if i.is_multiple_of(2) { 1 } else { -1 },
         item: i as u8,
         state: 0,
         face: 1,
@@ -166,6 +166,7 @@ async fn work(
             mover: &mut mv,
             cancel: Arc::new(|| false),
             log: &say,
+            temp: None,
         };
         let short = if i == 0 {
             src.fetch(&mut body, &all).await?
@@ -367,6 +368,7 @@ impl Rig {
             self.ls.step();
             each(&mut self.ls);
             t += 1;
+            #[allow(clippy::needless_range_loop)]
             for i in 0..self.names.len() {
                 let n = {
                     let k = self.talk[i].lock().unwrap();
@@ -526,7 +528,7 @@ fn sweep_kit_given_fills_the_pack_by_rcon_on_the_simulator() {
     assert_eq!(n, 2 + 3 * 4, "food, pickaxes and four kinds per stroke");
     let log = r.log.lock().unwrap();
     assert!(
-        log.iter().filter(|l| l.starts_with("[kit] given")).count() == n,
+        log.iter().filter(|l| l.starts_with("[kit] given")).count() == 1 + 3,
         "{log:?}"
     );
 }

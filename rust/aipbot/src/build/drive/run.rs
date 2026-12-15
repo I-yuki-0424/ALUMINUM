@@ -378,6 +378,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                             }
                         }
                     }
+                    let carried = super::ground::carried(dx);
                     let mut job = dx.crew.job();
                     let mut totals = crate::work::ordmap::OrdMap::new();
                     for (k, v) in &s.totals {
@@ -389,9 +390,14 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                             av.set(k.clone(), ());
                         }
                     }
+                    // what the crew carries from before a restart is no less there than what the chests hold
+                    for (k, _) in carried.iter().filter(|e| e.1 > 0.0) {
+                        av.set(k.clone(), ());
+                    }
                     job.available = Some(av);
                     let used: HashSet<String> = dx.crew.items.clone();
-                    job.temp_item = supply::temp_from(&dx.crew.temp_only, &s.totals, &used);
+                    job.temp_item = supply::temp_from(&dx.crew.temp_only, &s.totals, &used)
+                        .or_else(|| supply::temp_from(&dx.crew.temp_only, &carried, &used));
                     job.supply = Some(crate::build::job::SupplyTotals { totals });
                     let line = format!(
                         "supply read by {name}: {} item types; temporary block {}",
@@ -643,6 +649,16 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             if due {
                 dx.crew.ds().stock_at = now;
                 let out = super::ground::out_of_stock(dx);
+                for (k, _) in super::ground::carried(dx) {
+                    let mut job = dx.crew.job();
+                    if dx.crew.items.contains(&k)
+                        && !job.out_of_stock.as_ref().is_some_and(|o| o.has(&k))
+                    {
+                        if let Some(av) = job.available.as_mut() {
+                            av.set(k, ());
+                        }
+                    }
+                }
                 let mut oos = crate::work::ordmap::OrdMap::new();
                 for it in &out {
                     oos.set(it.clone(), ());

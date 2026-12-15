@@ -392,6 +392,11 @@ async function main() {
     const wReg = wrong.length ? await T.region(svc, { x0: M.x, x1: M.x + sx - 1, y0: M.y, y1: M.y + sy - 1, z0: M.z, z1: M.z + sz - 1 }, { bot: VB.username }) : null;
     const wrongHas = {}; for (const w0 of wrong) { const b = wReg.at(M.x + w0.at[0], M.y + w0.at[1], M.z + w0.at[2]); w0.has = b ? b.name : null; const k = `${w0.want.replace(/\[.*$/, '').replace('minecraft:', '')} <- ${w0.has}`; wrongHas[k] = (wrongHas[k] || 0) + 1; }
     console.log(`[judge] wrong cells by what they hold: ${JSON.stringify(Object.entries(wrongHas).sort((a, b) => b[1] - a[1]).slice(0, 30))}`);
+    { // three cells of every kind of mistake, then the first 40
+        const n = {}, ex = wrong.filter((w) => { const k = `${w.want}|${w.has}`; n[k] = (n[k] || 0) + 1; return n[k] <= 3; });
+        console.log(`[judge] examples: ${ex.slice(0, 120).map((w) => `${w.at.join(',')} ${w.want} <- ${w.has}`).join('; ').replace(/minecraft:/g, '')}`);
+    }
+    if (process.env.JUDGE_ALL === '1') console.log(`[judge] all: ${wrong.map((w) => `${w.at.join(',')}${/(^|:)air/.test(w.has) ? '' : '!'}`).join(' ')}`);   // every wrong cell (! = another block stands there)
     for (const w of wrong.slice(0, 40)) console.log(`  wrong ${w.at.join(',')} want ${w.want} has ${w.has}`);
     // the containers' contents (the blueprint's block-entity Items, owner addendum 3): each goal container holds exactly its slots, read from the server
     const CJ = NOJUDGE || process.env.JUDGE === 'cells' || !target.contents.length ? { checked: 0, wrong: [] } : await judgeContents(srv, target, plainTaggedAt(placedBp, M));

@@ -244,7 +244,8 @@ impl super::Service {
             match self.sweep_kit() {
                 Ok(kit) => {
                     let f = std::env::var_os("BUILD_SWEEP_PLAN").filter(|f| !f.is_empty());
-                    sweep::prepare(&jb.crew, jb.members.len(), kit, f.map(Into::into));
+                    let f = f.map(Into::into);
+                    sweep::prepare(&jb.crew, jb.members.len(), kit, f, self.simulated);
                 }
                 Err(e) => super::lock(lines).push_back(format!("job {}: no sweep: {e}", jb.id)),
             }
@@ -1166,7 +1167,8 @@ pub fn same_placement(spec: &Json, cs: &ConstructSpec) -> bool {
             && o.pos == cs.pos
             && o.rotation == cs.rotation
             && o.mirror == cs.mirror
-            && canon(o.dim.as_deref().unwrap_or("overworld")) == canon(cs.dim.as_deref().unwrap_or("overworld"))
+            && canon(o.dim.as_deref().unwrap_or("overworld"))
+                == canon(cs.dim.as_deref().unwrap_or("overworld"))
     })
 }
 
@@ -1335,24 +1337,35 @@ mod unit099_tests {
     fn unit099_restarted_build_keeps_one_job() {
         // the owner's case: j2 running, restart, no drive (the record came back without a job), a second create made j3
         let (s, d) = svc("one");
-        let st = format!(r#"{{"settings":{{}},"seq":2,"sites":[],"placed":[],"temps":[],"bots":[],"jobs":[{}]}}"#, job("j2", 1.0));
+        let st = format!(
+            r#"{{"settings":{{}},"seq":2,"sites":[],"placed":[],"temps":[],"bots":[],"jobs":[{}]}}"#,
+            job("j2", 1.0)
+        );
         std::fs::write(d.join("state.json"), st).expect("state");
         s.restore().expect("restore");
         assert_eq!(running(&s), vec!["j2".to_string()]);
         online(&s, "Work1");
-        let e = s.create_construct(&spec()).expect_err("a second job for the same bot and placement");
+        let e = s
+            .create_construct(&spec())
+            .expect_err("a second job for the same bot and placement");
         assert_eq!(e.code, "conflict");
         let mut other = spec();
         other.bots = vec!["Work2".into()];
         online(&s, "Work2");
-        assert!(s.create_construct(&other).is_err(), "the same placement twice");
+        assert!(
+            s.create_construct(&other).is_err(),
+            "the same placement twice"
+        );
         // the bot comes online: it goes back to j2 (its drive given), still one job
         s.construct_resume(&["Work1".to_string()]);
         assert_eq!(lock(&s.inner).bots["Work1"].job.str(), Some("j2"));
         {
             let c = lock(&s.constructs);
             let j2 = c.jobs.iter().find(|j| j.id == "j2").expect("j2");
-            assert!(j2.bots.iter().any(|b| b.name == "Work1" && b.ended.is_none()));
+            assert!(j2
+                .bots
+                .iter()
+                .any(|b| b.name == "Work1" && b.ended.is_none()));
             assert_eq!(c.jobs.len(), 1);
         }
         let _ = std::fs::remove_dir_all(&d);
@@ -1368,7 +1381,13 @@ mod unit099_tests {
         s.restore().expect("restore");
         assert_eq!(running(&s), vec!["j2".to_string()]);
         let c = lock(&s.constructs);
-        assert_eq!(c.jobs.iter().find(|j| j.id == "j3").map(|j| j.state.as_str()), Some("cancelled"));
+        assert_eq!(
+            c.jobs
+                .iter()
+                .find(|j| j.id == "j3")
+                .map(|j| j.state.as_str()),
+            Some("cancelled")
+        );
         drop(c);
         online(&s, "Work1");
         s.construct_resume(&["Work1".to_string()]);

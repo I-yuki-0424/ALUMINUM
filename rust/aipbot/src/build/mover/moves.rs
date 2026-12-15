@@ -457,7 +457,8 @@ impl<H: MoverHooks> Mover<H> {
     fn build_block(&self, c: Cell) -> Option<String> {
         self.hooks.build_block(&self.bot(), c)
     }
-    fn temps(&self) -> f64 {
+    /// The temporary blocks carried.
+    pub fn temps(&self) -> f64 {
         match self.temp() {
             Some(t) => count_of(&self.bot(), &t),
             None => 0.0,
@@ -2761,8 +2762,8 @@ pub fn aim_ahead(
         return i;
     }
     let mut best = i;
-    for k in i + 1..=i1.min(i + AIM_AHEAD).min(route.len().saturating_sub(1)) {
-        let n = &route[k];
+    let last = i1.min(i + AIM_AHEAD);
+    for (k, n) in route.iter().enumerate().take(last + 1).skip(i + 1) {
         if !plain(n, c.y) {
             break;
         }
