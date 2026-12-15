@@ -438,7 +438,16 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
         let spawn_set = dx.crew.ds().spawn_set.contains(&name);
         let busy = dx.crew.ds().anchor_busy.is_some();
         let tried = dx.crew.ds().anchor_try.get(&name).copied().unwrap_or(0.0);
-        if !nether && has_bed && !spawn_set && !busy && now - tried > 120000.0 {
+        // (the sweep builder's bots are hundreds of blocks away most of the time: no way back for the bed alone)
+        let far = tried > 0.0 && dx.crew.sweep.get().is_some() && {
+            let p = B::pos(&dx.io.bot());
+            let ds = dx.crew.ds();
+            now - tried < 600000.0
+                || ds.sites.first().is_some_and(|s| {
+                    js::hypot2(p[0] - f64::from(s.x), p[2] - f64::from(s.z)) > 24.0
+                })
+        };
+        if !nether && has_bed && !spawn_set && !busy && now - tried > 120000.0 && !far {
             dx.crew.ds().anchor_try.set(name.clone(), now);
             settle(dx, mv, None, "bed").await;
             let t0 = dx.now();

@@ -583,6 +583,55 @@ impl Stock {
         }
         out
     }
+    /// Boxes to carry for `miss`: per kind the fewest that cover it, at most `n` in all.
+    pub fn boxes_of(
+        &mut self,
+        me: &str,
+        miss: &Counts,
+        n: usize,
+        not: &HashSet<usize>,
+    ) -> Vec<Pick> {
+        let mut out: Vec<Pick> = Vec::new();
+        for (name, need) in miss {
+            let mut left = *need;
+            while left > 0.0 && out.len() < n {
+                let free = self
+                    .chests
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !not.contains(i))
+                    .flat_map(|(i, c)| c.slots.iter().map(move |(k, s)| ((i, *k), s)))
+                    .filter(|(_, s)| s.by.is_none() && get(&s.holds, name) > 0.0)
+                    .map(|(at, s)| (at, get(&s.holds, name)));
+                // the smallest that covers the rest, else the largest
+                let best = free.min_by(|a, b| {
+                    let key = |v: f64| if v >= left { (0, v) } else { (1, -v) };
+                    let (x, y) = (key(a.1), key(b.1));
+                    x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)).then(a.0.cmp(&b.0))
+                });
+                let Some(((chest, slot), has)) = best else {
+                    break;
+                };
+                if let Some(s) = self.chests[chest].slots.get_mut(&slot) {
+                    s.by = Some(me.to_string());
+                }
+                left -= has;
+                out.push(Pick {
+                    chest,
+                    slot,
+                    item: name.clone(),
+                    how: How::Box,
+                });
+            }
+        }
+        out
+    }
+    /// Is there any of it in the chests, or on its way to the shelf?
+    pub fn has(&self, name: &str) -> bool {
+        let mut all = self.chests.iter().flat_map(|c| c.slots.values());
+        all.any(|s| s.name == name || get(&s.holds, name) > 0.0)
+            || self.loans.iter().any(|l| get(&l.1, name) > 0.0)
+    }
     /// Whether another bot has a box on loan that holds something of `miss` (it comes back in a moment).
     fn lent_out(&self, me: &str, miss: &Counts) -> bool {
         let here = self.chests.iter().flat_map(|c| c.slots.values());
@@ -651,6 +700,34 @@ pub struct Stats {
     pub refills: u32,
     /// boxes set down and taken up again
     pub opened: u32,
+}
+
+/// Loose stacks of a kind whose rest is carried in a box.
+const WORKING: f64 = 4.0;
+
+/// What of `want` is carried loose in `room` pack slots, and what comes along in closed boxes: the kinds with the most stacks, when they are
+/// too many (a bot that leaves a long lane for more finds its way back closed by what it built).
+pub fn split(want: &Counts, room: f64, size: &dyn Fn(&str) -> f64) -> (Counts, Counts) {
+    let stacks = |k: &str, n: f64| (n / size(k).max(1.0)).ceil();
+    let mut loose = want.clone();
+    let mut packed = Counts::new();
+    loop {
+        let slots: f64 = loose.iter().map(|(k, n)| stacks(k, *n)).sum::<f64>()
+            + packed
+                .iter()
+                .map(|(k, n): &(String, f64)| (stacks(k, *n) / 27.0).ceil())
+                .sum::<f64>();
+        let most = loose
+            .iter_mut()
+            .filter(|(k, n)| stacks(k, *n) > WORKING + 1.0)
+            .max_by(|a, b| stacks(&a.0, a.1).total_cmp(&stacks(&b.0, b.1)));
+        let Some((k, n)) = most.filter(|_| slots > room) else {
+            return (loose, packed);
+        };
+        let keep = WORKING * size(k);
+        packed.push((k.clone(), *n - keep));
+        *n = keep;
+    }
 }
 
 /// Where the crew's open boxes stand: the old builder's depot (it takes from them, finds them again and puts them away at the end), never in
@@ -1275,7 +1352,7 @@ impl Boxes {
             let free = supply::free_slots(&h.pack()) as usize;
             let picks = lk(&self.stock).for_shelf(&self.me, &miss, free.clamp(1, CARRY), &not);
             if picks.is_empty() {
-                if h.date_now() - t0 < LENT_MS && lk(&self.stock).lent_out(&self.me, &miss) {
+                if h.date_now() - t0 < 2.0 * LENT_MS && lk(&self.stock).lent_out(&self.me, &miss) {
                     h.sleep(250.0, "wait: a box another bot sets down").await;
                     continue;
                 }
@@ -1321,6 +1398,44 @@ impl Boxes {
         Ok(short(h))
     }
 
+    /// Closed boxes with `packed` out of the chests into the pack (what is not to be had is left out: the bot comes back for it).
+    async fn carry(&mut self, b: &mut Body<'_>, packed: &Counts, loose_too: &Counts) {
+        let mut not = HashSet::new();
+        for _ in 0..3 {
+            let inside = {
+                let mut o = Counts::new();
+                for i in b.hands.pack().iter().filter(|i| full_box(i)) {
+                    for (k, n) in &i.holds {
+                        bump(&mut o, k, *n);
+                    }
+                }
+                o
+            };
+            let miss = missing(packed, &inside);
+            let free = supply::free_slots(&b.hands.pack()) as usize;
+            let picks = lk(&self.stock).boxes_of(&self.me, &miss, free, &not);
+            if picks.is_empty() || (b.cancel)() {
+                break;
+            }
+            let mut want = loose_too.clone();
+            for (k, n) in packed {
+                // (a box is kept as long as its kind is short in the loose stacks)
+                bump(&mut want, k, *n);
+            }
+            let mut chests: Vec<usize> = picks.iter().map(|p| p.chest).collect();
+            chests.sort_unstable();
+            chests.dedup();
+            for i in chests {
+                let here: Vec<Pick> = picks.iter().filter(|p| p.chest == i).cloned().collect();
+                if let Err(e) = self.visit(b, i, &here, Some(&want)).await {
+                    (b.log)(&format!("[kit] {}: a box to carry: {e}", self.me));
+                    not.insert(i);
+                }
+            }
+            lk(&self.stock).release(&self.me);
+        }
+    }
+
     /// The loose stacks `want` does not ask for (not the bot's own things) and the boxes it does not need into chest `i`.
     async fn put_away(&mut self, b: &mut Body<'_>, i: usize, want: &Counts) -> Result<(), String> {
         let h = b.hands;
@@ -1328,8 +1443,14 @@ impl Boxes {
         go(b, at).await?;
         supply::open(h, at).await?;
         let r: Result<(), String> = async {
+            let mut temps = 0.0;
             for it in pack_now(h) {
-                let keep = supply::has(want, &it.name) || own(&it.name, b.temp.as_deref());
+                let mut keep = supply::has(want, &it.name) || own(&it.name, b.temp.as_deref());
+                if b.temp.as_deref() == Some(&*it.name) {
+                    // (two stacks to climb with)
+                    temps += it.count;
+                    keep = temps <= 128.0;
+                }
                 if !keep || full_box(&it) {
                     supply::shift(h, supply::win_slot(h, it.slot)).await?;
                 }
@@ -1444,7 +1565,18 @@ impl Source for Boxes {
         Box::pin(async move {
             let want = wants(strokes);
             let r = match self.shelf.clone() {
-                Some(s) => self.shelf_trip(b, &want, &s).await,
+                Some(s) => {
+                    let size = |k: &str| supply::stack_of_bot(&b.hands.io.bot(), k);
+                    let mine = b.hands.pack();
+                    let mine = mine.iter().filter(|i| own(&i.name, b.temp.as_deref()));
+                    let room = 36.0 - (mine.count() + SPARE) as f64;
+                    let (want, packed) = split(&want, room, &size);
+                    let r = self.shelf_trip(b, &want, &s).await;
+                    if !packed.is_empty() && !(b.cancel)() {
+                        self.carry(b, &packed, &want).await;
+                    }
+                    r
+                }
                 None => self.trip(b, &want).await,
             };
             lk(&self.stock).release(&self.me);
@@ -1459,7 +1591,17 @@ impl Source for Boxes {
         off: [i32; 3],
     ) -> Step<'a, Result<Short, String>> {
         Box::pin(async move {
-            let want = wants(next);
+            let mut want = wants(next);
+            if self.shelf.is_some() {
+                // a kind that is in a box of the pack comes out a few stacks at a time, so that the others keep their slots
+                let pack = b.hands.pack();
+                for (k, n) in &mut want {
+                    if pack.iter().any(|s| full_box(s) && get(&s.holds, k) > 0.0) {
+                        let size = supply::stack_of_bot(&b.hands.io.bot(), k);
+                        *n = n.min(WORKING * size);
+                    }
+                }
+            }
             if !missing(&want, &loose(&b.hands.pack())).is_empty() {
                 self.stats.refills += 1;
                 let used = |c: [i32; 3]| used_by(next, off, c) || used_by(later, off, c);

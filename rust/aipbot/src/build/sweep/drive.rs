@@ -13,7 +13,7 @@ use crate::build::drive::work::{dbot, pool_names};
 use crate::build::drive::{lk, progress_now, stat_add, stat_set, Crew, Dx};
 use crate::build::job::{JobBot, PIT_ROUNDS};
 use crate::build::ledger::{Cell, Mark, TempLedger};
-use crate::build::mover::{block_at, DigTool, GoalCx, GotoOpts, Mover};
+use crate::build::mover::{block_at, DigTool, GoalCx, GotoOpts, Mover, ViewMemo};
 use crate::build::state as S;
 use crate::build::supply;
 use crate::build::target::Target;
@@ -1459,11 +1459,40 @@ impl Sweep {
             part(&all_s, room, &|k| supply::stack_of_bot(&b, k))
         };
         let unfinished = board.unfinished();
-        let later: Vec<&Stroke> = unfinished.iter().map(|&k| &board.plan.strokes[k]).collect();
+        let later: Vec<&Stroke> = unfinished
+            .iter()
+            // (its own cells are in `now_s`: behind the body a box may stand for a moment)
+            .filter(|k| setup.kit.is_some() || **k != i)
+            .map(|&k| &board.plan.strokes[k])
+            .collect();
+        let next = part(&all_s, 0.0, &|_| 64.0);
+        // with the supply the whole stroke is carried, part of it in boxes: the way back into a lane once begun is often closed
+        let whole = setup.kit.is_none();
+        let few = {
+            let mut s = all_s.clone();
+            let per = i32::from(s.period.max(1));
+            if (s.to - s.from).abs() >= 8 * per {
+                s.to = s.from + i32::from(s.dir.signum()) * (8 * per - 1);
+            }
+            s
+        };
+        let begun = from != board.plan.strokes[i].from;
+        let ready = |dx: &Dx| {
+            let all = kit::carried_all(&dx.hands.pack());
+            enough(&few, &dx.hands.carried()) && enough(&all_s, &all)
+        };
         let mut ok = false;
         for round in 0..2 {
             let t0 = dx.now();
-            let r = {
+            let here = whole && !begun && round == 0;
+            if here && !ready(dx) {
+                // nothing to unpack here: to the chests
+            } else {
+                let ask = if whole && (here || round == 1) {
+                    &next
+                } else {
+                    &now_s
+                };
                 let mut body = Body {
                     hands: &dx.hands,
                     mover: &mut *mv,
@@ -1471,19 +1500,23 @@ impl Sweep {
                     log: &*dx.crew.log,
                     temp: temp.clone(),
                 };
-                src.refill(&mut body, &[&now_s], &later, board.off).await
-            };
+                let r = src.refill(&mut body, &[ask], &later, board.off).await;
+                if let Err(e) = &r {
+                    dx.say(&format!("sweep: {} refill: {e}", dx.name));
+                }
+                ok = enough(&now_s, &dx.hands.carried())
+                    || whole && enough(&few, &dx.hands.carried());
+            }
             let t1 = dx.now();
             lk(&self.st).refill += t1 - t0;
-            if let Err(e) = &r {
-                dx.say(&format!("sweep: {} refill: {e}", dx.name));
-            }
-            ok = enough(&now_s, &dx.hands.carried());
             if ok || round == 1 || dx.is(&dx.cancel) {
                 break;
             }
-            let group = self.group(dx, board, &now_s, i, room);
+            let group = self.group(dx, board, if whole { &all_s } else { &now_s }, room);
             let list: Vec<&Stroke> = group.iter().collect();
+            if whole {
+                self.down(dx, mv).await;
+            }
             let r = {
                 let mut body = Body {
                     hands: &dx.hands,
@@ -1503,8 +1536,16 @@ impl Sweep {
         }
         let mut give = None;
         // not all of it to be had: what is there is placed as long as the next slice can be
-        let next = part(&all_s, 0.0, &|_| 64.0);
         ok = ok || enough(&next, &dx.hands.carried());
+        // an item that is somewhere in the stock is only slow to come
+        let there = |it: &str| {
+            let d = dx.crew.depot.lock().unwrap_or_else(|e| e.into_inner());
+            let on = |b: &crate::build::supply::BoxRef| {
+                let b = b.lock().unwrap_or_else(|e| e.into_inner());
+                b.holds.as_ref().is_some_and(|h| get(h, it) > 0.0)
+            };
+            d.iter().any(on)
+        };
         {
             let have = dx.hands.carried();
             let now = dx.now();
@@ -1516,7 +1557,12 @@ impl Sweep {
                 } else if !ok && !dx.is(&dx.cancel) {
                     let k = st.shorts.entry(it.clone()).or_default();
                     *k += 1;
-                    if *k >= SHORTS {
+                    let n_short = *k;
+                    let stock = st.stock.as_ref();
+                    let has = there(it)
+                        || stock
+                            .is_some_and(|s| s.lock().unwrap_or_else(|e| e.into_inner()).has(it));
+                    if n_short >= if has { 5 * SHORTS } else { SHORTS } {
                         give = Some(it.clone());
                     }
                 }
@@ -1539,18 +1585,84 @@ impl Sweep {
         ok
     }
 
+    /// From a lane high up down to open ground first: the search of the whole way to the chests runs out of cells up there.
+    async fn down(&self, dx: &Dx, mv: &mut Mover<DriveHooks>) {
+        const FAR: i32 = 60;
+        let ground = dx.crew.job().f.t.bx[1];
+        let p = crate::build::drive::bot::pos(&dx.io.bot());
+        let f = [p[0], p[1], p[2]].map(|v| v.floor() as i32);
+        if f[1] <= ground + 3 {
+            return;
+        }
+        let ok = {
+            let mut g = Box::new(move |cx: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
+                // (nothing over it: the way off is not through what is being built)
+                y == ground && {
+                    let mut memo = ViewMemo::default();
+                    let mut v = cx.view(&mut memo);
+                    (2..30).step_by(3).all(|h| v.free(x, y + h, z))
+                }
+            });
+            let drop = if dx.io.bot().session.state.health.unwrap_or(0.0) >= 18.0 {
+                12.0
+            } else {
+                6.0
+            };
+            let bx = [
+                f[0] - FAR,
+                ground - 1,
+                f[2] - FAR,
+                f[0] + FAR,
+                f[1] + 6,
+                f[2] + FAR,
+            ]
+            .map(f64::from);
+            mv.goto(
+                [f[0], ground, f[2]],
+                GotoOpts {
+                    goal: Some(&mut *g),
+                    cancel: dx.cancel.c.clone(),
+                    tries: 2,
+                    max_nodes: 120_000.0,
+                    max_drop: Some(drop),
+                    bx: Some(bx),
+                    ..GotoOpts::default()
+                },
+            )
+            .await
+        };
+        if !ok.ok {
+            dx.say(&format!(
+                "sweep: {} finds no way down from {f:?}: {}",
+                dx.name,
+                ok.why.unwrap_or_default()
+            ));
+        }
+    }
+
     /// The strokes a trip is for: this one and the free ones after it, as many as `room` pack slots hold loose and this bot's share, and
     /// blocks to climb with.
-    fn group(&self, dx: &Dx, board: &Board, first: &Stroke, i: usize, room: f64) -> Vec<Stroke> {
-        let open = board.open();
-        let crew = dx.crew.job().bots.len().max(1);
+    fn group(&self, dx: &Dx, board: &Board, first: &Stroke, room: f64) -> Vec<Stroke> {
         let mut out = vec![first.clone()];
-        // after it in the plan's order, then around
-        let next = open
-            .iter()
-            .filter(|k| **k > i)
-            .chain(open.iter().filter(|k| **k < i));
-        for &k in next.take(open.len().div_ceil(crew)) {
+        // in the order the board hands them out to a bot at the end of this one
+        let cell = |s: &Stroke, p: i32| match s.axis {
+            Axis::X => [p, s.feet[0], s.feet[1]],
+            Axis::Z => [s.feet[1], s.feet[0], p],
+        };
+        let end = cell(first, first.to);
+        let mut open: Vec<((u16, bool, i32), usize)> = board
+            .open()
+            .into_iter()
+            .filter(|&k| board.plan.strokes[k].id != first.id)
+            .map(|k| {
+                let s = &board.plan.strokes[k];
+                let c = cell(s, s.from);
+                let d = (0..3).map(|a| (c[a] - end[a]).abs()).sum();
+                ((s.level, s.bundle != first.bundle, d), k)
+            })
+            .collect();
+        open.sort_unstable();
+        for (_, k) in open.into_iter().take(16) {
             out.push(board.plan.strokes[k].clone());
             let all: Vec<&Stroke> = out.iter().collect();
             let slots: f64 = {
