@@ -1,5 +1,5 @@
 //! The sweep builder: a build as a list of commands "in this direction, on this axis, with this option, place up to here"; a slice is calculated
-//! once and repeated, nothing is searched while placing. Types and text format only so far; the stages are stubs that later units fill in.
+//! once and repeated, nothing is searched while placing. The types, the text format and the executor; the planner stages are stubs that later units fill in.
 //!
 //! - `types`, `text`: the shared types and the `AIPSWEEP 1` file; `cli`: `aipbot sweep show <plan.txt>`
 //! - `analyze` (features and repetition), `levels`, `scaffold`, `order` (strokes, plan), `verify`: the planner
