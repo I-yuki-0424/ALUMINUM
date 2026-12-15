@@ -13,7 +13,7 @@ use crate::build::drive::work::{dbot, pool_names};
 use crate::build::drive::{lk, progress_now, stat_add, stat_set, Crew, Dx};
 use crate::build::job::{JobBot, PIT_ROUNDS};
 use crate::build::ledger::{Cell, TempLedger};
-use crate::build::mover::Mover;
+use crate::build::mover::{block_at, DigTool, Mover};
 use crate::build::state as S;
 use crate::build::supply;
 use crate::build::target::Target;
@@ -35,6 +35,10 @@ const LOOK_MS: f64 = 5000.0;
 const WAIT_MS: f64 = 5000.0;
 /// A bot whose stroke lacked items or food leaves the strokes for this long (ms).
 const AWAY_MS: f64 = 10000.0;
+/// A stroke to which no way was found is left alone this long, and goes to the rest after so many tries in so long (ms).
+const PARK_MS: f64 = 8000.0;
+const WAY_TRIES: u32 = 8;
+const WAY_MS: f64 = 120000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
 /// Blocks one trip is for at most (27 stacks).
@@ -143,6 +147,10 @@ impl Hold {
             // the plan's access columns are the bots' to set
             && !self.temps.contains(&c)
             && (self.open_cell(c) || self.open_lane(c, -1, 2))
+    }
+    /// Is it a temporary block that is not the plan's?
+    pub fn loose_temp(&self, c: Cell, name: &str) -> bool {
+        S::bare(name) == self.temp && !self.temps.contains(&c)
     }
     /// The mover never digs here: a cell of an unfinished stroke (it may be right already, or be about to be), the floor of its lane.
     pub fn no_dig(&self, c: Cell) -> bool {
@@ -362,7 +370,7 @@ fn make(
 }
 
 /// A repeater's delay is set by uses of the standing block: where all the cells of a click want the same one, the stroke sets it as it passes
-/// (`exec::taps`), else it is left to the rest.
+/// (`exec::Run::uses_left`), else it is left to the rest.
 fn with_taps(t: &Target, s: &mut Stroke) {
     let all = s.clone();
     for (n, k) in s.clicks.iter_mut().enumerate() {
@@ -482,6 +490,8 @@ struct State {
     open_since: Option<f64>,
     /// item -> fetches in a row that did not bring it
     shorts: HashMap<String, u32>,
+    /// strokes without a way: tries, when the first one was, until when it is parked
+    noway: HashMap<usize, (u32, f64, f64)>,
     /// the board's placed cells already in the job's stats
     flushed: u64,
     /// ms of all bots: fetch, refill, waiting for a stroke, the rest's work
@@ -519,6 +529,7 @@ impl Default for Sweep {
                 began: 0.0,
                 open_since: None,
                 shorts: HashMap::new(),
+                noway: HashMap::new(),
                 flushed: 0,
                 fetch: 0.0,
                 refill: 0.0,
@@ -902,6 +913,12 @@ impl Sweep {
         if away > now {
             return false;
         }
+        lk(&self.st).noway.iter_mut().for_each(|(i, e)| {
+            if e.2 > 0.0 && e.2 <= now {
+                e.2 = 0.0;
+                board.park(*i, false);
+            }
+        });
         let o = board.off.map(f64::from);
         let p = crate::build::drive::bot::pos(&dx.io.bot());
         match board.take(&dx.name, [p[0] - o[0], p[1] - o[1], p[2] - o[2]]) {
@@ -943,9 +960,41 @@ impl Sweep {
                     return true;
                 }
                 let t1 = dx.now();
-                let r = run_stroke(mv, &board, i, from, &dx.cancel.c).await;
+                let mut r = run_stroke(mv, &board, i, from, &dx.cancel.c).await;
+                if matches!(r.stop, Stop::Blocked(_)) {
+                    let n = self.free_lane(dx, mv, i, r.at).await;
+                    if n > 0 {
+                        dx.say(&format!(
+                            "sweep: {} took {n} temporary blocks out of a lane at {}",
+                            dx.name, r.at
+                        ));
+                        // the lane is free now: no fault of the stroke
+                        r.stop = Stop::Cancelled;
+                    }
+                }
                 let (way, all) = (board.way(i) as f64 / 20.0, (dx.now() - t1) / 1000.0);
-                tk.ended(i, &r);
+                if let (Stop::NoWay(w), true) = (&r.stop, r.at == from) {
+                    // as often the moment's or the runner's fault as the stroke's: later, perhaps by another bot
+                    let now = dx.now();
+                    let over = {
+                        let mut st = lk(&self.st);
+                        let e = st.noway.entry(i).or_insert((0, now, 0.0));
+                        e.0 += 1;
+                        e.2 = now + PARK_MS;
+                        e.0 >= WAY_TRIES && now - e.1 > WAY_MS
+                    };
+                    if over {
+                        board.give_up(i, w);
+                    } else {
+                        board.park(i, true);
+                    }
+                    let mut r = r.clone();
+                    r.stop = Stop::Cancelled;
+                    tk.ended(i, &r);
+                } else {
+                    lk(&self.st).noway.remove(&i);
+                    tk.ended(i, &r);
+                }
                 progress_now(dx);
                 self.rev.fetch_add(1, Relaxed);
                 let id = board.plan.strokes[i].id;
@@ -964,7 +1013,7 @@ impl Sweep {
                         .collect::<String>()
                 ));
                 // nothing to eat: the drive's own supply brings it; no way: the next stroke is as far for this bot
-                let food = matches!(r.stop, Stop::Food | Stop::NoWay(_)) && r.at == from;
+                let food = r.stop == Stop::Food && r.at == from;
                 if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
                     b.waited = 0.0;
                     if food {
@@ -977,6 +1026,32 @@ impl Sweep {
                 true
             }
         }
+    }
+
+    /// The crew's own temporary blocks in the way of stroke `i` before and beside the body at `at`, taken away. How many.
+    async fn free_lane(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, i: usize, at: i32) -> usize {
+        let Some(hold) = lk(&self.st).hold.clone() else {
+            return 0;
+        };
+        let s = &hold.board.plan.strokes[i];
+        let o = hold.board.off;
+        let mut n = 0;
+        for k in 0..4 {
+            for dy in [1, 0, 2] {
+                let (p, y) = (at + k * i32::from(s.dir), s.feet[0] + dy);
+                let c = match s.axis {
+                    Axis::X => [o[0] + p, o[1] + y, o[2] + s.feet[1]],
+                    Axis::Z => [o[0] + s.feet[1], o[1] + y, o[2] + p],
+                };
+                let b = block_at(&dx.io.bot(), c[0], c[1], c[2]);
+                if b.is_some_and(|b| hold.loose_temp((c[0], c[1], c[2]), &b.name))
+                    && mv.dig(c, DigTool::Auto).await
+                {
+                    n += 1;
+                }
+            }
+        }
+        n
     }
 
     /// The items of stroke `i` from `from` into the hotbar and the pack: what is carried first, then a trip for this and the next strokes.

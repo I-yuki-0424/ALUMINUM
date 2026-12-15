@@ -405,7 +405,14 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         {
             return false;
         }
-        if self.job.hold.as_ref().is_some_and(|h| h.no_dig((x, y, z))) {
+        // (a crew's own loose block in a lane or a stroke's cell is in the way there)
+        if self.job.hold.as_ref().is_some_and(|h| {
+            h.no_dig((x, y, z))
+                && !self
+                    .world
+                    .state(x, y, z)
+                    .is_some_and(|s| h.loose_temp((x, y, z), self.reg.state_name(s)))
+        }) {
             return false;
         }
         // a plan's temporary block (the line executor's, how "plan") stays until its own U step

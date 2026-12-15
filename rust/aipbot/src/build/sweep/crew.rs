@@ -6,7 +6,7 @@ use super::types::{Plan, Stroke};
 use crate::build::mover::{Mover, MoverHooks};
 use crate::skills::exec::NextTick;
 use crate::skills::runner::Cancel;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,8 +15,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 const NOT_STARTED: i32 = i32::MIN;
 /// Runs that end at the same place without getting on before the stroke's open cells go to the rest.
 const TRIES: u32 = 3;
-/// The same for a way that is not found: it is the runner's fault as often as the stroke's.
-const WAY_TRIES: u32 = 8;
 /// Cells a start in the direction the bot ran last counts as farther away (it comes back along the next lane).
 const SAME_DIR: f64 = 12.0;
 
@@ -116,6 +114,8 @@ struct Inner {
     rest: Vec<([i32; 3], String)>,
     /// strokes given up with open cells: what stands on them comes last
     gone: Vec<bool>,
+    /// not handed out for now (no way to it was found)
+    parked: Vec<bool>,
 }
 
 /// What [`Board::take`] gives.
@@ -148,6 +148,8 @@ pub struct Board {
     way: Vec<AtomicU64>,
     /// per stroke its `After` rules: (index, gap); an unknown stroke counts as finished
     after: Vec<Vec<(usize, Option<u16>)>>,
+    /// the cells under the lanes (blueprint)
+    floors: HashSet<[i32; 3]>,
     inner: Mutex<Inner>,
 }
 
@@ -188,6 +190,16 @@ impl Board {
             beside: (0..n).map(|_| AtomicU32::new(0)).collect(),
             way: (0..n).map(|_| AtomicU64::new(0)).collect(),
             after,
+            floors: plan
+                .strokes
+                .iter()
+                .flat_map(|s| {
+                    (s.from.min(s.to)..=s.from.max(s.to)).map(|p| match s.axis {
+                        super::types::Axis::X => [p, s.feet[0] - 1, s.feet[1]],
+                        super::types::Axis::Z => [s.feet[1], s.feet[0] - 1, p],
+                    })
+                })
+                .collect(),
             inner: Mutex::new(Inner {
                 hold: vec![Hold::Open; n],
                 from: plan.strokes.iter().map(|s| s.from).collect(),
@@ -195,6 +207,7 @@ impl Board {
                 last: HashMap::new(),
                 rest: Vec::new(),
                 gone: vec![false; n],
+                parked: vec![false; n],
             }),
             plan,
             off,
@@ -245,6 +258,10 @@ impl Board {
             })
             .min()
     }
+    /// Does a lane run over this cell?
+    pub(crate) fn is_floor(&self, c: [i32; 3]) -> bool {
+        self.floors.contains(&c)
+    }
     /// Is another body on the lane of stroke `i`?
     pub(crate) fn lane_shared(&self, i: usize) -> bool {
         self.beside[i].load(SeqCst) > 0
@@ -293,7 +310,7 @@ impl Board {
         let mut best: Option<((bool, bool, u16, bool, f64, u32), usize)> = None;
         let waits = self.gone_below(&h);
         for (i, s) in self.plan.strokes.iter().enumerate() {
-            if h.hold[i] != Hold::Open || !self.ready(&h, i) {
+            if h.hold[i] != Hold::Open || h.parked[i] || !self.ready(&h, i) {
                 continue;
             }
             let (a, c) = match s.axis {
@@ -330,7 +347,7 @@ impl Board {
         }
         if h.hold.iter().all(|x| *x == Hold::Done) {
             Take::Done
-        } else if h.hold.iter().any(|x| matches!(x, Hold::Taken(_))) {
+        } else if h.hold.iter().any(|x| matches!(x, Hold::Taken(_))) || h.parked.contains(&true) {
             Take::Wait
         } else {
             Take::Stuck
@@ -398,12 +415,7 @@ impl Board {
         if let Some(why) = failed {
             h.fails[i] = if r.at == h.from[i] { h.fails[i] + 1 } else { 1 };
             h.from[i] = r.at;
-            let tries = if matches!(r.stop, Stop::NoWay(_)) {
-                WAY_TRIES
-            } else {
-                TRIES
-            };
-            if h.fails[i] < tries {
+            if h.fails[i] < TRIES {
                 h.hold[i] = Hold::Open;
                 self.count_lanes(&h);
                 return;
@@ -459,6 +471,10 @@ impl Board {
 
     // ---- for the build job (drive.rs)
 
+    /// Stroke `i` is not handed out (`on`), or is again.
+    pub fn park(&self, i: usize, on: bool) {
+        self.lock().parked[i] = on;
+    }
     /// Is stroke `i` finished (or given up)? No lock.
     pub fn is_done(&self, i: usize) -> bool {
         self.done[i].load(SeqCst)
