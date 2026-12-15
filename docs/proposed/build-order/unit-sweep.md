@@ -25,9 +25,10 @@ The drive's loop asks `Sweep::turn` once per round. True: the round was the swee
 
 1. **Plan**: after the supply read the first bot starts the planning on its own thread; the others wait without stopping the game loop. The log gets the features summary, the check's
    notes and one line per stroke. A stroke with a click on a cell the blueprint wants otherwise, or one the check names (`stroke <id>`, only when it counts wrong cells), is marked
-   `NOT RUN` and its cells stay with the rest.
+   `NOT RUN` and its cells stay with the rest. A check that counts wrong cells and names no stroke: no stroke is run.
 2. **Clear**: until a survey finds nothing to dig, the ordinary builder clears the site (pit included) and gets no other task. Cells not loaded hold the start back for 20 s only.
-3. **Strokes**: board -> refill from the pack -> if short, one trip for this and the next free strokes -> run. An item three fetches in a row do not bring sends its stroke to the rest.
+3. **Strokes**: board -> refill from the pack (at most 20 stacks of the stroke; a longer one stops for want of an item and goes on after the next refill) -> if short, one trip for this
+   and the next free strokes -> run, as soon as the next slice can be placed. An item three fetches in a row do not bring sends its stroke to the rest.
    A bot without a stroke waits up to 5 s, then works on the rest.
 4. **Close**: when no stroke is left (or the job wraps up), a new survey gives every remaining cell to the ordinary builder.
 
@@ -50,6 +51,8 @@ a lane. The job is cancelled with one stroke finished and one begun, and a new c
 
 ## Limits
 
+- The sweep starts after the drive's supply read: without a readable chest it never begins, with `BUILD_KIT=given` either.
+- While strokes run and no rest task is open, the job surveys the site every 5 s; its cost on a big blueprint is not measured. A stroke longer than one refill was not run on the simulator.
 - Planning ends by wall time, so the `[det]` hash of a run with `BUILD_SWEEP=1` need not repeat.
 - The check drives the crew, not the host service: the save to and restore from state.json in `construct.rs`, the given kit in a job and a run of `msbench.sh` with `BUILD_SWEEP=1` are not tested.
 - Clearing a natural site before the strokes is not tested (the test site is empty). No speed has been measured.

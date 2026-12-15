@@ -319,12 +319,17 @@ fn sweep_drive_cancelled_and_started_again_builds_everything() {
     let mut saved: Option<String> = None;
     let mut state = "none".to_string();
     let mut rest = 0;
+    let resumed = Arc::new(Mutex::new(false));
     for part in 0..2 {
+        let seen = resumed.clone();
         let part_s = format!("[{part}]");
         let crew = crew_of(
             Target::new(&bp, off).expect("target"),
             Arc::new(move || clocks.wall()),
             Arc::new(move |m: &str| {
+                if m.contains("goes on after a restart: 1 of 4 strokes finished, ") {
+                    *seen.lock().unwrap() = true;
+                }
                 eprintln!("log {part_s} {:.0} {m}", clocks.wall() / 1000.0 % 100_000.0)
             }),
             vec!["dirt".into()],
@@ -439,6 +444,10 @@ fn sweep_drive_cancelled_and_started_again_builds_everything() {
     println!(
         "SWEEP-DRIVE cells={} right={right} rest={rest} state={state}",
         want.len()
+    );
+    assert!(
+        *resumed.lock().unwrap(),
+        "the saved progress was taken over"
     );
     assert_eq!(rest, 10, "the cells outside the strokes");
     assert_eq!(right, want.len(), "every cell is right");

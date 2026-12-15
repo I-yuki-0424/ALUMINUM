@@ -38,6 +38,8 @@ const AWAY_MS: f64 = 10000.0;
 const SHORTS: u32 = 3;
 /// Blocks one trip is for at most (27 stacks).
 const TRIP: u64 = 27 * 64;
+/// Loose blocks one refill is for at most (20 stacks): a longer stroke is refilled on the way (it stops there for want of an item).
+const LOOSE: u64 = 20 * 64;
 /// The temporary blocks carried to climb to a lane.
 const CLIMB: i32 = 64;
 
@@ -313,6 +315,12 @@ fn make(
                 }
             }
         }
+    }
+    if rep.wrong > 0 && bad.is_empty() {
+        return Err(format!(
+            "the check counts {} wrong cells and names no stroke",
+            rep.wrong
+        ));
     }
     let temps: HashSet<[i32; 3]> = p.temps.iter().copied().collect();
     for s in &p.strokes {
@@ -873,8 +881,9 @@ impl Sweep {
             }
         });
         // what is left of it
-        let mut now_s = board.plan.strokes[i].clone();
-        now_s.from = from;
+        let mut all_s = board.plan.strokes[i].clone();
+        all_s.from = from;
+        let now_s = part(&all_s, LOOSE);
         let unfinished = board.unfinished();
         let later: Vec<&Stroke> = unfinished.iter().map(|&k| &board.plan.strokes[k]).collect();
         let mut ok = false;
@@ -898,7 +907,7 @@ impl Sweep {
             if ok || round == 1 || dx.is(&dx.cancel) {
                 break;
             }
-            let group = self.group(dx, board, &now_s, i);
+            let group = self.group(dx, board, &all_s, i);
             let list: Vec<&Stroke> = group.iter().collect();
             let r = {
                 let mut body = Body {
@@ -917,11 +926,14 @@ impl Sweep {
             }
         }
         let mut give = None;
+        // not all of it to be had: what is there is placed as long as the next slice can be
+        let next = part(&all_s, 0);
+        ok = ok || enough(&next, &dx.hands.carried());
         {
             let have = dx.hands.carried();
             let now = dx.now();
             let mut st = lk(&self.st);
-            let need = exact(&now_s);
+            let need = exact(&next);
             for (it, n) in &need {
                 if get(&have, it) >= *n {
                     st.shorts.remove(it);
@@ -1086,7 +1098,45 @@ fn exact(s: &Stroke) -> Vec<(String, f64)> {
     }
     out
 }
+/// The beginning of a stroke: whole periods of at most `max` clicks together, one period at least.
+fn part(s: &Stroke, max: u64) -> Stroke {
+    let per = i32::from(s.period.max(1));
+    let n = (max / s.clicks.len().max(1) as u64).max(1);
+    let len = i32::try_from(n).unwrap_or(i32::MAX).saturating_mul(per);
+    let mut o = s.clone();
+    if (s.to - s.from).abs() >= len {
+        o.to = s.from + i32::from(s.dir.signum()) * (len - 1);
+    }
+    o
+}
 /// Does the pack hold a stroke's items (loose)?
 fn enough(s: &Stroke, have: &kit::Short) -> bool {
     exact(s).iter().all(|(it, n)| get(have, it) >= *n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_stroke_is_supplied_in_parts() {
+        let mut t = String::from("AIPSWEEP 1\nsize 400 4 9\nbots 1\ntemp dirt\nstroke 1 0 0 X -1 399 0 1 1 1 2 built 1 1 8 0\nitems stone\nstate stone -\n");
+        for k in 0..8 {
+            t += &format!(
+                "click {} 2 {} 2 0 0 1 0.5 0 0.5 0 0 0 0,-1,0\n",
+                k % 2,
+                k / 2
+            );
+        }
+        let p = text::read(&(t + "end\n")).expect("plan");
+        let s = &p.strokes[0];
+        let a = part(s, LOOSE);
+        assert_eq!((a.from, a.to), (399, 80));
+        assert_eq!(exact(&a), vec![("stone".to_string(), 1280.0)]);
+        let b = part(s, 0);
+        assert_eq!((b.from, b.to), (399, 398));
+        let mut c = s.clone();
+        c.from = 5;
+        assert_eq!(part(&c, LOOSE).to, 0);
+    }
 }
