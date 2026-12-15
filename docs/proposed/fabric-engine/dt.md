@@ -1,6 +1,6 @@
 # Differential test: the Rust server (tools/sim) against the real Fabric 1.21.1 server (unit DT1)
 
-> **2026-12-15:** 22 scenarios `n5_` added (placing while running, section "Catalogue 5"), all identical in STRICT mode.
+> **2026-12-15:** 22 scenarios `n5_` added (placing while running, section "Catalogue 5"), all identical in STRICT mode; a 23rd, `n5_diodes_rim`, on 2026-12-16 with a fix of the Rust server.
 >
 > **State 2026-12-06 (main c5c007d6):** 361 scenarios (62 of the first catalogue + 2 saving, 117 blocks `n1_`, 93 entities and player actions `n2_`, 59 player movement `n3_`, 28 hanging entities `n4_`); 359 identical in STRICT mode. The two in `tools/sim/dt/KNOWN_DIFF.txt` (n3_dt13_mvs0, n3_dt13_swim) differ only in the food exhaustion of the first move packet after a join with the eyes under water. The per-unit sections below were written as the work went: where an earlier section names a scenario as differing, the later units (DT9, DT10, DT12, DT14: see their pages) closed it. What the catalogue cannot express yet (item components in a step, a held `use`) and everything else still open is in `docs/proposed/REMAINING-WORK-20261206.md`.
 
