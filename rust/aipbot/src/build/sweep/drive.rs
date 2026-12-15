@@ -1,0 +1,1092 @@
+//! The sweep builder inside a build job (BUILD_SWEEP=1): the plan made once off the game loop, the strokes run by the whole crew, the cells
+//! outside them left to the ordinary builder. The ordinary drive (`build/drive/run.rs`) calls [`Sweep::turn`] once per round of its loop: a turn
+//! runs one stroke (true) or has nothing for this bot (false), and the drive goes on with what [`Hold`] lets it have. Without BUILD_SWEEP a
+//! crew has no [`Sweep`] and the drive never asks. Overview: docs/proposed/build-order/unit-sweep.md.
+
+use super::crew::{Board, Take};
+use super::exec::{run_stroke, Ran, Stop};
+use super::kit::{self, Body, Boxes, SharedStock, Source, Stock};
+use super::types::{Axis, Click, Plan, Stroke};
+use super::{analyze, cli, levels, order, scaffold, text, verify};
+use crate::build::drive::hooks::DriveHooks;
+use crate::build::drive::work::{dbot, pool_names};
+use crate::build::drive::{lk, progress_now, stat_add, stat_set, Crew, Dx};
+use crate::build::job::{JobBot, PIT_ROUNDS};
+use crate::build::ledger::{Cell, TempLedger};
+use crate::build::mover::Mover;
+use crate::build::state as S;
+use crate::build::target::Target;
+use crate::build::task::{Kind, Stage, Task};
+use crate::proto::json::Json;
+use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// The owner of the plan's temporary blocks in the job's ledger (no bot's name: a `*` is not allowed in one).
+const OWNER: &str = "*sweep";
+/// Cells not loaded keep the strokes back this long after the last look found no work (ms).
+const UNKNOWN_MS: f64 = 20000.0;
+/// Between two looks whether the site is clear (ms).
+const LOOK_MS: f64 = 5000.0;
+/// A bot with nothing to run waits this long for a stroke before it turns to the rest (ms).
+const WAIT_MS: f64 = 5000.0;
+/// A bot whose stroke lacked items or food leaves the strokes for this long (ms).
+const AWAY_MS: f64 = 10000.0;
+/// Fetches in a row without an item before the strokes that need it go to the rest.
+const SHORTS: u32 = 3;
+/// Blocks one trip is for at most (27 stacks).
+const TRIP: u64 = 27 * 64;
+/// The temporary blocks carried to climb to a lane.
+const CLIMB: i32 = 64;
+
+/// Is the sweep builder chosen? BUILD_PLAN goes before it.
+pub fn selected() -> bool {
+    crate::build::line::selected().is_none() && std::env::var("BUILD_SWEEP").is_ok_and(|v| v == "1")
+}
+
+// ---- what the strokes keep from the rest of the crew's work -------------------------------------------------------------------------------
+
+const CLEARING: u8 = 0;
+const STROKES: u8 = 1;
+const OFF: u8 = 2;
+
+/// What the ordinary builder leaves alone while strokes are not finished: their cells, their lanes, the plan's temporary blocks. Read under
+/// the job's lock and in the mover's searches; it takes no lock itself. Cells are world cells.
+#[derive(Debug)]
+pub struct Hold {
+    board: Arc<Board>,
+    mode: AtomicU8,
+    cells: HashMap<Cell, Vec<u32>>,
+    /// (along x, y of the feet, cross coordinate) -> the strokes on that lane
+    lanes: HashMap<(bool, i32, i32), Vec<u32>>,
+    temps: HashSet<Cell>,
+    temp: String,
+}
+
+/// A stroke's clicked cells (blueprint).
+fn cells_of(s: &Stroke) -> impl Iterator<Item = ([i32; 3], &Click)> {
+    let per = i32::from(s.period.max(1));
+    (s.from.min(s.to)..=s.from.max(s.to)).flat_map(move |p| {
+        s.clicks
+            .iter()
+            .filter(move |k| p.rem_euclid(per) == i32::from(k.phase))
+            .map(move |k| match s.axis {
+                Axis::X => ([p, k.y, k.c], k),
+                Axis::Z => ([k.c, k.y, p], k),
+            })
+    })
+}
+
+impl Hold {
+    fn new(board: Arc<Board>) -> Hold {
+        let o = board.off;
+        let w = |c: [i32; 3]| (c[0] + o[0], c[1] + o[1], c[2] + o[2]);
+        let mut cells: HashMap<Cell, Vec<u32>> = HashMap::new();
+        let mut lanes: HashMap<(bool, i32, i32), Vec<u32>> = HashMap::new();
+        for (i, s) in board.plan.strokes.iter().enumerate() {
+            for (c, _) in cells_of(s) {
+                let v = cells.entry(w(c)).or_default();
+                if v.last() != Some(&(i as u32)) {
+                    v.push(i as u32);
+                }
+            }
+            let x = s.axis == Axis::X;
+            lanes
+                .entry((x, s.feet[0] + o[1], s.feet[1] + if x { o[2] } else { o[0] }))
+                .or_default()
+                .push(i as u32);
+        }
+        Hold {
+            temps: board.plan.temps.iter().map(|c| w(*c)).collect(),
+            temp: S::bare(&board.plan.temp_block).to_string(),
+            mode: AtomicU8::new(CLEARING),
+            board,
+            cells,
+            lanes,
+        }
+    }
+    /// Are there strokes left to run?
+    pub fn on(&self) -> bool {
+        self.mode.load(SeqCst) != OFF
+    }
+    fn open_cell(&self, c: Cell) -> bool {
+        self.cells
+            .get(&c)
+            .is_some_and(|v| v.iter().any(|&i| !self.board.is_done(i as usize)))
+    }
+    /// Is the cell on the lane of an unfinished stroke, `lo`..=`hi` over its feet?
+    fn open_lane(&self, c: Cell, lo: i32, hi: i32) -> bool {
+        let o = self.board.off;
+        (lo..=hi).any(|d| {
+            [(true, c.2, c.0 - o[0]), (false, c.0, c.2 - o[2])]
+                .iter()
+                .any(|&(x, cross, along)| {
+                    self.lanes.get(&(x, c.1 - d, cross)).is_some_and(|v| {
+                        v.iter().any(|&i| {
+                            let s = &self.board.plan.strokes[i as usize];
+                            !self.board.is_done(i as usize)
+                                && (s.from.min(s.to)..=s.from.max(s.to)).contains(&along)
+                        })
+                    })
+                })
+        })
+    }
+    /// No other bot puts a block of its own here: a cell or the lane of an unfinished stroke.
+    pub fn keeps(&self, c: Cell) -> bool {
+        self.mode.load(SeqCst) == STROKES && (self.open_cell(c) || self.open_lane(c, -1, 2))
+    }
+    /// The mover never digs here: a cell of an unfinished stroke (it may be right already, or be about to be), the floor of its lane.
+    pub fn no_dig(&self, c: Cell) -> bool {
+        self.mode.load(SeqCst) == STROKES && (self.open_cell(c) || self.open_lane(c, -1, -1))
+    }
+    /// May the job not have this task now? While the site is cleared only clearing is work.
+    pub fn refuses(&self, kind: Kind, c: Cell) -> bool {
+        match self.mode.load(SeqCst) {
+            CLEARING => kind != Kind::Untemp && kind.stage() != Stage::Prepare,
+            STROKES => {
+                kind != Kind::Untemp
+                    && (kind.stage() == Stage::Late
+                        || self.temps.contains(&c)
+                        || self.open_cell(c)
+                        || kind.stage() == Stage::Place && self.open_lane(c, -1, 2))
+            }
+            _ => false,
+        }
+    }
+    /// A survey's tasks without those the strokes keep. While the site is cleared a wrong block where the build wants another is dug as well.
+    pub fn filter(
+        &self,
+        tasks: Vec<Task>,
+        seen: &mut dyn FnMut(Cell) -> Option<String>,
+    ) -> Vec<Task> {
+        let clearing = self.mode.load(SeqCst) == CLEARING;
+        tasks
+            .into_iter()
+            .filter_map(|tk| {
+                let c = (tk.x, tk.y, tk.z);
+                if tk.kind == Kind::Clear
+                    && self.temps.contains(&c)
+                    && seen(c).as_deref() == Some(&self.temp)
+                {
+                    return None;
+                }
+                if clearing && tk.kind == Kind::Place && tk.wrong {
+                    return Some(Task::at(Kind::Clear, tk.i, [tk.x, tk.y, tk.z]));
+                }
+                (!self.refuses(tk.kind, c)).then_some(tk)
+            })
+            .collect()
+    }
+    /// The world shows `name` in a cell: a temporary block of the plan goes into the ledger as the plan's.
+    pub fn seen_temp(&self, l: &mut TempLedger, c: Cell, name: &str) {
+        if self.on()
+            && self.temps.contains(&c)
+            && S::bare(name) == self.temp
+            && l.get(c).is_none_or(|e| &*e.by != OWNER)
+        {
+            l.intend(c, &self.temp, "plan", OWNER);
+            l.observe(c, name);
+        }
+    }
+}
+
+// ---- the plan -----------------------------------------------------------------------------------------------------------------------------
+
+/// The job's target as a blueprint (already turned and mirrored; contents are the ordinary builder's).
+pub fn blueprint_of(t: &Target) -> Blueprint {
+    Blueprint {
+        size: t.size,
+        palette: t
+            .palette
+            .iter()
+            .map(|s| PState {
+                name: s.name.clone(),
+                props: s.props.clone(),
+            })
+            .collect(),
+        blocks: t
+            .t
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| **s != 0)
+            .map(|(i, s)| {
+                let c = t.cell(i);
+                BpBlock {
+                    x: c[0] - t.bx[0],
+                    y: c[1] - t.bx[1],
+                    z: c[2] - t.bx[2],
+                    s: u32::from(*s),
+                    nbt: None,
+                }
+            })
+            .collect(),
+        entities: Vec::new(),
+        data_version: 0,
+        offset: None,
+    }
+}
+
+/// What is wrong with a stroke, if anything: a clicked cell the target wants otherwise (a temporary block of the plan may stand anywhere the
+/// target wants nothing or gets its own block later).
+fn fault(t: &Target, p: &Plan, temps: &HashSet<[i32; 3]>, s: &Stroke) -> Option<String> {
+    for (c, k) in cells_of(s) {
+        let Some(st) = s.states.get(usize::from(k.state)) else {
+            return Some(format!("no state {}", k.state));
+        };
+        if usize::from(k.item) >= s.items.len() {
+            return Some(format!("no item {}", k.item));
+        }
+        if temps.contains(&c) && S::bare(&st.name) == S::bare(&p.temp_block) {
+            continue;
+        }
+        let want = t.at(c[0] + t.bx[0], c[1] + t.bx[1], c[2] + t.bx[2]);
+        let same = want.is_some_and(|w| {
+            S::bare(&w.name) == S::bare(&st.name)
+                && st
+                    .props
+                    .iter()
+                    .all(|(k, v)| w.prop(k).is_none_or(|x| x == v.as_str()))
+        });
+        if !same {
+            return Some(format!(
+                "{},{},{}: {} where the blueprint has {}",
+                c[0],
+                c[1],
+                c[2],
+                st.name,
+                want.map_or("nothing", |w| &w.name)
+            ));
+        }
+    }
+    None
+}
+
+/// The plan of a build without its faulty strokes, from a file or the planner, and the lines for the log.
+fn make(
+    t: &Target,
+    bots: usize,
+    temp: &str,
+    file: Option<PathBuf>,
+) -> Result<(Plan, Vec<String>), String> {
+    let bp = blueprint_of(t);
+    let mut log = Vec::new();
+    let mut p = match file {
+        Some(f) => {
+            let s = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+            text::read(&s)?
+        }
+        None => {
+            let mut f = analyze::features(&bp);
+            let n = f.bundles.len();
+            levels::assign(&bp, &mut f);
+            scaffold::mark(&bp, &mut f);
+            let g = analyze::Grid::new(&bp);
+            let s = cli::summary(&f, g.cells, g.derived, n, 12);
+            log.extend(s.lines().map(str::to_string));
+            order::plan(&bp, &f, bots, temp)?
+        }
+    };
+    if p.size != t.size {
+        return Err(format!(
+            "a plan of {:?} for a build of {:?}",
+            p.size, t.size
+        ));
+    }
+    if S::bare(&p.temp_block).is_empty() {
+        return Err("no temporary block".into());
+    }
+    let rep = verify::check(&bp, &p);
+    log.push(format!("check: {} cells wrong", rep.wrong));
+    log.extend(rep.notes.iter().take(40).map(|n| format!("check: {n}")));
+    // a check that found faults names its strokes (`stroke <id>`)
+    let mut bad: HashMap<u32, String> = HashMap::new();
+    if rep.wrong > 0 {
+        for n in &rep.notes {
+            let mut w = n.split(|c: char| !c.is_ascii_alphanumeric());
+            while let Some(x) = w.next() {
+                if x == "stroke" {
+                    if let Some(id) = w.next().and_then(|v| v.parse().ok()) {
+                        bad.entry(id).or_insert_with(|| n.clone());
+                    }
+                }
+            }
+        }
+    }
+    let temps: HashSet<[i32; 3]> = p.temps.iter().copied().collect();
+    for s in &p.strokes {
+        if let Some(w) = fault(t, &p, &temps, s) {
+            bad.insert(s.id, w);
+        }
+    }
+    for s in &p.strokes {
+        log.push(match bad.get(&s.id) {
+            Some(w) => format!("{} NOT RUN: {w}", cli::describe(s)),
+            None => cli::describe(s),
+        });
+    }
+    p.strokes.retain(|s| !bad.contains_key(&s.id));
+    if p.strokes.is_empty() {
+        return Err("no stroke to run".into());
+    }
+    Ok((p, log))
+}
+
+/// The name of a plan at a place (FNV-1a of its text): a saved progress counts only for the same one.
+fn name_of(p: &Plan, off: [i32; 3]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in format!("{off:?}{}", text::write(p)).bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+// ---- the crew's sweep ---------------------------------------------------------------------------------------------------------------------
+
+/// Makes a bot's source of items when it is not the supply (the given kit).
+pub type KitFn = Arc<dyn Fn() -> Box<dyn Source> + Send + Sync>;
+
+struct Setup {
+    bots: usize,
+    kit: Option<KitFn>,
+    file: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    New,
+    Planning,
+    Clearing,
+    Strokes,
+    Closed,
+}
+
+#[derive(Default)]
+struct BotSt {
+    src: Option<Box<dyn Source>>,
+    /// nothing from the strokes before this time
+    away: f64,
+    /// how long it has waited for a stroke
+    waited: f64,
+    /// when its last turn ended without a stroke (the time since is the rest's)
+    left_at: Option<f64>,
+}
+
+type Made = Result<(Plan, Vec<String>), String>;
+
+struct State {
+    phase: Phase,
+    made: Arc<Mutex<Option<Made>>>,
+    /// saved progress, until the plan is there
+    saved: Option<Json>,
+    board: Option<Arc<Board>>,
+    hold: Option<Arc<Hold>>,
+    plan: String,
+    stock: Option<SharedStock>,
+    bots: HashMap<String, BotSt>,
+    look_at: f64,
+    open_since: Option<f64>,
+    /// item -> fetches in a row that did not bring it
+    shorts: HashMap<String, u32>,
+    /// the board's placed cells already in the job's stats
+    flushed: u64,
+    /// ms of all bots: fetch, refill, waiting for a stroke, the rest's work
+    fetch: f64,
+    refill: f64,
+    wait: f64,
+    rest: f64,
+    saved_at: f64,
+}
+
+/// One build's sweep, shared by its crew.
+pub struct Sweep {
+    setup: OnceLock<Setup>,
+    st: Mutex<State>,
+    rev: AtomicU64,
+    saved_rev: AtomicU64,
+    closing: AtomicBool,
+}
+
+impl Default for Sweep {
+    fn default() -> Sweep {
+        Sweep {
+            setup: OnceLock::new(),
+            st: Mutex::new(State {
+                phase: Phase::New,
+                made: Arc::default(),
+                saved: None,
+                board: None,
+                hold: None,
+                plan: String::new(),
+                stock: None,
+                bots: HashMap::new(),
+                look_at: 0.0,
+                open_since: None,
+                shorts: HashMap::new(),
+                flushed: 0,
+                fetch: 0.0,
+                refill: 0.0,
+                wait: 0.0,
+                rest: 0.0,
+                saved_at: 0.0,
+            }),
+            rev: AtomicU64::new(0),
+            saved_rev: AtomicU64::new(0),
+            closing: AtomicBool::new(false),
+        }
+    }
+}
+
+/// The sweep of a crew, set up once (construct.rs, before a bot's drive starts). `file`: an AIPSWEEP plan instead of the planner's.
+pub fn prepare(crew: &Crew, bots: usize, kit: Option<KitFn>, file: Option<PathBuf>) -> Arc<Sweep> {
+    let sw = crew.sweep.get_or_init(Arc::default).clone();
+    sw.setup.get_or_init(|| Setup {
+        bots: bots.max(1),
+        kit,
+        file,
+    });
+    sw
+}
+
+/// The progress of a job saved before a restart ([`Sweep::saved`]), for the crew that goes on.
+pub fn restore(crew: &Crew, saved: &Json) {
+    if matches!(saved, Json::Obj(_)) {
+        let sw = crew.sweep.get_or_init(Arc::default);
+        lk(&sw.st).saved = Some(saved.clone());
+    }
+}
+
+/// A stroke handed out: given back when the drive's future is dropped on the way.
+struct Taken<'a> {
+    board: &'a Board,
+    name: &'a str,
+    on: bool,
+}
+impl Taken<'_> {
+    fn ended(&mut self, i: usize, r: &Ran) {
+        self.board.ended(i, r);
+        self.on = false;
+    }
+}
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        if self.on {
+            self.board.leave(self.name);
+        }
+    }
+}
+
+impl Sweep {
+    /// The finished strokes and the positions reached, for state.json (None: nothing to save).
+    pub fn saved(&self) -> Option<Json> {
+        let st = lk(&self.st);
+        let Some(b) = &st.board else {
+            return st.saved.clone();
+        };
+        let (done, at) = b.progress();
+        let n = |v: f64| Json::Num(v);
+        Some(Json::Obj(vec![
+            ("plan".into(), Json::Str(st.plan.clone())),
+            (
+                "done".into(),
+                Json::Arr(done.iter().map(|i| n(f64::from(*i))).collect()),
+            ),
+            (
+                "at".into(),
+                Json::Arr(
+                    at.iter()
+                        .map(|(i, p)| Json::Arr(vec![n(f64::from(*i)), n(f64::from(*p))]))
+                        .collect(),
+                ),
+            ),
+        ]))
+    }
+    /// Is there progress to save? A finished stroke at once, positions every 10 s.
+    pub fn to_save(&self, now: f64) -> bool {
+        let rev = self.rev.load(Relaxed);
+        let mut st = lk(&self.st);
+        let due = self.saved_rev.swap(rev, Relaxed) != rev
+            || st.phase == Phase::Strokes && now - st.saved_at > 10000.0;
+        if due {
+            st.saved_at = now;
+        }
+        due
+    }
+
+    /// One round of a bot's drive. True: the round was the sweep's; false: nothing for this bot now.
+    pub async fn turn(self: &Arc<Self>, dx: &Dx, mv: &mut Mover<DriveHooks>) -> bool {
+        let Some(setup) = self.setup.get() else {
+            return false;
+        };
+        let now = dx.now();
+        let phase = {
+            let mut st = lk(&self.st);
+            let b = st.bots.entry(dx.name.clone()).or_default();
+            if let Some(t) = b.left_at.take() {
+                st.rest += now - t;
+            }
+            st.phase
+        };
+        if phase != Phase::Closed && dx.crew.job().wrapping {
+            self.close(dx, "the job is wrapping up");
+        }
+        let r = match phase {
+            Phase::New => {
+                self.plan(dx, setup);
+                true
+            }
+            Phase::Planning => {
+                if !self.planned(dx, mv) {
+                    dx.sleep(250.0, "wait: the sweep's plan").await;
+                }
+                true
+            }
+            Phase::Clearing => self.look(dx, mv),
+            Phase::Strokes => self.work(dx, mv, setup).await,
+            Phase::Closed => false,
+        };
+        self.stats(dx);
+        if !r && matches!(phase, Phase::Strokes | Phase::Closed) {
+            let now = dx.now();
+            if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
+                b.left_at = Some(now);
+            }
+        }
+        r
+    }
+
+    /// Starts the planning on a thread of its own (a big blueprint takes seconds; the game loop must not stand).
+    fn plan(&self, dx: &Dx, setup: &Setup) {
+        let (t, temp) = {
+            let job = dx.crew.job();
+            (job.f.t.clone(), job.temp_item.clone())
+        };
+        let temp = temp
+            .or_else(|| dx.crew.temp_kinds().first().cloned())
+            .unwrap_or_else(|| "dirt".into());
+        let out = {
+            let mut st = lk(&self.st);
+            if st.phase != Phase::New {
+                return;
+            }
+            st.phase = Phase::Planning;
+            st.made.clone()
+        };
+        let (bots, file) = (setup.bots, setup.file.clone());
+        dx.say("sweep: planning");
+        std::thread::spawn(move || {
+            // (a panic of a planner stage must not leave the crew waiting)
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                make(&t, bots, &temp, file)
+            }))
+            .unwrap_or_else(|_| Err("the planner failed".into()));
+            *lk(&out) = Some(r);
+        });
+    }
+
+    /// Takes the finished plan over; false while there is none.
+    fn planned(&self, dx: &Dx, mv: &mut Mover<DriveHooks>) -> bool {
+        let mut st = lk(&self.st);
+        if st.phase != Phase::Planning {
+            return true;
+        }
+        let Some(made) = lk(&st.made).take() else {
+            return false;
+        };
+        let (plan, log) = match made {
+            Ok(x) => x,
+            Err(e) => {
+                st.phase = Phase::Closed;
+                drop(st);
+                dx.say(&format!("sweep: no plan ({e}): the builder does it all"));
+                return true;
+            }
+        };
+        let (off, n) = {
+            let t = &dx.crew.job().f.t;
+            let air: Vec<bool> = t
+                .palette
+                .iter()
+                .map(|s| S::is_air(S::bare(&s.name)))
+                .collect();
+            let n = t.t.iter().filter(|c| !air[usize::from(**c)]).count();
+            (t.bx, n)
+        };
+        for l in &log {
+            dx.say(&format!("sweep: {l}"));
+        }
+        let temps: HashSet<[i32; 3]> = plan.temps.iter().copied().collect();
+        let name = name_of(&plan, off);
+        let board = Arc::new(Board::new(plan, off, Vec::new()));
+        let cells = {
+            let mut c: HashSet<[i32; 3]> = HashSet::new();
+            for s in &board.plan.strokes {
+                for (p, k) in cells_of(s) {
+                    if !(temps.contains(&p)
+                        && S::bare(&s.states[usize::from(k.state)].name)
+                            == S::bare(&board.plan.temp_block))
+                    {
+                        c.insert(p);
+                    }
+                }
+            }
+            c.len()
+        };
+        let mut again = false;
+        if let Some(s) = st.saved.take() {
+            if s.get("plan").str() == Some(&name) {
+                let id = |j: &Json| j.num().filter(|v| v.fract() == 0.0);
+                let done: Vec<u32> = s
+                    .get("done")
+                    .items()
+                    .iter()
+                    .filter_map(|j| id(j).map(|v| v as u32))
+                    .collect();
+                let at: Vec<(u32, i32)> = s
+                    .get("at")
+                    .items()
+                    .iter()
+                    .filter_map(|j| Some((id(j.at(0))? as u32, id(j.at(1))? as i32)))
+                    .collect();
+                board.restore(&done, &at);
+                let left = board.unfinished().len();
+                again = !done.is_empty() || !at.is_empty();
+                dx.say(&format!(
+                    "sweep: goes on after a restart: {} of {} strokes finished, {} begun",
+                    board.plan.strokes.len() - left,
+                    board.plan.strokes.len(),
+                    at.len()
+                ));
+            } else {
+                dx.say("sweep: the saved progress is of another plan: from the start (what stands right is kept)");
+            }
+        }
+        let hold = Arc::new(Hold::new(board.clone()));
+        st.plan = name;
+        st.board = Some(board);
+        st.hold = Some(hold.clone());
+        st.phase = Phase::Clearing;
+        drop(st);
+        {
+            let mut job = dx.crew.job();
+            job.f.hold = Some(hold.clone());
+            if again {
+                // the site was cleared before: no pit through what the crew has built (blocks of its own it left are taken away)
+                job.pit_rounds = PIT_ROUNDS;
+            }
+            stat_set(&mut job, "sweepCells", Json::Num(cells as f64));
+            stat_set(
+                &mut job,
+                "restCells",
+                Json::Num(n.saturating_sub(cells) as f64),
+            );
+        }
+        self.temps_standing(dx, mv, &hold);
+        true
+    }
+
+    /// The plan's temporary blocks that stand already (after a restart) into the ledger.
+    fn temps_standing(&self, dx: &Dx, mv: &Mover<DriveHooks>, hold: &Hold) {
+        let pn = pool_names(dx);
+        let mine: HashSet<Cell> = mv.mine.keys().copied().collect();
+        let bot = dx.io.bot();
+        let mut job = dx.crew.job();
+        let mut b = dbot(dx, &bot, &job, pn, &mv.facts, &mine);
+        for c in &hold.temps {
+            if let Some(h) = b.seen(c.0, c.1, c.2) {
+                hold.seen_temp(&mut job.f.ledger, *c, &h.name);
+            }
+        }
+    }
+
+    /// Is the site clear? Then the strokes begin; else the ordinary builder clears it first (its pit included). True: just
+    /// begun.
+    fn look(&self, dx: &Dx, mv: &Mover<DriveHooks>) -> bool {
+        let now = dx.now();
+        let hold = {
+            let mut st = lk(&self.st);
+            if now - st.look_at < LOOK_MS {
+                return false;
+            }
+            st.look_at = now;
+            st.hold.clone()
+        };
+        let Some(hold) = hold else { return false };
+        let (blocked, unknown) = {
+            let pn = pool_names(dx);
+            let mine: HashSet<Cell> = mv.mine.keys().copied().collect();
+            let bot = dx.io.bot();
+            let job = dx.crew.job();
+            let t = job.f.t.clone();
+            let mut b = dbot(dx, &bot, &job, pn, &mv.facts, &mine);
+            let sv = b.survey(&t);
+            let left = hold.filter(sv.tasks, &mut |c| {
+                b.seen(c.0, c.1, c.2).map(|s| S::bare(&s.name).to_string())
+            });
+            let n = left.iter().filter(|t| !job.parked.has(&t.k)).count();
+            let pit = job.pit_phase.as_ref().is_some_and(|p| !p.done);
+            (n > 0 || pit, sv.unknown)
+        };
+        {
+            let mut st = lk(&self.st);
+            if blocked {
+                st.open_since = None;
+                return false;
+            }
+            let since = *st.open_since.get_or_insert(now);
+            if unknown > 0 && now - since < UNKNOWN_MS {
+                return false;
+            }
+            if st.phase != Phase::Clearing {
+                return false;
+            }
+            st.phase = Phase::Strokes;
+        }
+        self.temps_standing(dx, mv, &hold);
+        hold.mode.store(STROKES, SeqCst);
+        {
+            let mut job = dx.crew.job();
+            job.stage = Stage::Survey;
+            job.ok_at = job.ms();
+        }
+        dx.say(&format!(
+            "sweep: the site is clear ({unknown} cells not loaded): {} strokes to run",
+            hold.board.unfinished().len()
+        ));
+        true
+    }
+
+    /// One stroke for this bot, or a short wait for one.
+    async fn work(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, setup: &Setup) -> bool {
+        let now = dx.now();
+        let (board, away) = {
+            let st = lk(&self.st);
+            let Some(b) = st.board.clone() else {
+                return false;
+            };
+            (b, st.bots.get(&dx.name).map_or(0.0, |b| b.away))
+        };
+        {
+            // the cells the strokes keep are no reason for the quiet rule to park the rest
+            let mut job = dx.crew.job();
+            job.ok_at = job.ms();
+        }
+        if away > now {
+            return false;
+        }
+        let o = board.off.map(f64::from);
+        let p = crate::build::drive::bot::pos(&dx.io.bot());
+        match board.take(&dx.name, [p[0] - o[0], p[1] - o[1], p[2] - o[2]]) {
+            Take::Done | Take::Stuck => {
+                self.close(dx, "no stroke is left");
+                true
+            }
+            Take::Wait => {
+                let waited = lk(&self.st).bots.get(&dx.name).map_or(0.0, |b| b.waited);
+                if waited >= WAIT_MS || board.open().is_empty() {
+                    return false;
+                }
+                dx.sleep(250.0, "wait: a stroke").await;
+                let d = dx.now() - now;
+                let mut st = lk(&self.st);
+                st.wait += d;
+                if let Some(b) = st.bots.get_mut(&dx.name) {
+                    b.waited += d;
+                }
+                true
+            }
+            Take::Run { i, from } => {
+                let mut tk = Taken {
+                    board: &board,
+                    name: &dx.name,
+                    on: true,
+                };
+                if !self.supply(dx, mv, setup, &board, i, from).await {
+                    let r = Ran {
+                        stop: if dx.is(&dx.cancel) {
+                            Stop::Cancelled
+                        } else {
+                            Stop::Missing("items".into())
+                        },
+                        at: from,
+                        left: Vec::new(),
+                    };
+                    tk.ended(i, &r);
+                    return true;
+                }
+                let r = run_stroke(mv, &board, i, from, &dx.cancel.c).await;
+                tk.ended(i, &r);
+                progress_now(dx);
+                self.rev.fetch_add(1, Relaxed);
+                let id = board.plan.strokes[i].id;
+                dx.say(&format!(
+                    "sweep: {} stroke {id} from {from}: {:?} at {}, {} cells left",
+                    dx.name,
+                    r.stop,
+                    r.at,
+                    r.left.len()
+                ));
+                let food = r.stop == Stop::Food && r.at == from;
+                if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
+                    b.waited = 0.0;
+                    if food {
+                        // nothing to eat: the drive's own supply brings it
+                        b.away = dx.now() + AWAY_MS;
+                    }
+                }
+                if r.stop != Stop::Done && r.at == from {
+                    dx.sleep(250.0, "retry: the stroke did not begin").await;
+                }
+                true
+            }
+        }
+    }
+
+    /// The items of stroke `i` from `from` into the hotbar and the pack: what is carried first, then a trip for this and the next strokes.
+    /// False: they are not there (a stroke whose item no trip brings goes to the rest).
+    async fn supply(
+        &self,
+        dx: &Dx,
+        mv: &mut Mover<DriveHooks>,
+        setup: &Setup,
+        board: &Board,
+        i: usize,
+        from: i32,
+    ) -> bool {
+        let src = lk(&self.st)
+            .bots
+            .get_mut(&dx.name)
+            .and_then(|b| b.src.take());
+        let mut src = src.unwrap_or_else(|| match &setup.kit {
+            Some(f) => f(),
+            None => {
+                let sites: Vec<[i32; 3]> = {
+                    let ds = dx.crew.ds();
+                    ds.sites.iter().map(|s| [s.x, s.y, s.z]).collect()
+                };
+                let stock = lk(&self.st)
+                    .stock
+                    .get_or_insert_with(|| Stock::shared(&sites))
+                    .clone();
+                Box::new(Boxes::new(stock, &dx.name))
+            }
+        });
+        // what is left of it
+        let mut now_s = board.plan.strokes[i].clone();
+        now_s.from = from;
+        let unfinished = board.unfinished();
+        let later: Vec<&Stroke> = unfinished.iter().map(|&k| &board.plan.strokes[k]).collect();
+        let mut ok = false;
+        for round in 0..2 {
+            let t0 = dx.now();
+            let r = {
+                let mut body = Body {
+                    hands: &dx.hands,
+                    mover: &mut *mv,
+                    cancel: dx.cancel_fn(&dx.cancel),
+                    log: &*dx.crew.log,
+                };
+                src.refill(&mut body, &[&now_s], &later, board.off).await
+            };
+            let t1 = dx.now();
+            lk(&self.st).refill += t1 - t0;
+            if let Err(e) = &r {
+                dx.say(&format!("sweep: {} refill: {e}", dx.name));
+            }
+            ok = enough(&now_s, &dx.hands.carried());
+            if ok || round == 1 || dx.is(&dx.cancel) {
+                break;
+            }
+            let group = self.group(dx, board, &now_s, i);
+            let list: Vec<&Stroke> = group.iter().collect();
+            let r = {
+                let mut body = Body {
+                    hands: &dx.hands,
+                    mover: &mut *mv,
+                    cancel: dx.cancel_fn(&dx.cancel),
+                    log: &*dx.crew.log,
+                };
+                src.fetch(&mut body, &list).await
+            };
+            let t2 = dx.now();
+            lk(&self.st).fetch += t2 - t1;
+            progress_now(dx);
+            if let Err(e) = &r {
+                dx.say(&format!("sweep: {} fetch: {e}", dx.name));
+            }
+        }
+        let mut give = None;
+        {
+            let have = dx.hands.carried();
+            let now = dx.now();
+            let mut st = lk(&self.st);
+            let need = exact(&now_s);
+            for (it, n) in &need {
+                if get(&have, it) >= *n {
+                    st.shorts.remove(it);
+                } else if !ok && !dx.is(&dx.cancel) {
+                    let k = st.shorts.entry(it.clone()).or_default();
+                    *k += 1;
+                    if *k >= SHORTS {
+                        give = Some(it.clone());
+                    }
+                }
+            }
+            if let Some(b) = st.bots.get_mut(&dx.name) {
+                b.src = Some(src);
+                if !ok && give.is_none() {
+                    b.away = now + AWAY_MS;
+                }
+            }
+        }
+        if let Some(it) = give {
+            dx.say(&format!(
+                "sweep: stroke {} goes to the rest: no {it} to be had",
+                now_s.id
+            ));
+            board.give_up(i, &format!("no {it}"));
+            self.rev.fetch_add(1, Relaxed);
+        }
+        ok
+    }
+
+    /// The strokes a trip is for: this one and the free ones after it, up to a pack and this bot's share, and blocks to climb with.
+    fn group(&self, dx: &Dx, board: &Board, first: &Stroke, i: usize) -> Vec<Stroke> {
+        let cells = |s: &Stroke| kit::slices(s) * s.clicks.len() as u64;
+        let open = board.open();
+        let crew = dx.crew.job().bots.len().max(1);
+        let mut out = vec![first.clone()];
+        let mut n = cells(first);
+        // after it in the plan's order, then around
+        let next = open
+            .iter()
+            .filter(|k| **k > i)
+            .chain(open.iter().filter(|k| **k < i));
+        for &k in next.take(open.len().div_ceil(crew)) {
+            let s = &board.plan.strokes[k];
+            n += cells(s);
+            if n > TRIP {
+                break;
+            }
+            out.push(s.clone());
+        }
+        if let (Some(t), Some(k)) = (dx.crew.job().temp_item.clone(), first.clicks.first()) {
+            let mut s = first.clone();
+            (s.from, s.to, s.period) = (0, CLIMB - 1, 1);
+            s.items = vec![t];
+            s.clicks = vec![Click {
+                item: 0,
+                phase: 0,
+                ..k.clone()
+            }];
+            out.push(s);
+        }
+        out
+    }
+
+    /// The strokes are over: what they left is the ordinary builder's, the plan's temporary blocks are taken away like any other.
+    fn close(&self, dx: &Dx, why: &str) {
+        if self.closing.swap(true, SeqCst) {
+            return;
+        }
+        let (board, hold) = {
+            let mut st = lk(&self.st);
+            st.phase = Phase::Closed;
+            (st.board.clone(), st.hold.clone())
+        };
+        self.rev.fetch_add(1, Relaxed);
+        if let Some(h) = &hold {
+            h.mode.store(OFF, SeqCst);
+        }
+        if let Some(b) = &board {
+            let total = b.plan.strokes.len();
+            let left = b.unfinished();
+            for i in &left {
+                b.give_up(*i, why);
+            }
+            let rest = b.rest();
+            let ex: Vec<String> = rest
+                .iter()
+                .take(8)
+                .map(|(c, w)| format!("{},{},{} {w}", c[0], c[1], c[2]))
+                .collect();
+            dx.say(&format!(
+                "sweep: {why}: {} of {total} strokes run, {} of their cells go to the rest{}{}",
+                total - left.len(),
+                rest.len(),
+                if ex.is_empty() { "" } else { ": " },
+                ex.join("; ")
+            ));
+        }
+        let mut job = dx.crew.job();
+        job.f.hold = None;
+        for (_, e) in job.f.ledger.map.iter_mut() {
+            if &*e.by == OWNER {
+                e.how = Arc::from("temp");
+            }
+        }
+        job.orphan_of(OWNER, "has run its strokes");
+        job.ok_at = job.ms();
+        job.stage = Stage::Survey;
+    }
+
+    /// The job's stats and time table.
+    fn stats(&self, dx: &Dx) {
+        let mut st = lk(&self.st);
+        let Some(b) = st.board.clone() else { return };
+        let v = |a: &AtomicU64| a.load(Relaxed);
+        let placed = v(&b.stats.placed);
+        let new = placed - st.flushed;
+        st.flushed = placed;
+        let gaps = v(&b.stats.wait_ticks) as f64 * 50.0;
+        let times = [
+            ("sweepRun", v(&b.stats.run_ticks) as f64 * 50.0 - gaps),
+            ("sweepWait", gaps + st.wait),
+            ("sweepFetch", st.fetch),
+            ("sweepRefill", st.refill),
+            ("sweepBetween", v(&b.stats.between_ticks) as f64 * 50.0),
+            ("sweepRest", st.rest),
+        ];
+        drop(st);
+        let total = b.plan.strokes.len();
+        let done = total - b.unfinished().len();
+        let mut job = dx.crew.job();
+        if new > 0 {
+            stat_add(&mut job, "placed", new as f64);
+        }
+        let rest = (job.stat("placed") - placed as f64).max(0.0);
+        stat_set(&mut job, "sweepPlaced", Json::Num(placed as f64));
+        stat_set(&mut job, "restPlaced", Json::Num(rest));
+        stat_set(
+            &mut job,
+            "sweepStrokes",
+            Json::Str(format!("{done}/{total}")),
+        );
+        for (k, ms) in times {
+            job.time.set(k.to_string(), ms.max(0.0));
+        }
+    }
+}
+
+fn get(c: &kit::Short, it: &str) -> f64 {
+    c.iter().find(|e| e.0 == it).map_or(0.0, |e| e.1)
+}
+/// Item and count of a stroke without the kit's spare 2 %.
+fn exact(s: &Stroke) -> Vec<(String, f64)> {
+    let mut out: Vec<(String, f64)> = Vec::new();
+    for (_, k) in cells_of(s) {
+        let Some(it) = s.items.get(usize::from(k.item)) else {
+            continue;
+        };
+        match out.iter_mut().find(|e| e.0 == *it) {
+            Some(e) => e.1 += 1.0,
+            None => out.push((it.clone(), 1.0)),
+        }
+    }
+    out
+}
+/// Does the pack hold a stroke's items (loose)?
+fn enough(s: &Stroke, have: &kit::Short) -> bool {
+    exact(s).iter().all(|(it, n)| get(have, it) >= *n)
+}

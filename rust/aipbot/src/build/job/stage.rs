@@ -28,8 +28,10 @@ impl BuildJob {
             let kept = std::mem::take(&mut sv.kept);
             sv.tasks.extend(kept);
         }
-        self.endgame = !stage_in(&sv.tasks, &ppl);
-        if self.wrapping || !stage_in(&sv.tasks, &ppl) {
+        // (BUILD_SWEEP) strokes are left: nothing of this survey means the end of the build
+        let hold = self.f.hold.clone().filter(|h| h.on() && !self.wrapping);
+        self.endgame = hold.is_none() && !stage_in(&sv.tasks, &ppl);
+        if self.wrapping || hold.is_none() && !stage_in(&sv.tasks, &ppl) {
             let cells: Vec<Cell> = self
                 .f
                 .ledger
@@ -76,7 +78,7 @@ impl BuildJob {
             }
             sv.tasks.push(Task::at(Kind::Untemp, -1, [c.0, c.1, c.2]));
         }
-        if self.wrapping || !stage_in(&sv.tasks, &ppl) {
+        if self.wrapping || hold.is_none() && !stage_in(&sv.tasks, &ppl) {
             let cells: Vec<Cell> = self
                 .f
                 .ledger
@@ -131,6 +133,13 @@ impl BuildJob {
             {
                 sv.tasks.push(self.contents_task(gi));
             }
+        }
+        if let Some(h) = &hold {
+            let all = std::mem::take(&mut sv.tasks);
+            sv.tasks = h.filter(all, &mut |c| {
+                bot.seen(c.0, c.1, c.2)
+                    .map(|s| S::bare(&s.name).to_string())
+            });
         }
         let mut tasks: OrdMap<String, TaskRef> = OrdMap::new();
         for tk in std::mem::take(&mut sv.tasks) {
@@ -284,6 +293,9 @@ impl BuildJob {
             } else {
                 stage
             };
+        }
+        if hold.is_some() && stage == Stage::Settle {
+            stage = Stage::Survey;
         }
         let t_now = self.ms();
         self.history.push(Hist {
@@ -1100,6 +1112,9 @@ impl BuildJob {
         self.no_stance.delete(&ks);
         self.cool.delete(&ks);
         self.skips.delete(&ks);
+        if self.held(k, tk.get().kind) {
+            return;
+        }
         // (JS: tasks.set(k, tk), whatever key the task object has)
         if let Some(c) = cell_of_key(k) {
             self.f.tasks.insert(c, tk.get().kind.name().to_string());

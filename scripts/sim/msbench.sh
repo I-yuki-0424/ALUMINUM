@@ -18,6 +18,9 @@
 #   MS_PLAN=      the line executor (rust/aipbot/src/build/line, docs/proposed/build-order/unit-line.md): `auto` = the host runs the order planner on the job's .litematic
 #                 (aipbot sequence static, one area per bot; also with REGION: it plans the cropped file), or a host path of an AIPORDER file (copied to $OUTROOT/msbench/plans/);
 #                 unset = the old builder
+#   BUILD_SWEEP=1 the sweep builder in front of the old one (rust/aipbot/src/build/sweep/drive.rs, docs/proposed/build-order/unit-sweep.md); BUILD_KIT=boxes (default) | given: its items from the
+#                 chests or put into the pack (given = what BENCH_MODE=place sets). Both travel inside BENCH_ENV. BUILD_SWEEP_PLAN=<host path of an AIPSWEEP file> instead of the planner's plan
+#                 (copied to $OUTROOT/msbench/plans/; such a run stays on this host). Not together with MS_PLAN
 #   EARLY=1       early stop (EARLY=0: off): the run ends with state=stalled when `placed` has not changed for STALL_MIN=5 game minutes after its first placement, and with state=below
 #                 when GOAL_MIN is given (the whole blueprint's goal: GOAL_MIN=300) and, after WARM_MIN=15 game minutes, the blocks still to place cannot be placed by GOAL_MIN at the steady
 #                 rate so far times MARGIN=1.5 (scripts/t26/build_t.js EARLY)
@@ -32,8 +35,8 @@
 #   JUDGE=cells   (default) build_t.js's server judge before and after the build: every cell of the box, asked of the server (boxes it finds all air in one command; more than 900,000 cells left:
 #                 whole sample columns, their share in judged_share=; JUDGE_MAX_CELLS in BENCH_ENV changes it); JUDGE=1: the containers' contents too (the survey's verdict); JUDGE=0: no judge,
 #                 hence no rate (valid=no why=not_judged)
-#   BENCH_MODE=supply  (default) the normal build, trips to the chests included | place: materials are not what is measured: the flat site is checked clear and the host gets BUILD_KIT=given (no
-#                 effect until the builder reads it). The two are never compared with each other (msbench-set.sh --compare refuses). Goes to the PC inside BENCH_ENV
+#   BENCH_MODE=supply  (default) the normal build, trips to the chests included | place: materials are not what is measured: the flat site is checked clear and the host gets BUILD_KIT=given (read
+#                 by the sweep builder only: BUILD_SWEEP=1). The two are never compared with each other (msbench-set.sh --compare refuses). Goes to the PC inside BENCH_ENV
 #   MS_TOOL_VOL=300650 the
 #                 non-air cells of the blueprint for the kit's tools (TOOL_VOL; the main storage's count by default; ignored with REGION)
 #   NODE_HEAP=    MB of node heap for build_t.js (NODE_OPTIONS=--max-old-space-size in the test container; node's default is about 2 GB, which a blueprint of about 280k cells or the
@@ -47,6 +50,7 @@
 #       steady=<blocks per bot-minute after the first placement> startup_s=<game s to the first placement, to the sample> temps_per_block=<temporaries placed / placed>   (appended: the start-up is the read and the survey, not builder speed)
 #       right_server=<non-air cells right at the end> wrong_server=<the others> right_start=<right before the first block> judged_share=<of the non-air cells> valid=yes|no [why=<reason>] mode=supply|place
 #       (valid=no: rate=none steady=none, exit 5. right= and placed= are the builder's own numbers)
+#       sweep_cells=<cells the strokes build> rest_cells=<the others> run_share=<of the crew's time since the strokes began: running them>   (BUILD_SWEEP=1 only; the builder's own count)
 #       projected_min=<game minutes at which the build would be done at the steady rate since its first placement, `none` before one> [ckpt=<run id>]   (states: done, finished, capped, ended, stalled, below)
 # taken from the run's last [progress] line (build_t.js prints one when the time is up: MSBENCH=1). *_s are bot-seconds summed over the crew (walk = level + downhill, climb = uphill).
 # Runs with different BOTS or REGION may go side by side (own lock, CI home, run id); a second run with the same BOTS and REGION exits 75. (They share one clone and one tree: do not edit the tree
@@ -60,7 +64,17 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # MSBENCH_ON=auto (default) | pc | vps: auto = spread over the VPS and the owner's PC by free capacity (owner 2026-12-14; scripts/pc/host.sh: slot tables, the larger free share, a wait only when both are full); prints `[host] pc|vps (free: ...)`; pc|vps pin a host; msbench-pc.sh sets vps on the PC side
 # BENCH_MODE travels inside BENCH_ENV (msbench-pc.sh passes that on); read here on both hosts
 BENCH_ENV=${BENCH_ENV:-}; case " $BENCH_ENV " in *" BENCH_MODE="*) ;; *) BENCH_ENV="$BENCH_ENV BENCH_MODE=${BENCH_MODE:-supply}"; BENCH_ENV=${BENCH_ENV# } ;; esac
-BENCH_MODE=$(sed -n 's/.* BENCH_MODE=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV "); export BENCH_ENV BENCH_MODE
+BENCH_MODE=$(sed -n 's/.* BENCH_MODE=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV "); 
+# the sweep builder's switches travel the same way
+for k in BUILD_SWEEP BUILD_KIT; do case " $BENCH_ENV " in *" $k="*) ;; *) [ -z "${!k:-}" ] || BENCH_ENV="$BENCH_ENV $k=${!k}" ;; esac; done; export BENCH_ENV BENCH_MODE
+SWEEP=$(sed -n 's/.* BUILD_SWEEP=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV "); KITV=$(sed -n 's/.* BUILD_KIT=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV ")
+[[ $SWEEP =~ ^[01]?$ && $KITV =~ ^(boxes|given)?$ ]] || { echo "msbench: BUILD_SWEEP must be 0 or 1, BUILD_KIT boxes or given" >&2; exit 2; }
+[ "$BENCH_MODE" = place ] && [ "$KITV" = boxes ] && { echo "msbench: BENCH_MODE=place gives the kit: no BUILD_KIT=boxes" >&2; exit 2; }
+[ "$SWEEP" = 1 ] && [ -n "${MS_PLAN:-}" ] && { echo "msbench: MS_PLAN or BUILD_SWEEP=1, not both" >&2; exit 2; }
+if [ -n "${BUILD_SWEEP_PLAN:-}" ]; then
+  [ "$SWEEP" = 1 ] && [ -f "$BUILD_SWEEP_PLAN" ] || { echo "msbench: BUILD_SWEEP_PLAN needs BUILD_SWEEP=1 and a file" >&2; exit 2; }
+  [ "${MSBENCH_ON:-auto}" = pc ] && { echo "msbench: BUILD_SWEEP_PLAN is a file of this host: no MSBENCH_ON=pc" >&2; exit 2; }; MSBENCH_ON=vps
+fi
 [[ $BENCH_MODE =~ ^(place|supply)$ ]] || { echo "msbench: BENCH_MODE must be place or supply" >&2; exit 2; }
 [ "$BENCH_MODE" = place ] && [ -n "${MS_SEED:-}" ] && { echo "msbench: BENCH_MODE=place needs the flat clear site: no MS_SEED" >&2; exit 2; }
 [ "${JUDGE:-}" = cells ] && unset JUDGE      # the default on both hosts (msbench-pc.sh passes 0 and 1 only)
@@ -78,7 +92,7 @@ for a in $BENCH_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{0,100}$
 MS_SEED=${MS_SEED:-}; [[ $MS_SEED =~ ^(-?[0-9]{1,20})?$ ]] || { echo "msbench: MS_SEED must be a world seed" >&2; exit 2; }
 OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=${MS_SEED:-88088}; FLATW=$AIP_DATA/sim/worlds/$SEED
 [ -f "$FLATW/level.dat" ] || { echo "msbench: no level.dat at $FLATW (the superflat build_ci world of scripts/ci/plan.txt, or MS_SEED's world)" >&2; exit 2; }
-  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}${MS_PLAN:+-p}${MS_TAG:+-$MS_TAG}${MS_SEED:+-n$(printf %s "$MS_SEED" | md5sum | cut -c1-4)}          # one run per (BOTS, REGION, line or old) at a time
+  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}$([ "$SWEEP" = 1 ] && echo -s)${MS_PLAN:+-p}${MS_TAG:+-$MS_TAG}${MS_SEED:+-n$(printf %s "$MS_SEED" | md5sum | cut -c1-4)}          # one run per (BOTS, REGION, line or old) at a time
   mkdir -p "$BENCH/bp" "$BENCH/worlds/$SEED/region" "$BENCH/ci-$KEY"
   exec 7>"$BENCH/msbench-$KEY.lock"; flock -n 7 || { echo "msbench: a bench run with BOTS=$BOTS REGION=${REGION:-whole} is going" >&2; exit 75; }   # runs with different BOTS may go side by side (one tree: do not edit it meanwhile)
 
@@ -129,7 +143,10 @@ fi
 if [ -n "${RESUME:-}" ] || [ "${CKPT:-1}" != 0 ]; then CKARGS="$CKARGS CKPT=/out/msbench/ckpt/$RID SIM_SAVE=/out/msbench/ckpt/$RID/worlds/$SEED AIPBOT_DATA=/out/msbench/ckpt/$RID/data"; else RID=; fi
 if [ -n "$MS_SEED" ]; then TERRAIN="SEED_SITE=1"; else TERRAIN="FLAT=1"; fi
 ARGS="LITEMATIC=/out/msbench/bp/$BPF $TERRAIN JUDGE=$JUDGE TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 SIM_VIEW=${MS_VIEW:-32} BOTS=$BOTS LIMIT_MIN=$LIMIT WRAP_MIN=0 MSBENCH=1 BUDGET_WALL_X=20 PROGRESS_MS=30000 $CKARGS $BENCH_ENV"
-[ "$BENCH_MODE" = place ] && ARGS="$ARGS BUILD_KIT=given"
+[ "$BENCH_MODE" = place ] && [ -z "$KITV" ] && ARGS="$ARGS BUILD_KIT=given"
+if [ -n "${BUILD_SWEEP_PLAN:-}" ]; then
+  mkdir -p "$BENCH/plans"; PF=sweep-$(md5sum < "$BUILD_SWEEP_PLAN" | cut -c1-8).txt; cp "$BUILD_SWEEP_PLAN" "$BENCH/plans/$PF" || exit 2; ARGS="$ARGS BUILD_SWEEP_PLAN=/out/msbench/plans/$PF"
+fi
 if [ -n "$REGION" ]; then ARGS="$ARGS REGION=$REGION"; else ARGS="$ARGS TOOL_VOL=$MS_TOOL_VOL"; fi
 if [ -n "${NODE_HEAP:-}" ]; then [[ $NODE_HEAP =~ ^[1-9][0-9]{2,5}$ ]] || { echo "msbench: NODE_HEAP=$NODE_HEAP is not a heap size in MB" >&2; exit 2; }; ARGS="$ARGS NODE_OPTIONS=--max-old-space-size=$NODE_HEAP"; fi
 case "${MS_PLAN:-}" in '') ;; auto) ARGS="$ARGS BUILD_PLAN=auto" ;;
@@ -217,6 +234,9 @@ if mv('Goals'):
              f"mv_in_walks={(mv('Ticks') + mv('PlanTicks')) / (bots * gmin * 1200) if bots and gmin else 0:.3f} "
              f"mv_breaks={','.join(k[7:] + ':' + str(int(v)) for k, v in sorted(st.items()) if k.startswith('mvBreak') and v) or 'none'}")
 if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={int(st.get('lineNoWay', 0)) + int(st.get('lineNoStock', 0))}"   # the line executor (MS_PLAN): temporary blocks set, steps skipped
+if 'sweepCells' in st:   # the sweep builder (BUILD_SWEEP=1): the run's share of the crew's time since the strokes began
+    sw = {k: float(tm.get('sweep' + k, 0)) for k in ('Run', 'Wait', 'Fetch', 'Refill', 'Between', 'Rest')}
+    line += f" sweep_cells={int(st['sweepCells'])} rest_cells={int(st.get('restCells', 0))} run_share={sw['Run'] / sum(sw.values()) if sum(sw.values()) else 0:.3f}"
 print(line)
 sys.exit(5 if why else 0)
 PY
