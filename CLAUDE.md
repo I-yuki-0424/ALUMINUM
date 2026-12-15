@@ -262,6 +262,7 @@ rl3/                RL-MOVE-v3 and pit expert trainer (JAX): simulator, PPO, exp
 moe/                experts (one small PPO policy per item), rule planner, XGBoost/LightGBM router, chain; tools/sim is its environment (docs/proposed/MOE-v1.md)
 rust/aipbot/        the bot host in Rust (proto, net, data, world, client, act, skills, stack, nav, build, experts, work, rl, host, rec): many bots per process, one world
                     store per world, the work service over a unix socket (host/service), the simulated CI (host/sim); design and parity levels: docs/implemented/BOT-RUST-v1.md
+                    src/build: the builder (drive = default; sweep = strokes along lanes, BUILD_SWEEP=1, docs/proposed/build-order/unit-sweep.md)
 rust/aipcore/       planners and physics shared by aipbot (native) and the JS bots (src/core/aipcore.wasm, CORE-RUST-v1)
 src/work/           pure bots, ~13 role folders (jobs, bot, service, web, operator, world, display): map and "where do I change X" in src/work/README.md; calls execute() only
 src/skills/         the action layer: 14 commands built only from player inputs (body, planner, runner, commands/*), intents.js + llm_prompt.js for the LLM

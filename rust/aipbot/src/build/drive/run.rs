@@ -320,13 +320,15 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 let untried = job.bots.keys().any(|n| !ds.supply_tried.contains(n));
                 (ds.supply_reading.clone(), tried_me, untried)
             };
-            if reading.is_none() && tried_me && untried {
+            // (the sweep builder) every bot reads the chests nearest to it
+            let shared = dx.crew.sweep.get().cloned().filter(|s| s.reads());
+            if shared.is_none() && reading.is_none() && tried_me && untried {
                 let t0 = dx.now();
                 dx.sleep(500.0, "wait: another bot reads the supply").await;
                 dx.time_since("supply_wait", t0);
                 continue;
             }
-            if reading.is_none() {
+            if reading.is_none() || shared.is_some() {
                 settle(dx, mv, None, "supply read").await;
                 let t0 = dx.now();
                 {
@@ -338,7 +340,14 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 }
                 let sites: Vec<[i32; 3]> = o.supply_sites.iter().map(|s| [s.x, s.y, s.z]).collect();
                 let log = dx.crew.log.clone();
-                let s = {
+                let s = if let Some(sw) = &shared {
+                    let s = sw.read_supply(dx, mv).await;
+                    if dx.crew.job().available.is_some() {
+                        dx.time_since("supply_read", t0);
+                        continue;
+                    }
+                    s
+                } else {
                     let mut rm = ReachMv {
                         mv,
                         cancel: dx.cancel.clone(),
@@ -429,7 +438,16 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
         let spawn_set = dx.crew.ds().spawn_set.contains(&name);
         let busy = dx.crew.ds().anchor_busy.is_some();
         let tried = dx.crew.ds().anchor_try.get(&name).copied().unwrap_or(0.0);
-        if !nether && has_bed && !spawn_set && !busy && now - tried > 120000.0 {
+        // (the sweep builder's bots are hundreds of blocks away most of the time: no way back for the bed alone)
+        let far = tried > 0.0 && dx.crew.sweep.get().is_some() && {
+            let p = B::pos(&dx.io.bot());
+            let ds = dx.crew.ds();
+            now - tried < 600000.0
+                || ds.sites.first().is_some_and(|s| {
+                    js::hypot2(p[0] - f64::from(s.x), p[2] - f64::from(s.z)) > 24.0
+                })
+        };
+        if !nether && has_bed && !spawn_set && !busy && now - tried > 120000.0 && !far {
             dx.crew.ds().anchor_try.set(name.clone(), now);
             settle(dx, mv, None, "bed").await;
             let t0 = dx.now();

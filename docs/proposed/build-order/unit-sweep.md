@@ -29,8 +29,8 @@ The drive's loop asks `Sweep::turn` once per round. True: the round was the swee
    notes and one line per stroke. A stroke with a click on a cell the blueprint wants otherwise, or one the check names (`stroke <id>`, only when it counts wrong cells), is marked
    `NOT RUN` and its cells stay with the rest. A check that counts wrong cells and names no stroke: no stroke is run.
 2. **Clear**: until a survey finds nothing to dig, the ordinary builder clears the site (pit included) and gets no other task. Cells not loaded hold the start back for 20 s only.
-3. **Strokes**: board -> refill from the pack (at most 20 stacks of the stroke; a longer one stops for want of an item and goes on after the next refill) -> if short, one trip for this
-   and the next free strokes -> run, as soon as the next slice can be placed. An item three fetches in a row do not bring sends its stroke to the rest.
+3. **Strokes**: board -> refill from the pack and the boxes in it -> if short, one trip for this and the nearest free strokes -> run. A stroke not begun waits until all its items are on board; after three
+   trips in vain it begins with what there is. An item that is nowhere in the stock sends its stroke to the rest after three shorts, one that is only slow to come after 15.
    A bot without a stroke waits up to 5 s, then works on the rest.
 4. **Close**: when no stroke is left (or the job wraps up), a new survey gives every remaining cell to the ordinary builder.
 
@@ -53,14 +53,84 @@ a lane. The job is cancelled with one stroke finished and one begun, and a new c
 
 ## Limits
 
-- The sweep starts after the drive's supply read: without a readable chest it never begins, with `BUILD_KIT=given` either.
+- The planning starts with the crew's supply read: without a readable chest it never begins, with `BUILD_KIT=given` either.
 - While strokes run and no rest task is open, the job surveys the site every 5 s; its cost on a big blueprint is not measured.
 - Planning ends by wall time, so the `[det]` hash of a run with `BUILD_SWEEP=1` need not repeat.
 - The check drives the crew, not the host service: the save to and restore from state.json in `construct.rs` are not tested (the given kit and `msbench.sh` are: section "Region A1").
+- A board of over 80,000 cells has had no dry build.
 - Clearing a natural site before the strokes is not tested (the test site is empty).
 - After a restart no new pit is dug: blocks left by the crew are taken away as temporary blocks, other terrain is parked.
 
-## Region A1
+## The whole main storage with supply (2026-12-16)
+
+300,650 cells, Rust server, flat clear site, items from the chests (150 chests, 1,046 boxes of one kind each, in one corner of the site), 30 game minutes, every row `mode=supply valid=yes`. Right
+cells are the server judge's; 4,896 cells are right before the first block (cells that must stay as the ground is), so **new right** = right - 4,896. One run per row.
+Both sweep rows in bold have the sweep code of this branch's end (commits as before the rebase; the 24-bot tree had the sweep on by default). Planning ends by wall time, so the cpus are part of what was
+measured, and the spread between equal runs is not known: the dropped variant, which differs in one step, gave 13,058 at 12 bots.
+
+| Builder | Bots | Run (`msbench-pc/`) | Right | New right | New right per crew game min | Wrong at the end | Start-up | Projected finish (`projected_min`) | Game / wall |
+|---|---|---|---|---|---|---|---|---|---|
+| old (`7ec4aabd`, 2 cpus) | 12 | `1216-032023-b12` | 9,022 | 4,126 | 138 | 291,628 | 480 s | 1,683 min = 28 h | 3.28 |
+| **sweep** (`290365c5`, 4 cpus) | 12 | `1216-051923-b12` | 20,561 | **15,665** | **522** | 280,089 | 224 s | 539 min = 9.0 h | 2.92 |
+| **sweep** (`580ef44b`, 5 cpus) | 24 | `1216-064244-b24` | 24,181 | **19,285** | **643** | 276,469 | 224 s | 390 min = 6.5 h | 2.02 |
+| sweep, boxes carried along (`cb94e616`, 5 cpus, dropped) | 12 | `1216-062553-b12` | 17,954 | 13,058 | 435 | 282,696 | 224 s | 681 min | 2.84 |
+| sweep, boxes carried along (`dc86539c`, 5 cpus, dropped) | 24 | `1216-060357-b24` | 24,350 | 19,454 | 648 | 276,300 | 224 s | 406 min | 2.00 |
+
+**1,002 per game minute (5 hours) is not reached:** 24 bots are 1.6 times short, 12 bots 1.9 times. The projections carry the rate of the first 30 minutes on and are too good: only 50 (12 bots) and
+53 (24 bots) of 1,120 strokes were done, and the 45,725 cells outside the strokes had hardly begun (26 and 73 placed), so **how fast the ordinary builder finishes the rest is not measured**.
+"Wrong" is nearly all "not built yet". With 24 bots the crew builds 1.2 times what 12 build, so a bigger crew is not the way on before the trips are shorter; for the finish time alone 24 is better than 12.
+
+Share of the crew's time since the strokes began (the builder's own clock):
+
+| Run | Trips to the chests | Way between strokes | The rest (ordinary builder) | Running strokes | Waiting for another stroke | Refill |
+|---|---|---|---|---|---|---|
+| 12 bots | 62 % | 20 % | 12 % | **4 %** | 2 % | 0.2 % |
+| 24 bots | 62 % | 16 % | 13 % | **2 %** | 6 % | 0.2 % |
+
+The old builder's clock has other names, so its table stands alone. 12 bots, bot-seconds of 21,600: walking 3,891, climbing up 3,329 and down 544, placing 3,624, waiting for supply 4,196, trips 2,022, going to the bed 916,
+idle 610, reading the chests 381 (`task_gross` 12,734 holds several of these, so they do not add up to the whole).
+
+**Trips per bot and empty trips are not shown:** a build job does not print the kit's counters (`kit.rs` `Stats`), and the `trips` of the job's stats are the ordinary builder's only.
+
+**Reaching the lanes is still open.** Of the stroke runs that ended, `NoWay` ended 45 of 121 at 12 bots (`Done` 50) and 115 of 318 at 24 (`Done` 44): most are searches from the chests that run out at 40,001 cells
+on the way to a lane high up, or back into one half done. The access column per arm the plan asked for was not built.
+
+**Changed for this** (`kit.rs`, `drive.rs`, `order.rs`, `verify.rs`, `build/drive/run.rs`):
+
+- Boxes are opened once on a shelf beside the chests and everybody takes loose stacks out of them (before: every bot opened its own at the one chest, in each other's way).
+- The chests are read by the whole crew and the planning starts at once. The whole blueprint is planned in about 100 s on 8 threads (before: over 20 minutes): 1,120 strokes, 254,925 cells.
+  Over 80,000 cells the dry build is left out (note `no dry build: N cells`); the order check still runs.
+- A stroke begins only with all its items on board; needs over one pack go along as closed boxes. A bot that left a lane half way seldom got back in.
+- From a high lane a bot climbs down to open ground first; strokes are taken by nearness; a spawn bed is only tried near the chests.
+
+Region A1 in `supply` mode, 12 bots, new code, 12 game minutes: 75.4 per bot-minute (`simci-1216-0525`, 11,791 right); 21.1 over 20 minutes before. It still stalls after about four minutes: a stroke that
+needs more kinds than fit (chests, hoppers, droppers, observers) stops half way, and what waits for it stands still.
+
+**Tried once and taken out** (whole blueprint, 12 bots, 30 minutes, valid):
+
+| Idea (one run each, not decided) | New right | What the log shows; the cause was not looked into |
+|---|---|---|
+| Boxes set down at the edge of the site nearest to the strokes (`0bff12b4`, `simci-1216-0550`) | 8,303 | trips took more time than before; the lanes meet in the middle, about 180 blocks from every edge |
+| One shelf on free ground in the middle of the site (`098cadfc`, `simci-1216-0612`) | 10,242 | about 1,000 walks of the supply failed, some bots were closed in: a fault of this attempt, so it says little about the idea. A longer run was not made |
+
+**The largest kinds outside the strokes** (planner's reasons): nothing to stand on 20,580; no click or lead 7,911, of it powered rails 6,281; groups that wait for each other 5,563.
+
+## The default: off
+
+`BUILD_SWEEP` unset = the old builder. The sweep wins on the whole blueprint (3.8 times the right cells at 12 bots), but the second condition does not hold: **CI-build gets worse**
+(`build_ci`, 1,908 cells, 8 bots, seed 88088, simulated CI, wrong cells at the time limit):
+
+| Builder | Wrong cells |
+|---|---|
+| main `7ec4aabd` (`simci-1216-0526`); `cb94e616` with `BUILD_SWEEP=0` (`0633`) | 921; 921, the same `[det]` hash: without the sweep nothing changes |
+| sweep, final code, 5 runs (`0533`, `0648` to `0654` `t12n1-4`) | 919, 970, 1,000, 1,035, 1,078 (mean 1,000) |
+| sweep, boxes carried along, 4 runs (`0631`, `0644` to `0648` `t12l1-3`) | 937, 990, 1,007, 1,020 |
+
+The runs differ because planning ends by wall time. At the end of one, 65 of 73 strokes had run and 796 of their cells went to the rest: strokes of two to six blocks of a kind cost a trip each.
+Next step for the default: a blueprint too small or too mixed for strokes should go straight to the old builder. The limit has to come from blueprints between 2,000 and 55,000 cells, which nobody
+has measured; a limit chosen to let CI-build through would prove nothing. A blueprint with no stroke goes to the old builder already.
+
+## Region A1 (first measurements, 2026-12-16, before the section above)
 
 One arm of the main storage (`REGION=202,30,172,366,53,196`, 55,207 blocks), Rust server, flat clear site, 12 bots, 20 game minutes, every run `valid=yes`, right and wrong as the server's
 judge counts them at the end. MSBENCH's `rate` is per **bot**-minute; the crew's is that times 12. 51,524 cells are in the 73 strokes, 3,683 are the rest.

@@ -70,18 +70,18 @@ The blueprint-free builder regression test is the `build_ci` line of `scripts/ci
 
 ## Status (measured on 2026-12-12 unless a date is given; every number has a file behind it or is marked)
 
-All builder rates in this table were taken with `JUDGE=0`: they are the **builder's own count**, not cells the server confirmed, and are not comparable with rates taken since 2026-12-15.
+The builder rates of 2026-12-16 are cells the server confirmed. The older ones were taken with `JUDGE=0`: they are the **builder's own count** and not comparable with them.
 
 | Item | Measure | Value | Where |
 | :-- | :-- | :-- | :-- |
-| Builder throughput, whole blueprint, Rust server, steady state | blocks per bot-minute (builder's own count), 1 / 12 / 50 bots | 16.0 / 4.1 / 4.1 (target 25) | the `steady=` column of `msbench.sh`; whole-run rates including start-up are in `unit-msbench.md`: 11.8 / 3.0 / 2.0 |
+| Builder, whole main storage, Rust server, 30 game minutes, items from the chests (2026-12-16, `valid=yes`, one run each) | new right cells per crew game minute, server-judged | old builder (the default), 12 bots: 138; sweep builder (`BUILD_SWEEP=1`), 12 bots: 522, 24 bots: 643. 1,002 are needed for 5 hours: **not reached** (1.6x short). Projected finish 28 h / 9.0 h / 6.5 h, without the cells outside the strokes | `docs/proposed/build-order/unit-sweep.md` |
 | Builder, real server, 12 bots, whole blueprint | blocks per bot-minute (builder's own count) | 0.66 (1,676 blocks in 211 minutes; the host was killed by the OOM killer at 3 GB) | `unit-msbench.md` |
 | Where real bot time went (the run above, 12 bots) | share of counted bot time | supply trips 35 %, idle 29 %, walking 32 %, placing 0.9 % | design notes of 12-12, summarised in `PLAN-20261212.md` |
 | Static order planner | dry-build faults on a small CI blueprint packed with circuit components and the like (8 areas) | 58, not clean; rails are the main open class | `docs/proposed/build-order/unit-plan.md` |
 | Static order planner, main storage (64 areas) | plan time; dry build | plan 6.6 s; dry build not passed (a 12-area sample gave 15,474 raw faults, most of them rails) | same page |
 
 | T26 acceptance (owner 2026-12-12) | each test about 80 %, with a run that gets through to the end | mine_b reached it on 2026-12-13: 24/30 = 80 % on an equal-seed Rust-server sweep (was 23/30); the one real run is still to do | `PLAN-20261212.md` section 6, `docs/proposed/sim-real/unit-mineb-water.md` |
-| Builder after 2026-12-14, whole blueprint, 12 bots (the crew size the Rust server runs in real time) | crew blocks per game minute, steady (builder's own count) | 201 on main `85b41534` and 199 on `c195a931` in 30-minute runs (the 270 of `unit-scale.md`'s variant C is not reproduced: measured before PRs 94-96); 1,002 are needed for 5 hours, so 5.0x short (24 bots 327, 48 bots 383 per minute, the latter below real time); the 300-minute run on main 90e4afa9 was stopped early at 15.5 game minutes (211 per minute so far), projected finish minute 1,434 | `docs/proposed/sim-real/unit-099-result.md`, `docs/proposed/sim-real/unit-scale.md`, `docs/proposed/sim-real/unit-loadcurve.md` |
+| Sweep builder on a small mixed blueprint (2026-12-16) | `build_ci` wrong cells at the time limit (lower is better) | 919 to 1,078 in 5 runs against 921 for the old builder: worse, so the sweep builder stays off by default | same page |
 | Owner blueprints on the Rust server (2026-12-14) | built exactly | 8 of 52 after the fix units (redstone lines and one box loader, up to 57 blocks); nothing of 100 blocks or more; no main-storage crop (best: 0.7 % cells wrong at 16 wide, contents wrong) | `docs/proposed/build-order/unit-bp-survey.md`, `unit-bp-sizes.md` |
 | Where the host time goes, 32 bots (2026-12-14) | share of the game loop | path search 10 %, builder driver 35 %, claim stance search 25 %, server tick 19 % | `docs/proposed/sim-real/unit-host-cpu.md` |
 | Sorter rule (owner rule 1) | lower hopper filled before the filter | in the builder and the planner; 129 sorters in the main storage | `docs/proposed/build-order/unit-rule-sorter.md` |
