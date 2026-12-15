@@ -939,6 +939,11 @@ impl Sweep {
             }
             c.len()
         };
+        if std::env::var("BUILD_SWEEP_CELLS").is_ok_and(|v| v == "1") {
+            for l in stroke_cells(&board.plan, &temps) {
+                dx.say(&format!("sweep: cells {l}"));
+            }
+        }
         let mut again = false;
         if let Some(s) = st.saved.take() {
             if s.get("plan").str() == Some(&name) {
@@ -1606,6 +1611,27 @@ impl Drop for Climbing<'_> {
             h.climb(self.1, None);
         }
     }
+}
+
+/// The blueprint's cells the strokes build, one line per stroke and lane (`id along y c: positions`), for scripts/sim/sweep_wrong.py: which
+/// of the server's wrong cells are the strokes' and which the rest's.
+fn stroke_cells(p: &Plan, temps: &HashSet<[i32; 3]>) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in &p.strokes {
+        let mut lanes: std::collections::BTreeMap<(i32, i32), Vec<i32>> = Default::default();
+        for (c, _) in cells_of(s).filter(|(c, _)| !temps.contains(c)) {
+            let (a, b) = match s.axis {
+                Axis::X => (c[0], c[2]),
+                Axis::Z => (c[2], c[0]),
+            };
+            lanes.entry((c[1], b)).or_default().push(a);
+        }
+        for ((y, c), at) in lanes {
+            let at: Vec<String> = at.iter().map(i32::to_string).collect();
+            out.push(format!("{} {:?} {y} {c}: {}", s.id, s.axis, at.join(",")));
+        }
+    }
+    out
 }
 
 /// What stands around the start of stroke `i` (for the log when no way leads there): per cell of its first three steps from one behind, the
