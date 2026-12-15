@@ -1,8 +1,11 @@
 //! `aipbot sweep show <plan.txt>`: one human-readable line per stroke.
 //! `aipbot sweep features <blueprint.litematic> [--top N]`: the analysis as a summary (default 12 lines per list).
+//! `aipbot sweep plan <blueprint.litematic> --bots N [--temp BLOCK] [--out plan.txt]`: the plan and its check; the last line is `SWEEP-PLAN ...`.
+//! `aipbot sweep verify <blueprint.litematic> <plan.txt>`: the check of a plan file; exit 1 when it finds a fault.
 
 use super::types::{Axis, Features, Stroke};
-use super::{analyze, levels, scaffold, text};
+use super::verify::Report;
+use super::{analyze, levels, order, scaffold, text, verify};
 use std::fmt::Write;
 
 /// `#12 run X+ 202..366 at y30 z180, jump, period 1: 5 observer, 5 white_concrete`
@@ -155,7 +158,69 @@ fn features(args: &[String]) -> Result<(), String> {
 }
 
 const USAGE: &str =
-    "usage: aipbot sweep show <plan.txt> | features <blueprint.litematic> [--top N]";
+    "usage: aipbot sweep show <plan.txt> | features <blueprint.litematic> [--top N] | \
+     plan <blueprint.litematic> --bots N [--temp BLOCK] [--out plan.txt] | verify <blueprint.litematic> <plan.txt>";
+
+/// The one line a plan is judged by.
+pub fn plan_line(r: &Report, strokes: usize) -> String {
+    format!(
+        "SWEEP-PLAN cells={} strokes={strokes} in_strokes={} rest={} later={} temps={} metres={} ideal_min={:.1} faults={}",
+        r.cells, r.in_strokes, r.rest, r.later, r.temps, r.metres, r.ideal_min, r.wrong
+    )
+}
+
+fn report(r: &Report, strokes: usize) {
+    for n in &r.notes {
+        println!("{n}");
+    }
+    for f in r.faults.iter().take(20) {
+        println!(
+            "fault {} stroke {} at {:?}: {}",
+            f.kind, f.stroke, f.cell, f.note
+        );
+    }
+    if r.wrong > 0 {
+        println!("faults by kind: {:?}", r.kinds());
+    }
+    println!("{}", plan_line(r, strokes));
+}
+
+fn blueprint(file: &str) -> Result<crate::work::jobs::blueprint::Blueprint, String> {
+    let buf = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    crate::work::jobs::litematic::read(&buf, false).map_err(|e| format!("{file}: {e:?}"))
+}
+
+fn plan(args: &[String]) -> Result<(), String> {
+    let file = args.first().ok_or(USAGE)?;
+    let opt = |k: &str| {
+        let i = args.iter().position(|a| a == k)?;
+        args.get(i + 1).map(String::as_str)
+    };
+    let bots: usize = opt("--bots").and_then(|v| v.parse().ok()).ok_or(USAGE)?;
+    let bp = blueprint(file)?;
+    let f = analyze::all(&bp);
+    let p = order::planned(&bp, &f, bots, opt("--temp").unwrap_or("dirt"))?;
+    if let Some(out) = opt("--out") {
+        std::fs::write(out, text::write(&p.plan)).map_err(|e| format!("{out}: {e}"))?;
+    }
+    println!("plans made: {}", p.rounds);
+    report(&p.report, p.plan.strokes.len());
+    Ok(())
+}
+
+fn check(args: &[String]) -> Result<(), String> {
+    let (Some(file), Some(plan)) = (args.first(), args.get(1)) else {
+        return Err(USAGE.into());
+    };
+    let t = std::fs::read_to_string(plan).map_err(|e| format!("{plan}: {e}"))?;
+    let p = text::read(&t)?;
+    let r = verify::check(&blueprint(file)?, &p);
+    report(&r, p.strokes.len());
+    if r.wrong > 0 {
+        return Err(format!("{} faults", r.wrong));
+    }
+    Ok(())
+}
 
 pub fn main(args: &[String]) -> i32 {
     let r = match args.first().map(String::as_str) {
@@ -180,6 +245,8 @@ pub fn main(args: &[String]) -> i32 {
                 Ok(())
             }),
         Some("features") => features(&args[1..]),
+        Some("plan") => plan(&args[1..]),
+        Some("verify") => check(&args[1..]),
         _ => Err(USAGE.to_string()),
     };
     match r {
