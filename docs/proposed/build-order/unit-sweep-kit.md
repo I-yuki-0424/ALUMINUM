@@ -38,7 +38,7 @@ and refill before each of three strokes; the server's pack counts are compared w
 SWEEP-KIT bots=2 trips=2 empty=0 refills=6 items_ok=yes
 ```
 
-Each refill opened four boxes for about 1,360 blocks.
+Each refill opened four boxes for about 1,360 blocks and took about 183 game ticks (9 s).
 
 ## Limits
 
