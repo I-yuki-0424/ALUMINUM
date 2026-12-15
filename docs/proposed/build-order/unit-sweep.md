@@ -147,23 +147,29 @@ ends by wall time). This says nothing about the 12 and 24 bot runs of the whole 
 **Wrong cells by kind** (real / Rust; the judge's full list, which also counts wrong states; most are cells not built yet): total 15,238 / 14,401. Observer 3,256 / 3,348, white concrete 1,799 / 1,996,
 dropper 1,583 / 1,376, hopper 900 / 639, chest 852 / 484, note block 776 / 734, sticky piston 642 / 775, comparator 640 / 568, powered rail 640 / 878, repeater 379 / 391, composter 377 / 394,
 dispenser 319 / 217, must stay empty 286 / 79, redstone wire 240 / 319, piston 81 / 13, blackstone wall 1 / 160. All 69 containers have wrong contents on both.
-Cells holding another block than wanted: real has 149 packed mud and 133 **observers** in cells to stay empty and 80 composters with the wrong state; Rust has 79 packed mud and the same 80 composters.
-Why the observers stand there on the real server only is open.
+Cells holding another block than wanted (from the judge's 30 largest groups only; its examples also show white concrete <- packed mud on the real server): real has 149 packed mud and 133 **observers**
+in cells to stay empty and 80 composters with the wrong state; Rust has 79 packed mud and the same 80 composters.
+
+**Where the kinds differ:** both runs ended 24 strokes `Done`, not the same ones. Only on Rust: 10 (chests, hoppers, droppers, dispensers, stairs, slabs), 21, 24 and 26 (pistons among others), 25, 64.
+Only on real: 18, 29 (powered rail), 33 and 39 (sticky pistons, observers, blackstone wall), 35, 58. The differences in chests, hoppers, pistons, powered rail and blackstone wall point the same way as these
+sets; the cells were not matched one by one. **Open:** why the two runs finished different strokes, and why observers stand in cells to stay empty on the real server only.
 
 **Server and movement, real run:**
 
 - Tick time (`tick query` every 15 s while the harness ran, setup and judge included): mean 2.26 ms, median 2.2, highest mean of a sample 6.0, p99 3.9 median and 186 at worst; 20.00 ticks/s over the
   whole time, lowest 15 s window 19.87. The Rust server runs in lockstep: no comparable number.
-- `moved too quickly`: 12 log lines, all while the harness set the bots up; none during the build. `moved wrongly`: none. The Rust server's log showed neither.
+- `moved too quickly`: 12 log lines, all while the harness set the bots up; none during the build. `moved wrongly`: none. Neither is in the Rust run's log (whether the Rust server writes such lines was not checked).
 - Position corrections during the build (`player_position` packets after the first 40 s in the four server replays): **89, in 15 bursts**, 81 of them around the chests. The server log has no line
   for them. The Rust run has no recording: not shown there.
-- **Missed clicks and repeats are not shown:** the job does not print the crew's `missed` / `again` counters (`sweep/crew.rs` `Stats::all` has no caller).
+- **Missed clicks and repeats are not shown as such:** the job does not print the crew's `missed` / `again` counters (`sweep/crew.rs` `Stats::all` has no caller). What the stroke lines do show (the
+  builder's own count, real / Rust): cells left at each stroke's last end 2,864 over 35 strokes / 1,347 over 33; on the `Blocked` lines, clicks `sent` 20 / 13, and `occupied`, `far`, `in_body`,
+  `no_item`, `head_yaw` all 0 on both.
 
-**Open: two strokes go round in circles on the real server.** 66 stroke runs ended `Cancelled` there and none in the Rust run: 65 of them are strokes 21 and 64 (29 and 36), most after 20.1 s with no way
-walked, which fits the lane executor giving a stroke back after 400 ticks behind its limit (`sweep/exec.rs` `STILL`, an inference from the times). What held them is not in the log. Both strokes finished
-in the Rust run. The crew's `sweepWait` is 1,181 bot-seconds against 15, the ordinary builder's `sweepRest` 1,488 against 2,132.
+**Open: two strokes go round in circles on the real server.** Of 111 stroke runs that ended there, 60 ended `Cancelled` (Rust: 1 of 57, at the end of the run): stroke 21 29 times, stroke 64 30 times,
+one other at the end. 54 of the 60 ended after about 20 s, which fits the lane executor giving a stroke back after 400 ticks behind its limit (`sweep/exec.rs` `STILL`, an inference from the times).
+What held them is not in the log. Both strokes finished in the Rust run. The crew's `sweepWait` is 1,181 bot-seconds against 15, the ordinary builder's `sweepRest` 1,488 against 2,132.
 
-Logs, replays and tick samples (outside the repository): `/mnt/data/forgeaip-play/t13/` (`real.log`, `server.log`, `speed.jsonl`, `replays/`, `count.py`, `sim.log`; `w6-volume-before.tgz` is what test
+Logs, replays and tick samples (outside the repository): `/mnt/data/forgeaip-play/t13/` (`real.log`, `server.log`, `speed.jsonl`, `replays/`, `count.py` (position packets), `strokes.py` (stroke ends), `sim.log`; `w6-volume-before.tgz` is what test
 world 6 held before `--new`, the finished TASK-099 run). Run with `REPO=<checkout> MEM=5g scripts/t26/run.sh 6 build_t.js` and msbench's own arguments (`MSBENCH=1 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud
 AIPBOT_VIEW_DISTANCE=32 BUDGET_WALL_X=20 PROGRESS_MS=30000`); without `REPO` the harness runs the main checkout. The world is down, its volume kept.
 
