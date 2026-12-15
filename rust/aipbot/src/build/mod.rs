@@ -28,6 +28,7 @@ pub mod recover;
 pub mod rules;
 pub mod sequence;
 pub mod state;
+pub mod sweep;
 pub mod supply;
 pub mod survey;
 pub mod target;
