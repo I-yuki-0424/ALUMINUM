@@ -139,7 +139,10 @@ impl Hold {
     }
     /// No other bot puts a block of its own here: a cell or the lane of an unfinished stroke.
     pub fn keeps(&self, c: Cell) -> bool {
-        self.mode.load(SeqCst) == STROKES && (self.open_cell(c) || self.open_lane(c, -1, 2))
+        self.mode.load(SeqCst) == STROKES
+            // the plan's access columns are the bots' to set
+            && !self.temps.contains(&c)
+            && (self.open_cell(c) || self.open_lane(c, -1, 2))
     }
     /// The mover never digs here: a cell of an unfinished stroke (it may be right already, or be about to be), the floor of its lane.
     pub fn no_dig(&self, c: Cell) -> bool {
@@ -334,6 +337,9 @@ fn make(
     }
     let temps: HashSet<[i32; 3]> = p.temps.iter().copied().collect();
     let later: HashSet<[i32; 3]> = p.rest.iter().copied().collect();
+    for s in &mut p.strokes {
+        with_taps(t, s);
+    }
     for s in &p.strokes {
         if let Some(w) = fault(t, &p, &temps, &later, s) {
             bad.insert(s.id, w);
@@ -353,6 +359,42 @@ fn make(
         return Err("no stroke to run".into());
     }
     Ok((p, log))
+}
+
+/// A repeater's delay is set by uses of the standing block: where all the cells of a click want the same one, the stroke sets it as it passes
+/// (`exec::taps`), else it is left to the rest.
+fn with_taps(t: &Target, s: &mut Stroke) {
+    let all = s.clone();
+    for (n, k) in s.clicks.iter_mut().enumerate() {
+        let Some(st) = s.states.get(usize::from(k.state)) else {
+            continue;
+        };
+        if !st.name.ends_with("repeater") {
+            continue;
+        }
+        let one = Stroke {
+            clicks: vec![all.clicks[n].clone()],
+            ..all.clone()
+        };
+        let mut d: Vec<Option<String>> = cells_of(&one)
+            .map(|(c, _)| {
+                t.at(c[0] + t.bx[0], c[1] + t.bx[1], c[2] + t.bx[2])
+                    .and_then(|w| w.prop("delay").map(str::to_string))
+            })
+            .collect();
+        d.dedup();
+        if let [Some(d)] = &d[..] {
+            let mut st = st.clone();
+            if let Some(p) = st.props.iter_mut().find(|(k, _)| k == "delay") {
+                p.1.clone_from(d);
+            }
+            let i = s.states.iter().position(|x| *x == st).unwrap_or_else(|| {
+                s.states.push(st);
+                s.states.len() - 1
+            });
+            k.state = i as u16;
+        }
+    }
 }
 
 /// The planner names blocks, the pack holds items (redstone_wire is placed with redstone): the stroke's slots by item, each once.
@@ -435,6 +477,8 @@ struct State {
     look_at: f64,
     /// (simulated server) the game time up to which planning has been paid in wall time
     paced: f64,
+    /// when the strokes began
+    began: f64,
     open_since: Option<f64>,
     /// item -> fetches in a row that did not bring it
     shorts: HashMap<String, u32>,
@@ -472,6 +516,7 @@ impl Default for Sweep {
                 bots: HashMap::new(),
                 look_at: 0.0,
                 paced: 0.0,
+                began: 0.0,
                 open_since: None,
                 shorts: HashMap::new(),
                 flushed: 0,
@@ -822,6 +867,7 @@ impl Sweep {
                 return false;
             }
             st.phase = Phase::Strokes;
+            st.began = now;
         }
         self.temps_standing(dx, mv, &hold);
         hold.mode.store(STROKES, SeqCst);
@@ -840,12 +886,13 @@ impl Sweep {
     /// One stroke for this bot, or a short wait for one.
     async fn work(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, setup: &Setup) -> bool {
         let now = dx.now();
-        let (board, away) = {
+        let (board, away, began) = {
             let st = lk(&self.st);
             let Some(b) = st.board.clone() else {
                 return false;
             };
-            (b, st.bots.get(&dx.name).map_or(0.0, |b| b.away))
+            let away = st.bots.get(&dx.name).map_or(0.0, |b| b.away);
+            (b, away, st.began)
         };
         {
             // the cells the strokes keep are no reason for the quiet rule to park the rest
@@ -895,23 +942,32 @@ impl Sweep {
                     tk.ended(i, &r);
                     return true;
                 }
+                let t1 = dx.now();
                 let r = run_stroke(mv, &board, i, from, &dx.cancel.c).await;
+                let (way, all) = (board.way(i) as f64 / 20.0, (dx.now() - t1) / 1000.0);
                 tk.ended(i, &r);
                 progress_now(dx);
                 self.rev.fetch_add(1, Relaxed);
                 let id = board.plan.strokes[i].id;
                 dx.say(&format!(
-                    "sweep: {} stroke {id} from {from}: {:?} at {}, {} cells left",
+                    "sweep: {} stroke {id} from {from}: {:?} at {}, {} cells left; t {:.0} s: items {:.1}, way {way:.1}, all {all:.1}{}",
                     dx.name,
                     r.stop,
                     r.at,
-                    r.left.len()
+                    r.left.len(),
+                    (now - began) / 1000.0,
+                    (t1 - now) / 1000.0,
+                    r.left
+                        .iter()
+                        .take(3)
+                        .map(|(c, w)| format!("; {},{},{} {w}", c[0], c[1], c[2]))
+                        .collect::<String>()
                 ));
-                let food = r.stop == Stop::Food && r.at == from;
+                // nothing to eat: the drive's own supply brings it; no way: the next stroke is as far for this bot
+                let food = matches!(r.stop, Stop::Food | Stop::NoWay(_)) && r.at == from;
                 if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
                     b.waited = 0.0;
                     if food {
-                        // nothing to eat: the drive's own supply brings it
                         b.away = dx.now() + AWAY_MS;
                     }
                 }
@@ -1253,8 +1309,8 @@ mod tests {
         let s = &p.strokes[0];
         let a = part(s, 20.0, &|_| 64.0);
         // 1280 blocks with the spare 2 %
-        assert_eq!((a.from, a.to), (399, 86));
-        assert_eq!(exact(&a), vec![("stone".to_string(), 1252.0)]);
+        assert_eq!((a.from, a.to), (399, 88));
+        assert_eq!(exact(&a), vec![("stone".to_string(), 1248.0)]);
         // a stack of one (a shulker box) takes a slot each
         assert_eq!(part(s, 20.0, &|_| 1.0).to, 396);
         let b = part(s, 0.0, &|_| 64.0);

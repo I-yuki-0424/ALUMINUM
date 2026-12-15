@@ -162,10 +162,12 @@ impl Source for Given {
             let want = kit::wants(next);
             let mut all = want.clone();
             let have = kit::loose(&b.hands.pack());
-            for (k, n) in kit::extras() {
+            // blocks to climb to a lane with
+            let climb = b.temp.clone().map(|t| (t, 128.0));
+            for (k, n) in kit::extras().into_iter().chain(climb) {
                 // food for the next strokes, a pickaxe for a block in the way
-                if get(&have, &k) < (n / 4.0).max(1.0) {
-                    all.push((k, n));
+                if get(&have, &k) < (n / 2.0).max(1.0) {
+                    kit::raise(&mut all, &k, n);
                 }
             }
             self.top_up(b, &all).await?;

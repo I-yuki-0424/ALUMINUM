@@ -132,6 +132,10 @@ fn pack_now(h: &Hands) -> Vec<Stack> {
         })
         .collect()
 }
+/// `n` more of `k` wanted.
+pub fn raise(want: &mut Counts, k: &str, n: f64) {
+    bump(want, k, n);
+}
 /// Is the stack the bot's own (food, tools, a bed, its temporary block), whatever the strokes need?
 pub fn own(name: &str, temp: Option<&str>) -> bool {
     Some(name) == temp

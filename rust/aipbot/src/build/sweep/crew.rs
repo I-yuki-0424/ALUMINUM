@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 const NOT_STARTED: i32 = i32::MIN;
 /// Runs that end at the same place without getting on before the stroke's open cells go to the rest.
 const TRIES: u32 = 3;
+/// The same for a way that is not found: it is the runner's fault as often as the stroke's.
+const WAY_TRIES: u32 = 8;
 /// Cells a start in the direction the bot ran last counts as farther away (it comes back along the next lane).
 const SAME_DIR: f64 = 12.0;
 
@@ -112,6 +114,8 @@ struct Inner {
     last: HashMap<String, (u32, i8)>,
     /// cells given up, with the reason (blueprint)
     rest: Vec<([i32; 3], String)>,
+    /// strokes given up with open cells: what stands on them comes last
+    gone: Vec<bool>,
 }
 
 /// What [`Board::take`] gives.
@@ -140,6 +144,8 @@ pub struct Board {
     done: Vec<AtomicBool>,
     /// per stroke: how many bodies run on its lane (itself not counted)
     beside: Vec<AtomicU32>,
+    /// per stroke: ticks its last runner took to its start
+    way: Vec<AtomicU64>,
     /// per stroke its `After` rules: (index, gap); an unknown stroke counts as finished
     after: Vec<Vec<(usize, Option<u16>)>>,
     inner: Mutex<Inner>,
@@ -180,6 +186,7 @@ impl Board {
             pos: (0..n).map(|_| AtomicI32::new(NOT_STARTED)).collect(),
             done: (0..n).map(|_| AtomicBool::new(false)).collect(),
             beside: (0..n).map(|_| AtomicU32::new(0)).collect(),
+            way: (0..n).map(|_| AtomicU64::new(0)).collect(),
             after,
             inner: Mutex::new(Inner {
                 hold: vec![Hold::Open; n],
@@ -187,6 +194,7 @@ impl Board {
                 fails: vec![0; n],
                 last: HashMap::new(),
                 rest: Vec::new(),
+                gone: vec![false; n],
             }),
             plan,
             off,
@@ -207,6 +215,15 @@ impl Board {
         if was == NOT_STARTED || (was - s.from) * d < k.min(len - 1) {
             self.pos[i].store(s.from + k * d, Relaxed);
         }
+    }
+    /// A body is at the start of stroke `i` after `ticks`.
+    pub(crate) fn came(&self, i: usize, ticks: u64) {
+        add(&self.stats.between_ticks, ticks);
+        self.way[i].store(ticks, Relaxed);
+    }
+    /// The ticks of [`Board::came`], once.
+    pub(crate) fn way(&self, i: usize) -> u64 {
+        self.way[i].swap(0, Relaxed)
     }
     /// Where the body of stroke `i` is (blueprint, along the axis); None: it has not started.
     pub fn at(&self, i: usize) -> Option<i32> {
@@ -273,7 +290,8 @@ impl Board {
             return Take::Run { i, from: h.from[i] };
         }
         let last = h.last.get(name).copied();
-        let mut best: Option<((u16, bool, f64, u32), usize)> = None;
+        let mut best: Option<((bool, bool, u16, bool, f64, u32), usize)> = None;
+        let waits = self.gone_below(&h);
         for (i, s) in self.plan.strokes.iter().enumerate() {
             if h.hold[i] != Hold::Open || !self.ready(&h, i) {
                 continue;
@@ -290,7 +308,15 @@ impl Board {
                 } else {
                     0.0
                 };
-            let key = (s.level, last.is_some_and(|l| l.0 != s.bundle), d, s.id);
+            // begun ones first: others wait behind them
+            let key = (
+                waits[i],
+                h.from[i] == s.from,
+                s.level,
+                last.is_some_and(|l| l.0 != s.bundle),
+                d,
+                s.id,
+            );
             if best.as_ref().is_none_or(|b| key < b.0) {
                 best = Some((key, i));
             }
@@ -308,6 +334,26 @@ impl Board {
             Take::Wait
         } else {
             Take::Stuck
+        }
+    }
+
+    /// Per stroke: does it stand, directly or not, on one that was given up?
+    fn gone_below(&self, h: &Inner) -> Vec<bool> {
+        let mut v = vec![false; h.gone.len()];
+        if !h.gone.contains(&true) {
+            return v;
+        }
+        loop {
+            let mut more = false;
+            for i in 0..v.len() {
+                if !v[i] && self.after[i].iter().any(|&(o, _)| h.gone[o] || v[o]) {
+                    v[i] = true;
+                    more = true;
+                }
+            }
+            if !more {
+                return v;
+            }
         }
     }
 
@@ -336,6 +382,11 @@ impl Board {
             Stop::Done => None,
             Stop::Blocked(w) | Stop::NoWay(w) | Stop::Plan(w) => Some(w.clone()),
             Stop::Fell => Some("fell".into()),
+            // it got on and wants its next items: the same bot goes on, nobody else is on the lane
+            Stop::Missing(_) if r.at != h.from[i] && matches!(h.hold[i], Hold::Taken(_)) => {
+                h.from[i] = r.at;
+                return;
+            }
             // not the stroke's fault: the next run goes on from there
             Stop::Missing(_) | Stop::Food | Stop::Shared | Stop::Died | Stop::Cancelled => {
                 h.hold[i] = Hold::Open;
@@ -347,12 +398,18 @@ impl Board {
         if let Some(why) = failed {
             h.fails[i] = if r.at == h.from[i] { h.fails[i] + 1 } else { 1 };
             h.from[i] = r.at;
-            if h.fails[i] < TRIES {
+            let tries = if matches!(r.stop, Stop::NoWay(_)) {
+                WAY_TRIES
+            } else {
+                TRIES
+            };
+            if h.fails[i] < tries {
                 h.hold[i] = Hold::Open;
                 self.count_lanes(&h);
                 return;
             }
             let left = self.open_cells(i, r);
+            h.gone[i] = true;
             h.rest
                 .extend(left.into_iter().map(|(c, w)| (c, format!("{why}: {w}"))));
         } else {
