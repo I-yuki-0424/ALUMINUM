@@ -27,7 +27,7 @@ use crate::build::facts::seen_of;
 use crate::build::ledger::Cell;
 use crate::build::mover::plan::PathNode;
 use crate::build::mover::{GoalCx, GotoOpts, Mover, MoverHooks, MoverRef};
-use crate::build::state::{item_of, matches, St};
+use crate::build::state::{bare, item_of, matches, St};
 use crate::build::survey::replaceable;
 use crate::data::Registry;
 use crate::skills::exec::{Io, NextTick};
@@ -50,6 +50,8 @@ const CROWDED: u32 = 200;
 /// Cells a return pass must be for, and one per this many metres of it: fewer are the ordinary builder's.
 const BACK_MIN: usize = 4;
 const BACK_PER: i32 = 8;
+/// Open cells at the end of a stroke that are worth a second run of it.
+const REDO: usize = 16;
 /// Ticks a body waits for clicks that only wait for their head yaw or their stack before it goes on without them.
 const HOLD: u32 = 20;
 /// Ticks in one place without a click going out before the stroke is given back.
@@ -130,6 +132,11 @@ fn clicked(st: &St) -> St {
         }
     }
     o
+}
+/// Does the block stand as wanted? A composter's level is no matter of placing it: taking it away and placing it again gives level 0 again, and
+/// drops the comparator on it.
+pub fn same(want: &St, have: &St) -> bool {
+    matches(want, have) || [want, have].iter().all(|s| bare(&s.name) == "composter")
 }
 /// Blocks that fall off without one under them.
 fn needs_floor(name: &str) -> bool {
@@ -333,6 +340,8 @@ struct Run {
     /// ticks since the body last got on or a click went out, and how far it was
     still: u32,
     far: i32,
+    /// the step a second run of the stroke starts from
+    redo: Option<i32>,
     tick: u64,
     seen: u64,
     /// is a world state right for a state of the stroke (the comparison is made once per pair)
@@ -387,6 +396,7 @@ impl Run {
             hold: None,
             still: 0,
             far: -2,
+            redo: None,
             tick: 0,
             seen: 0,
             right: HashMap::new(),
@@ -421,7 +431,8 @@ impl Run {
             self.board
                 .moved(self.i, k.clamp(0, self.t.len - 1), self.t.len);
         }
-        while self.next < self.t.due.len() && self.next as i32 <= k + 1 {
+        // (a body that stands on the edge of the cell before the start has its middle one cell farther back)
+        while self.next < self.t.due.len() && self.next as i32 <= k.max(-1) + 1 {
             self.pending.append(&mut self.t.due[self.next]);
             self.next += 1;
         }
@@ -429,13 +440,11 @@ impl Run {
         self.refill(bot);
         let (batch, missing) = self.pick(bot);
         if let Some(m) = missing {
-            // the return pass is not worth a trip
-            let why = if self.back {
-                Stop::Done
-            } else {
-                Stop::Missing(m)
-            };
-            return self.stop(bot, why);
+            if self.back {
+                // what it carries is for the cells in front, not for those behind
+                return self.finish(bot);
+            }
+            return self.stop(bot, Stop::Missing(m));
         }
         // the gap to the body in front
         let last = self.t.len - 1;
@@ -482,7 +491,7 @@ impl Run {
         if self.still > STILL {
             // behind a body that does not come on: somebody else's turn; else the lane's fault
             let why = match (self.back, held_up) {
-                (true, _) => Stop::Done,
+                (true, _) => return self.finish(bot),
                 (_, true) => Stop::Cancelled,
                 _ => Stop::Blocked("no progress".into()),
             };
@@ -503,7 +512,7 @@ impl Run {
                 }
                 if self.blocked > BLOCKED && self.back {
                     // the stroke's own blocks stand in the lane behind it
-                    return self.stop(bot, Stop::Done);
+                    return self.finish(bot);
                 }
                 if self.blocked > if self.crowded { CROWDED } else { BLOCKED } {
                     return self.stop(bot, Stop::Blocked(format!("{w:?}")));
@@ -539,7 +548,9 @@ impl Run {
         self.release(bot);
         // a lane behind its body is done from the end on (only the return pass is left)
         let last = self.t.len - 1;
-        let k = if self.back {
+        let k = if let Some(k) = self.redo {
+            k.clamp(0, last)
+        } else if self.back {
             last
         } else {
             let k = self.step(bot).clamp(0, last);
@@ -571,7 +582,10 @@ impl Run {
                 let p = bot.act.body.entity.pos;
                 let at = [0, 1, 2].map(|k| p[k].floor() as i32);
                 let d = if self.back { -self.dir } else { self.dir };
-                let mut o = format!("{w}:");
+                let mut o = format!(
+                    "{w} at {:.2},{:.2},{:.2} {:?}:",
+                    p[0], p[1], p[2], self.rush.counts
+                );
                 for k in 0..3 {
                     for dy in -1..2 {
                         let c = match self.axis {
@@ -611,6 +625,21 @@ impl Run {
         false
     }
 
+    /// The end of the run; with many cells still open the stroke is run once more from the first of them, with items for it.
+    fn finish(&mut self, bot: &mut Bot) -> bool {
+        let open = self.missed.iter().chain(&self.pending);
+        let steps: Vec<i32> = open
+            .map(|&i| &self.t.cells[i as usize])
+            .filter(|c| c.why != "wrong block")
+            .map(|c| c.step)
+            .collect();
+        if steps.len() >= REDO && !self.board.lane_shared(self.i) && self.board.again(self.i) {
+            self.redo = steps.into_iter().min();
+            return self.stop(bot, Stop::Missing("a second run".into()));
+        }
+        self.stop(bot, Stop::Done)
+    }
+
     /// The end of a pass: the return pass over the missed cells, or the end of the run.
     fn pass_over(&mut self, bot: &mut Bot) -> bool {
         self.missed.append(&mut self.pending);
@@ -639,7 +668,7 @@ impl Run {
                     .is_floor([0, 1, 2].map(|k| c[k] - self.board.off[k]))
             });
         if self.back || again.is_empty() || few {
-            return self.stop(bot, Stop::Done);
+            return self.finish(bot);
         }
         if self.board.lane_shared(self.i) {
             return self.stop(bot, Stop::Shared);
@@ -688,7 +717,7 @@ impl Run {
         *self.right.entry((want, state)).or_insert_with(|| {
             states
                 .get(usize::from(want))
-                .is_some_and(|w| matches(w, &seen_of(reg, state)))
+                .is_some_and(|w| same(w, &seen_of(reg, state)))
         })
     }
 
@@ -1101,6 +1130,24 @@ fn drop_of(io: &Arc<Io>) -> f64 {
     }
 }
 
+/// Is there a floor all the way from the body to step `lo` of its lane?
+fn floor_to(bot: &Bot, s: &Stroke, off: [i32; 3], lo: i32) -> bool {
+    let p = bot.act.body.entity.pos;
+    let along = match s.axis {
+        Axis::X => p[0].floor() as i32 - off[0],
+        Axis::Z => p[2].floor() as i32 - off[2],
+    };
+    let dir = i32::from(s.dir);
+    let step = (along - s.from) * dir;
+    (step + 1..=lo).all(|st| {
+        let [x, y, z] = world(s.axis, off, s.from + st * dir, s.feet[0] - 1, s.feet[1]);
+        bot.session
+            .world()
+            .and_then(|w| w.snapshot_for(bot.session.bot).state(x, y, z))
+            .is_some_and(|v| !replaceable(bot.kit.reg.state_name(v)))
+    })
+}
+
 /// Stops the motor when the task that waits for it is dropped.
 struct Shared(Arc<Mutex<Option<Ran>>>);
 
@@ -1145,6 +1192,7 @@ pub async fn run_stroke<H: MoverHooks>(
     let near = {
         let b = io.bot();
         on_lane(&b, s, off, lo - 3, hi)
+            && floor_to(&b, s, off, lo)
             && (lo..=hi).any(|st| {
                 let [x, y, z] = world(s.axis, off, s.from + st * dir, s.feet[0] - 1, s.feet[1]);
                 b.session
@@ -1312,5 +1360,15 @@ click 0 2 0 0 0 0 1 0.5 1 0.5 90 30 0 e\nclick 1 -1 0 0 1 1 1 0.5 1 0.5 90 30 0 
                 assert!((0..3).all(|i| bx[i] <= f64::from(c[i]) && f64::from(c[i]) <= bx[i + 3]));
             }
         }
+    }
+
+    #[test]
+    fn a_composter_stands_at_any_level() {
+        let st = |n: &str, l: &str| St {
+            name: n.into(),
+            props: vec![("level".into(), l.into())],
+        };
+        assert!(same(&st("composter", "1"), &st("composter", "0")));
+        assert!(!same(&st("composter", "1"), &st("cauldron", "1")));
     }
 }

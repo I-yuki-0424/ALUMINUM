@@ -232,7 +232,8 @@ pub fn touches_shape(
 pub const SHAPE_WIRE: u8 = 1;
 pub const SHAPE_CONNECTS: u8 = 2;
 pub fn shape_flags(n: &str) -> u8 {
-    (if n == "redstone_wire" { SHAPE_WIRE } else { 0 }) | (if connects(n) { SHAPE_CONNECTS } else { 0 })
+    (if n == "redstone_wire" { SHAPE_WIRE } else { 0 })
+        | (if connects(n) { SHAPE_CONNECTS } else { 0 })
 }
 
 /// `touches_shape` over the cells' `shape_flags` (no name is copied: the rules ask it per searched cell).
@@ -502,7 +503,10 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
     /// `doomed`: a block another bot is about to dig (near its stance), or a temporary block due to go that is not this bot's.
     pub fn doomed(&self, c: Cell) -> bool {
         let t0 = self.job.tasks.get(&c);
-        if t0.is_some_and(|k| k == "untemp")
+        // (while the strokes run the blocks other bots climbed on stand at every lane's end: no way leads past them, and none is dug under a bot)
+        let strokes = self.job.hold.as_ref().is_some_and(|h| h.on());
+        if !strokes
+            && t0.is_some_and(|k| k == "untemp")
             && !self.bot.mine.contains(&c)
             && self.job.ledger.get(c).map(|e| &*e.by) != Some(self.bot.name)
         {
@@ -580,7 +584,11 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
     pub fn temp_cost(&mut self, x: i32, y: i32, z: i32) -> f64 {
         let reg = self.reg;
         let world = &mut self.world;
-        let mut seen = |a: i32, b: i32, c: i32| world.state(a, b, c).map_or(0, |s| shape_flags(reg.state_name(s)));
+        let mut seen = |a: i32, b: i32, c: i32| {
+            world
+                .state(a, b, c)
+                .map_or(0, |s| shape_flags(reg.state_name(s)))
+        };
         if touches_shape_by(&mut seen, x, y, z).is_some() {
             return f64::INFINITY;
         }

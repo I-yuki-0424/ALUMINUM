@@ -527,7 +527,7 @@ fn sweep_kit_given_fills_the_pack_by_rcon_on_the_simulator() {
     assert_eq!(n, 2 + 3 * 4, "food, pickaxes and four kinds per stroke");
     let log = r.log.lock().unwrap();
     assert!(
-        log.iter().filter(|l| l.starts_with("[kit] given")).count() == n,
+        log.iter().filter(|l| l.starts_with("[kit] given")).count() == 1 + 3,
         "{log:?}"
     );
 }

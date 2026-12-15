@@ -37,8 +37,8 @@ const WAIT_MS: f64 = 5000.0;
 const AWAY_MS: f64 = 10000.0;
 /// A stroke to which no way was found is left alone this long, and goes to the rest after so many tries in so long (ms).
 const PARK_MS: f64 = 8000.0;
-const WAY_TRIES: u32 = 8;
-const WAY_MS: f64 = 120000.0;
+const WAY_TRIES: u32 = 20;
+const WAY_MS: f64 = 240000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
 /// Blocks one trip is for at most (27 stacks).
@@ -295,6 +295,7 @@ fn make(
 ) -> Result<(Plan, Vec<String>), String> {
     let bp = blueprint_of(t);
     let mut log = Vec::new();
+    let given = file.is_some();
     let mut p = match file {
         Some(f) => {
             let s = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
@@ -337,7 +338,8 @@ fn make(
             }
         }
     }
-    if rep.wrong > 0 && bad.is_empty() {
+    // (a plan given as a file is the caller's own: its findings are in the log)
+    if rep.wrong > 0 && bad.is_empty() && !given {
         return Err(format!(
             "the check counts {} wrong cells and names no stroke",
             rep.wrong
@@ -345,9 +347,14 @@ fn make(
     }
     let temps: HashSet<[i32; 3]> = p.temps.iter().copied().collect();
     let later: HashSet<[i32; 3]> = p.rest.iter().copied().collect();
+    let lanes: HashSet<(Axis, i32, i32)> = p
+        .strokes
+        .iter()
+        .map(|s| (s.axis, s.feet[0] - 1, s.feet[1]))
+        .collect();
     for s in &mut p.strokes {
         with_taps(t, s);
-        pulled_last(t, s);
+        pulled_last(t, s, &lanes);
     }
     for s in &p.strokes {
         if let Some(w) = fault(t, &p, &temps, &later, s) {
@@ -408,10 +415,14 @@ fn with_taps(t: &Target, s: &mut Stroke) {
 
 /// A block with one cell of air between it and the face of a sticky piston is pulled away when that piston fires once, and what the stroke
 /// places beside it fires it (an observer's pulse: 4 ticks). Such a block comes some cells behind the body, when the slice is quiet again.
-fn pulled_last(t: &Target, s: &mut Stroke) {
+fn pulled_last(t: &Target, s: &mut Stroke, lanes: &HashSet<(Axis, i32, i32)>) {
     const BEHIND: i16 = -2;
     let all = s.clone();
     for (n, k) in s.clicks.iter_mut().enumerate() {
+        // the floor of a lane (`lanes`: axis, y, c) must lie before the body comes
+        if lanes.contains(&(all.axis, k.y, k.c)) {
+            continue;
+        }
         let one = Stroke {
             clicks: vec![all.clicks[n].clone()],
             ..all.clone()
@@ -997,7 +1008,7 @@ impl Sweep {
                     let n = self.free_lane(dx, mv, i, r.at).await;
                     if n > 0 {
                         dx.say(&format!(
-                            "sweep: {} took {n} temporary blocks out of a lane at {}",
+                            "sweep: {} took {n} blocks out of a lane at {}",
                             dx.name, r.at
                         ));
                         // the lane is free now: no fault of the stroke
@@ -1060,7 +1071,7 @@ impl Sweep {
         }
     }
 
-    /// The crew's own temporary blocks in the way of stroke `i` before and beside the body at `at`, taken away. How many.
+    /// The crew's own temporary blocks and wrong ones in the way of stroke `i` before and beside the body at `at`, taken away. How many.
     async fn free_lane(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, i: usize, at: i32) -> usize {
         let Some(hold) = lk(&self.st).hold.clone() else {
             return 0;
@@ -1076,7 +1087,15 @@ impl Sweep {
                     Axis::Z => [o[0] + s.feet[1], o[1] + y, o[2] + p],
                 };
                 let b = block_at(&dx.io.bot(), c[0], c[1], c[2]);
-                if b.is_some_and(|b| hold.loose_temp((c[0], c[1], c[2]), &b.name))
+                // a wrong block in a cell of the build that the body runs through (a click that went out with the stack before)
+                let wrong = |b: &str| {
+                    let job = dx.crew.job();
+                    let w = job.f.t.at(c[0], c[1], c[2]).map(|w| S::bare(&w.name));
+                    hold.open_cell((c[0], c[1], c[2]))
+                        && !S::is_air(S::bare(b))
+                        && w.is_some_and(|w| w != S::bare(b))
+                };
+                if b.is_some_and(|b| hold.loose_temp((c[0], c[1], c[2]), &b.name) || wrong(&b.name))
                     && mv.dig(c, DigTool::Auto).await
                 {
                     n += 1;
@@ -1434,14 +1453,19 @@ mod tests {
             offset: None,
         };
         let t = Target::new(&bp, [10, 64, 20]).expect("target");
-        let mut p = text::read(
+        let p = text::read(
             "AIPSWEEP 1\nsize 6 4 2\nbots 1\ntemp dirt\nstroke 1 0 0 X 1 0 5 1 1 0 1 ground 2 2 2 0\nitems sticky_piston observer\n\
 state sticky_piston facing=up\nstate observer facing=south\nclick 0 1 0 0 0 0 1 0.5 0 0.5 0 0 0 e\nclick 0 1 2 0 1 1 1 0.5 0 0.5 0 0 0 e\nend\n",
         )
         .expect("plan");
-        pulled_last(&t, &mut p.strokes[0]);
-        let l: Vec<i16> = p.strokes[0].clicks.iter().map(|k| k.lead).collect();
-        assert_eq!(l, [1, -2]);
+        let leads = |floor: (Axis, i32, i32)| -> Vec<i16> {
+            let mut s = p.strokes[0].clone();
+            pulled_last(&t, &mut s, &HashSet::from([floor]));
+            s.clicks.iter().map(|k| k.lead).collect()
+        };
+        assert_eq!(leads((Axis::X, 0, 1)), [1, -2]);
+        // it is the floor of a lane: in time, or the body stands still before it
+        assert_eq!(leads((Axis::X, 2, 0)), [1, 1]);
     }
 
     #[test]

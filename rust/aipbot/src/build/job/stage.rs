@@ -140,6 +140,16 @@ impl BuildJob {
                 bot.seen(c.0, c.1, c.2)
                     .map(|s| S::bare(&s.name).to_string())
             });
+            // a composter's level is nothing a click of placing gives: dug and placed again it is the same, and what stands on it falls
+            let t = self.t.clone();
+            sv.tasks.retain(|tk| {
+                !(tk.wrong
+                    && t.at(tk.x, tk.y, tk.z)
+                        .is_some_and(|w| S::bare(&w.name) == "composter")
+                    && bot
+                        .seen(tk.x, tk.y, tk.z)
+                        .is_some_and(|s| S::bare(&s.name) == "composter"))
+            });
         }
         let mut tasks: OrdMap<String, TaskRef> = OrdMap::new();
         for tk in std::mem::take(&mut sv.tasks) {

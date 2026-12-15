@@ -142,6 +142,7 @@ pub struct Board {
     /// per stroke: the body's position along the axis (blueprint), never going back
     pos: Vec<AtomicI32>,
     done: Vec<AtomicBool>,
+    redone: Vec<AtomicBool>,
     /// per stroke: how many bodies run on its lane (itself not counted)
     beside: Vec<AtomicU32>,
     /// per stroke: ticks its last runner took to its start
@@ -187,6 +188,7 @@ impl Board {
             stats: Stats::default(),
             pos: (0..n).map(|_| AtomicI32::new(NOT_STARTED)).collect(),
             done: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            redone: (0..n).map(|_| AtomicBool::new(false)).collect(),
             beside: (0..n).map(|_| AtomicU32::new(0)).collect(),
             way: (0..n).map(|_| AtomicU64::new(0)).collect(),
             after,
@@ -257,6 +259,10 @@ impl Board {
                 })
             })
             .min()
+    }
+    /// May stroke `i` be run a second time for the cells it missed? Once.
+    pub(crate) fn again(&self, i: usize) -> bool {
+        !self.redone[i].swap(true, SeqCst)
     }
     /// Does a lane run over this cell?
     pub(crate) fn is_floor(&self, c: [i32; 3]) -> bool {

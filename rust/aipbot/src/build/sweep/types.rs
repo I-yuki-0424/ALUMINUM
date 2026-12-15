@@ -4,7 +4,7 @@
 use crate::build::state::St;
 
 /// The axis a stroke runs along.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Axis {
     X,
     Z,
