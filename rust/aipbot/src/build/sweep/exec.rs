@@ -439,6 +439,7 @@ impl Run {
             self.next += 1;
         }
         self.answers(bot);
+        bot.settle_held(false);
         self.refill(bot);
         let (batch, missing) = self.pick(bot);
         if let Some(m) = missing {
@@ -541,6 +542,7 @@ impl Run {
 
     fn release(&mut self, bot: &mut Bot) {
         self.rush.finish(bot);
+        bot.settle_held(true);
         for k in KEYS {
             bot.set_control(k, false);
         }
@@ -742,8 +744,9 @@ impl Run {
         for (i, at) in std::mem::take(&mut self.waiting) {
             let c = self.t.cells[i as usize].clone();
             let ([x, y, z], want, slot) = (c.u.cell, c.want, usize::from(c.u.slot));
-            let state = match bot.act.overlay.get(x, y, z) {
-                Some(_) => None,
+            let state = match bot.act.overlay.held(x, y, z) {
+                Some((s, true)) => Some(s),
+                Some((_, false)) => None,
                 None => bot
                     .session
                     .world()

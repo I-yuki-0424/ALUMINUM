@@ -1091,9 +1091,12 @@ impl Sweep {
                 let wrong = |b: &str| {
                     let job = dx.crew.job();
                     let w = job.f.t.at(c[0], c[1], c[2]).map(|w| S::bare(&w.name));
-                    hold.open_cell((c[0], c[1], c[2]))
-                        && !S::is_air(S::bare(b))
-                        && w.is_some_and(|w| w != S::bare(b))
+                    // where the blueprint wants nothing it is a click that went one cell too far: the site was clear
+                    !S::is_air(S::bare(b))
+                        && (hold.open_cell((c[0], c[1], c[2]))
+                            && w.as_deref().is_some_and(|w| w != S::bare(b))
+                            || w.as_deref().is_none_or(S::is_air)
+                                && !hold.temps.contains(&(c[0], c[1], c[2])))
                 };
                 if b.is_some_and(|b| hold.loose_temp((c[0], c[1], c[2]), &b.name) || wrong(&b.name))
                     && mv.dig(c, DigTool::Auto).await

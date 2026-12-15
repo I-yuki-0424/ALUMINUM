@@ -207,7 +207,7 @@ impl Act {
 
     /// A server update of `cell` on this bot's connection: its prediction there is gone; mineflayer's `blockUpdate:<pos>` reaches the dig.
     fn server_cell(&mut self, cell: [i32; 3], state: u32) {
-        self.overlay.server_cell(cell);
+        self.overlay.answer(cell, state);
         if let Some(d) = self.digger.block_update(cell, state, self.at.wall) {
             self.notes.push(Note::Dig(d, cell));
         }
@@ -657,6 +657,20 @@ impl Bot {
                 sequence: *seq,
             }));
         self.act.predict(u.cell, u.state);
+        self.act.overlay.predict_held(u.cell, u.state);
+    }
+    /// The cells of a lane run the server has answered for are read from the shared store again as soon as it shows the same (`all`: the run
+    /// is over, all of them).
+    pub fn settle_held(&mut self, all: bool) {
+        for (c, s) in self.act.overlay.answered() {
+            let now = self
+                .session
+                .world()
+                .and_then(|w| w.snapshot_for(self.session.bot).state(c[0], c[1], c[2]));
+            if all || now == Some(s) {
+                self.act.overlay.server_cell(c);
+            }
+        }
     }
     pub fn attack(&mut self, entity: i32) {
         self.out.push(inputs::use_entity(&self.act.body, entity, 1));
