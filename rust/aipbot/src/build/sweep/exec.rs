@@ -276,7 +276,7 @@ fn stack_of(bot: &Bot, item: &str, not: std::ops::Range<i64>) -> Option<(i64, i3
         .filter(|s| !not.contains(s))
         .filter_map(|s| {
             let i = bot.inv.inventory.slot(s)?;
-            (&*i.name == item).then_some((s, i32::try_from(i.count).unwrap_or(0)))
+            (&*i.name == item).then_some((s, i.count))
         })
         .max_by_key(|&(s, n)| (n, -s))
 }
@@ -292,7 +292,7 @@ fn in_slot(bot: &Bot, slot: usize, item: &str) -> i32 {
         .inventory
         .slot(36 + slot as i64)
         .filter(|i| &*i.name == item)
-        .map_or(0, |i| i32::try_from(i.count).unwrap_or(0))
+        .map_or(0, |i| i.count)
 }
 
 /// The hotbar in the order of the stroke's items: one number-key swap per slot that holds something else.
@@ -846,7 +846,8 @@ impl Run {
         self.crowded = false;
         self.hold = None;
         // the look for the next tick: the oldest click that only waits for its yaw, else the next one that comes into reach
-        let (mut turn, mut soon): (Option<(f32, f32)>, Option<(f32, f32)>) = (None, None);
+        let mut turn: Option<(f32, f32)> = None;
+        let mut soon: Option<(f32, f32)> = None;
         'due: for i in std::mem::take(&mut self.pending) {
             let c = self.t.cells[i as usize].clone();
             let [x, y, z] = c.u.cell;

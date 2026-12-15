@@ -145,6 +145,8 @@ pub struct Board {
     redone: Vec<AtomicBool>,
     /// per stroke: how many bodies run on its lane (itself not counted)
     beside: Vec<AtomicU32>,
+    /// per stroke: is it handed out?
+    taken: Vec<AtomicBool>,
     /// per stroke: ticks its last runner took to its start
     way: Vec<AtomicU64>,
     /// per stroke its `After` rules: (index, gap); an unknown stroke counts as finished
@@ -190,6 +192,7 @@ impl Board {
             done: (0..n).map(|_| AtomicBool::new(false)).collect(),
             redone: (0..n).map(|_| AtomicBool::new(false)).collect(),
             beside: (0..n).map(|_| AtomicU32::new(0)).collect(),
+            taken: (0..n).map(|_| AtomicBool::new(false)).collect(),
             way: (0..n).map(|_| AtomicU64::new(0)).collect(),
             after,
             floors: plan
@@ -251,12 +254,10 @@ impl Board {
         self.after[i]
             .iter()
             .filter(|(o, _)| !self.done[*o].load(SeqCst))
-            .filter_map(|&(o, gap)| {
-                // against the other's direction: its start was behind the other already, and so is all that follows
-                (self.plan.strokes[o].dir == s.dir).then(|| {
-                    self.at(o)
-                        .map_or(-1, |p| (p - s.from) * d - i32::from(gap.unwrap_or(0)))
-                })
+            .filter(|&&(o, _gap)| self.plan.strokes[o].dir == s.dir)
+            .map(|&(o, gap)| {
+                self.at(o)
+                    .map_or(-1, |p| (p - s.from) * d - i32::from(gap.unwrap_or(0)))
             })
             .min()
     }
@@ -313,7 +314,8 @@ impl Board {
             return Take::Run { i, from: h.from[i] };
         }
         let last = h.last.get(name).copied();
-        let mut best: Option<((bool, bool, u16, bool, f64, u32), usize)> = None;
+        type Key = (bool, bool, u16, bool, f64, u32);
+        let mut best: Option<(Key, usize)> = None;
         let waits = self.gone_below(&h);
         for (i, s) in self.plan.strokes.iter().enumerate() {
             if h.hold[i] != Hold::Open || h.parked[i] || !self.ready(&h, i) {
@@ -391,6 +393,7 @@ impl Board {
                 0
             };
             self.beside[i].store(n as u32, SeqCst);
+            self.taken[i].store(on(i), SeqCst);
         }
     }
 
@@ -480,6 +483,10 @@ impl Board {
     /// Stroke `i` is not handed out (`on`), or is again.
     pub fn park(&self, i: usize, on: bool) {
         self.lock().parked[i] = on;
+    }
+    /// Is stroke `i` handed out to a bot? No lock.
+    pub fn is_taken(&self, i: usize) -> bool {
+        self.taken[i].load(SeqCst)
     }
     /// Is stroke `i` finished (or given up)? No lock.
     pub fn is_done(&self, i: usize) -> bool {

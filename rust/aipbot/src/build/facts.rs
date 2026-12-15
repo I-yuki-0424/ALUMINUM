@@ -549,7 +549,11 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
             .depot
             .iter()
             .any(|d| d.x + d.fx == x && d.y + d.fy == y && d.z + d.fz == z)
-            || self.job.hold.as_ref().is_some_and(|h| h.keeps((x, y, z)))
+            || self
+                .job
+                .hold
+                .as_ref()
+                .is_some_and(|h| h.keeps_from(self.bot.name, (x, y, z)))
             || self
                 .job
                 .sites

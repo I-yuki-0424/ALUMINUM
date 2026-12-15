@@ -13,7 +13,7 @@ use crate::build::drive::work::{dbot, pool_names};
 use crate::build::drive::{lk, progress_now, stat_add, stat_set, Crew, Dx};
 use crate::build::job::{JobBot, PIT_ROUNDS};
 use crate::build::ledger::{Cell, TempLedger};
-use crate::build::mover::{block_at, DigTool, Mover};
+use crate::build::mover::{block_at, DigTool, GoalCx, GotoOpts, Mover};
 use crate::build::state as S;
 use crate::build::supply;
 use crate::build::target::Target;
@@ -23,7 +23,7 @@ use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// The owner of the plan's temporary blocks in the job's ledger (no bot's name: a `*` is not allowed in one).
 const OWNER: &str = "*sweep";
@@ -71,6 +71,17 @@ pub struct Hold {
     lanes: HashMap<(bool, i32, i32), Vec<u32>>,
     temps: HashSet<Cell>,
     temp: String,
+    /// bots on the way to the start of their stroke, and what their climbing blocks may stand in ([`Climb`])
+    climbs: RwLock<Vec<(String, Climb)>>,
+}
+
+/// Where a bot that has a stroke to run may put the blocks it climbs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Climb {
+    /// in lanes nobody runs on
+    Lanes,
+    /// in cells of strokes nobody runs, too: there is no other way to the start
+    Cells,
 }
 
 /// A stroke's clicked cells (blueprint).
@@ -110,6 +121,7 @@ impl Hold {
             temps: board.plan.temps.iter().map(|c| w(*c)).collect(),
             temp: S::bare(&board.plan.temp_block).to_string(),
             mode: AtomicU8::new(CLEARING),
+            climbs: RwLock::default(),
             board,
             cells,
             lanes,
@@ -126,6 +138,9 @@ impl Hold {
     }
     /// Is the cell on the lane of an unfinished stroke, `lo`..=`hi` over its feet?
     fn open_lane(&self, c: Cell, lo: i32, hi: i32) -> bool {
+        self.lane(c, lo, hi, &|i| !self.board.is_done(i))
+    }
+    fn lane(&self, c: Cell, lo: i32, hi: i32, is: &dyn Fn(usize) -> bool) -> bool {
         let o = self.board.off;
         (lo..=hi).any(|d| {
             [(true, c.2, c.0 - o[0]), (false, c.0, c.2 - o[2])]
@@ -134,8 +149,7 @@ impl Hold {
                     self.lanes.get(&(x, c.1 - d, cross)).is_some_and(|v| {
                         v.iter().any(|&i| {
                             let s = &self.board.plan.strokes[i as usize];
-                            !self.board.is_done(i as usize)
-                                && (s.from.min(s.to)..=s.from.max(s.to)).contains(&along)
+                            is(i as usize) && (s.from.min(s.to)..=s.from.max(s.to)).contains(&along)
                         })
                     })
                 })
@@ -147,6 +161,32 @@ impl Hold {
             // the plan's access columns are the bots' to set
             && !self.temps.contains(&c)
             && (self.open_cell(c) || self.open_lane(c, -1, 2))
+    }
+    /// [`Hold::keeps`] for the climbing blocks of one bot: the start of a stroke is often in the middle of lanes and cells of later ones. What
+    /// is left there is dug by the bot that runs them ([`Sweep::clear_start`], [`Sweep::free_lane`]).
+    pub fn keeps_from(&self, bot: &str, c: Cell) -> bool {
+        let climb = {
+            let v = self.climbs.read().unwrap_or_else(|e| e.into_inner());
+            v.iter().find(|e| e.0 == bot).map(|e| e.1)
+        };
+        let Some(climb) = climb else {
+            return self.keeps(c);
+        };
+        if self.mode.load(SeqCst) != STROKES || self.temps.contains(&c) {
+            return false;
+        }
+        let cells = self.cells.get(&c).is_some_and(|v| {
+            v.iter().any(|&i| {
+                !self.board.is_done(i as usize)
+                    && (climb == Climb::Lanes || self.board.is_taken(i as usize))
+            })
+        });
+        cells || self.lane(c, -1, 2, &|i| self.board.is_taken(i))
+    }
+    fn climb(&self, bot: &str, how: Option<Climb>) {
+        let mut v = self.climbs.write().unwrap_or_else(|e| e.into_inner());
+        v.retain(|e| e.0 != bot);
+        v.extend(how.map(|h| (bot.to_string(), h)));
     }
     /// Is it a temporary block that is not the plan's?
     pub fn loose_temp(&self, c: Cell, name: &str) -> bool {
@@ -1003,7 +1043,36 @@ impl Sweep {
                     return true;
                 }
                 let t1 = dx.now();
-                let mut r = run_stroke(mv, &board, i, from, &dx.cancel.c).await;
+                let hold = lk(&self.st).hold.clone();
+                let cleared = self.clear_start(dx, mv, i, from).await;
+                if cleared > 0 {
+                    dx.say(&format!(
+                        "sweep: {} took {cleared} blocks from the start of a lane at {from}",
+                        dx.name
+                    ));
+                }
+                let mut r = Ran {
+                    stop: Stop::Cancelled,
+                    at: from,
+                    left: Vec::new(),
+                };
+                for how in [Climb::Lanes, Climb::Cells] {
+                    if let Some(h) = &hold {
+                        h.climb(&dx.name, Some(how));
+                    }
+                    let _off = Climbing(hold.as_deref(), &dx.name);
+                    r = run_stroke(mv, &board, i, from, &dx.cancel.c).await;
+                    if !matches!(&r.stop, Stop::NoWay(w) if w.contains("no plan")) {
+                        break;
+                    }
+                }
+                if let (Stop::NoWay(_), Some(h)) = (&r.stop, &hold) {
+                    dx.say(&format!(
+                        "sweep: {}: {}",
+                        dx.name,
+                        around(h, &dx.io.bot(), i, from)
+                    ));
+                }
                 if matches!(r.stop, Stop::Blocked(_)) {
                     let n = self.free_lane(dx, mv, i, r.at).await;
                     if n > 0 {
@@ -1071,6 +1140,82 @@ impl Sweep {
         }
     }
 
+    /// The blocks others climbed on that stand in the first cells of stroke `i` from `from` and in its lane there, taken away. How many.
+    async fn clear_start(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, i: usize, from: i32) -> usize {
+        const STEPS: i32 = 8;
+        let Some(hold) = lk(&self.st).hold.clone() else {
+            return 0;
+        };
+        let s = &hold.board.plan.strokes[i];
+        let o = hold.board.off;
+        let dir = i32::from(s.dir);
+        let near = |p: i32| (0..STEPS).contains(&((p - from) * dir));
+        let along = |c: [i32; 3]| if s.axis == Axis::X { c[0] } else { c[2] };
+        let mut cells: Vec<[i32; 3]> = cells_of(s)
+            .map(|(c, _)| c)
+            .filter(|c| near(along(*c)))
+            .collect();
+        for k in 0..STEPS {
+            let p = from + k * dir;
+            if !(s.from.min(s.to)..=s.from.max(s.to)).contains(&p) {
+                break;
+            }
+            for dy in 0..3 {
+                let (y, c) = (s.feet[0] + dy, s.feet[1]);
+                cells.push(match s.axis {
+                    Axis::X => [p, y, c],
+                    Axis::Z => [c, y, p],
+                });
+            }
+        }
+        cells.sort_unstable_by_key(|c| (std::cmp::Reverse(c[1]), c[0], c[2]));
+        cells.dedup();
+        let mut n = 0;
+        for c in cells {
+            let c = [c[0] + o[0], c[1] + o[1], c[2] + o[2]];
+            let loose = |dx: &Dx| {
+                let want = dx
+                    .crew
+                    .job()
+                    .f
+                    .t
+                    .at(c[0], c[1], c[2])
+                    .map(|w| S::bare(&w.name).to_string());
+                block_at(&dx.io.bot(), c[0], c[1], c[2]).is_some_and(|b| {
+                    hold.loose_temp((c[0], c[1], c[2]), &b.name)
+                        && want.as_deref() != Some(S::bare(&b.name))
+                })
+            };
+            if dx.is(&dx.cancel) || !loose(dx) {
+                continue;
+            }
+            let reach = move |x: i32, y: i32, z: i32| {
+                let d = [x - c[0], y - c[1], z - c[2]];
+                let eye = [0, 1, 2].map(|a| f64::from(d[a]) + if a == 1 { 1.12 } else { 0.0 });
+                eye.iter().map(|v| v * v).sum::<f64>() <= 14.0
+                    // not on it, not in it
+                    && !(d[0] == 0 && d[2] == 0 && (-1..=1).contains(&d[1]))
+            };
+            let mut g = Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| reach(x, y, z));
+            let r = mv
+                .goto(
+                    c,
+                    GotoOpts {
+                        goal: Some(&mut *g),
+                        cancel: dx.cancel.c.clone(),
+                        tries: 1,
+                        max_nodes: 10000.0,
+                        ..GotoOpts::default()
+                    },
+                )
+                .await;
+            if r.ok && loose(dx) && mv.dig(c, DigTool::Auto).await {
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// The crew's own temporary blocks and wrong ones in the way of stroke `i` before and beside the body at `at`, taken away. How many.
     async fn free_lane(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, i: usize, at: i32) -> usize {
         let Some(hold) = lk(&self.st).hold.clone() else {
@@ -1094,9 +1239,8 @@ impl Sweep {
                     // where the blueprint wants nothing it is a click that went one cell too far: the site was clear
                     !S::is_air(S::bare(b))
                         && (hold.open_cell((c[0], c[1], c[2]))
-                            && w.as_deref().is_some_and(|w| w != S::bare(b))
-                            || w.as_deref().is_none_or(S::is_air)
-                                && !hold.temps.contains(&(c[0], c[1], c[2])))
+                            && w.is_some_and(|w| w != S::bare(b))
+                            || w.is_none_or(S::is_air) && !hold.temps.contains(&(c[0], c[1], c[2])))
                 };
                 if b.is_some_and(|b| hold.loose_temp((c[0], c[1], c[2]), &b.name) || wrong(&b.name))
                     && mv.dig(c, DigTool::Auto).await
@@ -1353,6 +1497,52 @@ impl Sweep {
             job.time.set(k.to_string(), ms.max(0.0));
         }
     }
+}
+
+/// A bot on its way to a stroke: its leave to climb ends with the run.
+struct Climbing<'a>(Option<&'a Hold>, &'a str);
+impl Drop for Climbing<'_> {
+    fn drop(&mut self) {
+        if let Some(h) = self.0 {
+            h.climb(self.1, None);
+        }
+    }
+}
+
+/// What stands around the start of stroke `i` (for the log when no way leads there): per cell of its first three steps from one behind, the
+/// floor level of the lane and one cell to each side: the block, `c` a cell of an open stroke, `C` of one being run, `l` / `L` the same for lanes.
+fn around(h: &Hold, bot: &crate::bot::Bot, i: usize, from: i32) -> String {
+    let s = &h.board.plan.strokes[i];
+    let o = h.board.off;
+    let mut out = format!("around the start ({:?}):", s.floor);
+    for k in -2..2 {
+        for dc in -1..2 {
+            let (p, y, c) = (from + k * i32::from(s.dir), s.feet[0] - 1, s.feet[1] + dc);
+            let w = match s.axis {
+                Axis::X => (o[0] + p, o[1] + y, o[2] + c),
+                Axis::Z => (o[0] + c, o[1] + y, o[2] + p),
+            };
+            let cells = h.cells.get(&w).map_or(&[][..], |v| v);
+            out += &format!(
+                " {}{}{}{}{}",
+                block_at(bot, w.0, w.1, w.2).map_or("?".into(), |b| S::bare(&b.name).to_string()),
+                if h.open_cell(w) { ":c" } else { "" },
+                if cells.iter().any(|&i| h.board.is_taken(i as usize)) {
+                    ":C"
+                } else {
+                    ""
+                },
+                if h.open_lane(w, -1, 2) { ":l" } else { "" },
+                if h.lane(w, -1, 2, &|i| h.board.is_taken(i)) {
+                    ":L"
+                } else {
+                    ""
+                },
+            );
+        }
+        out.push(';');
+    }
+    out
 }
 
 fn get(c: &kit::Short, it: &str) -> f64 {
