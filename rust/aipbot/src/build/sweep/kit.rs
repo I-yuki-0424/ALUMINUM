@@ -263,8 +263,6 @@ pub struct Stock {
     pub chests: Vec<Chest>,
     /// lent boxes out of their chest: who has one, what it holds
     loans: Vec<(String, Counts)>,
-    /// what is in the closed boxes the bots carry with them
-    along: HashMap<String, Counts>,
     /// where each bot opens its lent box just now
     aside: HashMap<String, [i32; 3]>,
 }
@@ -286,7 +284,6 @@ impl Stock {
                 })
                 .collect(),
             loans: Vec::new(),
-            along: HashMap::new(),
             aside: HashMap::new(),
         }
     }
@@ -634,7 +631,6 @@ impl Stock {
         let mut all = self.chests.iter().flat_map(|c| c.slots.values());
         all.any(|s| s.name == name || get(&s.holds, name) > 0.0)
             || self.loans.iter().any(|l| get(&l.1, name) > 0.0)
-            || self.along.values().any(|l| get(l, name) > 0.0)
     }
     /// Whether another bot has a box on loan that holds something of `miss` (it comes back in a moment).
     fn lent_out(&self, me: &str, miss: &Counts) -> bool {
@@ -757,17 +753,6 @@ impl Drop for Boxes {
     fn drop(&mut self) {
         lk(&self.stock).release(&self.me);
     }
-}
-
-/// What the boxes of the pack hold.
-fn in_boxes(pack: &[Stack]) -> Counts {
-    let mut o = Counts::new();
-    for i in pack.iter().filter(|i| full_box(i)) {
-        for (k, n) in &i.holds {
-            bump(&mut o, k, *n);
-        }
-    }
-    o
 }
 
 fn count_boxes(h: &Hands) -> usize {
@@ -1420,7 +1405,15 @@ impl Boxes {
     async fn carry(&mut self, b: &mut Body<'_>, packed: &Counts, loose_too: &Counts) {
         let mut not = HashSet::new();
         for _ in 0..3 {
-            let inside = in_boxes(&b.hands.pack());
+            let inside = {
+                let mut o = Counts::new();
+                for i in b.hands.pack().iter().filter(|i| full_box(i)) {
+                    for (k, n) in &i.holds {
+                        bump(&mut o, k, *n);
+                    }
+                }
+                o
+            };
             let miss = missing(packed, &inside);
             let free = supply::free_slots(&b.hands.pack()) as usize;
             let picks = lk(&self.stock).boxes_of(&self.me, &miss, free, &not);
@@ -1443,45 +1436,6 @@ impl Boxes {
                 }
             }
             lk(&self.stock).release(&self.me);
-        }
-    }
-
-    /// Boxes of the shelf with what of `packed` is in no box of the pack: broken and carried along, the fullest first.
-    async fn lift(&mut self, b: &mut Body<'_>, packed: &Counts, s: &Shelf) {
-        for _ in 0..8 {
-            let miss = missing(packed, &in_boxes(&b.hands.pack()));
-            if miss.is_empty() || (b.cancel)() || supply::free_slots(&b.hands.pack()) < 1.0 {
-                return;
-            }
-            let best = {
-                let mut d = s.depot.lock().unwrap_or_else(|e| e.into_inner());
-                let mut best: Option<(f64, usize, [i32; 3])> = None;
-                for (i, c) in d.iter().enumerate() {
-                    let q = c.lock().unwrap_or_else(|e| e.into_inner());
-                    let n: f64 = q
-                        .holds
-                        .as_ref()
-                        .map_or(0.0, |l| miss.iter().map(|(k, n)| get(l, k).min(*n)).sum());
-                    if n > 0.0 && best.is_none_or(|x| n > x.0) {
-                        best = Some((n, i, q.cell()));
-                    }
-                }
-                // (off the shelf at once: nobody else walks to it)
-                best.map(|x| (d.remove(x.1), x.2))
-            };
-            let Some((c, at)) = best else { return };
-            let r = match go(b, at).await {
-                Ok(()) => take_up(b, at).await,
-                e => e,
-            };
-            if let Err(e) = r {
-                (b.log)(&format!("[kit] {}: a box to take along: {e}", self.me));
-                if b.hands.block_at(at).is_some_and(|(n, _)| is_shulker(&n)) {
-                    let mut d = s.depot.lock().unwrap_or_else(|e| e.into_inner());
-                    d.push(c);
-                }
-                return;
-            }
         }
     }
 
@@ -1620,12 +1574,16 @@ impl Source for Boxes {
                     let mine = mine.iter().filter(|i| own(&i.name, b.temp.as_deref()));
                     let room = 36.0 - (mine.count() + SPARE) as f64;
                     let (want, packed) = split(&want, room, &size);
-                    let mut r = self.shelf_trip(b, &want, &s).await;
+                    let r = self.shelf_trip(b, &want, &s).await;
                     if !packed.is_empty() && !(b.cancel)() {
                         self.carry(b, &packed, &want).await;
-                        // no closed box of a kind left in the chests: the one that stands open on the shelf goes along, else more of it loose
-                        self.lift(b, &packed, &s).await;
-                        let inside = in_boxes(&b.hands.pack());
+                        // no closed box of a kind left in the chests (it stands open on the shelf): more of it loose
+                        let mut inside = Counts::new();
+                        for i in b.hands.pack().iter().filter(|i| full_box(i)) {
+                            for (k, n) in &i.holds {
+                                bump(&mut inside, k, *n);
+                            }
+                        }
                         let miss = missing(&packed, &inside);
                         if !miss.is_empty() && !(b.cancel)() {
                             let mut more = want.clone();
@@ -1633,18 +1591,17 @@ impl Source for Boxes {
                                 bump(&mut more, k, *n);
                             }
                             self.keep = true;
-                            r = self.shelf_trip(b, &more, &s).await;
+                            let r = self.shelf_trip(b, &more, &s).await;
                             self.keep = false;
+                            lk(&self.stock).release(&self.me);
+                            return r;
                         }
                     }
                     r
                 }
                 None => self.trip(b, &want).await,
             };
-            let mut k = lk(&self.stock);
-            k.release(&self.me);
-            k.along.insert(self.me.clone(), in_boxes(&b.hands.pack()));
-            drop(k);
+            lk(&self.stock).release(&self.me);
             r
         })
     }
