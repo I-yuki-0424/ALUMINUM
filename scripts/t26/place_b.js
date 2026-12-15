@@ -24,7 +24,7 @@ function cottage() {
 
 (async () => {
     const rep = T.reporter('place_b');
-    const { S, svc, seed } = await T.open([name]);
+    const { S, svc, seed, watch: V } = await T.open([name], {}, 'peaceful', { subject: 'work', test: 'place_b' });
     const deaths = T.countDeaths(svc, [name], S), moves = T.countMoves(svc);
     const p0 = await T.posOf(S, name);
     await T.onSurface(S, name, Math.floor(p0.x), Math.floor(p0.z));
@@ -52,6 +52,7 @@ function cottage() {
     for (const [b, n] of Object.entries(need)) for (let k = n; k > 0; k -= 64) await S.must(`give ${name} minecraft:${b} ${Math.min(64, k)}`);
     await T.clock.sleep(2500);
     await T.say(S, `place_b: ${name} builds a 7x7 cottage at ${o.x} ${o.y} ${o.z} (${cells.length} blocks)`);
+    await V.start({ bots: { [name]: { at: { x: o.x - 1.5, y: o.y, z: o.z + 3.5 }, kit: T.validity.kitList([...T.kitOf().map(([k, n]) => `${k} ${n}`), ...Object.entries(need).map(([k, n]) => `${k} ${n}`)]) } } });
     const t0 = Date.now(); let state = 'control';
     if (!T.CONTROL) {
         const job = await svc._buildFrom(bp.fromCells(cells), o, { name: 'cottage', bots: [name], start: true }, null, { dim: 'overworld' });
@@ -67,6 +68,7 @@ function cottage() {
         if (state === 'control') state = 'timeout';
         if (state === 'died' || state === 'stalled') { console.log(`[early] place_b ${name}: ${state}: the job is paused`); if (svc.pauseJob) try { await svc.pauseJob(job.id); } catch (_) { /* best effort */ } }
     }
+    await V.end();
     await T.clock.sleep(2000);
     const ok = await match();
     let wrong = [];

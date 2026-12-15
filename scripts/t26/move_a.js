@@ -9,7 +9,7 @@ const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIR
 
 (async () => {
     const rep = T.reporter(process.env.REPORT || 'move_a');   // REPORT: the result's name (the CI's move_n)
-    const { S, svc, seed } = await T.open(names, {}, 'normal');
+    const { S, svc, seed, watch: V } = await T.open(names, {}, 'normal', { subject: 'survival', test: 'move_a' });          // (mobs and the night are the subject: a death is the result, validity.js)
     if (process.env.START_TIME) await S.must(`time set ${Number(process.env.START_TIME)}`);
     const deaths = T.countDeaths(svc, names, S), moves = T.countMoves(svc);
     const p0 = await T.posOf(S, names[0]), sp = { x: Math.floor(p0.x), z: Math.floor(p0.z) };
@@ -21,6 +21,7 @@ const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIR
     // READS_CROSSCHECK=1 (JS runtime): the listener of the old code runs beside it and the two sets are compared at each trial's end.
     const TB0 = require('../../src/work/bot/tempblocks'), kinds = new Set(TB0.only()), watch = kinds.size ? T.watchTemps(svc, names, kinds, { listener: process.env.READS_CROSSCHECK === '1' }) : null, placed = watch ? watch.placed : new Set();
     await T.say(S, `move_a: 4 bots, ${DIST} blocks E/W/S/N of ${sp.x} ${sp.z}`);
+    await V.start({ bots: Object.fromEntries(names.map((n) => [n, { at: { x: sp.x, z: sp.z }, tol: 12, kit: T.kitOf() }])) });
     const runs = DIRS.map(([d, dx, dz], i) => (async () => {
         const n = names[i], t = { x: sp.x + dx * DIST, z: sp.z + dz * DIST };
         const r = await T.command(svc, n, 'journey', t, LIMIT_MIN, { deaths, stall: true });   // a death fails the trial: it ends it (T.EARLY)
@@ -35,6 +36,7 @@ const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIR
         rep.trial(n, off !== null && off <= 4 && deaths[n] === 0 && !moves[n], { tempScanLeft: tempScan.cells.length, wildTempKinds: wild.length, tempScanCells: tempScan.cells.slice(0, 20), tempsRegistered, dir: d, target: t, at: p && [p.x, p.y, p.z].map(Math.round), off, deaths: deaths[n], serverMoves: moves[n] || 0, sec: r.sec, timeout: r.timeout, early: r.early, said: r.result });
     })());
     await Promise.all(runs);
+    await V.end();
     if (watch) await watch.stop();
     const k = rep.write({ seed, spawn: sp, dist: DIST });
     await svc.stop(); process.exit(k === names.length ? 0 : 1);

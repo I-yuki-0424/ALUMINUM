@@ -1,6 +1,13 @@
 # MS bench: builder throughput on the owner's main storage, on the Rust server (TASK-20261212-097, 2026-12-12)
 
 `scripts/sim/msbench.sh` runs `build_t.js` on a superflat world of the Rust server with the owner's 369 x 57 x 369 main storage blueprint and prints ONE line: blocks placed per bot-minute of game time.
+**Since TASK-20261215-100 (2026-12-15, CLAUDE.md "Measurement validity")** `rate` and `steady` count cells the SERVER confirms (right at the end minus right at the start) and only a valid run has them
+(`valid=no`: `rate=none why=<reason>`, exit 5); `JUDGE` is on by default (`cells`); every rate below without `right_server=` is the **builder's own count**. `BENCH_MODE=place` measures without the
+material supply (it passes `BUILD_KIT=given`, which the host does not read yet) and is never compared with `supply`. Region `A1` (one arm, not in the default set) stands for the repetition.
+First line of the new kind (R1, 4 bots, 8 game minutes, VPS, judge under 1 s):
+`MSBENCH bots=4 game_min=8.0 placed=397 rate=12.75 steady=15.66 startup_s=96 state=done right_server=506 wrong_server=2612 right_start=98 judged_share=1.000 valid=yes mode=supply`
+(98 cells count as right before the first block: flowing water and piston heads, for which the judge accepts air; the rate takes them off).
+
 Every builder change from now on is judged by that number (target 25; the last real run, 12 bots, 211 minutes: 0.66).
 
 ## What it measures
@@ -183,8 +190,8 @@ BUILD_PLAN=line scripts/sim/msbench-set.sh new-<sha>                       # ext
 scripts/sim/msbench-set.sh --compare old-9a6f6b7d new-<sha>                # rate / steady / startup / temps per block of both, B/A ratios, geometric means per crew size
 ```
 
-TSV columns: region, bots, rate (placed per bot-minute of game time), steady (after the first placement), startup_s (game seconds to the first placement), temps_per_block, placed, right / wrong / judged
-(only with `JUDGE=1`: build_t's cell-by-cell judge, columns empty otherwise), trip_s, idle_s, walk_s, climb_s, place_s (bot-seconds), wall_s, speed, game_min, state, exit.
+TSV columns: region, bots, rate (cells the server confirms per bot-minute of game time; `none` = invalid run), steady (after the first placement), startup_s (game seconds to the first placement), temps_per_block, placed, right / wrong / judged
+(the server's, of the blueprint's non-air cells; empty with `JUDGE=0`), trip_s, idle_s, walk_s, climb_s, place_s (bot-seconds), wall_s, speed, game_min, state, exit, valid, why, mode. `--compare` refuses (exit 3) invalid runs, runs without a verdict and two modes.
 
 The rail-dense alternative `40,1,96,95,21,147` (950 rails: 671 powered, 279 activator, 850 side by side, 56 ascending, no curve or corner; 3 601 blocks) is not in the set: R3 is the box that has activators, ascending rails,
 the 48 curves and parallel tracks together (axis changes elsewhere sit in the power-only top network at y = 51). The scan that found the boxes was a coarse prefix-sum search (4-cell tiles, about ten fixed y bands), not an exhaustive one.

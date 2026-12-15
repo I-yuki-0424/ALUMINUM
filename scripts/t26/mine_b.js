@@ -1,6 +1,6 @@
 'use strict';
 // T26 test MINE B (owner 2026-11-14): 1 bot strip-mines the world spawn's chunk from the top of its terrain down to y -59 (above the bedrock band). Best tools (netherite, efficiency 255,
-// unbreakable), 2 stacks of temporary blocks, food; Normal, no keepInventory. The job counts as done ONLY if not a single block (fluids included) is left in the box: the SERVER compares
+// unbreakable), 2 stacks of temporary blocks, food; Peaceful, keep inventory on, fixed day (validity.js, 2026-12-15); a death of its own making fails the trial. The job counts as done ONLY if not a single block (fluids included) is left in the box: the SERVER compares
 // every layer with air in the sky (`execute if blocks ... masked`; the untouched chunk must fail the same check: the control). Required: 100 %.
 //   scripts/t26/run.sh N mine_b.js [LIMIT_MIN=240] [DEPTH=layers from the top, a rehearsal] [W=16] [METHOD=sweep|expert|rows] [CONTROL=noop]
 //   [KILL_AT_END=1 [KILL_AFTER_MS=4000]]: kill the bot during the end's cleanup at the time limit (TASK-075's negative test: nothing may be left anyway)
@@ -11,7 +11,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
 
 (async () => {
     const rep = T.reporter('mine_b');
-    const { S, svc, seed } = await T.open([name]);
+    const { S, svc, seed, watch: V } = await T.open([name], {}, 'peaceful', { subject: 'work', test: 'mine_b' });
     const deaths = T.countDeaths(svc, [name], S), moves = T.countMoves(svc), bot = svc.bots.get(name).bot;
     // THE WORLD SPAWN's chunk (the owner's definition), the same for every run of a seed: a bot joins at a random spot around the spawn, and boxes taken from its position differed between two
     // runs of one seed (found 2026-11-16: cmp-sweep-a/cmp-expert-a compared different chunks). T.spawnPoint (bot.spawnPoint) is the spawn_position packet; the bot's own position only if it is missing.
@@ -72,6 +72,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     await T.kit(S, name, { blocks: 128, best: true });
     // A tools chest beside the start (a world condition like a player's base, TASK-075 2026-11-27, orchestrator): a bot that died lost its pack (keep_inventory false) and takes its
     // pickaxe there (the service's missing_tool script, site purpose 'tools'), as a player would; without it the bot wandered for cobblestone with no pickaxe (mb075p w2)
+    let toolChest = null;
     { const p = await T.posOf(S, name), cx = Math.floor(p.x) + 2, cy = Math.floor(p.y), cz = Math.floor(p.z);
       await S.must(`setblock ${cx} ${cy} ${cz} minecraft:chest replace`);
       const spare = T.toolItems ? T.toolItems(true) : [];
@@ -83,6 +84,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
       // the respawn point beside the chest (what a bed at a player's base does): the box is at the world spawn, so a bot that died woke on the floor of its own dug pit with an
       // empty pack, 83 levels under the chest, and could not climb out (mb075r w1, 1.21.1)
       await S.must(`spawnpoint ${name} ${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}`);
+      toolChest = { x: cx, y: cy, z: cz, items: T.validity.kitList([...spare, ...spare, 'cooked_beef 32']) };
       console.log(`[mine_b w${T.WORLD}] tools chest at ${cx} ${cy} ${cz}: ${spare.length * 2} tools`); }
     await T.clock.sleep(2000);
     await T.say(S, `mine_b: ${name} strip-mines ${JSON.stringify(box)} (${W * W * (top - bottom + 1)} cells)`);
@@ -98,6 +100,8 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     if (!T.isRust(svc)) { const T = svc.temps, add0 = T.add.bind(T), rm0 = T.remove.bind(T);
       T.add = (e) => { const r = add0(e); if (r) { const h = hist.get(kOf(r)) || {}; h.reg = { kind: r.kind, by: r.by, at: Date.now() }; hist.set(kOf(r), h); } return r; };
       T.remove = (dim, c) => { const h = hist.get(kOf(c)); if (h && T.has(dim, c)) h.rm = { at: Date.now(), by: String(new Error().stack).split('\n').slice(2, 4).map((l) => l.trim().replace(/^at /, '').replace(/\(\/app\//, '(')).join(' < ') }; return rm0(dim, c); }; }
+    await V.start({ bots: { [name]: { at: { x: x1 + 3, z: z0 + 8 }, tol: 8, kit: T.kitOf({ blocks: 128, best: true }) } }, chests: [{ ...toolChest, items: Object.fromEntries(toolChest.items) }], toolChests: [toolChest],
+        allow: process.env.KILL_AT_END === '1' ? [/^kill /] : [] });          // (KILL_AT_END: the kill is the test)
     const t0 = Date.now();
     let state = 'control';
     if (!T.CONTROL) {
@@ -150,6 +154,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
             if (j && j.state === 'running' && svc.pauseJob) try { svc.pauseJob(pit.id); } catch (_) { /* best effort */ }
         }
     }
+    await V.end();
     await T.clock.sleep(3000);
     // fixtures kept (orchestrator ruling 2026-11-28): a cell mine refuses by rule (block.js refusal: a natural chest or barrel, a bed, a tagged block) is not dirty; its layer is clean when
     // nothing else is left in it, each such cell confirmed by the server and listed in the verdict
@@ -178,7 +183,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     for (const c of tempScan.cells.slice(0, 20)) { const h = hist.get(kOf(c)); const still = svc.temps.list((r) => r.x === c.x && r.y === c.y && r.z === c.z)[0]; console.log(`[temps] left ${kOf(c)}: ${h ? JSON.stringify({ ago: Math.round((Date.now() - h.at) / 1000), tag: h.tag, last: h.last, reg: h.reg, rm: h.rm, stillRegistered: still ? still.kind : null }).slice(0, 600) : 'no block update seen (placed out of view, or a world block)'}`); }
     console.log(`[temps] registered anywhere at the end: ${svc.temps.size} (${JSON.stringify(svc.temps.counts())}); converted to terrain: ${svc.temps.converted || 0}`);
     if (deaths.read) await deaths.read();
-    rep.trial(name, controlOk && left.length === 0 && !moves[name] && !tempScan.unloaded, { tempScanLeft: tempScan.cells.length, tempScanUnloaded: tempScan.unloaded, tempScanCells: tempScan.cells.slice(0, 40), spawn: p0, pond, lakeFill: process.env.PIT_LAKE !== '0', method: process.env.METHOD || 'default', fluid, sec: Math.round((Date.now() - t0) / 1000), jobEnd, box, controlDirtyLayers: before.length, state, min: Math.round((Date.now() - t0) / 60000), dirtyLayers: left.length, firstDirty: left.slice(0, 12), dirtyCells, fixturesKept: fixtures.slice(0, 20), registeredTempsLeft: tempsLeft.length, temps: tempsLeft.slice(0, 20), deaths: deaths[name], serverMoves: moves[name] || 0, guardStops: ((svc.bots.get(name) || {}).bot || {}).__fallGuard ? svc.bots.get(name).bot.__fallGuard.stops : null, nativePhysics: process.env.NATIVE_PHYSICS !== '0' });
+    rep.trial(name, controlOk && left.length === 0 && !moves[name] && !tempScan.unloaded && !V.ownDeath(name), { tempScanLeft: tempScan.cells.length, tempScanUnloaded: tempScan.unloaded, tempScanCells: tempScan.cells.slice(0, 40), spawn: p0, pond, lakeFill: process.env.PIT_LAKE !== '0', method: process.env.METHOD || 'default', fluid, sec: Math.round((Date.now() - t0) / 1000), jobEnd, box, controlDirtyLayers: before.length, state, min: Math.round((Date.now() - t0) / 60000), dirtyLayers: left.length, firstDirty: left.slice(0, 12), dirtyCells, fixturesKept: fixtures.slice(0, 20), registeredTempsLeft: tempsLeft.length, temps: tempsLeft.slice(0, 20), deaths: deaths[name], serverMoves: moves[name] || 0, guardStops: ((svc.bots.get(name) || {}).bot || {}).__fallGuard ? svc.bots.get(name).bot.__fallGuard.stops : null, nativePhysics: process.env.NATIVE_PHYSICS !== '0' });
     await S.cmd(`forceload remove ${x0} ${z0} ${x1} ${z1}`);
     const k = rep.write({ seed });
     await svc.stop(); process.exit(k ? 0 : 1);

@@ -4,12 +4,14 @@
 Owner instruction 2026-12-14: fix the survival Litematica build (unlisted Smooth_stone request, digging far from the site), build the rest when materials are short (buckets on demand),
 the Pit keep column, the Tag page's My position, Pit that "keeps moving around the same spot"; speed up building (place while walking, path quality, chest waits, host load, memory).
 Result page: `docs/proposed/sim-real/unit-099-result.md` (before `c195a931` vs main `85b41534`, one real run on test world 6).
+- **Validity (owner 2026-12-15, CLAUDE.md "Measurement validity", TASK-20261215-100):** the real pit run below is **INVALID** (Normal at night, two of four bots shot by skeletons, kit lost, host stall 4.5 min)
+  and so is the real build run as a measurement (`/fill` during the run); every builder rate below is the **builder's own count** (`JUDGE=0`). Measure again before building on them.
 - **Holds (real run):** one job after a restart (`create_construct` refuses a duplicate, `construct_resume`); the Tag page picks the operator in the page's dimension (`public/work/operator_pick.js`).
-- **Pit:** canopy is no station or unit cell, a rise with no block parks the unit: forest repro 16,337 -> 27,271 dug (+67 %), no cobblestone wait (`unit-099-pit.md`); real run partly:
+- **Pit:** canopy is no station or unit cell, a rise with no block parks the unit: forest repro 16,337 -> 27,271 dug (+67 %), no cobblestone wait (`unit-099-pit.md`); real run INVALID:
   two bots dug 8-9 blocks below ground in 18 min, two lost their kit to skeletons at night and never worked. Keep rank (`keepMin`, 0/10/40/60) is shown and saved for every pit; its effect was not observed.
 - **Build:** `item_of` asks only for listed or stocked items, the quarry is next to the box, skip-missing parks out-of-stock kinds, buckets capped at 3 (`unit-099-survival.md`, `unit-099-skip-missing.md`).
   NOT decided in the real run: the placing stage was never reached (36 game min of site clearing on natural terrain).
-- **Speed: no measurable gain.** Whole blueprint 12 bots 4,379 -> 4,421 (+1.0 %), 24 bots -6.1 %, 48 bots +2.3 %; R1..R6 1.00x; 201 per game minute at 12 bots = 5.0x short of 1,002.
+- **Speed (builder's own count): no measurable gain.** Whole blueprint 12 bots 4,379 -> 4,421 (+1.0 %), 24 bots -6.1 %, 48 bots +2.3 %; R1..R6 1.00x; 201 per game minute at 12 bots = 5.0x short of 1,002.
   Defaults: placement on the way ON (`BUILD_ONWAY=0` off; +29 % on its own branch, +4 % on main, see result page 2.1), look-ahead ON (`BUILD_SMOOTH=0` off), parallel supply OFF
   (`BUILD_SUPPLY_SPREAD`, lost at 24 bots), worker rounds OFF (`AIPBOT_WORKERS=1`; not deterministic across worker counts, no wall gain), host caches on (identical `[det]`, unit-099-host-cache.md).
 - **Ops:** limits follow the crew (`scripts/t26/limits.sh BOTS`, standing worlds sized for 60 bots); heavy jobs spread over the VPS and the PC by free capacity (`scripts/pc/host.sh`, `--selftest`).

@@ -1,5 +1,5 @@
 'use strict';
-// T26 test BUILD T (owner 2026-11-21, TASK-20261121-073): a SURVIVAL crew (keep inventory off) builds a Litematica blueprint on NATURAL terrain of a new random world, Peaceful. The only setup:
+// T26 test BUILD T (owner 2026-11-21, TASK-20261121-073): a SURVIVAL crew (keep inventory on since 2026-12-15: validity.js) builds a Litematica blueprint on NATURAL terrain of a new random world, Peaceful. The only setup:
 // the materials in shulker boxes inside a chest (double chests) on the ground beside the site: the blueprint's items by count (+5 %), temporary blocks (dirt) and tools; the bots put beside it. The job is created and run by the work console's own service
 // (createConstruct: the same code as the Litematica page). Judged by the SERVER, cell by cell (`execute if block`): the block and the properties the builder decides must be the blueprint's
 // (power, connections, lit, extended, occupied, flowing fluid levels are the world's and are reported apart); a trial passes when the job ends by itself and no cell is wrong. The untouched site
@@ -20,7 +20,8 @@ if (process.env.PROFILE_AT) {
 const lit = require('../../src/work/jobs/litematic');
 const S = require('../../src/build/state');
 const { Target } = require('../../src/build/target');
-const P = require('../../src/build/pistons');
+const V8 = require('./validity');
+const { judge: judge0 } = require('./judge');
 const PZ = require('../../src/build/pauses');
 
 const FLAT = process.env.FLAT === '1', SITE_DY = Number(process.env.SITE_DY || 0);
@@ -47,11 +48,14 @@ const names = Array.from({ length: BOTS }, (_, i) => `Bd${T.WORLD}${CREW ? 'mnpq
 const sleep = T.sleep, strip = T.strip;
 const rnd = T.rng(Number(process.env.SEED_SITE || Date.now() % 1e9));
 const dimCmd = (c) => (NETHER ? (/^execute /.test(c) ? c.replace(/^execute /, 'execute in minecraft:the_nether ') : `execute in minecraft:the_nether run ${c}`) : c);
+const judge = (srv, target) => judge0(srv, target, { sky: !NETHER, sleep, strip, ...(Number(process.env.JUDGE_MAX_CELLS) > 0 ? { maxCells: Number(process.env.JUDGE_MAX_CELLS) } : {}) });
+// The throughput bench (scripts/sim/msbench.sh): MSBENCH=1; BENCH_MODE=place: materials are not what is measured (flat clear site, the host gets BUILD_KIT=given) | supply: the normal one
+const BENCH = process.env.MSBENCH === '1', MODE = process.env.BENCH_MODE === 'place' ? 'place' : 'supply';
 const SK = require('../../src/work/operator/stock');          // the stock's packing, layout and commands (shared with the console's helper chests, service/helper.js)
 
 async function main() {
     const rep = T.reporter(process.env.REPORT || `${FLAT ? 'build_ci' : NETHER ? 'build_t_nether' : 'build_t'}${CREW ? `-c${CREW}` : ''}`);          // the plan line's name (history.js finds the result by it)
-    const { S: S0, svc, seed } = await T.open(names, { teleport: 'off', autoKit: false });
+    const { S: S0, svc, seed, watch: V } = await T.open(names, { teleport: 'off', autoKit: false }, 'peaceful', { subject: 'work', test: 'build_t', weather: process.env.WEATHER !== '1' });
     // no weather for the build (owner's target note 2026-11-29: the test site must not collect snow while the crew works): b081af6 (1.21.1, seed -8020336877539039455) ended with
     // 2 091 snow layers in cells to stay empty and 1 840 clear tasks from them; WEATHER=1 keeps the world's weather
     if (process.env.WEATHER !== '1') { await S0.cmd('weather clear'); await S0.cmd('gamerule do_weather_cycle false'); console.log('[build_t] weather: clear, no weather cycle'); }
@@ -62,7 +66,6 @@ async function main() {
     const viewer = () => { const inDim = (b) => b && b.entity && /nether/.test(String(b.game && b.game.dimension)) === NETHER; const all = names.map((n) => svc.bots.get(n) && svc.bots.get(n).bot).filter(inDim);
         if (!all.length || !M0) return bot0(); const d = (b) => Math.hypot(b.entity.position.x - M0.x, b.entity.position.z - M0.z); return all.sort((a, b) => d(a) - d(b))[0]; };
     let M0 = null;
-    await S0.cmd('gamerule keep_inventory false');
     for (const n of names) { await S0.must(`gamemode survival ${n}`); if (!RES) await S0.cmd(`clear ${n}`); }          // (a resumed run keeps the inventories of its checkpoint)
     // REGION=x0,y0,z0,x1,y1,z1 (blueprint cells, inclusive): only that box of the blueprint is built (scripts/sim/msb_crop.js; the MS bench's short runs)
     const file = process.env.REGION ? require('../sim/msb_crop').crop(fs.readFileSync(FILE), process.env.REGION) : fs.readFileSync(FILE), parsed = lit.parse(file);
@@ -250,10 +253,13 @@ async function main() {
     await T.clock.sleep(5000);
     if (!RES) for (const [i, ch] of chests.entries()) svc.addSite({ name: `mats${i}`, x: ch.x, y: ch.y, z: ch.z, purpose: 'materials', ...(NETHER ? { dim: 'nether' } : {}) });
     if (gates) { svc.addSite({ name: 'gate_n', ...gates.n, purpose: 'portal', dim: 'nether', leads: 'overworld', twin: 'gate_ow' }); svc.addSite({ name: 'gate_ow', ...gates.o, purpose: 'portal', dim: 'overworld', leads: 'nether', twin: 'gate_n' }); }
-    // JUDGE=0: a smoke run (the temporary-block scan only): no cell-by-cell judge before or after (each takes minutes on a 48 x 60 x 48 box); such a trial never passes
+    // JUDGE=cells: the cells only, not the containers' contents (the bench). JUDGE=0: a smoke run (the temporary-block scan only): no cell-by-cell judge before or after (each takes minutes on a 48 x 60 x 48 box); such a trial never passes
     const NOJUDGE = process.env.JUDGE === '0', skip = { wrong: [], dynamic: [], phase: [], checked: 0 };
-    const control = NOJUDGE || RES ? { wrong: [{}] } : await judge(srv, target), controlFails = control.wrong.length > 0;
-    console.log(RES ? `[build_t] negative control: not judged (resumed from ${process.env.RESUME_FROM})` : `[build_t] negative control: the untouched site has ${control.wrong.length} wrong cells`);
+    const control = NOJUDGE || RES ? { wrong: [{}], counts: { wrong: 1 } } : await judge(srv, target), controlFails = control.wrong.length > 0;
+    // what was right before the first block (the bench takes it off): a resumed run has its checkpoint's
+    if (RES && fs.existsSync(`${process.env.RESUME_FROM}/start.bin.gz`)) { control.map = require('zlib').gunzipSync(fs.readFileSync(`${process.env.RESUME_FROM}/start.bin.gz`)); control.airWrong = RES.startAirWrong || 0; }
+    if (control.solid) console.log(`[judge] start: ${control.solid.right}/${control.solid.total} of the blueprint's non-air cells right, ${control.airWrong} cells to stay empty hold something`);
+    console.log(RES ? `[build_t] negative control: not judged (resumed from ${process.env.RESUME_FROM})` : `[build_t] negative control: the untouched site has ${control.counts.wrong} wrong cells`);
     await T.say(S0, `build_t: ${BOTS} bots build ${parsed.meta.name} at ${M.x} ${M.y} ${M.z}${NETHER ? ' (nether)' : ''}`);
     // WAIT_FOR=<player>: everything is set up (site, chest, bots); the build starts when that player is on the server, so it can be watched from its first block
     if (process.env.WAIT_FOR) {
@@ -269,6 +275,10 @@ async function main() {
     const scan0 = await scanTemps(svc, names[0], target, M, [sx, sy, sz], tempNames(target, null));
     if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, names[0], { x0: M.x - 24, x1: M.x + sx + 23, y0: M.y - 16, y1: M.y + sy + 15, z0: M.z - 24, z1: M.z + sz + 23 }, 'the temp scan area before');
     console.log(`[build_t] temp scan before: ${scan0.cells.length} cells of ${[...scan0.names].join(',')} around the site (${scan0.unloaded} not loaded)`);
+    // the run counts from here (validity.js): every bot online, alive, beside the chest, every chest with what was put in; a resumed run goes on as its checkpoint left it
+    const perChest = (c) => { const m = {}; for (const sl of c) for (const st of sl.loose ? [sl.loose] : sl.box) m[st.it] = (m[st.it] || 0) + st.n; return m; };
+    await V.start(RES ? {} : { bots: Object.fromEntries(names.map((n) => [n, { at: { x: C.x + 0.5, y: C.y + 1, z: C.z + 0.5 } }])), chests: chests.map((c, i) => ({ ...c, double: true, pre: NETHER ? 'execute in minecraft:the_nether run ' : '', items: perChest(chestSlots[i]) })) });
+    let bench = null;
     const t0 = Date.now(); let state = 'control', job = null, err = null;
     // the job is read through the work service (jobDetail, BOT-RUST-v1 section 8), never through the in-process object: the same reads on both runtimes. `B(o)` is the build's detail
     // (src/work/service/construct.js buildDetail), `jobState()` the job's state.
@@ -298,7 +308,8 @@ async function main() {
                 try {
                     const o = strip(await S0.cmd('save-all flush')); await svc.save();
                     if (fs.existsSync(`${CKPT}/data/state.json`)) fs.copyFileSync(`${CKPT}/data/state.json`, `${CKPT}/state.json`);
-                    const h = { v: 1, why, run: require('path').basename(CKPT), from: RES ? RES.run : null, job: job.id, box: M, chest: C, size: [sx, sy, sz], bots: names, region: process.env.REGION || '', seed, first, ...smp };
+                    const h = { v: 1, why, run: require('path').basename(CKPT), from: RES ? RES.run : null, job: job.id, box: M, chest: C, size: [sx, sy, sz], bots: names, region: process.env.REGION || '', seed, first, startAirWrong: control.airWrong || 0, ...smp };
+                    if (control.map && !fs.existsSync(`${CKPT}/start.bin.gz`)) fs.writeFileSync(`${CKPT}/start.bin.gz`, require('zlib').gzipSync(control.map));
                     fs.writeFileSync(`${CKPT}/harness.json.tmp`, JSON.stringify(h)); fs.renameSync(`${CKPT}/harness.json.tmp`, `${CKPT}/harness.json`);
                     console.log(`[ckpt] ${why}: game min ${(smp.gameMs / 60000).toFixed(1)} placed ${smp.placed} right ${smp.right}/${smp.total} -> ${CKPT} (${o.replace(/\s+/g, ' ').slice(0, 80)})`);
                 } catch (e) { console.log(`[ckpt] ${why}: failed: ${e.message}`); }
@@ -321,7 +332,10 @@ async function main() {
                 }
                 await T.clock.sleep(2000);
             }
-            if (process.env.MSBENCH === '1' || CKPT) await progress();          // the last [progress] line carries the final numbers (scripts/sim/msbench.sh)
+            // the bench: the crew stops before the numbers are read, else it goes on placing while the server's judge reads (the minutes end here)
+            if (BENCH && state !== 'finished' && state !== 'cancelled') { try { await svc.pauseJob(job.id); } catch (e) { console.log(`[build_t] pause: ${e.message}`); } }
+            if (BENCH || CKPT) await progress();          // the last [progress] line carries the final numbers (scripts/sim/msbench.sh)
+            if (smp) bench = { gameMs: smp.gameMs, placed: smp.placed, first };
             // the last checkpoint at the numbers of that line, then no more saves (the crew works on while the judge reads: the checkpoint stays as it was)
             if (CKPT) { await ckpt(state === 'control' ? 'limit' : state); await S0.cmd('save-off').catch(() => {}); }
             if (state === 'control') state = 'timeout';
@@ -344,10 +358,25 @@ async function main() {
             }
         } catch (e) { err = e.message; state = 'error'; console.error(e); }
     }
+    // the run is over (validity.js): what the stock never had, a tool kind the crew has none left of; nothing after this line is measured
+    const evs = [];
+    if (job && !err) {
+        const wanted = new Set([...target.items.keys(), ...target.palette.map((q) => q && S.bare(q.name)).filter(Boolean)]); if (wanted.has('water')) wanted.add('water_bucket'); if (wanted.has('lava')) wanted.add('lava_bucket');
+        try { evs.push(...V8.neverStocked((await B({ leftover: true })).leftover.byWhy, new Set(items.keys()), wanted)); } catch (e) { console.log(`[validity] stock: ${e.message}`); }
+        for (const t of ['diamond_pickaxe', 'diamond_shovel', 'diamond_axe']) {
+            let n = 0; for (const b of names) { n += await V8.holds(S0, b, t); if (n) break; }
+            if (!n) for (const c of chests) { n += (await V8.chestItems(S0, { ...c, double: true, pre: NETHER ? 'execute in minecraft:the_nether run ' : '' })).get(t) || 0; if (n) break; }
+            if (!n) evs.push({ kind: 'lost_tool', what: `${t} (none left in the crew's packs and chests)` });
+        }
+    }
+    const verdict = await V.end(evs);
     for (const l of svc.log.filter((e) => /job j/.test(e.msg || e.message || '')).slice(-40)) console.log(`[log] ${l.msg || l.message}`);
     await T.clock.sleep(8000);                                                                                     // the circuit and the fluids settle
     // ---- the judge: every cell of the box, asked of the server ----
-    const J = NOJUDGE ? skip : await judge(srv, target), wrong = J.wrong, dynamic = J.dynamic, strict = J.wrong.length === 0 && J.dynamic.length === 0;
+    const tj = T.clock.wall(), J = NOJUDGE ? skip : await judge(srv, target), wrong = J.wrong, dynamic = J.dynamic, strict = J.wrong.length === 0 && J.dynamic.length === 0;
+    if (J.solid) console.log(`[judge] end: ${J.solid.right} right, ${J.solid.wrong} wrong of ${J.solid.total} non-air cells, ${J.airWrong} cells to stay empty hold something, columns judged ${(100 * J.sampled).toFixed(1)} %, ${Math.round((T.clock.wall() - tj) / 1000)} s wall`);
+    // the bench's line of numbers (msbench.sh prints it): from the cells the server confirms
+    if (BENCH) console.log(`[bench] ${JSON.stringify(V8.benchRate({ start: control, end: J, bots: BOTS, gameMs: bench && bench.gameMs, first: bench && bench.first, mode: MODE, verdict }))}`);
     const wrongBy = {}; for (const w of wrong) { const k = w.want.replace(/\[.*$/, ''); wrongBy[k] = (wrongBy[k] || 0) + 1; }
     const dynBy = {}; for (const w of dynamic) { const k = w.want.replace(/\[.*$/, ''); dynBy[k] = (dynBy[k] || 0) + 1; }
     const b0 = job ? await B() : null, res = b0 ? b0.result : null, st = b0 ? b0.status : null;
@@ -358,19 +387,19 @@ async function main() {
     console.log(`[pauses] ${JSON.stringify(job ? (await B()).pauses : PZ.table())}`);
     if (job) { const lo = (await B({ leftover: VB.username })).leftover; console.log(`[left] ${lo.n} tasks: ${JSON.stringify(lo.byWhy)}`); for (const c of lo.cells.slice(0, 60)) console.log(`  left ${c.k} ${c.kind || ''} ${c.block || ''}: ${c.why}${c.fails ? ` x${c.fails}` : ''}`); }
     for (const c of temps.cells.slice(0, 20)) console.log(`  temp ${c.x},${c.y},${c.z} ${c.name} ${c.cause}: ${c.why}`);
-    console.log(`[judge] ${J.checked} cells checked; WRONG ${wrong.length} ${JSON.stringify(wrongBy)}; right in what the builder decides but not in what the world decides (power, connections, flows): ${dynamic.length} ${JSON.stringify(dynBy)}; cells in front of pistons in the other phase: ${J.phase.length}`);
+    console.log(`[judge] ${J.checked} cells checked; WRONG ${J.counts ? J.counts.wrong : 0} ${JSON.stringify(wrongBy)}; right in what the builder decides but not in what the world decides (power, connections, flows): ${dynamic.length} ${JSON.stringify(dynBy)}; cells in front of pistons in the other phase: ${J.phase.length}`);
     // what each wrong cell holds (a bot's chunks): a temporary block, natural ground, a fluid (hc1 could not tell its 3 000-7 000 wrong air cells apart)
     const wReg = wrong.length ? await T.region(svc, { x0: M.x, x1: M.x + sx - 1, y0: M.y, y1: M.y + sy - 1, z0: M.z, z1: M.z + sz - 1 }, { bot: VB.username }) : null;
     const wrongHas = {}; for (const w0 of wrong) { const b = wReg.at(M.x + w0.at[0], M.y + w0.at[1], M.z + w0.at[2]); w0.has = b ? b.name : null; const k = `${w0.want.replace(/\[.*$/, '').replace('minecraft:', '')} <- ${w0.has}`; wrongHas[k] = (wrongHas[k] || 0) + 1; }
     console.log(`[judge] wrong cells by what they hold: ${JSON.stringify(Object.entries(wrongHas).sort((a, b) => b[1] - a[1]).slice(0, 30))}`);
     for (const w of wrong.slice(0, 40)) console.log(`  wrong ${w.at.join(',')} want ${w.want} has ${w.has}`);
     // the containers' contents (the blueprint's block-entity Items, owner addendum 3): each goal container holds exactly its slots, read from the server
-    const CJ = NOJUDGE || !target.contents.length ? { checked: 0, wrong: [] } : await judgeContents(srv, target, plainTaggedAt(placedBp, M));
+    const CJ = NOJUDGE || process.env.JUDGE === 'cells' || !target.contents.length ? { checked: 0, wrong: [] } : await judgeContents(srv, target, plainTaggedAt(placedBp, M));
     if (CJ.checked) { console.log(`[judge] contents: ${CJ.checked} containers checked; WRONG ${CJ.wrong.length}`); for (const w of CJ.wrong.slice(0, 20)) console.log(`  contents ${w.at} want ${w.want} has ${w.has}`); }
     // every stack of every container the blueprint fills, renamed ones included (the goals above skip items with components): slot, item, count and custom name, per cell, from the server
-    const SJ = NOJUDGE ? null : await judgeStacks(srv, placedBp, M);
+    const SJ = NOJUDGE || process.env.JUDGE === 'cells' ? null : await judgeStacks(srv, placedBp, M);
     if (SJ && SJ.total) { console.log(`[judge] stacks: right ${SJ.right}/${SJ.total} renamed ${SJ.renamedRight}/${SJ.renamed} containers ${SJ.cells}`); for (const w of SJ.wrong.slice(0, 20)) console.log(`  stack ${w.at} slot ${w.slot} want ${w.want} has ${w.has}`); }
-    const pass = !NOJUDGE && controlFails && state === 'finished' && wrong.length === 0 && CJ.wrong.length === 0;
+    const pass = !NOJUDGE && controlFails && state === 'finished' && wrong.length === 0 && CJ.wrong.length === 0 && process.env.JUDGE !== 'cells' && J.sampled === 1 && !V.ownDeath();          // (a death by the crew's own work fails the build)
     const bEnd = job ? await B({ leftover: true }) : null;
     rep.trial(`${parsed.meta.name}${NETHER ? '@nether' : ''}`, pass, { state, err, minutes: Math.round((Date.now() - t0) / 6000) / 10, strict, wrong: wrong.length, wrongBy, wrongHas, wrongCells: wrong.slice(0, Number(process.env.WRONG_LIST || 80)), dynamic: dynamic.length, dynamicBy: dynBy, dynamicCells: dynamic.slice(0, 40), phaseCells: J.phase.length, contents: { checked: CJ.checked, wrong: CJ.wrong.length, cells: CJ.wrong.slice(0, 40) }, stacks: SJ ? { total: SJ.total, right: SJ.right, renamed: SJ.renamed, renamedRight: SJ.renamedRight, cells: SJ.cells } : null, controlFails, box: M, size: [sx, sy, sz], chest: C, boxes: boxes.length, result: res, status: st, history: bEnd ? bEnd.history : null, temps: { ...temps.summary, cells: temps.cells.slice(0, 200) }, pauses: bEnd ? bEnd.pauses : PZ.table(), leftover: bEnd ? bEnd.leftover : null, seed });
     rep.write({ seed, file: FILE, required: '100 %' });
@@ -432,10 +461,6 @@ function tempsLine(s) {
     return JSON.stringify({ inPlace: s.inPlace, pending: s.pending, due: s.due, kept: s.kept, loose: s.loose, looseEver: s.looseEver, looseOver2s: s.looseOver2s, looseHow: s.looseHow, peak: s.peak, peakEver: s.peakEver, over2: s.over2, placed: s.n.placed, removed: s.n.removed, never: s.n.never, orphaned: s.n.orphaned, shapes: s.n.shapes || {}, shapesLate: s.n.shapesLate || {}, failed: s.n.failed, byHow: s.byHow });
 }
 
-/**
- * Every cell of the box against the target, by the server (`execute if block`): wrong = the block or a property the builder decides differs (a fluid where air belongs, a flow outside its
- * place, a block left behind); dynamic = right in what the builder decides, different in what the world decides (power, connections, an extended piston and its head, a flow's level).
- */
 /**
  * The Nether's portal pair (test setup by commands): a 4 x 5 obsidian frame lit with nether_portal[axis=x] in a pocket cleared beside the chest (stone floor, a corridor of
  * two cells to the chest), outside the box and three cells round it, no lava within two; its Overworld twin at 8 x its coordinates on the ground there (the scout reads the
@@ -562,54 +587,6 @@ async function judgeContents(srv, target, extra = new Map()) {
         if (fmt(want) !== fmt(has)) wrong.push({ at, want: fmt(want), has: fmt(has) });
     }
     return { checked: cells.size, wrong };
-}
-
-async function judge(srv, target) {
-    const wrong = [], dynamic = [], phase = [];
-    // the box's chunks loaded for the whole judge: after a finished build the crew walks off, and cells of unloaded chunks failed every test ('That position is not loaded') while
-    // the readout from a bot's cache said air: b081ai1-3 (1.21.1), 20-43 'want air, has air' cells in rows at the box's edge, every one air when loaded again
-    const b = target.box, fl = `${b.x} ${b.z} ${b.x + b.sx - 1} ${b.z + b.sz - 1}`;
-    await srv.cmd(`forceload add ${fl}`); await sleep(8000);
-    try { return await judgeLoaded(srv, target, wrong, dynamic, phase); } finally { await srv.cmd(`forceload remove ${fl}`).catch(() => {}); }
-}
-async function judgeLoaded(srv, target, wrong, dynamic, phase) {
-    const is = async (c, st) => /^Test passed/.test(strip(await srv.cmd(`execute if block ${c.x} ${c.y} ${c.z} ${st}`)));
-    // pistons the world holds in the other phase than the blueprint's: the cells in front are judged as that phase leaves them (src/build/pistons.js), and counted apart
-    const over = new Map();
-    for (const p of target.pistons) {
-        const st = target.stateOf(p.i);
-        if (!(await is(p.at, `minecraft:${st.name}[facing=${st.props.facing},extended=${!p.extended}]`))) continue;
-        const cells = P.otherPhase(target, p); if (!cells) continue;
-        // the other phase's cells only when the world holds them so, all of them (pistons.inOtherPhase); else the blueprint's own: a piston built retracted under a block its
-        // snapshot shows pushed out, never yet powered, rests with the block where the blueprint has it and its head's cell empty (b081ae5: 10 smooth stones over sticky pistons
-        // and a redstone block judged wrong against a pull that had never happened). Per piston, never per cell: a block in both cells must not pass both ways
-        let held = true;
-        for (const c of cells) {
-            if (!target.inside(c.x, c.y, c.z)) continue;
-            const n = c.state ? S.bare(c.state.name) : 'air';
-            const ok = n === 'air' ? (await is(c, 'minecraft:air')) || (await is(c, 'minecraft:moving_piston')) : n === 'piston_head' ? (await is(c, 'minecraft:piston_head')) || (await is(c, 'minecraft:moving_piston')) : await is(c, S.str(n, S.decidedProps(n, c.state.props)));
-            if (!ok) { held = false; break; }
-        }
-        if (!held) continue;
-        for (const c of cells) if (target.inside(c.x, c.y, c.z)) over.set(target.idx(c.x, c.y, c.z), c.state || { name: 'air', props: {} });
-    }
-    const jobs = [];
-    for (let i = 0; i < target.n; i++) jobs.push(i);
-    const one = async (i) => {
-        const c = target.cell(i), want = over.has(i) ? over.get(i) : target.stateOf(i), wn = want.name, rel = [c.x - target.box.x, c.y - target.box.y, c.z - target.box.z];
-        let ok, exact = true;
-        if (S.AIR.has(wn)) { ok = (await is(c, 'minecraft:air')) || (await is(c, 'minecraft:cave_air')) || (await is(c, 'minecraft:void_air')); if (!ok && ((await is(c, 'minecraft:piston_head')) || (await is(c, 'minecraft:moving_piston')))) { ok = true; exact = false; } }
-        else if (S.FLUIDS.has(wn)) {
-            if (Number(want.props.level || 0) > 0) { ok = (await is(c, `minecraft:${wn}`)) || (await is(c, 'minecraft:air')); exact = ok && (await is(c, S.str(wn, want.props))); }
-            else ok = await is(c, `minecraft:${wn}[level=0]`);
-        } else if (wn === 'piston_head') { ok = (await is(c, 'minecraft:piston_head')) || (await is(c, 'minecraft:air')) || (await is(c, 'minecraft:moving_piston')); exact = ok && (await is(c, S.str(wn, want.props))); }
-        else { ok = await is(c, S.str(wn, S.decidedProps(wn, want.props))); if (ok && Object.keys(want.props).length) exact = await is(c, S.str(wn, want.props)); }
-        if (!ok) wrong.push({ at: rel, want: S.str(wn, want.props), ...(over.has(i) ? { phase: true } : {}) });
-        else if (over.has(i)) phase.push({ at: rel, want: S.str(wn, want.props) });
-        else if (!exact) dynamic.push({ at: rel, want: S.str(wn, want.props) });
-    };
-    for (let k = 0; k < jobs.length; k += 64) await Promise.all(jobs.slice(k, k + 64).map(one));
-    return { wrong, dynamic, phase, checked: jobs.length, phasedPistons: [...new Set([...over.keys()])].length };
 }
 
 main().catch((e) => { console.error(e); process.exit(2); });
