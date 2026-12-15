@@ -1,7 +1,7 @@
 # Sweep order and check: lane bundles into strokes that stand on and click what is built already (TASK-20261215-100, t9)
 
 `build/sweep/order.rs` turns the analysed lanes of a blueprint (`unit-sweep-analyze.md`) into strokes, and `build/sweep/verify.rs` proves that the
-strokes can be run by the executor (`unit-sweep-exec.md`). Not wired into a build job yet.
+strokes can be run by the executor (`unit-sweep-exec.md`). The build job makes and checks the plan when it starts (`build/sweep/drive.rs`, `unit-sweep.md`).
 
 ```bash
 aipbot sweep plan <blueprint.litematic> --bots N [--temp BLOCK] [--out plan.txt]   # last line: SWEEP-PLAN cells= strokes= in_strokes= rest= later= temps= metres= ideal_min= faults=
@@ -10,6 +10,9 @@ cargo test --release sweep_order                                                
 ```
 
 ## Result
+
+The numbers of this section are those of 2026-12-15 (`ed172897`). Since 2026-12-16 the whole main storage is planned in about 100 s on 8 threads: 1,120 strokes with 254,925 of the 300,650 cells, 45,725 outside
+them (`unit-sweep.md`; its temporaries were not written down there).
 
 The small builds of the test: 0 faults in all three readings of the check (below).
 
@@ -75,7 +78,7 @@ taken out).
    to have done counts only if the `After` rules guarantee it. A stroke without a proven floor is a fault.
 2. **Races**: the plan on the crew's own board (`crew.rs`) with 12 bodies, once at even and once at uneven speed, looking at the cells
    themselves. The even race gives `ideal_min`: run speed, 30 ticks between strokes and a straight way to the start; no supply, no food.
-3. **Dry build**: the first and last four slices of every zone in the in-memory server (`build/sequence/dry.rs`) in the order of the uneven
+3. **Dry build** (a build job leaves it out above 80,000 cells in strokes, `verify::DRY`, and notes `no dry build: N cells`): the first and last four slices of every zone in the in-memory server (`build/sequence/dry.rs`) in the order of the uneven
    race. Blocks that fire, pop or move are faults; a piston that extends and comes back without moving anything is not.
 
 Readings 2 and 3 run only when reading 1 finds nothing.
@@ -84,7 +87,8 @@ Readings 2 and 3 run only when reading 1 finds nothing.
 
 - A cell that needs a second click (repeater delay, comparator mode, note, an open trapdoor) is placed by its stroke in the state one click
   gives **and** is in `rest` (`later=` counts them). A cell in `rest` may therefore stand already.
-- `temps` holds every temporary; those no stroke lays (access columns) must stand before the first stroke. Nobody removes temporaries yet.
+- `temps` holds every temporary; the check takes those no stroke lays (access columns) as standing before the first stroke. In a build job the bots set them on their way, and a group of temporaries
+  becomes the crew's to take away when the strokes on it are done (`drive.rs` `give_back`).
 - Water, waterlogged blocks and buckets are always in `rest`. Container contents are not part of the order.
 
 ## Not covered
@@ -93,4 +97,4 @@ Readings 2 and 3 run only when reading 1 finds nothing.
 - Rails: in a track two rails wide, and on single and ascending rails, the first rail of a slice turns towards the open end of the one beside it
   (straight rails prefer a neighbour that still has a free end). Vanilla needs a temporary rail there; these lanes go to the rest.
 - The dry build sees samples at the ends of the zones, not the whole build.
-- No run on a server: the numbers are the plan's and the check's.
+- The numbers of this page are the plan's and the check's; runs on the Rust server and on a real one are in `unit-sweep.md`.
