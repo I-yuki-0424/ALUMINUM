@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
@@ -29,12 +31,17 @@ import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Unit DT11: a real ServerPlayer that moves (docs/proposed/fabric-engine/unit-DT11.md). The player "dt" joins through PlayerList.placeNewPlayer
@@ -108,9 +115,12 @@ public final class DtPlayer {
         float yaw = a.has("yaw") ? a.get("yaw").getAsFloat() : 0f, pitch = a.has("pitch") ? a.get("pitch").getAsFloat() : 0f;
         p.connection.teleport(pos[0], pos[1], pos[2], yaw, pitch);
         confirm();
-        look = new float[]{yaw, pitch};
+        look = new float[]{yaw, pitch}; sentGround = false; seq = 0;
     }
     private static float[] look = {0f, 0f};
+    /** The on-ground flag of the last move packet (a use's look packet repeats it) and the last block-change sequence number. */
+    private static boolean sentGround = false;
+    private static int seq = 0;
 
     static void confirm() { if (present() && conn.pendingTeleport) { conn.pendingTeleport = false; conn.player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(conn.lastTeleport)); } }
 
@@ -121,7 +131,24 @@ public final class DtPlayer {
         return r;
     }
 
-    /** One `move` entry, the packets of one client tick: [x, y, z, ground] or {"pos", "ground", "yaw", "pitch", "cmd": [...], "noconfirm", "still"}. */
+    /** Task t100: one of an entry's `uses`, {"slot", "pos", "face", "cursor", "yaw", "pitch"}: the look packet (the entry's look where yaw or pitch is
+     * absent), the held-slot packet (when `slot` is there), the use packet with the cursor as the floats the wire carries. */
+    static void use(JsonObject u) {
+        if (!present()) return;
+        float yaw = u.has("yaw") ? u.get("yaw").getAsFloat() : look[0], pitch = u.has("pitch") ? u.get("pitch").getAsFloat() : look[1];
+        conn.player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Rot(yaw, pitch, sentGround));
+        if (present() && u.has("slot")) conn.player.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(u.get("slot").getAsInt()));
+        if (!present()) return;
+        String face = u.has("face") ? u.get("face").getAsString() : "up";
+        double[] c = arr(u, "pos", null), h = arr(u, "cursor", DtMod.faceHit(face));
+        BlockPos bp = BlockPos.containing(c[0], c[1], c[2]);
+        // FriendlyByteBuf.writeBlockHitResult / readBlockHitResult: the cursor goes as three floats, added to the cell in doubles
+        Vec3 at = new Vec3((double) bp.getX() + (double) (float) h[0], (double) bp.getY() + (double) (float) h[1], (double) bp.getZ() + (double) (float) h[2]);
+        conn.player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND, new BlockHitResult(at, Direction.byName(face), bp, false), ++seq));
+    }
+
+    /** One `move` entry, the packets of one client tick: [x, y, z, ground] or {"pos", "ground", "yaw", "pitch", "cmd": [...], "uses": [...], "noconfirm",
+     * "still"}; the uses go before the move packet, which carries the entry's own look. */
     public static void entry(JsonElement e) {
         if (!present()) return;
         JsonObject o;
@@ -135,9 +162,11 @@ public final class DtPlayer {
         }
         if (o.has("yaw")) look[0] = o.get("yaw").getAsFloat();
         if (o.has("pitch")) look[1] = o.get("pitch").getAsFloat();
+        if (o.has("uses")) for (JsonElement u : o.getAsJsonArray("uses")) use(u.getAsJsonObject());
         if (o.has("still") && o.get("still").getAsBoolean() || !o.has("pos") || !present()) return;
         double[] p = arr(o, "pos", null);
         boolean g = o.has("ground") && o.get("ground").getAsBoolean();
+        sentGround = g;
         conn.player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.PosRot(p[0], p[1], p[2], look[0], look[1], g));
     }
 
