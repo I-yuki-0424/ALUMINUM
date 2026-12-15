@@ -35,12 +35,29 @@ fn floor_s(f: Floor) -> &'static str {
 /// Plan -> text.
 pub fn write(p: &Plan) -> String {
     let mut o = String::from("AIPSWEEP 1\n");
-    o += &format!("size {} {} {}\nbots {}\ntemp {}\n", p.size[0], p.size[1], p.size[2], p.bots, p.temp_block);
+    o += &format!(
+        "size {} {} {}\nbots {}\ntemp {}\n",
+        p.size[0], p.size[1], p.size[2], p.bots, p.temp_block
+    );
     for s in &p.strokes {
         o += &format!(
             "stroke {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
-            s.id, s.bundle, s.level, axis_s(s.axis), s.dir, s.from, s.to, s.feet[0], s.feet[1],
-            u8::from(s.jump), s.period, floor_s(s.floor), s.items.len(), s.states.len(), s.clicks.len(), s.after.len()
+            s.id,
+            s.bundle,
+            s.level,
+            axis_s(s.axis),
+            s.dir,
+            s.from,
+            s.to,
+            s.feet[0],
+            s.feet[1],
+            u8::from(s.jump),
+            s.period,
+            floor_s(s.floor),
+            s.items.len(),
+            s.states.len(),
+            s.clicks.len(),
+            s.after.len()
         );
         if !s.items.is_empty() {
             o += &format!("items {}\n", s.items.join(" "));
@@ -49,7 +66,11 @@ pub fn write(p: &Plan) -> String {
             let pr = if st.props.is_empty() {
                 "-".to_string()
             } else {
-                st.props.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(";")
+                st.props
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(";")
             };
             o += &format!("state {} {pr}\n", st.name);
         }
@@ -66,8 +87,19 @@ pub fn write(p: &Plan) -> String {
             };
             o += &format!(
                 "click {} {} {} {} {} {} {} {} {} {} {} {} {} {t}\n",
-                c.phase, c.lead, c.y, c.c, c.item, c.state, c.face, c.cursor[0], c.cursor[1], c.cursor[2],
-                c.yaw, c.pitch, u8::from(c.head)
+                c.phase,
+                c.lead,
+                c.y,
+                c.c,
+                c.item,
+                c.state,
+                c.face,
+                c.cursor[0],
+                c.cursor[1],
+                c.cursor[2],
+                c.yaw,
+                c.pitch,
+                u8::from(c.head)
             );
         }
     }
@@ -81,7 +113,9 @@ pub fn write(p: &Plan) -> String {
 }
 
 fn num<T: std::str::FromStr>(w: &[&str], k: usize, l: &str) -> Result<T, String> {
-    w.get(k).and_then(|v| v.parse().ok()).ok_or_else(|| format!("bad line: {l}"))
+    w.get(k)
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| format!("bad line: {l}"))
 }
 
 fn cell(w: &[&str], l: &str) -> Result<[i32; 3], String> {
@@ -106,7 +140,9 @@ fn done(o: Option<(usize, usize, usize, usize)>) -> Result<(), String> {
 /// Text -> Plan. Refuses a file without `end`, a stroke with more than 9 items, a click whose item or state index is out of range,
 /// and any line it cannot read.
 pub fn read(text: &str) -> Result<Plan, String> {
-    let mut lines = text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty());
+    let mut lines = text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
     match lines.next().map(str::trim) {
         Some("AIPSWEEP 1") => {}
         other => return Err(format!("not an AIPSWEEP 1 file: {other:?}")),
@@ -127,7 +163,12 @@ pub fn read(text: &str) -> Result<Plan, String> {
         match tag {
             "size" => p.size = cell(&w, l)?,
             "bots" => p.bots = num(&w, 1, l)?,
-            "temp" => p.temp_block = w.get(1).ok_or_else(|| format!("bad line: {l}"))?.to_string(),
+            "temp" => {
+                p.temp_block = w
+                    .get(1)
+                    .ok_or_else(|| format!("bad line: {l}"))?
+                    .to_string()
+            }
             "stroke" => {
                 // the previous stroke is complete before the next begins
                 done(open.take())?;
@@ -185,7 +226,9 @@ pub fn read(text: &str) -> Result<Plan, String> {
                 let mut props = Vec::new();
                 if w[2] != "-" {
                     for kv in w[2].split(';') {
-                        let (k, v) = kv.split_once('=').ok_or_else(|| format!("bad state line: {l}"))?;
+                        let (k, v) = kv
+                            .split_once('=')
+                            .ok_or_else(|| format!("bad state line: {l}"))?;
                         props.push((k.to_string(), v.to_string()));
                     }
                 }
@@ -202,7 +245,10 @@ pub fn read(text: &str) -> Result<Plan, String> {
                     Some("-") => None,
                     _ => Some(num(&w, 2, l)?),
                 };
-                s.after.push(After { stroke: num(&w, 1, l)?, gap });
+                s.after.push(After {
+                    stroke: num(&w, 1, l)?,
+                    gap,
+                });
                 o.2 -= 1;
             }
             "click" => {
@@ -236,7 +282,10 @@ pub fn read(text: &str) -> Result<Plan, String> {
                     head: num::<u8>(&w, 13, l)? != 0,
                     touch,
                 };
-                if usize::from(c.item) >= s.items.len() || usize::from(c.state) >= s.states.len() || c.face > 5 {
+                if usize::from(c.item) >= s.items.len()
+                    || usize::from(c.state) >= s.states.len()
+                    || c.face > 5
+                {
                     return Err(format!("click index out of range: {l}"));
                 }
                 s.clicks.push(c);
@@ -265,7 +314,10 @@ mod tests {
     struct Rng(u64);
     impl Rng {
         fn next(&mut self) -> u64 {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             self.0 >> 33
         }
         fn below(&mut self, n: u64) -> u64 {
@@ -275,13 +327,25 @@ mod tests {
 
     fn plan(seed: u64) -> Plan {
         let mut r = Rng(seed);
-        let mut p = Plan { size: [40, 20, 30], bots: 1 + r.below(8) as usize, temp_block: "cobblestone".into(), ..Plan::default() };
+        let mut p = Plan {
+            size: [40, 20, 30],
+            bots: 1 + r.below(8) as usize,
+            temp_block: "cobblestone".into(),
+            ..Plan::default()
+        };
         for id in 0..(1 + r.below(4)) as u32 {
             let ni = 1 + r.below(9) as usize;
             let ns = 1 + r.below(4) as usize;
             let states: Vec<St> = (0..ns)
                 .map(|k| {
-                    let props = if k % 2 == 0 { vec![] } else { vec![("facing".to_string(), "north".to_string()), ("powered".to_string(), "false".to_string())] };
+                    let props = if k % 2 == 0 {
+                        vec![]
+                    } else {
+                        vec![
+                            ("facing".to_string(), "north".to_string()),
+                            ("powered".to_string(), "false".to_string()),
+                        ]
+                    };
                     St::new(&format!("block_{k}"), props)
                 })
                 .collect();
@@ -298,7 +362,11 @@ mod tests {
                     yaw: r.below(360) as f32 - 180.0,
                     pitch: r.below(180) as f32 / 2.0 - 45.0,
                     head: r.below(2) == 0,
-                    touch: if r.below(2) == 0 { Touch::Edge } else { Touch::Face([0, -1, 0]) },
+                    touch: if r.below(2) == 0 {
+                        Touch::Edge
+                    } else {
+                        Touch::Face([0, -1, 0])
+                    },
                 })
                 .collect();
             p.strokes.push(Stroke {
@@ -316,7 +384,20 @@ mod tests {
                 states,
                 clicks,
                 floor: [Floor::Ground, Floor::Built, Floor::Own, Floor::Temp][r.below(4) as usize],
-                after: if id > 0 { vec![After { stroke: 0, gap: None }, After { stroke: id - 1, gap: Some(3) }] } else { vec![] },
+                after: if id > 0 {
+                    vec![
+                        After {
+                            stroke: 0,
+                            gap: None,
+                        },
+                        After {
+                            stroke: id - 1,
+                            gap: Some(3),
+                        },
+                    ]
+                } else {
+                    vec![]
+                },
             });
         }
         p.temps = vec![[1, 2, 3], [4, 5, 6]];
@@ -348,9 +429,14 @@ mod tests {
         let mut q = plan(9);
         q.strokes[0].clicks = plan(5).strokes[0].clicks.clone();
         if q.strokes[0].clicks.is_empty() {
-            q.strokes[0].clicks.push(plan(11).strokes[0].clicks[0].clone());
+            q.strokes[0]
+                .clicks
+                .push(plan(11).strokes[0].clicks[0].clone());
         }
-        let (ni, ns) = (q.strokes[0].items.len() as u8, q.strokes[0].states.len() as u16);
+        let (ni, ns) = (
+            q.strokes[0].items.len() as u8,
+            q.strokes[0].states.len() as u16,
+        );
         let mut bad_item = q.clone();
         bad_item.strokes[0].clicks[0].item = ni;
         assert!(read(&write(&bad_item)).is_err());

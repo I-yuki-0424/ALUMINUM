@@ -190,14 +190,16 @@ fn pit_pure_l3() {
         // it. The recorded cell lists are compared without their canopy cells; an audit whose world holds canopy loses its call rows (the
         // reopen counts and cells follow from the world): retired, not ported back (CLAUDE.md: the JS is frozen)
         let cell = |c: &Json| -> Option<pit::C3> {
-            let v: Vec<i32> = c.items().iter().map(|x| x.num().unwrap_or(0.0) as i32).collect();
+            let v: Vec<i32> = c
+                .items()
+                .iter()
+                .map(|x| x.num().unwrap_or(0.0) as i32)
+                .collect();
             (v.len() == 3).then(|| [v[0], v[1], v[2]])
         };
         // any canopy cell in the audit's world changes what its calls reopen (their cell lists come from the world, not from the rows above)
         let mut canopy = (0..w.ny).any(|y| {
-            (0..w.nz).any(|z| {
-                (0..w.nx).any(|x| pit::high_tree(&w, [w.x0 + x, w.y0 + y, w.z0 + z]))
-            })
+            (0..w.nz).any(|z| (0..w.nx).any(|x| pit::high_tree(&w, [w.x0 + x, w.y0 + y, w.z0 + z])))
         });
         for (k, cs) in a.get("cellStates").items().iter().enumerate() {
             let id = cs.get("region").str().unwrap_or("");

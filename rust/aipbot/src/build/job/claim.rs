@@ -1260,11 +1260,7 @@ impl BuildJob {
                         || body_covers(f, tk_c(&seed))
                         || {
                             // (the fields only: the view borrows the facts)
-                            match self
-                                .bad
-                                .get(&name_s)
-                                .and_then(|s| s.get(&f).copied())
-                            {
+                            match self.bad.get(&name_s).and_then(|s| s.get(&f).copied()) {
                                 None => false,
                                 Some(t) => {
                                     let now2 = (self.now)();

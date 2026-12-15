@@ -58,8 +58,7 @@ impl Overlay {
     pub fn server_column(&mut self, cx: i32, cz: i32) {
         self.cells
             .retain(|c| (c.0[0] >> 4, c.0[2] >> 4) != (cx, cz));
-        self.held
-            .retain(|c| (c.0[0] >> 4, c.0[2] >> 4) != (cx, cz));
+        self.held.retain(|c| (c.0[0] >> 4, c.0[2] >> 4) != (cx, cz));
     }
     pub fn clear(&mut self) {
         self.cells.clear();

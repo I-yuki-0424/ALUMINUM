@@ -46,7 +46,7 @@ fn stroke(id: u32, len: i32, c: i32) -> Stroke {
         phase: 0,
         lead: 2,
         y: (i / 2) as i32,
-        c: c + if i % 2 == 0 { 1 } else { -1 },
+        c: c + if i.is_multiple_of(2) { 1 } else { -1 },
         item: i as u8,
         state: 0,
         face: 1,

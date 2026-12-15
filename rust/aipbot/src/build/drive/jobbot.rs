@@ -4,14 +4,13 @@
 
 use super::bot as B;
 use super::hooks::{crew_mask, Bw};
-use crate::build::mover::plan::MkWorld;
-use aipcore::world::World;
 use super::{lk, Crew};
 use crate::bot::Bot;
 use crate::build::facts::{BotFacts, CrewRules, JobFacts, MoverFacts};
 use crate::build::job::{JobBot, OBlock, Over, Stance, StanceView, SurveyOut, VKind};
 use crate::build::ledger::Cell;
 use crate::build::mover::bot_world;
+use crate::build::mover::plan::MkWorld;
 use crate::build::mover::plan::{Kinds, LavaCache, MView, ViewMemo};
 use crate::build::place::{self, Blk};
 use crate::build::recover::Back;
@@ -22,6 +21,7 @@ use crate::skills::planner::table_rc;
 use aipcore::crew::Kind as CK;
 use aipcore::fx::{cell, FxMap};
 use aipcore::world::NoRules;
+use aipcore::world::World;
 use std::collections::{HashMap, HashSet};
 
 /// One bot as a claim, a survey or a report of the job reads it.

@@ -708,7 +708,13 @@ pub fn live_slot(h: &Hands, slot: usize) -> Option<Stack> {
         .map(|i| stack(&b, slot, &i))
 }
 /// [`take`] in a shared chest: nothing when the slot no longer holds that item (taken by another bot), the live count otherwise.
-pub async fn take_shared(h: &Hands, it: &Stack, n: f64, exact: bool, shared: bool) -> Result<f64, String> {
+pub async fn take_shared(
+    h: &Hands,
+    it: &Stack,
+    n: f64,
+    exact: bool,
+    shared: bool,
+) -> Result<f64, String> {
     if !shared {
         return take(h, it, n, exact).await;
     }
@@ -1220,7 +1226,8 @@ pub async fn fetch(
                         continue;
                     }
                     if empty_box(&it) && get(&t.want, &it.name) > 0.0 {
-                        let n = take_shared(h, &it, get(&t.want, &it.name), o.exact, o.shared).await?;
+                        let n =
+                            take_shared(h, &it, get(&t.want, &it.name), o.exact, o.shared).await?;
                         t.took(&it.name, n);
                         continue;
                     }
@@ -1233,7 +1240,8 @@ pub async fn fetch(
                             useful.push((it.slot, it.holds.clone(), score));
                         }
                     } else if get(&t.want, &it.name) > 0.0 {
-                        let n = take_shared(h, &it, get(&t.want, &it.name), o.exact, o.shared).await?;
+                        let n =
+                            take_shared(h, &it, get(&t.want, &it.name), o.exact, o.shared).await?;
                         t.took(&it.name, n);
                     }
                 }
@@ -1590,15 +1598,28 @@ mod tests {
         let a = c(&[("stone", 64.0)]);
         let b = c(&[("repeater", 64.0)]);
         let d = c(&[("repeater", 64.0)]);
-        let sites = [((0, 60, 0), Some(&a)), ((4, 60, 0), Some(&b)), ((8, 60, 0), Some(&d))];
+        let sites = [
+            ((0, 60, 0), Some(&a)),
+            ((4, 60, 0), Some(&b)),
+            ((8, 60, 0), Some(&d)),
+        ];
         let wants = c(&[("repeater", 8.0)]);
         let from = [0.0, 60.0, 0.0];
         // home chest 0 lacks repeaters: the nearest that has them
-        assert_eq!(pure::pick_site_home(&sites, from, &wants, None, 0, &[0.0; 3]), Some(1));
+        assert_eq!(
+            pure::pick_site_home(&sites, from, &wants, None, 0, &[0.0; 3]),
+            Some(1)
+        );
         // chest 1 crowded by one bot (8 blocks farther): chest 2 (4 blocks farther) wins
-        assert_eq!(pure::pick_site_home(&sites, from, &wants, None, 0, &[0.0, 1.0, 0.0]), Some(2));
+        assert_eq!(
+            pure::pick_site_home(&sites, from, &wants, None, 0, &[0.0, 1.0, 0.0]),
+            Some(2)
+        );
         // home chest 2 (bots 11-15) holds them: home wins over the nearer chest 1
-        assert_eq!(pure::pick_site_home(&sites, from, &wants, None, 10, &[0.0; 3]), Some(2));
+        assert_eq!(
+            pure::pick_site_home(&sites, from, &wants, None, 10, &[0.0; 3]),
+            Some(2)
+        );
         // reservations: b0 reserves the last repeaters of chest 1; b1 sees none there, b0 still sees its own
         let res = vec![Reserve {
             by: "b0".into(),
@@ -1610,8 +1631,15 @@ mod tests {
         assert!(n1.is_empty());
         assert_eq!(pure::net_holds(&b, (4, 60, 0), &res, "b0"), b);
         assert_eq!(pure::net_holds(&d, (8, 60, 0), &res, "b1"), d);
-        let nb = [((0, 60, 0), Some(&a)), ((4, 60, 0), Some(&n1)), ((8, 60, 0), Some(&d))];
-        assert_eq!(pure::pick_site_home(&nb, from, &wants, None, 0, &[0.0; 3]), Some(2));
+        let nb = [
+            ((0, 60, 0), Some(&a)),
+            ((4, 60, 0), Some(&n1)),
+            ((8, 60, 0), Some(&d)),
+        ];
+        assert_eq!(
+            pure::pick_site_home(&nb, from, &wants, None, 0, &[0.0; 3]),
+            Some(2)
+        );
         // a full pack does not walk
         assert!(pure::trip_futile(1.0));
         assert!(!pure::trip_futile(2.0));

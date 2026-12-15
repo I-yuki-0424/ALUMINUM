@@ -705,7 +705,12 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
             });
             ws.into_iter().map(|w| w.0).collect::<Vec<_>>()
         };
-        if dx.crew.ds().gate.admits(&order, &name, site, super::supply_par()) {
+        if dx
+            .crew
+            .ds()
+            .gate
+            .admits(&order, &name, site, super::supply_par())
+        {
             dx.crew.ds().gate.add(&name);
             break true;
         }
@@ -1083,7 +1088,8 @@ pub fn quarry_cells(bx: [i32; 3], sz: [i32; 3]) -> Vec<Cell> {
     let mut out = Vec::new();
     for x in bx[0] - r..bx[0] + sz[0] + r {
         for z in bx[2] - r..bx[2] + sz[2] + r {
-            let inner = x >= bx[0] - k && x < bx[0] + sz[0] + k && z >= bx[2] - k && z < bx[2] + sz[2] + k;
+            let inner =
+                x >= bx[0] - k && x < bx[0] + sz[0] + k && z >= bx[2] - k && z < bx[2] + sz[2] + k;
             if inner {
                 continue;
             }

@@ -229,7 +229,10 @@ mod tests {
 
     #[test]
     fn kit_give_is_one_closed_form_outside_the_work_envs_list() {
-        for ok in ["give Bd0a minecraft:stone 340", "give B_1 minecraft:bread 2304"] {
+        for ok in [
+            "give Bd0a minecraft:stone 340",
+            "give B_1 minecraft:bread 2304",
+        ] {
             assert!(give_allowed(ok), "{ok}");
             assert!(!allowed(ok), "{ok}: not for the work env");
         }

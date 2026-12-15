@@ -295,7 +295,7 @@ impl<'p> UnitRun<'p> {
     fn canopy_skip(&self, env: &dyn PitEnv, c: C3) -> bool {
         env.flag("PIT_CANOPY").as_deref() != Some("0") && super::pit::high_tree(wv(env), c)
     }
-        fn plant_at(&self, env: &dyn PitEnv, c: C3) -> bool {
+    fn plant_at(&self, env: &dyn PitEnv, c: C3) -> bool {
         self.clear_plants && passable(env.kind(c[0], c[1], c[2])) && not_air(wv(env), c)
     }
     fn mine_args(&self, env: &dyn PitEnv, c: C3) -> Json {

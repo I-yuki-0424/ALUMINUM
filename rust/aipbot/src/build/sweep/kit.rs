@@ -1155,7 +1155,7 @@ mod tests {
     fn kit_index_keeps_reservations_and_drops_ghosts() {
         let no = HashSet::new();
         let items = vec![bx(0, "stone", 1728.0), bx(1, "stone", 1728.0)];
-        let mut s = stock(&[items.clone()]);
+        let mut s = stock(std::slice::from_ref(&items));
         let a = s.reserve("a", &c(&[("stone", 1000.0)]), &size, 9, &no);
         let b = s.reserve("b", &c(&[("stone", 1000.0)]), &size, 9, &no);
         s.took(&a[0], 5000.0);
