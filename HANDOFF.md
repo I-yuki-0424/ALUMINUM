@@ -5,8 +5,8 @@
   **643**. 1,002 (5 hours) is **not reached**; projected 9.0 h (12 bots) and 6.5 h (24 bots), without the 45,725 cells outside the strokes, whose speed is not measured.
 - **Default: off** (`BUILD_SWEEP=1` = on). `build_ci` gets worse with it: 919 to 1,078 wrong cells in 5 runs, main 921.
 - **Where the time goes (12 bots):** trips to the chests 62 %, way between strokes 20 %, the rest 12 %, running strokes 4 %.
-- **Lost, do not retry as is:** boxes at the site's edge (8,303 new right against 15,665) and one shelf in the middle of the site (10,242; not tried over more than 30 minutes).
-- **Next:** fewer and shorter trips; a rule that sends small mixed blueprints to the old builder (measure sizes between 2,000 and 55,000 cells first), then the default; strokes that stop half way for want
+- **Tried once each, not decided:** boxes at the site's edge (8,303 new right against 15,665) and one shelf in the middle of the site (10,242, disturbed by about 1,000 failed walks); both taken out.
+- **Next:** the way to the lanes (45 of 121 stroke runs at 12 bots ended `NoWay`, mostly to lanes high up; no access column per arm yet); fewer and shorter trips; a rule that sends small mixed blueprints to the old builder (measure sizes between 2,000 and 55,000 cells first), then the default; strokes that stop half way for want
   of an item (A1); natural terrain (the strokes ran on flat clear sites only). `scripts/bot/test.sh` and `validate.sh` were not run on this branch.
 
 ## 2026-12-15: earlier (TASK-20261214-099, jobd plan p1214-1746, PRs 101-114, main 97730dad)
