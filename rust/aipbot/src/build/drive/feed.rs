@@ -378,6 +378,13 @@ impl Pump {
             );
             self.machine(bot, c, old, new, ids, now);
         }
+        // a temporary block of the sweep's plan: in the ledger as the plan's (never dug while strokes run), not a stray one
+        {
+            let mut job = dx.crew.job();
+            if let Some(h) = job.f.hold.clone() {
+                h.seen_temp(&mut job.f.ledger, c, new);
+            }
+        }
         // the unregistered temporary block
         if !dx.crew.temp_kinds().iter().any(|k| k == new)
             || old == new

@@ -2,7 +2,7 @@
 
 A bot of the sweep builder works out exactly what its next strokes need, fetches it as full shulker boxes in one trip, and unpacks one stroke's stacks at a time at the lane's end.
 Code: `rust/aipbot/src/build/sweep/kit.rs`, the given kit `rust/aipbot/src/host/service/kit_given.rs`, test `rust/aipbot/tests/sweep_kit_sim.rs`. The old builder's trips
-(`build/supply.rs`) are unchanged; only `win_slot` became public. Nothing calls the kit yet: the sweep executor is another unit.
+(`build/supply.rs`) are unchanged; only `win_slot` became public. The build job calls it (`build/sweep/drive.rs`, `unit-sweep.md`).
 
 Why: a pack of 36 stacks is 2,304 blocks, one or two minutes of sweeping; one box holds 1,728. In the old builder 82-89 % of the trips at 24 and 48 bots came back empty
 (`../sim-real/unit-099-result.md` section 2).

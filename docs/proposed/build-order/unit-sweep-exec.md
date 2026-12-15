@@ -1,7 +1,7 @@
 # Sweep executor and crew board: strokes run without stopping (TASK-20261215-100, t7)
 
 `build/sweep/exec.rs` runs one `Stroke` of a sweep plan with the lane motor (`act/rush.rs`), and `build/sweep/crew.rs` hands strokes to the bots
-of a crew. Nothing is searched while placing: no path, no stance, no ray test. Not wired into a build job yet.
+of a crew. Nothing is searched while placing: no path, no stance, no ray test. The build job runs it through `build/sweep/drive.rs` (`unit-sweep.md`).
 
 ## Result
 

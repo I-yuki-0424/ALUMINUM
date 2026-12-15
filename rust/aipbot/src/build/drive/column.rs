@@ -93,12 +93,13 @@ pub fn top_now(dx: &Dx, c: &Column) -> Option<i32> {
 /// unfinished.
 pub fn due(dx: &Dx) -> Option<Column> {
     let cols = {
+        // (the crew's lock order: job, then ds)
+        let job = dx.crew.job();
         let mut ds = dx.crew.ds();
         if ds.column_by.as_ref().is_some_and(|n| *n != dx.name) {
             return None;
         }
         if ds.columns.is_none() {
-            let job = dx.crew.job();
             let mut v = columns(&job.t);
             // the plan's access columns after the target's own, their foot on the box's floor layer
             if let Some(p) = job.plan.as_ref() {

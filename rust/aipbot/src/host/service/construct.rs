@@ -13,6 +13,7 @@ use crate::build::drive::Crew;
 use crate::build::job::BuildJob;
 use crate::build::recover::Recover;
 use crate::build::supply::Site;
+use crate::build::sweep::{drive as sweep, kit};
 use crate::build::target::Target;
 use crate::proto::json::Json;
 use crate::skills::runner::{j, Cancel, Outcome, Reason};
@@ -123,6 +124,16 @@ impl super::Service {
         for m in l {
             self.note("info", &m);
         }
+        // (BUILD_SWEEP) strokes finished or positions reached since the last save of state.json
+        let now = super::wall();
+        let moved = super::lock(&self.constructs)
+            .jobs
+            .iter()
+            .filter(|j| j.crew.sweep.get().is_some_and(|s| s.to_save(now)))
+            .count();
+        if moved > 0 {
+            super::Service::dirty(&mut super::lock(&self.inner));
+        }
     }
 
     /// construct.js `_supplySites(job)`: tagged containers a bot may take from, of purpose materials, tools or free, in the job's dimension
@@ -228,6 +239,15 @@ impl super::Service {
                 .join("jobs")
                 .join(jb.spec.get("file").str().unwrap_or(""));
             crate::build::line::prepare(&jb.crew, &jb.members, f);
+        } else if sweep::selected() {
+            // the sweep builder (BUILD_SWEEP=1, build/sweep/drive.rs) in front of the ordinary drive; a refused kit: no sweep, never another kit
+            match self.sweep_kit() {
+                Ok(kit) => {
+                    let f = std::env::var_os("BUILD_SWEEP_PLAN").filter(|f| !f.is_empty());
+                    sweep::prepare(&jb.crew, jb.members.len(), kit, f.map(Into::into));
+                }
+                Err(e) => super::lock(lines).push_back(format!("job {}: no sweep: {e}", jb.id)),
+            }
         }
         r.ctl.order(super::brain::Order {
             id: seq,
@@ -255,6 +275,21 @@ impl super::Service {
             ctl,
         });
         true
+    }
+
+    /// The sweep builder's source of items (BUILD_KIT): None = the supply, else the given kit (simulated and T26 test worlds only).
+    fn sweep_kit(&self) -> Result<Option<sweep::KitFn>, String> {
+        Ok(
+            match kit::kind_of(std::env::var("BUILD_KIT").ok().as_deref())? {
+                kit::Kind::Boxes => None,
+                kit::Kind::Given => {
+                    let g = super::kit_given::Given::of(self)?;
+                    Some(Arc::new(move || {
+                        Box::new(g.clone()) as Box<dyn kit::Source>
+                    }))
+                }
+            },
+        )
     }
 
     /// construct.js `createConstruct(spec)`: the target from the placed .litematic, the crew, one drive order per bot.
@@ -295,6 +330,9 @@ impl super::Service {
                     j.id
                 ),
             ));
+        }
+        if sweep::selected() {
+            self.sweep_kit().map_err(Error::invalid)?;
         }
         let t = target_of(&self.cfg.data, spec)?;
         let (bx, size) = (t.bx, t.size);
@@ -458,6 +496,9 @@ impl super::Service {
             let materials = Json::Obj(t.items.iter().map(|(k, v)| (k.clone(), j::n(*v))).collect());
             let portals = t.portals.len();
             let (crew, slot) = self.crew_for(t, id);
+            if sweep::selected() {
+                sweep::restore(&crew, jj.get("sweep"));
+            }
             let was = jj.get("state").str().unwrap_or("");
             let members: Vec<String> = jj
                 .get("bots")
@@ -1095,7 +1136,7 @@ pub fn view(jb: &CJob) -> Json {
 
 /// The job as state.json keeps it (the JS shape: id, kind, name, spec, state, bots, created).
 pub fn saved(jb: &CJob) -> Json {
-    j::o(vec![
+    let mut v = vec![
         ("id", j::s(&jb.id)),
         ("kind", j::s("construct")),
         ("name", j::s(&jb.name)),
@@ -1110,7 +1151,12 @@ pub fn saved(jb: &CJob) -> Json {
         ),
         ("bots", j::a(jb.members.iter().map(|b| j::s(b)).collect())),
         ("created", j::n(jb.created)),
-    ])
+    ];
+    // (BUILD_SWEEP) the sweep builder's progress: read back by `construct_restore`
+    if let Some(p) = jb.crew.sweep.get().and_then(|s| s.saved()) {
+        v.push(("sweep", p));
+    }
+    j::o(v)
 }
 
 /// Whether a job's stored spec builds the same file at the same placement and dimension as `cs` (unit-099: one job per placement).

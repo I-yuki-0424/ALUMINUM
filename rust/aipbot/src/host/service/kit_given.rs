@@ -34,6 +34,7 @@ pub fn allowed_on(
 }
 
 /// The given kit of one bot.
+#[derive(Clone)]
 pub struct Given {
     rcon: Arc<RconLink>,
     /// what it gave: leftovers of these kinds may be cleared when the pack is full

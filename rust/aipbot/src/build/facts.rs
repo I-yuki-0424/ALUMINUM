@@ -51,6 +51,8 @@ pub struct JobFacts {
     pub anchor_at: Option<Cell>,
     /// the target's scaffolding columns (drive/column.rs, TASK-090; set once by the job): raised from their foot, so never a temporary block in them
     pub scaffold_cols: Vec<crate::build::drive::column::Column>,
+    /// (BUILD_SWEEP) what the sweep builder keeps from the crew's other work while its strokes are not finished; None: nothing
+    pub hold: Option<Arc<crate::build::sweep::drive::Hold>>,
 }
 
 impl JobFacts {
@@ -74,6 +76,7 @@ impl JobFacts {
             sites: self.sites.clone(),
             anchor_at: self.anchor_at,
             scaffold_cols: self.scaffold_cols.clone(),
+            hold: self.hold.clone(),
         }
     }
     pub fn new(t: Arc<Target>, ledger: TempLedger) -> JobFacts {
@@ -89,6 +92,7 @@ impl JobFacts {
             sites: Vec::new(),
             anchor_at: None,
             scaffold_cols: Vec::new(),
+            hold: None,
         }
     }
 }
@@ -401,6 +405,9 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         {
             return false;
         }
+        if self.job.hold.as_ref().is_some_and(|h| h.no_dig((x, y, z))) {
+            return false;
+        }
         // a plan's temporary block (the line executor's, how "plan") stays until its own U step
         if self
             .job
@@ -479,6 +486,9 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
     }
     /// `buildBlock`: the blueprint's plain block in the cell when the bot carries it.
     pub fn build_block(&self, x: i32, y: i32, z: i32) -> Option<String> {
+        if self.job.hold.as_ref().is_some_and(|h| h.keeps((x, y, z))) {
+            return None;
+        }
         let it = own_block_item(&self.job.t, x, y, z)?;
         self.bot.items.iter().any(|(n, _)| *n == it).then_some(it)
     }
@@ -528,6 +538,7 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
             .depot
             .iter()
             .any(|d| d.x + d.fx == x && d.y + d.fy == y && d.z + d.fz == z)
+            || self.job.hold.as_ref().is_some_and(|h| h.keeps((x, y, z)))
             || self
                 .job
                 .sites

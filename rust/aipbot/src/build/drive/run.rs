@@ -511,6 +511,13 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 }
             }
         }
+        // (BUILD_SWEEP) the sweep builder first: a stroke run, or waited for; false = nothing for this bot now, the drive goes on
+        if let Some(sw) = dx.crew.sweep.get().cloned() {
+            if sw.turn(dx, mv).await {
+                chain = None;
+                continue;
+            }
+        }
         if dx.crew.job().exhausted() {
             // one survey per job every 5 s while it waits in Survey: every bot sees the stage exhausted, and a big site's survey is long
             let recent = {

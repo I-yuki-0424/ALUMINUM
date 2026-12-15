@@ -400,6 +400,70 @@ impl Board {
         self.count_lanes(&h);
     }
 
+    // ---- for the build job (drive.rs)
+
+    /// Is stroke `i` finished (or given up)? No lock.
+    pub fn is_done(&self, i: usize) -> bool {
+        self.done[i].load(SeqCst)
+    }
+    /// The strokes not finished, in the plan's order.
+    pub fn unfinished(&self) -> Vec<usize> {
+        (0..self.done.len()).filter(|&i| !self.is_done(i)).collect()
+    }
+    /// The strokes nobody runs and that are not finished, in the plan's order.
+    pub fn open(&self) -> Vec<usize> {
+        let h = self.lock();
+        (0..h.hold.len())
+            .filter(|&i| h.hold[i] == Hold::Open)
+            .collect()
+    }
+    /// Stroke `i` is closed without being run to its end: its cells go to the rest.
+    pub fn give_up(&self, i: usize, why: &str) {
+        let mut h = self.lock();
+        if h.hold[i] == Hold::Done {
+            return;
+        }
+        let r = Ran {
+            stop: Stop::Cancelled,
+            at: h.from[i],
+            left: Vec::new(),
+        };
+        let left = self.open_cells(i, &r);
+        h.rest
+            .extend(left.into_iter().map(|(c, _)| (c, why.to_string())));
+        h.hold[i] = Hold::Done;
+        self.done[i].store(true, SeqCst);
+        self.count_lanes(&h);
+    }
+    /// What a restart needs: the finished strokes' ids, and (id, position) of those begun.
+    pub fn progress(&self) -> (Vec<u32>, Vec<(u32, i32)>) {
+        let h = self.lock();
+        let (mut done, mut at) = (Vec::new(), Vec::new());
+        for (i, s) in self.plan.strokes.iter().enumerate() {
+            match &h.hold[i] {
+                Hold::Done => done.push(s.id),
+                Hold::Taken(_) => at.extend(self.at(i).map(|p| (s.id, p))),
+                Hold::Open if h.from[i] != s.from => at.push((s.id, h.from[i])),
+                Hold::Open => {}
+            }
+        }
+        (done, at)
+    }
+    /// [`Board::progress`] of an earlier board of the same plan; unknown strokes and positions outside a stroke are left out.
+    pub fn restore(&self, done: &[u32], at: &[(u32, i32)]) {
+        let mut h = self.lock();
+        for (i, s) in self.plan.strokes.iter().enumerate() {
+            if done.contains(&s.id) {
+                h.hold[i] = Hold::Done;
+                self.done[i].store(true, SeqCst);
+            } else if let Some((_, p)) = at.iter().find(|a| a.0 == s.id) {
+                if (s.from.min(s.to)..=s.from.max(s.to)).contains(p) {
+                    h.from[i] = *p;
+                }
+            }
+        }
+    }
+
     /// The cells given up so far, with the reason (blueprint coordinates); the plan's own `rest` is not in it.
     pub fn rest(&self) -> Vec<([i32; 3], String)> {
         self.lock().rest.clone()

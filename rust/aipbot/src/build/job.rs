@@ -961,12 +961,22 @@ impl BuildJob {
 
     // ---- the maps and their mirror in `f` -----------------------------------------------------------------------------------------------
 
+    /// (BUILD_SWEEP) the sweep builder keeps this task's cell for its strokes now.
+    pub(crate) fn held(&self, k: &str, kind: Kind) -> bool {
+        self.f
+            .hold
+            .as_ref()
+            .is_some_and(|h| cell_of_key(k).is_some_and(|c| h.refuses(kind, c)))
+    }
     /// `this.tasks.set(k, tk)`.
     pub fn set_task(&mut self, tr: &TaskRef) {
         let (k, kind) = {
             let t = tr.get();
             (t.k.clone(), t.kind)
         };
+        if self.held(&k, kind) {
+            return;
+        }
         if let Some(c) = cell_of_key(&k) {
             self.f.tasks.insert(c, kind.name().to_string());
         }
@@ -1065,6 +1075,9 @@ impl BuildJob {
         };
     }
     fn push_bucket(&mut self, tr: &TaskRef) {
+        if self.f.hold.is_some() && !self.live(tr) {
+            return; // kept by the sweep's strokes (`set_task`)
+        }
         let bk = {
             let t = tr.get();
             bucket_of(t.x, t.y, t.z)
