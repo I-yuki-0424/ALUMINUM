@@ -38,7 +38,7 @@ This unit fills steps 1 to 4 of the sweep builder: it reads a blueprint into bun
    - Lanes that wait for each other in a circle share a level.
    - A cell of `rest` passes a wait on and adds no level.
 8. **Scaffold.** The top is walkable at one height over the whole length, and the two cells above are empty or built in the same or a later level. Cells of `rest` count as later.
-9. **Targets.** Another lane or a `rest` cell stands on it, hangs from it, or may be clicked on it (`edges::click_mask`), in the same or a later level.
+9. **Targets.** Another lane or a `rest` cell stands on it, hangs from it, or may be clicked on it (`edges::click_mask`). The target is built in the same or an earlier level than what is placed against it.
 
 Not covered: rail chains (`machine_edges::add_rails`: corners and temporary rails) are not in the level graph. Scaffold and target lanes are candidates; nothing here checks reach or look angles.
 
