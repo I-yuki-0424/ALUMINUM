@@ -275,6 +275,11 @@ fn live_objects(res: Json, r: &Obj) -> Json {
     Json::Obj(top)
 }
 
+/// Unit 099-pit: the canopy rules of a unit (cells and station floors) are on unless `PIT_CANOPY=0`.
+fn canopy_on(env: &dyn PitEnv) -> bool {
+    env.flag("PIT_CANOPY").as_deref() != Some("0")
+}
+
 impl<'p> UnitRun<'p> {
     fn st(&self) -> std::sync::MutexGuard<'_, PitState> {
         lk(self.st)
@@ -293,7 +298,15 @@ impl<'p> UnitRun<'p> {
     }
     /// Unit 099-pit: a canopy cell ([`super::pit::high_tree`]) the unit leaves to the tree passes (`PIT_CANOPY=0`: dug as before).
     fn canopy_skip(&self, env: &dyn PitEnv, c: C3) -> bool {
-        env.flag("PIT_CANOPY").as_deref() != Some("0") && super::pit::high_tree(wv(env), c)
+        canopy_on(env) && super::pit::high_tree(wv(env), c)
+    }
+    /// Unit 099-pit: may a station stand on this cell ([`super::pit::station_floor`]; `PIT_CANOPY=0`: on leaves and logs too, as before)?
+    fn floor_at(&self, env: &dyn PitEnv, x: i32, y: i32, z: i32) -> bool {
+        if canopy_on(env) {
+            super::pit::station_floor(wv(env), x, y, z)
+        } else {
+            matches!(env.kind(x, y, z), K::Solid | K::Partial)
+        }
     }
     fn plant_at(&self, env: &dyn PitEnv, c: C3) -> bool {
         self.clear_plants && passable(env.kind(c[0], c[1], c[2])) && not_air(wv(env), c)
@@ -2273,8 +2286,8 @@ impl<'p> UnitRun<'p> {
             let mut floor_ok = [[false; M::N]; M::N];
             for (x, row) in floor_ok.iter_mut().enumerate() {
                 for (z, v) in row.iter_mut().enumerate() {
-                    *v = super::pit::station_floor(
-                        wv(env),
+                    *v = self.floor_at(
+                        env,
                         ox + x as i32,
                         yb + i32::from(feet[x][z]) - 1,
                         oz + z as i32,
@@ -2309,7 +2322,8 @@ impl<'p> UnitRun<'p> {
                 }
             }
             if q.is_none() {
-                q = PE::footing_station(&m, wv(env), ox, oz, yb, &|x, z| {
+                let floor = |x: i32, y: i32, z: i32| self.floor_at(env, x, y, z);
+                q = PE::footing_station(&m, wv(env), ox, oz, yb, &floor, &|x, z| {
                     failed_cols.contains(&(x as i32, z as i32))
                 });
                 if q.is_some() {

@@ -90,7 +90,10 @@ const SZ = [3, 2, 4];
         assert.strictEqual(at(m, 0, 0, 0).name, 'minecraft:oak_planks');       // the wall stands at the (shifted) z=0
         assert.strictEqual(at(m, 0, 0, 1).name, 'minecraft:stone');
         assert.strictEqual(m.blocks.length, 16 + 12);
-        assert.throws(() => bp.merge([{ bp: floor, at: { x: 0, y: 0, z: 0 } }, { bp: floor, at: { x: 1000, y: 0, z: 0 } }]), /limit/);
+        const far = (x) => bp.merge([{ bp: floor, at: { x: 0, y: 0, z: 0 } }, { bp: floor, at: { x, y: 0, z: 0 } }]);       // the floor is 4 wide: the side is x + 4
+        assert.strictEqual(bp.MAX_SIDE, 1024);
+        assert.deepStrictEqual(far(bp.MAX_SIDE - 4).size, [bp.MAX_SIDE, 1, 4]);          // at the limit: accepted
+        assert.throws(() => far(bp.MAX_SIDE - 3), /limit/);                             // one block over: refused
     });
 
     await test('applyOps: a list of steps, merge by name, unknown steps refused', async () => {

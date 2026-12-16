@@ -9,7 +9,7 @@ echo "$out" | cut -c1-110
 echo "$out" | grep -q 'ORACLE served 42 25/25 chunks exact' || bad="$bad served-overworld"
 echo "$out" | grep -q 'ORACLE served 42 9/9 chunks exact (42-nether' || bad="$bad served-nether"
 echo "$out" | grep -Eq 'ORACLE wg-all total ([0-9]+)/\1 \(([0-9]+)/\2\) 100' || bad="$bad wg-all"
-echo "$out" | grep -q 'test result: ok. 2 passed' || bad="$bad host_sim"
+echo "$out" | grep -q 'test result: ok. 3 passed; 0 failed; 0 ignored' || bad="$bad host_sim"
 out=$(STRICT=1 scripts/dt/run.sh --all 2>&1 | grep -E "DIFF|scenarios behave" | cut -c1-200); echo "$out" | tail -1
 # every differing scenario must be listed in tools/sim/dt/KNOWN_DIFF.txt (ids, # comments); listed ones that are identical now are named
 known=$(grep -v '^#' tools/sim/dt/KNOWN_DIFF.txt 2>/dev/null | awk 'NF{print $1}' | sort -u); diff=$(echo "$out" | awk '/ DIFF /{print $1}' | sort -u)

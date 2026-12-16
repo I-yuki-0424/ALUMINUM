@@ -2,6 +2,10 @@
 //! src/work/jobs/pit.js: scripts/bot/pit_run_fixtures.js drove the JS runUnit with a fake env and logged every env call (arguments,
 //! result, what it changed). The Rust runUnit runs over a scripted env that answers from that log: it must ask for the same calls in the
 //! same order with the same arguments, and end with the same result and plan state.
+//!
+//! Two deliberate Rust changes the recordings predate are accounted for, every other difference still fails: the canopy rules (unit 099-pit)
+//! are switched off for the replay (`PIT_CANOPY=0`; their own test: `pit099_canopy_is_no_station_and_no_unit_cell`), and a shortage before
+//! any unit of the job was dug carries `detail.fresh` (unit mineb-last; [`js_result`]).
 
 mod work_common;
 
@@ -339,9 +343,25 @@ impl PitEnv for Script {
     fn pit_model(&self) -> Option<Arc<Model>> {
         self.model.clone()
     }
-    fn flag(&self, _name: &str) -> Option<String> {
-        None
+    /// The JS had no canopy rule: a unit dug leaves and stood on them.
+    fn flag(&self, name: &str) -> Option<String> {
+        (name == "PIT_CANOPY").then(|| "0".to_string())
     }
+}
+
+/// The recorded result as the Rust unit must give it: `detail.fresh` is added where Rust set it, if the rule allows it there (the unit ended
+/// for want of an item and no unit of the job was dug before). Set anywhere else, or on a success, it stays a difference.
+fn js_result(js: &Json, rust: &Json, dug: bool) -> Json {
+    let mut want = js.clone();
+    let set = rust.get("detail").get("fresh").bool() == Some(true);
+    if set && !dug && js.get("reason").str() == Some("missing_item") {
+        if let Json::Obj(o) = &mut want {
+            if let Some((_, Json::Obj(d))) = o.iter_mut().find(|e| e.0 == "detail") {
+                d.push(("fresh".to_string(), Json::Bool(true)));
+            }
+        }
+    }
+    want
 }
 
 fn cells_j(v: &[C3]) -> Json {
@@ -431,6 +451,7 @@ fn pit_runs_l3() {
             bridge: run.get("bridgeOn").bool() == Some(true),
             void_below: run.get("voidBelow").bool() == Some(true),
         };
+        let mut dug = false;
         for (ui, u) in run.get("units").items().iter().enumerate() {
             // Retired (B2, unit b2pit, a deliberate Rust change): the JS parked a fluid cell with no solid face ("fluid with nothing to
             // seal it against"); the Rust seal builds a chain of fills out to it from the nearest solid face (pit::seal_bridge). From
@@ -483,10 +504,12 @@ fn pit_runs_l3() {
                 break;
             }
             let mut ok = true;
-            if let Some(d) = diff(u.get("res"), &res, &format!("{tag} result")) {
+            let want = js_result(u.get("res"), &res, dug);
+            if let Some(d) = diff(&want, &res, &format!("{tag} result")) {
                 bad.push(d);
                 ok = false;
             }
+            dug |= res.get("ok").bool() == Some(true);
             let s = u.get("state");
             let st = shared.lock().expect("state").clone();
             let acc: Vec<C3> = {
