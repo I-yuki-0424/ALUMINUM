@@ -925,6 +925,22 @@ fn aside(b: &mut Body<'_>, at: [i32; 3], taken: &[[i32; 3]]) -> Option<[i32; 3]>
     })
 }
 
+/// Is it a plant or the like: in the way of the click, not of a body?
+fn weed(name: &str, solid: bool) -> bool {
+    let n = crate::build::state::bare(name);
+    !solid && !n.ends_with("air") && n != "water" && n != "lava"
+}
+
+/// (TASK-20261216-101) Break what grows in the cell `c` for a box and in the bot's own: no face is in sight through it, and beside the chests on
+/// natural ground grass may be on every cell.
+async fn weeded(b: &mut Body<'_>, c: [i32; 3]) {
+    for at in [b.mover.feet(), c] {
+        if b.hands.block_at(at).is_some_and(|(n, s)| weed(&n, s)) {
+            b.mover.dig(at).await;
+        }
+    }
+}
+
 /// Break the box at `c` and pick it up.
 async fn take_up(b: &mut Body<'_>, c: [i32; 3]) -> Result<(), String> {
     let h = b.hands;
@@ -1117,6 +1133,7 @@ impl Boxes {
             let Some(bx) = next else { return Ok(()) };
             let mut at = None;
             for c in spots(b, used) {
+                weeded(b, c).await;
                 // every box has the same name: the one wanted goes into the hand first
                 let slot = h
                     .pack()
@@ -1249,6 +1266,7 @@ impl Boxes {
             lk(&self.stock).aside.insert(self.me.clone(), c);
             let r: Result<(), String> = async {
                 go(b, c).await?;
+                weeded(b, c).await;
                 // every box has the same name: the one wanted goes into the hand first
                 let slot = h
                     .pack()
@@ -1780,6 +1798,13 @@ mod tests {
             ]
         );
         assert!(need(&[]).is_empty());
+    }
+
+    #[test]
+    fn kit_only_plants_are_broken_for_a_box() {
+        assert!(weed("minecraft:short_grass", false) && weed("poppy", false));
+        assert!(!weed("air", false) && !weed("minecraft:cave_air", false));
+        assert!(!weed("water", false) && !weed("grass_block", true));
     }
 
     #[test]
