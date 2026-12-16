@@ -45,9 +45,10 @@ pub(super) fn args_text(a: &Json) -> String {
         return String::new();
     }
     let shown = |(k, v): &(String, Json)| match v.str() {
-        Some(t) if matches!(k.as_str(), "text" | "message" | "password" | "token") => {
-            (k.clone(), j::s(&format!("({} characters)", t.chars().count())))
-        }
+        Some(t) if matches!(k.as_str(), "text" | "message" | "password" | "token") => (
+            k.clone(),
+            j::s(&format!("({} characters)", t.chars().count())),
+        ),
         _ => (k.clone(), v.clone()),
     };
     let a = Json::Obj(a.obj().iter().map(shown).collect());
