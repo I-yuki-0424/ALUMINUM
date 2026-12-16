@@ -1,0 +1,24 @@
+%% root: tools/sim/src
+flowchart LR
+  R["ticking.rs random_tick(), tick(), update_shape(), on_place()<br/>dispatch of the blocks outside redstone, SIM_BLOCKS"] --> P["plants.rs random_tick()"]
+  P --> P1["plants.rs crop_random_tick(), stem_random_tick(), growth_speed()"]
+  P --> P2["plants.rs tall_random_tick(), grow_bamboo(), vine_random_tick(), chorus_flower_random_tick()"]
+  P --> P3["plants.rs copper_random_tick(), amethyst_random_tick(), mushroom_random_tick()"]
+  P -->|sapling| TR["grow.rs advance_tree(), grow_tree()"]
+  BM["bonemeal.rs use_on(), dispense()"] --> GC["bonemeal.rs grow_crop(), perform()"]
+  GC --> TR
+  GC --> GR["bonemeal.rs grass(), grow_water_plant()"]
+  TR --> LW["grow.rs live_world(), place_tree(), replay()<br/>the generator's tree on the live level"]
+  GR --> LW
+  LW --> WF["wg/feature/tree.rs, wg/feature/place.rs"]
+  R --> F["fire.rs tick()"]
+  F --> F1["fire.rs check_burn_out(), ignite_odds_at()<br/>spread, burning blocks, TNT"]
+  F --> F2["fire.rs can_survive(), near_rain()"]
+  R --> G["gravity.rs tick(), fall()"]
+  G --> G1["gravity.rs tick_entities(), tick_one(), mover()<br/>the falling block"]
+  G1 --> G2["lands, breaks or drops<br/>gravity.rs spawn_item()"]
+  R --> D["dripstone.rs tick(), random_tick()<br/>falls, grows, fills cauldrons"]
+  D --> G1
+  R --> S["support.rs update_shape(), tick(), neighbor_changed()<br/>torches, ladders, beds, chorus, sponge"]
+  S --> S1["support.rs vine_state(), stairs_shape(), try_absorb()"]
+  R --> B["plants.rs update_shape(), update_distance()<br/>leaves decay"]

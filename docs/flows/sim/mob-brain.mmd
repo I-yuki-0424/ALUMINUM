@@ -1,0 +1,20 @@
+%% root: tools/sim/src
+flowchart TB
+  C["serve/mob/brain/mod.rs custom_server_ai_step()"] --> T["serve/mob/brain/mod.rs Brain tick()"]
+  T --> F["1 serve/mob/brain/mod.rs forget_outdated()<br/>memories with an expiry"]
+  F --> S["2 sensors: serve/mob/brain/sensor.rs tick(), do_tick()<br/>each on its scan rate"]
+  S --> ST["3 start: serve/mob/brain/behavior.rs try_start()<br/>behaviours of the active activities"]
+  ST --> RU["4 run: serve/mob/brain/behavior.rs tick_or_stop(), do_stop()"]
+  ME["memories: serve/mob/brain/mod.rs put_expiry(), erase(), get_entity()"]:::data
+  S --> ME
+  ME --> ST
+  RU --> ME
+  AC["serve/mob/brain/mod.rs set_active_activity(), set_active_activity_to_first_valid()"] --> ST
+  SC["serve/mob/brain/schedule.rs activity_at()<br/>villager day plan"] --> UA["serve/mob/brain/mod.rs update_activity_from_schedule()"] --> AC
+  B["shared behaviours: serve/mob/brain/behaviors.rs<br/>walk to target, look, attack, doors"] --> ST
+  V["serve/mob/villager/mod.rs villager_init()<br/>serve/mob/villager/behaviors.rs, sensors.rs"] --> B
+  PO["poi.rs take(), find_closest_where(), release()<br/>beds, job sites, bells"] --> V
+  V --> TR["serve/mob/villager/trades.rs get_offers(), notify_trade()<br/>serve/mob/villager/gossip.rs"]
+  O["other brains:<br/>serve/mob/piglin.rs, serve/mob/hoglin.rs, serve/mob/boss/warden.rs,<br/>serve/mob/boss/breeze.rs, serve/mob/boss/allay.rs, serve/mob/amphib/axolotl.rs,<br/>serve/mob/amphib/frog.rs, serve/mob/pet/goat.rs, serve/mob/pet/armadillo.rs,<br/>serve/mob/pet/sniffer.rs, serve/mob/horse/camel.rs"] --> B
+  SB["serve/save_brain.rs brain_tag(), brain_read()"] --> ME
+classDef data fill:#eef6ff,stroke:#557

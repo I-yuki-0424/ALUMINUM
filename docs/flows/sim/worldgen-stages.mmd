@@ -1,0 +1,25 @@
+%% root: tools/sim/src
+flowchart TB
+  G["wg/mod.rs generate_carved_post()<br/>one chunk up to CARVERS"] --> FL{"flat world?"}
+  FL -->|yes| LA["layers in every column"]
+  FL -->|no| ST["structure starts and references<br/>wg/structure/mod.rs starts_in(),<br/>references()"]
+  ST --> BE["wg/structure/mod.rs beard()<br/>terrain adaption of nearby<br/>structures"]
+  BE --> NC["wg/mod.rs noise_chunk()<br/>wg/chunk.rs NoiseChunk new()"]
+  DN["wg/density.rs<br/>density functions as one graph"] --> NC
+  NO["wg/noise.rs<br/>Perlin, normal, simplex, blended<br/>noise"] --> DN
+  RA["wg/rand.rs, rsupport.rs"] --> NO
+  NC --> BI["BIOMES: wg/mod.rs fill_biomes()<br/>wg/biome.rs noise_biome()"]
+  BI --> NS["NOISE: wg/chunk.rs fill()"]
+  NS --> N1["wg/chunk.rs interpolated_state()<br/>cell corners interpolated"]
+  N1 --> N2["wg/chunk.rs compute_substance(),<br/>compute_fluid()<br/>aquifers"]
+  N1 --> N3["wg/chunk.rs ore()<br/>large veins"]
+  NS --> SU["SURFACE: wg/surface.rs<br/>build_surface()"]
+  SU --> S1["wg/surface.rs apply(), test()<br/>surface rules"]
+  SU --> S2["wg/surface.rs eroded_badlands(),<br/>frozen_ocean()"]
+  SU --> CV["CARVERS: wg/carver.rs<br/>apply_carvers()"]
+  CV --> C1["wg/carver.rs cave(), tunnel()"]
+  CV --> C2["wg/carver.rs canyon(),<br/>canyon_carve()"]
+  C1 & C2 --> C3["wg/carver.rs carve_ellipsoid(),<br/>carve_block()"]
+  CV --> OUT["proto chunk, carving mask,<br/>post-processing marks"]
+  OUT --> FE["FEATURES: wg/feature/mod.rs<br/>decorate()"]
+  FX["wg/fx.rs<br/>fast hash maps"] -.-> NC

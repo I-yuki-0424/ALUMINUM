@@ -1,0 +1,28 @@
+%% root: tools/sim/src
+flowchart TB
+  T["serve/mod.rs tick()"] --> D{"more than one level open?"}
+  D -->|yes| TL["serve/dims.rs tick_levels()"] --> L
+  D -->|no| L["serve/mod.rs tick_level()"]
+  L --> A1["1 serve/wgen_w10.rs w10_tick()<br/>chunks beyond the window"]
+  A1 --> A2["2 tickets.rs tickets_refresh()"]
+  A2 --> A3["3 serve/wgen.rs gen_tick()<br/>missing chunks near players"]
+  A3 --> A4["4 time packet every 20 ticks"]
+  A4 --> FZ{"frozen?"}
+  FZ -->|no| B1["5 serve/falling.rs level_inputs()"]
+  B1 --> B2["6 serve/mob/lightning.rs weather_tick()<br/>weather.rs sky_darken()"]
+  B2 --> B3["7 serve/mod.rs sync_bodies()<br/>day time + 1"]
+  B3 --> B4["8 level.rs begin()"]
+  B4 --> B5["9 level.rs next()<br/>one step at a time"]
+  B5 -->|a step is left to the server| B6["see level-steps: spawning, mobs,<br/>block entities, hopper entry, lightning"]
+  B6 --> B7["after each step: serve/mob/mod.rs lit_tnt()<br/>serve/mob/bell.rs bells_rung()<br/>serve/entities.rs effects(), refresh_signals()"]
+  B7 --> B5
+  B5 -->|done| C1["10 fluid.rs sweep()<br/>sim.rs body_clock()"]
+  C1 --> C2["11 serve/entities.rs track_items()<br/>serve/falling.rs track_falling()<br/>serve/mob/track.rs track_mobs()"]
+  C2 --> E1
+  FZ -->|yes| E1["12 serve/entities.rs pick_up()"]
+  E1 --> E2["13 per player: serve/mob/xp.rs xp_player_tick()<br/>serve/dig.rs delayed_destroy()<br/>serve/containers.rs check_menu()"]
+  E2 --> E3["14 serve/tracking.rs track_players()"]
+  E3 --> F1["15 serve/portal.rs dims_transfers()<br/>mobs arrive from portals"]
+  F1 --> F2["16 serve/save.rs autosave_tick()"]
+  PR["tprof.rs mark(), add(), report()<br/>wall time per part, SIM_PROF=1"]:::off -.-> L
+classDef off stroke-dasharray:5 4,fill:#fff

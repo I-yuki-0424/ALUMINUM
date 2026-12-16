@@ -1,0 +1,21 @@
+%% root: tools/sim/src
+flowchart TB
+  I["serve/pmove.rs player_inside()"] --> PI["serve/portal.rs portal_inside()"]
+  PI --> PT["serve/portal.rs portal_tick()<br/>80 ticks in survival, 1 in creative"]
+  PT --> TR["serve/portal.rs portal_travel()"]
+  TR -->|nether| ND["serve/portal.rs nether_destination()<br/>coordinates times or over 8"]
+  ND --> FP["serve/portal.rs find_closest_portal()<br/>poi.rs get_in_square()"]
+  FP -->|none| CP["serve/portal.rs create_portal()"]
+  TR -->|end| EN["serve/portal.rs end_travel(), end_platform()"]
+  TR -->|gateway| GW["serve/portal.rs gateway_destination()"]
+  FP & CP & EN & GW --> CD["serve/dims.rs change_dimension()"]
+  CD --> EL["serve/dims.rs ensure_level()<br/>opened on first use: regions, generator, entities"]
+  EL --> AR["serve/dims.rs arrive(), level_info()<br/>respawn packet, position, pack, effects"]
+  MB["serve/portal.rs mob_portal_tick()"] --> DT["serve/portal.rs dims_transfers()<br/>after the tick"]
+  DT --> EL
+  DI["serve/dims.rs swap_to(), with_level()<br/>one level's state is in Server, the others parked"] --> TL["serve/dims.rs tick_levels()<br/>overworld first"]
+  EL --> DI
+  RQ["serve/dims.rs dims_route()"] --> DI
+  LI["serve/portal.rs portal_shape_at(), nether_portal_shape()<br/>a frame lit or broken"]
+  EY["serve/portal.rs ender_eye_use_on(), portal_frame_pattern()<br/>twelve eyes make the end portal"]
+  PI -->|leaving the End the first time| CR["serve/dims.rs show_end_credits(), credits_respawn()"]

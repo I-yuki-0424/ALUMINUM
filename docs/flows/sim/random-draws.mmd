@@ -1,0 +1,21 @@
+%% root: tools/sim/src
+flowchart LR
+  subgraph A["the level's own draws"]
+    LV["level random: ticking.rs Rt.random<br/>java.util.Random"] --> J["jrand.rs next_int_b(), next_float(), next_gaussian(), shuffle()"]
+    LV --> U1["ticking.rs chunks_begin(), tick_chunk_rest()<br/>chunk order, ice and snow, random ticks"]
+    LV --> U2["serve/mob/spawn.rs spawn_for_chunk()"]
+    LV --> U3["fluid.rs, plants.rs, fire.rs, redstone.rs<br/>blocks"]
+    LV --> U4["serve/entities.rs dispense()"]
+    RV["Level.randValue: ticking.rs block_random_pos()<br/>one multiplicative step per position"] --> U1
+    TR["DT_TRACE: jrand.rs trace_next(), trace_line()<br/>every draw with its caller"] -.-> J
+    GR["grow.rs take_rng(), give_rng()<br/>a tree placed on the live level draws from the level random"] --> LV
+  end
+  subgraph B["separate generators"]
+    ER["entity random: serve/mob/mod.rs rng()<br/>one per mob, seeded from a counter"] --> U5["goals, movement, drops of that mob"]
+    IR["item random: ticking.rs item_rng()"] --> U6["fluid.rs spawn(), serve/mob/xp.rs add_orb()"]
+    SR["sensors and shuffled lists:<br/>serve/mob/mod.rs shuffle_rng()"] --> U7["serve/mob/brain/sensor.rs, behavior.rs"]
+    SQ["loot sequences: rsupport.rs sequence()<br/>one per table, from the world seed, saved"] --> U8["serve/loot.rs roll()<br/>serve/loot_fill.rs unpack_loot()"]
+    WS["serve/saved.rs set_world_seed()"] --> SQ
+    WG["world generation: wg/rand.rs, rsupport.rs Xoro<br/>seeded per chunk, feature, structure"] --> U9["wg: noise, carvers, features, structures"]
+    SV["serve/mod.rs rand()<br/>own xorshift, not vanilla"] --> U10["harness-only choices"]
+  end

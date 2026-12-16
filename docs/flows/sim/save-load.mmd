@@ -1,0 +1,23 @@
+%% root: tools/sim/src
+flowchart TB
+  AT["serve/save.rs autosave_tick()<br/>SIM_AUTOSAVE"] --> SA
+  CM["serve/save.rs save_command()"] --> SA
+  SA["serve/save.rs save_all()<br/>off without SIM_SAVE or --save"] --> P["1 serve/save.rs save_players(),<br/>player_tag()<br/>serve/save_more.rs player_more()"]
+  P --> L["2 each level: serve/dims.rs<br/>with_level()<br/>serve/save.rs save_level()"]
+  L --> PR["serve/save_keys.rs presave()"]
+  PR --> R["region files: serve/save.rs<br/>chunk_tag()<br/>only chunks that changed"]
+  R --> R1["anvil_save.rs states_tag(),<br/>biomes_tag(), heightmap()<br/>light.rs layers()"]
+  R --> R2["serve/save.rs block_entities()<br/>serve/save_keys.rs<br/>container_keys()<br/>serve/dt9.rs dt9_save()"]
+  R --> R3["serve/wgen.rs save_protos()<br/>chunks not finished yet"]
+  R --> E["entities: serve/save_more.rs<br/>more_entity_tags(),<br/>ent_tree_tag()"]
+  E --> E1["serve/save_ents.rs mob_tag(),<br/>item_ent_tag()<br/>serve/save_brain.rs brain_tag()"]
+  E --> PO["poi: serve/save.rs poi_tag()"]
+  PO --> D["data: serve/save.rs seqs_tag(),<br/>raids_tag(), scoreboard_tag()"]
+  D --> LD["3 serve/save.rs save_level_dat()"]
+  R1 & R2 & R3 & E1 & PO --> SK["serve/save.rs store_kind()"]
+  SK --> WR["nbt.rs write()<br/>anvil_save.rs compress(),<br/>write_region()<br/>deflate.rs zlib()"]
+  LD & D --> WG["serve/save.rs write_gz()<br/>deflate.rs gzip()"]
+  LO["serve/save.rs<br/>load_level_extra(),<br/>load_saved_chunks()"] --> LC["serve/save.rs load_chunk_extra()<br/>containers, waiting ticks"]
+  LO --> LP["serve/save_more.rs<br/>load_poi_tickets()"]
+  LJ["serve/save.rs load_player()<br/>at the join"]
+  LE["serve/saved.rs load_entities()<br/>serve/save_more.rs<br/>load_more_entity(),<br/>load_passengers()"]

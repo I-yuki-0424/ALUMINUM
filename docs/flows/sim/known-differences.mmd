@@ -1,0 +1,26 @@
+%% root: tools/sim/src
+flowchart TB
+  SC["scenarios: tools/sim/dt<br/>made by scripts/dt/catalogue.py"] --> CH["scripts/dt/check.sh<br/>STRICT=1: every saved key counts"]
+  CH --> RU["scripts/dt/run.sh"]
+  RU --> RE["a throwaway real server<br/>with the mod tools/dt-mod"]
+  RU --> SI["serve/dt.rs run(), run_one()"]
+  SI --> W["serve/dt.rs world(), world_r()<br/>same seeds, rules and entity counters"]
+  W --> ST["steps: ticks, run, join, move, use, break<br/>serve/dt.rs act()<br/>serve/dt11.rs join(), entry()"]
+  ST --> DU["serve/dt.rs dump()<br/>blocks, entities, players after each step"]
+  RE & DU --> CO["scripts/dt/compare.py"]
+  CO --> D{"differs?"}
+  D -->|no| OK["identical"]
+  D -->|yes| K{"listed in tools/sim/dt/KNOWN_DIFF.txt?"}
+  K -->|no| BAD["scripts/pc/validate.sh fails"]
+  K -->|yes| KN["n3_dt13_mvs0, n3_dt13_swim:<br/>food cost of the first packet after a join<br/>with the eyes under water"]
+  subgraph lim["not in any scenario: limits the code names"]
+    L1["serve/place.rs use_bed()<br/>no sleeping through the night"]
+    L2["serve/commands.rs run_cmd()<br/>locate finds nothing, title, particle, xp do nothing"]
+    L3["serve/spread.rs spreadplayers()<br/>no teams"]
+    L4["serve/mob/leash.rs<br/>no knot packet, no boats on a lead"]
+    L5["serve/mob/undead.rs<br/>no turtle and axolotl targets"]
+    L6["serve/loot_map.rs<br/>explorer maps without their map data"]
+    L8["serve/dig.rs destroy()<br/>served world: drops go into the pack,<br/>the scenarios run with item entities"]
+    L9["serve/mob/mod.rs player_hurt()<br/>no resistance or absorption effect"]
+    L7["serve/join_spawn.rs<br/>no world border"]
+  end

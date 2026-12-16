@@ -1,0 +1,24 @@
+%% root: tools/sim/src
+flowchart TB
+  U["serve/place.rs use_on()<br/>reach, hit vector, build height"] --> UI["serve/place.rs use_item_on()"]
+  UI -->|not sneaking with an item| IN["serve/place.rs interact()"]
+  IN -->|container| OM["serve/containers.rs open_menu()"]
+  IN -->|door, lever, repeater, button| RU["redstone.rs use_block()"]
+  IN -->|bed| BD["serve/place.rs use_bed()<br/>sets the spawn point, no<br/>sleeping"]
+  UI -->|block did not use the click| IO["serve/place.rs item_use_on()"]
+  IO -->|carts, hoe, bone meal| I1["serve/mob/ride/cart.rs<br/>minecart_use_on()<br/>serve/item_use.rs dt2_use_on()"]
+  IO -->|axe, shears, honeycomb| I2["serve/dt8.rs dt8_use_on()"]
+  IO -->|crystal, frame, painting, armour stand| I3["serve/hanging.rs hang_use_on()<br/>serve/mob/armor_stand.rs<br/>stand_use_on()"]
+  UI -->|nor did the item| PL["serve/place.rs place()"]
+  PL --> ST["serve/place.rs placement(),<br/>placement_head()<br/>serve/place_h.rs<br/>placement_wall()<br/>state from face, look and hit<br/>point"]
+  ST --> SV{"can stay there?<br/>serve/place.rs can_survive()"}
+  SV -->|no| BU["refused, the item stays"]
+  SV -->|yes| EN{"a player in the way?<br/>serve/players.rs overlaps()<br/>mobs are not looked at"}
+  EN -->|yes| BU
+  EN -->|no| SE["sim.rs set()"]
+  SE --> OS["redstone.rs on_set(),<br/>placement_state()<br/>neighbour updates"]
+  SE --> TW["second cell of doors, beds, tall<br/>plants<br/>chests: serve/place.rs<br/>chest_join()"]
+  UA["serve/place.rs use_item()<br/>click in the air"] --> EA["serve/food.rs start_eating()"]
+  UA --> BK["fluid.rs use_bucket()"]
+  UA --> PR["serve/dt8.rs dt8_use_item()<br/>serve/dt10.rs dt10_use_item()<br/>snowballs, pearls, eggs"]
+  U --> AK["always: serve/mod.rs ack()<br/>block_update() of both cells"]

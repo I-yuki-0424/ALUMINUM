@@ -1,0 +1,21 @@
+%% root: tools/sim/src
+flowchart TB
+  IN["serve/mod.rs serve_lines()<br/>json.rs parse()"] --> H["serve/mod.rs handle()"]
+  H --> DR{"player or chunk in another<br/>level?"}
+  DR -->|yes| DD["serve/dims.rs dims_route()"] --> H
+  DR -->|no| OP{"op"}
+  OP -->|chunk| CH["serve/wgen.rs gen_chunks()<br/>then the cells"] --> RET["answered at once"]
+  OP -->|tick| TK["serve/mod.rs tick()"]
+  OP -->|cmd| CM["serve/commands.rs command()<br/>serve/ops.rs player_command()"]
+  OP -->|join, leave, respawn| J["serve/mod.rs join()<br/>serve/tracking.rs info_leave()<br/>serve/players.rs respawn_player()"]
+  OP -->|move, confirm, held, action| MV["serve/moving.rs moved()<br/>accept_teleport()<br/>the held slot, sneak and sprint"]
+  OP -->|dig, use_on, use| US["serve/dig.rs dig_action()<br/>serve/place.rs use_on()<br/>use_item()"]
+  OP -->|attack, interact| AT["serve/mob/mod.rs player_attack()<br/>serve/mob/golem.rs<br/>interact_entity()"]
+  OP -->|click, close, creative, select_trade| CL["serve/containers.rs click()<br/>close_current()<br/>creative_slot()<br/>select_trade()"]
+  OP -->|steer, move_vehicle, paddle| RI["serve/mob/ride/mod.rs steer()<br/>move_vehicle()<br/>paddle()"]
+  TK & CM & J & MV & US & AT & CL & RI --> AF["after every request:<br/>serve/mob/mod.rs lit_tnt()<br/>serve/entities.rs effects(), refresh_signals(), flush_items()<br/>poi.rs run_tasks()"]
+  AF --> T{"op = tick?"}
+  T -->|yes| TA["per player: serve/containers.rs<br/>sync()<br/>serve/mod.rs acks()<br/>serve/moving.rs conn_tick()"]
+  TA --> TD["serve/dims.rs dims_tick_tail()<br/>the other levels"] --> CG["serve/mod.rs changes()<br/>block changes since the last<br/>tick"]
+  T -->|no| AN["answer: out packets<br/>changes wait for the tick"]
+  CG --> AN
