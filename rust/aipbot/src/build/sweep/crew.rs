@@ -24,6 +24,9 @@ pub(crate) fn add(a: &AtomicU64, n: u64) {
     a.fetch_add(n, Relaxed);
 }
 
+/// A time without a new cell that the log names (ms).
+pub const STALL_MS: f64 = 60000.0;
+
 /// When the crew last got a new cell right, and the longest time it did not (ms of the bots' clock).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Flow {
@@ -31,7 +34,7 @@ pub struct Flow {
     /// the last new cell (0: none yet)
     pub at: f64,
     pub longest: f64,
-    /// the last stretch that ended
+    /// the last stretch over [`STALL_MS`] that ended
     pub ended: (f64, f64),
 }
 impl Flow {
@@ -41,7 +44,7 @@ impl Flow {
             self.longest = self.longest.max(ms - self.at);
         }
         if cells > self.cells {
-            if self.at > 0.0 {
+            if self.at > 0.0 && ms - self.at > STALL_MS {
                 self.ended = (self.at, ms);
             }
             self.cells = cells;
@@ -572,6 +575,9 @@ impl Board {
     pub fn park(&self, i: usize, on: bool) {
         self.lock().parked[i] = on;
     }
+    pub fn is_parked(&self, i: usize) -> bool {
+        self.lock().parked[i]
+    }
     /// Is stroke `i` handed out to a bot? No lock.
     pub fn is_taken(&self, i: usize) -> bool {
         self.taken[i].load(SeqCst)
@@ -854,6 +860,9 @@ mod tests {
         assert_eq!(s.flow(120000.0).longest, 70000.0);
         add(&s.placed, 1);
         assert_eq!(s.flow(121000.0).ended, (50000.0, 121000.0));
+        // the next cells do not hide it from who looks later
+        add(&s.placed, 1);
+        assert_eq!(s.flow(125000.0).ended, (50000.0, 121000.0));
     }
 
     #[test]

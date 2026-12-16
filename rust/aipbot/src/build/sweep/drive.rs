@@ -3,7 +3,7 @@
 //! runs one stroke (true) or has nothing for this bot (false), and the drive goes on with what [`Hold`] lets it have. Without BUILD_SWEEP a
 //! crew has no [`Sweep`] and the drive never asks. Overview: docs/proposed/build-order/unit-sweep.md.
 
-use super::crew::{Board, Take};
+use super::crew::{Board, Take, STALL_MS};
 use super::exec::{run_stroke, Ran, Stop};
 use super::kit::{self, Body, Boxes, SharedStock, Source, Stock};
 use super::types::{Axis, Click, Plan, Stroke};
@@ -45,8 +45,6 @@ const SHORTS: u32 = 3;
 const BEHIND: i32 = 6;
 /// A stroke whose items did not come is left alone this long: another one first (ms).
 const SHORT_MS: f64 = 15000.0;
-/// The crew standing without a new cell for this long is said in the log, with what everybody does (ms).
-const STALL_MS: f64 = 60000.0;
 /// Items that go in no box ([`kit::unpackable`]) a stroke may need; with more of them it could never be carried whole.
 const SINGLES: usize = 8;
 /// The temporary blocks carried to climb to a lane.
@@ -1385,7 +1383,8 @@ impl Sweep {
                 // nothing to eat: the drive's own supply brings it; no way: the next stroke is as far for this bot
                 let food = r.stop == Stop::Food && r.at == from;
                 if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
-                    b.waited = 0.0;
+                    // (who found no way waits until its stroke is free again, if nothing else is: a trip for the rest keeps it away for a minute)
+                    b.waited = if board.is_parked(i) { -PARK_MS } else { 0.0 };
                     if food {
                         b.away = dx.now() + AWAY_MS;
                     }
