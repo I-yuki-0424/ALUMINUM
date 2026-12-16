@@ -195,22 +195,27 @@ pub fn returns(pack: &[Stack], need: &Counts) -> Vec<usize> {
 
 /// The hotbar as a stroke names it: a stack of `items[i]` in hotbar slot i (an item the pack lacks is left out).
 pub async fn arrange(h: &Hands, items: &[String]) -> Result<(), String> {
-    for (i, name) in items.iter().take(9).enumerate() {
-        let pack = h.pack();
-        let is = |s: &Stack| s.name == *name && !full_box(s);
-        if pack.iter().any(|s| s.slot == 36 + i && is(s)) {
-            continue;
-        }
-        let from = pack
-            .iter()
-            .filter(|s| is(s) && s.slot >= 9 && s.slot < 45 && !(36..36 + i).contains(&s.slot))
-            .max_by(|a, b| a.count.total_cmp(&b.count).then(b.slot.cmp(&a.slot)));
-        if let Some(s) = from {
-            h.click(s.slot, i as i8, 2)?;
+    for i in 0..items.len().min(9) {
+        if let Some(slot) = to_hand(&h.pack(), items, i) {
+            h.click(slot, i as i8, 2)?;
             h.sleep_c(80.0).await;
         }
     }
     Ok(())
+}
+/// The slot item `i` of `items` comes from when its place in the hotbar holds something else. Also the place of an item before it that the pack
+/// has none of: a stroke's second run does not need them all.
+fn to_hand(pack: &[Stack], items: &[String], i: usize) -> Option<usize> {
+    let is = |s: &Stack, i: usize| s.name == items[i] && !full_box(s);
+    if pack.iter().any(|s| s.slot == 36 + i && is(s, i)) {
+        return None;
+    }
+    let from = pack.iter().filter(|s| {
+        let placed = (36..36 + i).contains(&s.slot) && is(s, s.slot - 36);
+        is(s, i) && s.slot >= 9 && s.slot < 45 && !placed
+    });
+    from.max_by(|a, b| a.count.total_cmp(&b.count).then(b.slot.cmp(&a.slot)))
+        .map(|s| s.slot)
 }
 
 // ---- the stock index -------------------------------------------------------------------------------------------------------------------
@@ -2013,6 +2018,18 @@ mod tests {
         assert_eq!(s.roomy(near, &HashSet::new()), Some(1));
         s.chests[1].full_at = 1;
         assert_eq!(s.roomy(near, &HashSet::new()), None);
+    }
+    /// A second run that needs no more of the first item: its place in the hotbar held the only stack of the second one, and the bot asked for
+    /// that for good.
+    #[test]
+    fn kit_hand_takes_a_stack_out_of_the_place_of_an_item_not_carried() {
+        let items = ["chest", "smooth_quartz_stairs"].map(String::from);
+        let pack = [pile(36, "smooth_quartz_stairs", 64.0)];
+        assert_eq!(to_hand(&pack, &items, 0), None);
+        assert_eq!(to_hand(&pack, &items, 1), Some(36));
+        let pack = [pile(36, "chest", 4.0), pile(37, "chest", 64.0)];
+        assert_eq!(to_hand(&pack, &items, 0), None);
+        assert_eq!(to_hand(&pack, &items, 1), None);
     }
     /// What a bot carries for containers it has still to fill is no leftover.
     #[test]

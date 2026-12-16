@@ -2203,6 +2203,13 @@ impl Sweep {
             Axis::Z => [s.feet[1], s.feet[0], p],
         };
         let end = cell(first, first.to);
+        let slots_of = |l: &[Stroke]| -> f64 {
+            let b = dx.io.bot();
+            let w = kit::wants(&l.iter().collect::<Vec<_>>());
+            w.iter()
+                .map(|(k, n)| (n / supply::stack_of_bot(&b, k).max(1.0)).ceil())
+                .sum()
+        };
         let mut open: Vec<((u16, bool, i32), usize)> = board
             .open()
             .into_iter()
@@ -2219,15 +2226,7 @@ impl Sweep {
             let s = &board.plan.strokes[k];
             let left = lk(&self.st).left.get(&k).map(|l| only(s, l));
             out.push(left.unwrap_or_else(|| s.clone()));
-            let all: Vec<&Stroke> = out.iter().collect();
-            let slots: f64 = {
-                let b = dx.io.bot();
-                let w = kit::wants(&all);
-                w.iter()
-                    .map(|(k, n)| (n / supply::stack_of_bot(&b, k).max(1.0)).ceil())
-                    .sum()
-            };
-            if slots > room {
+            if slots_of(&out) > room {
                 out.pop();
                 break;
             }
@@ -2259,7 +2258,9 @@ impl Sweep {
                 v
             }
         };
-        if let Some(s) = self.items_for(dx, first, &goals, 4.0) {
+        // (only into slots the strokes leave free: a lane does not begin before all of its items are there)
+        let free = (room - slots_of(&out)).min(4.0);
+        if let Some(s) = self.items_for(dx, first, &goals, free) {
             self.fetches(dx, &goals);
             out.push(s);
         }
@@ -2688,10 +2689,13 @@ state sticky_piston facing=up\nstate observer facing=south\nclick 0 1 0 0 0 0 1 
         let mut c = s.clone();
         c.from = 5;
         assert_eq!(part(&c, 20.0, &|_| 64.0).to, 0);
-        let c = |w: &str| ([0, 0, 0], w.to_string());
-        let none = [c("no block beside it (air)"), c("wrong block (chest)")];
+        let why = |w: &str| ([0, 0, 0], w.to_string());
+        let none = [why("no block beside it (air)"), why("wrong block (chest)")];
         assert!(hopeless(&none));
-        assert!(!hopeless(&[none[0].clone(), c("a body in the cell (air)")]));
+        assert!(!hopeless(&[
+            none[0].clone(),
+            why("a body in the cell (air)")
+        ]));
         // a second run asks for the items of the cells the first one left, not for the whole stroke again
         let all: Vec<[i32; 3]> = cells_of(s).map(|c| c.0).collect();
         let two: HashSet<[i32; 3]> = [all[7], all[900]].into();
