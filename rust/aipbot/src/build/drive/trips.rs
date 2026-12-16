@@ -130,8 +130,30 @@ pub async fn goto_near(
     c: Cell,
     cancel: &Tok,
 ) -> crate::build::mover::GotoResult {
+    goto_from(mv, c, cancel, &[]).await
+}
+/// The goal of a walk to container `c`: beside it ([`near_container`]) with the container in sight. Without the sight a cell behind a wall
+/// counted as there, and a chest walled in as reached (TASK-20261216-101).
+pub fn at_container(c: Cell) -> Box<crate::build::mover::plan::Goal> {
     let nc = near_container(c);
-    let mut g = Box::new(move |_: &mut GoalCx<'_>, x, y, z| nc(x, y, z));
+    Box::new(move |cx: &mut GoalCx<'_>, x, y, z| {
+        nc(x, y, z) && {
+            let (mut w, reg) = cx.world();
+            crate::build::mover::sight::sees(&mut *w, reg, [x, y, z], [c.0, c.1, c.2])
+        }
+    })
+}
+/// [`goto_near`] to another cell than those of `not` (the container did not open from there).
+pub async fn goto_from(
+    mv: &mut Mover<DriveHooks>,
+    c: Cell,
+    cancel: &Tok,
+    not: &[Cell],
+) -> crate::build::mover::GotoResult {
+    let mut at = at_container(c);
+    let not = not.to_vec();
+    let mut g =
+        Box::new(move |cx: &mut GoalCx<'_>, x, y, z| !not.contains(&(x, y, z)) && at(cx, x, y, z));
     mv.goto(
         [c.0, c.1, c.2],
         GotoOpts {
@@ -280,9 +302,11 @@ fn pick_site(dx: &Dx, wants: &Counts, skip: &[Cell]) -> Option<Cell> {
     let from = super::bot::pos(&dx.io.bot());
     let temp = dx.crew.job().temp_item.clone();
     let held = index_of(dx);
+    // (a chest left out is `chests::retry`'s, not a trip's)
+    let out = super::chests::out(dx);
     let open: Vec<(Cell, Option<&Counts>)> = held
         .iter()
-        .filter(|s| !skip.contains(&s.0))
+        .filter(|s| !skip.contains(&s.0) && !out.contains(&s.0))
         .map(|s| (s.0, s.1.as_ref()))
         .collect();
     if !supply::spread_on() {
@@ -390,8 +414,10 @@ fn holds_wanted_at(dx: &Dx, wants: &Counts, skip: &[Cell]) -> bool {
 }
 /// The stock index says `it` is in no chest and no depot box (a chest not read yet: unknown, not out).
 fn none_left(dx: &Dx, it: &str) -> bool {
+    let out = super::chests::out(dx);
     let ds = dx.crew.ds();
-    ds.sites.iter().all(|s| {
+    let mut sites = ds.sites.iter().filter(|s| !out.contains(&(s.x, s.y, s.z)));
+    sites.all(|s| {
         s.holds_all
             .as_ref()
             .is_some_and(|h| !(pure::get_count(h, it) > 0.0))
@@ -483,6 +509,10 @@ async fn supply_trip_in(
             "{name}: no way to the materials at {} {} {} ({why}){edge}",
             sc.0, sc.1, sc.2
         ));
+        // (a bot with no start, or called off, says nothing about the chest)
+        if !cancel.c.is_set() && r.nodes.is_some_and(|n| n > 2.0) {
+            super::chests::trip_lost(dx, sc, &why);
+        }
         if r.nodes.is_some_and(|n| n <= 2.0) {
             unwedge(dx, mv).await;
             escape(dx, mv, cancel, None).await;
@@ -498,6 +528,7 @@ async fn supply_trip_in(
         }
         return Ok(false);
     }
+    super::chests::trip_there(dx, sc);
     let build = dx.crew.items.clone();
     if !supply::supply_boxes(&dx.hands.pack(), Some(&build)).is_empty() {
         let mut s = site_of(dx, sc);

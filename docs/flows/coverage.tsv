@@ -251,6 +251,10 @@ scripts/dt/run.sh	sim/known-differences.mmd
 scripts/dt/streams/dt13_mvs0.txt	pending
 scripts/endgatewayportallocation.py	pending
 scripts/env.sh	pending
+scripts/eval/plans/final-real.txt	pending
+scripts/eval/plans/final-sim.txt	pending
+scripts/eval/report.py	pending
+scripts/eval/run.sh	pending
 scripts/experimental_shards.example.json	pending
 scripts/extract_debug_logs.js	pending
 scripts/fabric/build.sh	pending
@@ -407,6 +411,7 @@ scripts/t26/ports.sh	pending
 scripts/t26/probe_mine.js	pending
 scripts/t26/profile.sh	pending
 scripts/t26/rcon.sh	pending
+scripts/t26/reach.js	pending
 scripts/t26/reads.js	pending
 scripts/t26/reads_probe.js	pending
 scripts/t26/replay.js	pending

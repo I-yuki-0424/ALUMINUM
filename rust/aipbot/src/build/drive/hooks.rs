@@ -836,7 +836,16 @@ impl Walker for Mover<DriveHooks> {
     }
     fn goto<'a>(&'a mut self, to: [i32; 3], o: GotoOpts) -> Step<'a, Result<Walked, String>> {
         Box::pin(async move {
-            let mut g = o.goal.map(mgoal);
+            let see = o.see;
+            let mut g = o.goal.map(|near| -> Box<MGoal> {
+                Box::new(move |cx: &mut GoalCx<'_>, x, y, z| {
+                    near(x, y, z)
+                        && see.is_none_or(|c| {
+                            let (mut w, reg) = cx.world();
+                            crate::build::mover::sight::sees(&mut *w, reg, [x, y, z], c)
+                        })
+                })
+            });
             let cancel = match o.cancel {
                 Some(cf) => {
                     let t = super::Tok {

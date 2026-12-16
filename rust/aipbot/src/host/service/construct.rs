@@ -8,6 +8,7 @@
 
 use super::brain::{JobMake, JobRun};
 use super::proto::{ConstructSpec, DetailOpts, Error};
+use crate::build::drive::chests;
 use crate::build::drive::run::{drive, DriveOpts};
 use crate::build::drive::Crew;
 use crate::build::job::{BuildJob, REASONS};
@@ -142,15 +143,31 @@ impl super::Service {
         let changed: Vec<Json> = super::lock(&self.constructs)
             .jobs
             .iter_mut()
-            .filter(|j| j.state != j.pushed)
+            .filter(|j| push_key(j) != j.pushed)
             .map(|jb| {
-                jb.pushed = jb.state.clone();
+                jb.pushed = push_key(jb);
                 view(jb)
             })
             .collect();
         for v in changed {
             self.broadcast(&super::proto::event("job", v));
         }
+    }
+
+    /// `problems` (diagnostics.js problemsView): `{recent, common, glowing}`.
+    pub(super) fn problems_view(&self) -> Json {
+        let list = chest_problems(&super::lock(&self.constructs).jobs);
+        j::o(vec![
+            (
+                "common",
+                j::o(vec![
+                    ("total", j::i(list.len() as i64)),
+                    ("factors", Json::Obj(Vec::new())),
+                ]),
+            ),
+            ("recent", j::a(list)),
+            ("glowing", j::a(Vec::new())),
+        ])
     }
 
     /// construct.js `_supplySites(job)`: tagged containers a bot may take from, of purpose materials, tools or free, in the job's dimension
@@ -659,6 +676,7 @@ impl super::Service {
             o.push(("history".into(), j::a(hist)));
             o.push(("parked".into(), j::a(parked)));
             o.push(("stats".into(), stats));
+            o.push(("chests".into(), chests::json(&jb.crew, false)));
         }
         Ok(v)
     }
@@ -1042,6 +1060,7 @@ pub fn build_detail(crew: &Arc<Crew>, o: &DetailOpts) -> Json {
         ("pauses".into(), pauses),
         ("peakByBot".into(), byname(&job.f.ledger.peak_ever)),
         ("looseByBot".into(), byname(&job.f.ledger.loose_ever)),
+        ("chests".into(), chests::json(crew, false)),
     ];
     if o.leftover.is_some() {
         let lo = job.leftover::<crate::build::drive::jobbot::DBot>(None);
@@ -1275,6 +1294,40 @@ fn end_of(jb: &CJob) -> Json {
     }
 }
 
+/// What a change of goes to the clients at once: the state and the chests left out.
+fn push_key(jb: &CJob) -> String {
+    let ds = jb.crew.ds();
+    let mut k = jb.state.clone();
+    for c in ds.chests.iter().filter(|c| c.out()) {
+        k.push_str(&format!("|{:?} {}", c.at, c.state_name()));
+    }
+    k
+}
+
+/// The problem entries of the construct jobs (`problems`): every chest a job that is not over leaves out, in the JS problem list's shape.
+pub fn chest_problems(jobs: &[CJob]) -> Vec<Json> {
+    let mut out = Vec::new();
+    for jb in jobs.iter().filter(|j| j.state != "cancelled") {
+        for c in jb.crew.ds().chests.iter().filter(|c| c.out()) {
+            out.push(j::o(vec![
+                ("t", j::n(c.tried_at)),
+                ("bot", j::s(&c.by)),
+                ("kind", j::s("supply")),
+                (
+                    "reason",
+                    j::s(&format!("chest {}: {}", c.state_name(), c.why)),
+                ),
+                ("job", j::s(&jb.id)),
+                (
+                    "cell",
+                    j::a(c.at.iter().map(|v| j::i(i64::from(*v))).collect()),
+                ),
+            ]));
+        }
+    }
+    out
+}
+
 /// The job's view (views.js `_jobView` for a construct job: id, kind, name, state, bots, the build's progress).
 pub fn view(jb: &CJob) -> Json {
     let job = jb.crew.job();
@@ -1309,6 +1362,7 @@ pub fn view(jb: &CJob) -> Json {
         ("created", j::n(jb.created)),
         ("progress", progress),
         ("result", end_of(jb)),
+        ("chests_out", chests::json(&jb.crew, true)),
         ("box", {
             let ([x, y, z], [sx, sy, sz]) = (job.t.bx, job.t.size);
             j::o(vec![

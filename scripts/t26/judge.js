@@ -135,7 +135,7 @@ function snbtStack(c) {
     const raw = nm ? (nm[1] !== undefined ? nm[1] : nm[2]).replace(/\\(.)/g, '$1') : null;
     return slot && id ? { slot: Number(slot[1]), item: id[1], count: n ? Number(n[1]) : 1, name: raw === null ? '' : nameText(raw) } : null;
 }
-/** The placed blueprint's containers that hold something: [{ x, y, z (in the box), items: [{ slot, item, count, name }] }]. */
+/** The placed blueprint's containers that hold something: [{ x, y, z (in the box), block (its name), items: [{ slot, item, count, name }] }]. */
 function containerCells(bp) {
     const out = [];
     for (const b of bp.blocks || []) {
@@ -146,7 +146,8 @@ function containerCells(bp) {
             const comp = it.components || {}, tag = it.tag || {};
             items.push({ slot: Number(it.Slot), item: String(it.id).replace(/^minecraft:/, ''), count: Number(it.count ?? it.Count ?? 1), name: nameText(comp['minecraft:custom_name'] ?? (tag.display ? tag.display.Name : undefined)) });
         }
-        if (items.length) out.push({ x: b.x, y: b.y, z: b.z, items });
+        const p = bp.palette && bp.palette[b.s];
+        if (items.length) out.push({ x: b.x, y: b.y, z: b.z, block: p ? String(p.name).replace(/^minecraft:/, '') : null, items });
     }
     return out;
 }
@@ -154,27 +155,34 @@ function containerCells(bp) {
  * The contents verdict: each container the placed blueprint fills, against the server's `data get block` (box corner M). A container is wrong when a stack differs (slot, item, count, custom
  * name; renamed items included) or a slot the blueprint leaves empty holds something. `budgetMs` (wall): above it only the containers asked by then count, taken in an order fixed by their
  * place (the same ones every time, spread over the box); `checked` of `total` says the share.
- * Returns { total, checked, wrong: [{at, want, has}], stacks: {total, right, renamed, renamedRight, wrong: [{at, slot, want, has}]} }.
+ * A wrong container is of one `kind` of CONTENT_KINDS: not_placed (the cell holds air), wrong_block, empty, wrong_items; `named` = wrong only in renamed stacks (the supply holds none), which
+ * `kinds.named` counts beside the kinds.
+ * Returns { total, checked, kinds: {not_placed, wrong_block, empty, wrong_items, named}, wrong: [{at, kind, named, want, has}], stacks: {total, right, renamed, renamedRight, wrong: [{at, slot, want, has}]} }.
  */
+const CONTENT_KINDS = ['not_placed', 'wrong_block', 'empty', 'wrong_items'];
 async function judgeContainers(srv, bp, M, { budgetMs = 60000, wall = Date.now, strip = String } = {}) {
-    const all = containerCells(bp), stacks = { total: 0, right: 0, renamed: 0, renamedRight: 0, wrong: [] }, wrong = [];
+    const all = containerCells(bp), stacks = { total: 0, right: 0, renamed: 0, renamedRight: 0, wrong: [] }, wrong = [], kinds = { not_placed: 0, wrong_block: 0, empty: 0, wrong_items: 0, named: 0 };
     const order = all.map((c) => ({ c, k: colHash(c.x * 397 + c.y, c.z) })).sort((a, b) => a.k - b.k).map((o) => o.c);
     const fmt = (s) => `${s.item}x${s.count}${s.name ? ` "${s.name}"` : ''}`, list = (l) => [...l].sort((a, b) => a.slot - b.slot).map((s) => `${s.slot}:${fmt(s)}`).join(' ') || '-';
     let checked = 0;
     const one = async (cell) => {
         const x = M.x + cell.x, y = M.y + cell.y, z = M.z + cell.z, at = `${x},${y},${z}`;
-        const has = new Map(); for (const c of snbtItems(strip(await srv.cmd(`data get block ${x} ${y} ${z} Items`)))) { const s = snbtStack(c); if (s) has.set(s.slot, s); }
-        let ok = [...has.keys()].every((slot) => cell.items.some((s) => s.slot === slot));
+        const has = new Map(), yes = async (b) => /^Test passed/.test(strip(await srv.cmd(`execute if block ${x} ${y} ${z} minecraft:${b}`)));
+        for (const c of snbtItems(strip(await srv.cmd(`data get block ${x} ${y} ${z} Items`)))) { const s = snbtStack(c); if (s) has.set(s.slot, s); }
+        let ok = [...has.keys()].every((slot) => cell.items.some((s) => s.slot === slot)), named = ok;
         for (const want of cell.items) {
             const h = has.get(want.slot), same = !!h && h.item === want.item && h.count === want.count && h.name === want.name;
             stacks.total++; if (want.name) stacks.renamed++;
-            if (same) { stacks.right++; if (want.name) stacks.renamedRight++; } else { ok = false; if (stacks.wrong.length < KEEP) stacks.wrong.push({ at, slot: want.slot, want: fmt(want), has: h ? fmt(h) : '-' }); }
+            if (same) { stacks.right++; if (want.name) stacks.renamedRight++; } else { ok = false; if (!want.name) named = false; if (stacks.wrong.length < KEEP) stacks.wrong.push({ at, slot: want.slot, want: fmt(want), has: h ? fmt(h) : '-' }); }
         }
-        checked++; if (!ok && wrong.length < KEEP) wrong.push({ at, want: list(cell.items), has: list(has.values()) });
+        checked++; if (ok) return;
+        const kind = cell.block && !(await yes(cell.block)) ? ((await yes('air')) ? 'not_placed' : 'wrong_block') : has.size ? 'wrong_items' : 'empty';
+        named = named && (kind === 'empty' || kind === 'wrong_items'); kinds[kind]++; if (named) kinds.named++;
+        if (wrong.length < KEEP) wrong.push({ at, kind, named, want: list(cell.items), has: list(has.values()) });
     };
     const t0 = wall();
     for (let k = 0; k < order.length && (k === 0 || wall() - t0 < budgetMs); k += 64) await Promise.all(order.slice(k, k + 64).map(one));
-    return { total: all.length, checked, wrong, stacks };
+    return { total: all.length, checked, kinds, wrong, stacks };
 }
 
-module.exports = { judge, judgeLoaded, judgeContainers, containerCells, MAX_CELLS };
+module.exports = { judge, judgeLoaded, judgeContainers, containerCells, CONTENT_KINDS, MAX_CELLS };

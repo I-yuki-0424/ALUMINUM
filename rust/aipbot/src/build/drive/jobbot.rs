@@ -126,6 +126,13 @@ impl<'a> JobBot for DBot<'a> {
             up_only.then_some(faces),
         )
     }
+    fn blind_click(&mut self, at: Cell) -> Option<place::Clickable> {
+        Some(place::Clickable {
+            face: "up",
+            hit: [at.0, at.1, at.2].map(|v| f64::from(v) + 0.5),
+            look: [0.0; 3],
+        })
+    }
     fn get_back(&mut self, block: &str, item: &str) -> Result<(), String> {
         let items: Vec<crate::client::inv::Item> = self
             .bot

@@ -274,6 +274,10 @@ pub struct GoalCx<'c> {
     mask: u32,
 }
 impl GoalCx<'_> {
+    /// The slice's world and the registry (a goal that looks along a line: `trips::near_container`'s sight).
+    pub fn world(&self) -> (Box<dyn World + '_>, &Registry) {
+        (self.mk.mk(), self.reg)
+    }
     /// A view over the slice's world and rules, its caches in `memo`.
     pub fn view<'v>(&'v mut self, memo: &'v mut ViewMemo) -> MView<'v> {
         MView::new(

@@ -342,6 +342,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 let log = dx.crew.log.clone();
                 let s = if let Some(sw) = &shared {
                     let s = sw.read_supply(dx, mv).await;
+                    super::chests::note(dx, &s);
                     if dx.crew.job().available.is_some() {
                         dx.time_since("supply_read", t0);
                         continue;
@@ -352,7 +353,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                         mv,
                         cancel: dx.cancel.clone(),
                     };
-                    supply::read_supply(&dx.hands, &sites, &mut rm, &*log).await
+                    let s = supply::read_supply(&dx.hands, &sites, &mut rm, &*log).await;
+                    super::chests::note(dx, &s);
+                    s
                 };
                 if s.read.is_empty() {
                     let failed: Vec<Json> = s
@@ -535,6 +538,14 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 if r {
                     continue;
                 }
+            }
+        }
+        // a chest the crew could not read is tried again
+        {
+            let t0 = dx.now();
+            if super::chests::retry(dx, mv).await {
+                dx.time_since("supply_read", t0);
+                continue;
             }
         }
         // (BUILD_SWEEP) the sweep builder first: a stroke run, or waited for; false = nothing for this bot now, the drive goes on
