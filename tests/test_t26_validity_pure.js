@@ -1,6 +1,6 @@
 'use strict';
 // When a T26 measurement counts (TASK-20261215-100, CLAUDE.md "Measurement validity"): recorded logs and results through the verdict (scripts/t26/validity.js), the server's judge (judge.js),
-// and the readers of scripts/sim/sweep.py, msbench.sh and msbench-set.sh --compare. The readers are Python: without python3 (node:20-slim) their cases are SKIPPED, and the last line says so.
+// the RESULT line and exit code of a run (validity.js result; fixtures: tests/fixtures/verdict/), and the readers of scripts/sim/sweep.py, msbench.sh and msbench-set.sh --compare. The readers are Python: without python3 (node:20-slim) their cases are SKIPPED, and the last line says so.
 // The logs are lines of real runs with names and positions replaced.
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path'), { spawnSync, execFileSync } = require('child_process');
 const V = require('../scripts/t26/validity');
@@ -42,7 +42,7 @@ function world({ refuse = null, mobs = [], packs = {}, cells = new Map(), chest 
             for (let a = x; a <= X; a++) for (let b = y; b <= Y; b++) for (let d = z; d <= Z; d++) if (w.cells.has(`${a} ${b} ${d}`)) return 'Test failed';
             return 'Test passed, count: 1';
         }
-        if ((m = /^execute if block (-?\d+ -?\d+ -?\d+) minecraft:(\w+)/.exec(c))) return (w.cells.get(m[1]) || 'air') === m[2] ? 'Test passed' : 'Test failed';
+        if ((m = /^execute if block (-?\d+ -?\d+ -?\d+) minecraft:(\w+)(\[.*\])?$/.exec(c))) { const held = w.cells.get(m[1]) || 'air'; return held.split('[')[0] === m[2] && (!m[3] || held === m[2] + m[3]) ? 'Test passed' : 'Test failed'; }
         return '';
     };
     return w;
@@ -141,6 +141,89 @@ test('the judge counts the cells the server holds; empty boxes in one command; a
     const share = (s.solid.right + s.solid.wrong) / s.solid.total; assert.ok(share > 0.15 && share < 0.35, `share ${share}`); assert.strictEqual(s.solid.total, 1600);
 });
 
+// ---- the RESULT line and the exit code (TASK-20261216-101) ----
+/** A row of cells on a flat site through the real judge: [[want ('name' or 'name[facing=south]'), what the world holds, how many]]. */
+async function judgedRow(rows, { before = () => null } = {}) {
+    const state = (s) => { const m = /^(\w+)(?:\[(\w+)=(\w+)\])?$/.exec(s); return { name: m[1], props: m[2] ? { [m[2]]: m[3] } : {} }; };
+    const want = [], cells = new Map(); for (const [w, h, n] of rows) for (let i = 0; i < n; i++) { if (h !== 'air') cells.set(`${want.length} 0 0`, h); want.push(state(w)); }
+    const box = { x: 0, y: 0, z: 0, sx: want.length, sy: 1, sz: 1 }, target = { box, n: want.length, pistons: [], stateOf: (i) => want[i], idx: (x) => x, inside: () => true, cell: (i) => ({ x: i, y: 0, z: 0 }) };
+    const r = await J.judgeLoaded(world({ cells }), target);
+    return { r, cells: V.breakdown(r.bad, (i) => (cells.get(`${i} 0 0`) || 'air').split('[')[0], before) };
+}
+/** The containers of a fake blueprint against a fake server: `wrong` of `n` hold nothing. */
+async function judgedContainers(n, wrong, o = {}) {
+    const bp = { blocks: Array.from({ length: n }, (_, i) => ({ x: i, y: 0, z: 0, nbt: { Items: [{ Slot: 0, id: 'minecraft:white_shulker_box', count: 1 }] } })) };
+    const S = { cmd: async (c) => { const x = Number(/^data get block (-?\d+)/.exec(c)[1]); return x < wrong ? 'the block data: []' : 'the block data: [{Slot: 0b, count: 1, id: "minecraft:white_shulker_box"}]'; } };
+    return J.judgeContainers(S, bp, { x: 0, y: 0, z: 0 }, o);
+}
+const containers = (c) => ({ wrong: c.wrong.length, checked: c.checked, total: c.total });
+const FIXTURE = (f) => fs.readFileSync(path.join(__dirname, 'fixtures/verdict', f), 'utf8').trim().split('\n');
+/** A fixture run's wrong cells rebuilt from its own judge lines, then judged again: every wrong cell as recorded, the rest right. */
+async function fromFixture(f) {
+    const L = FIXTURE(f), find = (re) => L.map((l) => re.exec(l)).find(Boolean);
+    const checked = Number(find(/^\[judge\] (\d+) cells checked/)[1]), has = JSON.parse(find(/^\[judge\] wrong cells by what they hold: (.*)$/)[1]), c = find(/^\[judge\] contents: (\d+) containers checked; WRONG (\d+)/);
+    const rows = has.map(([k, n]) => { const [w, h] = k.split(' <- '); return w === h ? [`${w}[facing=south]`, `${h}[facing=north]`, n] : [w, h, n]; });
+    rows.push(['stone', 'stone', checked - has.reduce((a, [, n]) => a + n, 0)]);
+    const j = await judgedRow(rows), cj = await judgedContainers(Number(c[1]), Number(c[2]));
+    assert.strictEqual(j.r.counts.wrong, Number(find(/cells checked; WRONG (\d+)/)[1]));
+    return { lines: L, cells: j.cells, containers: containers(cj) };
+}
+const RESULT = (validity, progress, correct, counts, containersWrong, judged, more = '') => `RESULT validity=${validity} progress=${progress} correct=${correct} wrong=${counts[0]} unbuilt=${counts[1]} misplaced=${counts[2]} extra=${counts[3]} containers_wrong=${containersWrong} judged=${judged}${more}`;
+const verdictOf = (o) => { const r = V.result(o); return [r.line, r.code]; };
+test('result: complete and correct is exit 0', async () => {
+    const { cells } = await judgedRow([['stone', 'stone', 5], ['air', 'air', 3], ['chest[facing=south]', 'chest[facing=south]', 2]]);
+    assert.deepStrictEqual(verdictOf({ valid: true, state: 'finished', cells, containers: containers(await judgedContainers(2, 0)), hasContainers: true }),
+        [RESULT('VALID', 'complete', 'yes', [0, 0, 0, 0], '0/2', 'cells+contents'), 0]);
+});
+test('result: the two runs with 126 wrong cells are exit 3, the wrong cells by kind', async () => {
+    const a = await fromFixture('bench-a.log'), b = await fromFixture('bench-b.log');
+    assert.deepStrictEqual(verdictOf({ valid: true, state: 'timeout', cells: a.cells, containers: a.containers, hasContainers: true }),
+        [RESULT('VALID', 'timeout', 'no', [126, 116, 2, 8], '4/8', 'cells+contents'), 3]);
+    assert.deepStrictEqual(verdictOf({ valid: true, state: 'stalled', cells: b.cells, containers: b.containers, hasContainers: true }),
+        [RESULT('VALID', 'stalled', 'no', [126, 100, 3, 23], '26/26', 'cells+contents'), 3]);
+    assert.deepStrictEqual(verdictOf({ valid: true, state: 'finished', cells: a.cells, containers: a.containers, hasContainers: true }),          // a job that ends by itself is not thereby correct
+        [RESULT('VALID', 'complete', 'no', [126, 116, 2, 8], '4/8', 'cells+contents'), 3]);
+});
+test('result: unbuilt is what was there before, on natural terrain too', async () => {
+    const before = (i) => (i < 2 ? 'dirt' : null);
+    const { cells } = await judgedRow([['stone', 'dirt', 2], ['stone', 'dirt', 1], ['stone', 'air', 1], ['air', 'dirt', 1]], { before });
+    assert.deepStrictEqual(cells, { wrong: 5, unbuilt: 3, misplaced: 1, extra: 1, unread: 0 });
+    assert.deepStrictEqual(V.breakdown(Uint8Array.from([2]), () => null), { wrong: 1, unbuilt: 0, misplaced: 1, extra: 0, unread: 1 });
+});
+test('result: time up is not complete, whatever stands there', async () => {
+    const { cells } = await judgedRow([['stone', 'stone', 5]]);
+    assert.deepStrictEqual(verdictOf({ valid: true, state: 'timeout', cells }), [RESULT('VALID', 'timeout', 'yes', [0, 0, 0, 0], '-/-', 'cells'), 3]);
+    for (const [state, progress] of [['below', 'below'], ['incomplete', 'incomplete'], ['cancelled', 'incomplete'], ['error', 'crashed']]) assert.strictEqual(V.result({ valid: true, state, cells }).progress, progress);
+});
+test('result: an invalid run is exit 5', async () => {
+    const W = await run({ test: 'build_t', log: SIM('was slain by Zombie') }), { cells } = await judgedRow([['stone', 'stone', 5]]);
+    assert.deepStrictEqual(verdictOf({ valid: false, why: W.v.why, bot: W.v.bot, at: W.v.at, state: 'finished', cells }),
+        [RESULT('INVALID:death_mob_(Pit2_was_slain_by_Zombie):Pit2@6.0min', 'complete', 'yes', [0, 0, 0, 0], '-/-', 'cells'), 5]);
+});
+test('result: what was not judged is unjudged, never correct', async () => {
+    const { cells } = await judgedRow([['stone', 'stone', 5]]);
+    assert.deepStrictEqual(verdictOf({ valid: true, state: 'finished' }), [RESULT('VALID', 'complete', 'unjudged', ['-', '-', '-', '-'], '-/-', 'none'), 3]);
+    assert.deepStrictEqual(verdictOf({ valid: true, state: 'finished', cells, hasContainers: true }), [RESULT('VALID', 'complete', 'unjudged', [0, 0, 0, 0], '-/-', 'cells'), 3]);
+    // containers asked for longer than the budget: a share of them, printed
+    let ms = 0; const some = await judgedContainers(200, 0, { budgetMs: 1000, wall: () => (ms += 600) });
+    assert.deepStrictEqual([some.total, some.checked, some.wrong.length], [200, 128, 0]);
+    assert.deepStrictEqual(verdictOf({ valid: true, state: 'finished', cells, containers: containers(some), hasContainers: true }), [RESULT('VALID', 'complete', 'unjudged', [0, 0, 0, 0], '0/128', 'cells+contents', ' containers_share=0.640'), 3]);
+    assert.deepStrictEqual(verdictOf({ valid: true, state: 'finished', cells, ownDeaths: 1 }), [RESULT('VALID', 'complete', 'yes', [0, 0, 0, 0], '-/-', 'cells', ' own_deaths=1'), 3]);
+});
+test('a container with a stack it should not have, or a renamed one missing its name, is wrong', async () => {
+    const bp = { blocks: [{ x: 0, y: 0, z: 0, nbt: { Items: [{ Slot: 0, id: 'minecraft:stone', count: 2 }] } }, { x: 1, y: 0, z: 0, nbt: { Items: [{ Slot: 0, id: 'minecraft:stone', count: 1, components: { 'minecraft:custom_name': '"f"' } }] } }] };
+    const S = { cmd: async (c) => (/block 0 /.test(c) ? '[{Slot: 0b, count: 2, id: "minecraft:stone"}, {Slot: 3b, count: 1, id: "minecraft:dirt"}]' : '[{Slot: 0b, count: 1, id: "minecraft:stone"}]') };
+    const r = await J.judgeContainers(S, bp, { x: 0, y: 0, z: 0 });
+    assert.strictEqual(r.wrong.length, 2); assert.deepStrictEqual([r.stacks.right, r.stacks.total, r.stacks.renamed, r.stacks.renamedRight], [1, 2, 1, 0]);
+});
+test('suite.js exits 0 only for a passed suite, 5 when a world is no measurement', async () => {
+    const dir = path.join(TMP, 'suite'), put = (w, o) => write(path.join(dir, `build_t-w${w}.json`), JSON.stringify({ world: w, seed: 's', passed: 0, trials: [{ bot: 'x', ok: true }], ...o }));
+    const code = () => spawnSync(process.execPath, [path.join(ROOT, 'scripts/t26/suite.js'), dir, 'build_t'], { encoding: 'utf8' }).status;
+    for (const w of [1, 2, 3]) put(w, {}); assert.strictEqual(code(), 0);
+    put(3, { trials: [{ bot: 'x', ok: false }] }); assert.strictEqual(code(), 1);
+    put(3, { valid: false, invalid_why: 'wall_cap' }); assert.strictEqual(code(), 5);
+});
+
 // ---- the readers (Python) ----
 const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
 test('sweep.py: invalid lines are in no rate and make the sweep incomplete', async () => {
@@ -162,27 +245,54 @@ test('sweep.py: invalid lines are in no rate and make the sweep incomplete', asy
 
 const SH = fs.readFileSync(path.join(ROOT, 'scripts/sim/msbench.sh'), 'utf8'), BLOCK = /<<'PY'\n([^]*?)\nPY\n/.exec(SH)[1];
 const PROGRESS = (ms, placed) => `[progress 0] right ${placed}/6 x gameMs ${ms} stats {"placed":${placed}} time {"walk":10,"place":5} temps {"placed":2} projected 99`;
-/** msbench.sh's own reader on a log: {code, out}. */
-function msbench(lines, { rc = 0, mode = 'supply' } = {}) {
+/** msbench.sh's own reader on a log: {code, out (the MSBENCH line), last (the output's last line)}. */
+function msbench(lines, { rc = 0, mode = 'supply', gameMin = 2 } = {}) {
     const f = path.join(TMP, 'bench.log'); fs.writeFileSync(f, lines.join('\n') + '\n');
-    const r = spawnSync('python3', ['-I', '-', f, '2', '2', '120', String(rc), 'rid', mode], { input: BLOCK, encoding: 'utf8' });
-    return { code: r.status, out: r.stdout.trim(), err: r.stderr };
+    const r = spawnSync('python3', ['-I', '-', f, '2', String(gameMin), '120', String(rc), 'rid', mode], { input: BLOCK, encoding: 'utf8' });
+    const out = r.stdout.trim().split('\n');
+    return { code: r.status, out: out[0], last: out.at(-1), n: out.length, err: r.stderr };
 }
-const benchLog = (W, b) => [PROGRESS(60000, 1), PROGRESS(120000, 900), V.line(W.v), `[bench] ${JSON.stringify(b)}`, 'bot Pit1 disconnected'];
+/** What build_t.js prints for a verdict and a judge: the validity line, the bench's numbers, its RESULT line. */
+const resultOf = (W, o) => V.result({ valid: W.v.valid, why: W.v.why, bot: W.v.bot, at: W.v.at, state: 'timeout', cells: { wrong: 1, unbuilt: 1, misplaced: 0, extra: 0 }, ...o }).line;
+const benchLog = (W, b, o = {}) => [PROGRESS(60000, 1), PROGRESS(120000, 900), V.line(W.v), `[bench] ${JSON.stringify(b)}`, resultOf(W, o), 'bot Pit1 disconnected'];
 test('msbench: the rate is the server\'s, an invalid run has none', async () => {
     const good = await run({ test: 'build_t' }), c = msbench(benchLog(good, V.benchRate({ ...JUDGED, verdict: good.v })));
-    assert.strictEqual(c.code, 0, c.err); assert.match(c.out, /^MSBENCH bots=2 game_min=2\.0 placed=900 .* rate=1\.00 .* steady=1\.50 .* right_server=5 wrong_server=1 right_start=1 judged_share=1\.000 valid=yes mode=supply/);
+    // a valid speed measurement over its game minutes: the build is not complete: exit 3, the RESULT line last
+    assert.strictEqual(c.code, 3, c.err); assert.match(c.out, /^MSBENCH bots=2 game_min=2\.0 placed=900 .* rate=1\.00 .* state=time_up steady=1\.50 .* right_server=5 wrong_server=1 right_start=1 judged_share=1\.000 valid=yes mode=supply/);
+    assert.strictEqual(c.n, 2); assert.strictEqual(c.last, RESULT('VALID', 'timeout', 'no', [1, 1, 0, 0], '-/-', 'cells'));
     const mob = await run({ test: 'build_t', log: SIM('was slain by Zombie') }), m = msbench(benchLog(mob, V.benchRate({ ...JUDGED, verdict: mob.v })));
     assert.strictEqual(m.code, 5); assert.match(m.out, / rate=none .* steady=none .* valid=no why=death_mob\S* mode=supply/);
     const tool = await run({ test: 'build_t', during: async (w) => { delete w.packs.Pit1.diamond_pickaxe; } }), t = msbench(benchLog(tool, V.benchRate({ ...JUDGED, verdict: tool.v })));
     assert.strictEqual(t.code, 5); assert.match(t.out, / rate=none .* valid=no why=lost_tool_diamond_pickaxe:Pit1@6\.0min /);
     const j = msbench(benchLog(good, V.benchRate({ ...JUDGED, end: null, verdict: good.v }))); assert.strictEqual(j.code, 5); assert.match(j.out, / rate=none .* why=not_judged /);          // JUDGE=0
     const old = msbench([PROGRESS(120000, 900)]); assert.strictEqual(old.code, 5); assert.match(old.out, / rate=none .* why=no_verdict /);
-    assert.match(msbench([PROGRESS(60000, 1)], { rc: 124 }).out, / state=capped .* why=wall_cap /); assert.match(msbench(['FATAL ERROR: heap out of memory'], { rc: 134 }).out, / rate=none .* why=out_of_memory /);
+    const cap = msbench([PROGRESS(60000, 1)], { rc: 124 }); assert.match(cap.out, / state=capped .* why=wall_cap /);
+    assert.deepStrictEqual([cap.code, cap.last], [5, RESULT('INVALID:wall_cap', 'crashed', 'unjudged', ['-', '-', '-', '-'], '-/-', 'none')]);
+    const oom = msbench(['FATAL ERROR: heap out of memory'], { rc: 134 }); assert.match(oom.out, / rate=none .* why=out_of_memory /); assert.deepStrictEqual([oom.code, oom.last.split(' ')[1]], [5, 'validity=INVALID:out_of_memory']);
+    // the reason here is the reason in both lines
+    assert.strictEqual(m.last.split(' ')[1], `validity=INVALID:${/ why=(\S+)/.exec(m.out)[1]}`);
+    const none = msbench(benchLog(good, V.benchRate({ ...JUDGED, verdict: good.v })).filter((l) => !l.startsWith('RESULT ')));
+    assert.strictEqual(none.code, 5); assert.match(none.out, / rate=none .* why=no_result_line /);
+}, true);
+test('msbench: complete and correct is exit 0, 126 wrong and unjudged are not', async () => {
+    const good = await run({ test: 'build_t' }), bench = V.benchRate({ ...JUDGED, verdict: good.v });
+    const done = msbench([...benchLog(good, bench, { state: 'finished', cells: { wrong: 0, unbuilt: 0, misplaced: 0, extra: 0 }, containers: { wrong: 0, checked: 2, total: 2 } }), '[build_ci w0] PASS farm {"state":"finished"}']);
+    assert.deepStrictEqual([done.code, done.last], [0, RESULT('VALID', 'complete', 'yes', [0, 0, 0, 0], '0/2', 'cells+contents')], done.err);
+    for (const [f, gameMin, state, progress, counts, cw] of [['bench-a.log', 60, 'time_up', 'timeout', [126, 116, 2, 8], '4/8'], ['bench-b.log', 103, 'stalled', 'stalled', [126, 100, 3, 23], '26/26']]) {
+        const x = await fromFixture(f), r = msbench([...x.lines, V.line(good.v), `[bench] ${JSON.stringify(bench)}`, resultOf(good, { state: progress, cells: x.cells, containers: x.containers })], { gameMin });
+        assert.match(r.out, new RegExp(` state=${state} .* valid=yes `), r.err);
+        assert.deepStrictEqual([r.code, r.last], [3, RESULT('VALID', progress, 'no', counts, cw, 'cells+contents')]);
+    }
+    // JUDGE=cells with containers in the blueprint: a valid rate, correct unknown
+    const cells = msbench(benchLog(good, bench, { state: 'finished', cells: { wrong: 0, unbuilt: 0, misplaced: 0, extra: 0 }, hasContainers: true }));
+    assert.deepStrictEqual([cells.code, cells.last], [3, RESULT('VALID', 'complete', 'unjudged', [0, 0, 0, 0], '-/-', 'cells')]);
+    // JUDGE=0: no judge, no rate
+    const zero = msbench(benchLog(good, V.benchRate({ ...JUDGED, end: null, verdict: good.v }), { cells: null }));
+    assert.deepStrictEqual([zero.code, zero.last], [5, RESULT('INVALID:not_judged', 'timeout', 'unjudged', ['-', '-', '-', '-'], '-/-', 'none')]);
 }, true);
 test('msbench-set --compare refuses invalid lines, lines without a verdict and two modes', () => {
     const HEAD = /^TSVHEAD=\$'(.*)'$/m.exec(fs.readFileSync(path.join(ROOT, 'scripts/sim/msbench-set.sh'), 'utf8'))[1].split('\\t');
-    const set = (l, o) => { const row = { region: 'R1', bots: 4, rate: '2.00', steady: '2.50', startup_s: 60, state: 'done', exit: 0, valid: 'yes', why: '', mode: 'supply', ...o }; write(path.join(TMP, 't26/out/msbench-set', l, 'summary.tsv'), `${HEAD.join('\t')}\n${HEAD.map((h) => row[h] ?? '').join('\t')}\n`); };
+    const set = (l, o) => { const row = { region: 'R1', bots: 4, rate: '2.00', steady: '2.50', startup_s: 60, state: 'time_up', exit: 0, valid: 'yes', why: '', mode: 'supply', ...o }; write(path.join(TMP, 't26/out/msbench-set', l, 'summary.tsv'), `${HEAD.join('\t')}\n${HEAD.map((h) => row[h] ?? '').join('\t')}\n`); };
     set('a', {}); set('b', { rate: '3.00' }); set('bad', { rate: 'none', valid: 'no', why: 'death_mob' }); set('old', { valid: '', mode: '' }); set('place', { mode: 'place' });
     const cmp = (x, y) => spawnSync('bash', [path.join(ROOT, 'scripts/sim/msbench-set.sh'), '--compare', x, y], { env: { ...process.env, AIP_DATA: TMP }, encoding: 'utf8' });
     const ok = cmp('a', 'b'); assert.strictEqual(ok.status, 0, ok.stderr); assert.match(ok.stdout, /R1 +4 .*1\.50x/);

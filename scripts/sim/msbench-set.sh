@@ -16,6 +16,7 @@
 # BUILD_PLAN=line SIM_FAST=1; a BUILD_PLAN in the environment is passed on too), MS_LITEMATIC (the VPS path of the blueprint; default the owner's copy), STAGGER=45 (seconds between run starts: the
 # first one ships and builds the tree), MSBENCH_SH (the bench script; default the one next to this file), FORCE=1.
 # Output: $AIP_DATA/t26/out/msbench-set/LABEL/{summary.tsv, runs/<region>-b<bots>.{line,err,log}, set.log}. Exit 0 when every run produced a VALID line, 1 otherwise, 2 bad setup.
+# A SPEED measurement: a run's exit 3 (msbench.sh: a valid measurement, the build not complete or not correct, as after GAME_MIN) counts like 0; its RESULT line is in runs/*.line.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$HERE/scripts/env.sh"
@@ -59,7 +60,7 @@ for k in keys:
     ra, rb = A.get(k), B.get(k)
     g = lambda r, c: f(r, c) if r else None
     fm = lambda v, w=7, d=2: f'{v:{w}.{d}f}' if v is not None else f'{"-":>{w}}'
-    star = lambda r: '*' if r and r.get('state') not in ('done', 'finished') else ' '
+    star = lambda r: '*' if r and r.get('state') not in ('time_up', 'done', 'finished') else ' '
     print(f'{k[0]:6} {k[1]:>4} | {fm(g(ra, "rate"))}{star(ra)}{fm(g(rb, "rate"))}{star(rb)}{ratio(g(ra, "rate"), g(rb, "rate")):>7} | {fm(g(ra, "steady"), 8)} {fm(g(rb, "steady"), 8)} {ratio(g(ra, "steady"), g(rb, "steady")):>7} | '
           f'{fm(g(ra, "startup_s"), 9, 0)} {fm(g(rb, "startup_s"), 9, 0)} | {fm(g(ra, "temps_per_block"), 11)} {fm(g(rb, "temps_per_block"), 6)} | {fm(g(ra, "wall_s"), 6, 0)} {fm(g(rb, "wall_s"), 6, 0)}')
     for c in ('rate', 'steady'):
@@ -81,11 +82,12 @@ run_one() {   # run_one LABEL REGION BOTS: one msbench run; writes runs/<region>
   BOTS=$bots REGION=${BOX[$r]} GAME_MIN=$GAME_MIN CAP=$CAP BENCH_ENV="$BENCH_ENV" MS_LITEMATIC=$MS_LITEMATIC MSBENCH_ON=${MSBENCH_ON:-auto} MSBENCH_PC_THREADS=${MSBENCH_PC_THREADS:-$((PAR * 2))} CI_CPUS=2 \
     bash "$MSBENCH_SH" > "$d/$tag.line.tmp" 2> "$d/$tag.err"
   local rc=$?; echo "$rc" > "$d/$tag.rc"
-  grep '^MSBENCH ' "$d/$tag.line.tmp" | tail -1 > "$d/$tag.line"; rm -f "$d/$tag.line.tmp"
+  { grep '^MSBENCH ' "$d/$tag.line.tmp" | tail -1; grep '^RESULT ' "$d/$tag.line.tmp" | tail -1; } > "$d/$tag.line"; rm -f "$d/$tag.line.tmp"
   # the test's log: msbench-pc.sh prints `result in <dir>` (the dir has msbench-fixed.log), msbench.sh `log <path>`
   local dir lg; dir=$(sed -n 's/^msbench-pc: result in \([^ ]*\) (exit.*/\1/p' "$d/$tag.err" | tail -1); lg=$(sed -n 's/^msbench: log \([^ ]*\) (wall.*/\1/p' "$d/$tag.err" | tail -1)
   [ -n "$dir" ] && [ -f "$dir/msbench-fixed.log" ] && lg=$dir/msbench-fixed.log
-  [ -n "$lg" ] && [ -f "$lg" ] && { grep -E '^\[judge\] |^\[validity\]|^\[bench\]|^\[progress ' "$lg" | tail -60 > "$d/$tag.log"; }
+  [ -n "$lg" ] && [ -f "$lg" ] && { grep -E '^\[judge\] |^\[validity\]|^\[bench\]|^\[progress |^RESULT ' "$lg" | tail -60 > "$d/$tag.log"; }
+  [ "$rc" = 3 ] && echo "[set] $tag: exit 3 = a valid measurement, the build not complete or not correct (accepted: this measures speed)" >&2
   echo "[set] $tag: exit $rc $(cat "$d/$tag.line" 2>/dev/null | cut -c1-150)" >&2
 }
 
