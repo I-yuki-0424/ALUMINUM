@@ -116,7 +116,7 @@ function neverStocked(byWhy, stocked, wanted) {
 const PROGRESS = { finished: 'complete', incomplete: 'incomplete', cancelled: 'incomplete', control: 'incomplete', timeout: 'timeout', stalled: 'stalled', below: 'below', error: 'crashed', crashed: 'crashed' };
 /** A reason as one word of the line: "lost_tool diamond_pickaxe", bot Pit1, 6.0 -> lost_tool_diamond_pickaxe:Pit1@6.0min */
 function reasonWord(why, bot = null, at = null) {
-    const w = String(why || 'unknown').trim().replace(/\s+/g, '_').replace(/[^\w.:/()+-]/g, '').slice(0, 100);
+    const w = String(why || 'unknown').trim().replace(/\s+/g, '_').replace(/[^\w.,:/()+-]/g, '').slice(0, 100);
     return `${w}${bot && bot !== '-' ? `:${bot}` : ''}${at === null || at === undefined || at === '-' ? '' : `@${Number(at).toFixed(1)}min`}`;
 }
 /**
@@ -232,9 +232,9 @@ async function preconditions(S, names, { subject = 'work', weather = true, sleep
 
 /**
  * The bots' and chests' preconditions, read from the server: every bot online (the service's state), alive, at its start, with every item of its kit; every tagged chest holds what was
- * put in. `bots`: {name: {at?: {x, y?, z}, tol? (blocks, default 4), kit?: [[item, count]]}}, `chests`: [{x, y, z, double?, pre?, items: Map|object}], `online`: (name) -> boolean.
+ * put in; `walk`: () -> the chests the crew cannot walk to, or not from there to the site ([{x, y, z, why}], reach.js): a place the harness chose badly. `bots`: {name: {at?: {x, y?, z}, tol? (blocks, default 4), kit?: [[item, count]]}}, `chests`: [{x, y, z, double?, pre?, items: Map|object}], `online`: (name) -> boolean.
  */
-async function checkStart(S, { bots = {}, chests = [], online = () => true } = {}) {
+async function checkStart(S, { bots = {}, chests = [], online = () => true, walk = null } = {}) {
     for (const [n, b] of Object.entries(bots)) {
         if (!online(n)) throw new PreconditionError(`${n} is not online`);
         const hp = Number((/data: (-?[\d.]+)/.exec(strip(await S.cmd(`data get entity ${n} Health`))) || [, 0])[1]);
@@ -249,6 +249,7 @@ async function checkStart(S, { bots = {}, chests = [], online = () => true } = {
         const has = await chestItems(S, c);
         for (const [it, want] of c.items instanceof Map ? c.items : Object.entries(c.items || {})) if ((has.get(it) || 0) < want) throw new PreconditionError(`chest ${i} holds ${has.get(it) || 0} of ${want} ${it}`);
     }
+    if (walk) for (const c of await walk()) throw new PreconditionError(`bad_placement: chest ${c.x},${c.y},${c.z}${c.why ? ` (${c.why})` : ''}`);
 }
 /** `give` arguments ("minecraft:diamond_pickaxe[...] 1") -> [[item, count]], equal items added up. */
 function kitList(args) { const m = new Map(); for (const a of args) { const x = /^(?:minecraft:)?([a-z0-9_]+)(?:\[.*\])?(?: (\d+))?$/.exec(a); if (x) m.set(x[1], (m.get(x[1]) || 0) + Number(x[2] || 1)); } return [...m]; }
@@ -283,7 +284,7 @@ class Watch {
         const { S, svc, names } = this.o;
         const online = (n) => { const b = svc.status().bots.find((r) => r.name === n); return !!b && b.state === 'online'; };
         const bots = Object.fromEntries(names.map((n) => [n, (x.bots || {})[n] || {}]));
-        await checkStart(S, { bots, chests: x.chests || [], online });
+        await checkStart(S, { bots, chests: x.chests || [], online, walk: x.walk || null });
         this.allow = x.allow || []; this.toolChests = x.toolChests || [];
         for (const n of names) this.tools[n] = (bots[n].kit || []).map(([it]) => it).filter((it) => WORK_TOOL.test(it));
         await S.cmd('scoreboard objectives add t26valid deathCount').catch(() => {});

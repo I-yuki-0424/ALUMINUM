@@ -237,6 +237,8 @@ pub struct Chest {
     taken: BTreeMap<usize, f64>,
     /// who reads it, until when
     reader: Option<(String, f64)>,
+    /// why it could not be read: the reason, by whom, when, how often (tried again as drive/chests.rs `due` says)
+    failed: Option<(String, String, f64, u32)>,
 }
 /// How a reserved slot is used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,7 +302,12 @@ impl Stock {
         not: &HashSet<usize>,
     ) -> Option<usize> {
         let free = self.chests.iter().enumerate().filter(|(i, c)| {
-            !c.read && !not.contains(i) && c.reader.as_ref().is_none_or(|r| r.0 == me || r.1 < now)
+            !c.read
+                && !not.contains(i)
+                && c.reader.as_ref().is_none_or(|r| r.0 == me || r.1 < now)
+                && c.failed.as_ref().is_none_or(|(_, by, at, n)| {
+                    crate::build::drive::chests::due(me, by, *n, now - at, false, false)
+                })
         });
         // (the nearest one, the first of these)
         let far =
@@ -346,6 +353,21 @@ impl Stock {
         c.slots = slots;
         c.read = true;
         c.reader = None;
+        c.failed = None;
+    }
+    /// Chest `i` could not be read.
+    fn fail(&mut self, i: usize, me: &str, why: &str, now: f64) {
+        if let Some(c) = self.chests.get_mut(i) {
+            let n = c.failed.as_ref().map_or(0, |f| f.3) + 1;
+            c.reader = None;
+            c.failed = Some((why.to_string(), me.to_string(), now, n));
+        }
+    }
+    /// The chest at `at` may be tried again at once.
+    pub fn again(&mut self, at: [i32; 3]) {
+        if let Some(c) = self.chests.iter_mut().find(|c| c.at == at) {
+            c.failed = None;
+        }
     }
     /// What the chests read so far hold, as the old builder's supply read gives it.
     pub fn as_read(&self) -> supply::SupplyRead {
@@ -359,7 +381,10 @@ impl Stock {
             if !c.read {
                 out.failed.push(supply::Failed {
                     at: c.at,
-                    why: Some("not read".into()),
+                    why: Some(match &c.failed {
+                        Some(f) => f.0.clone(),
+                        None => supply::NOT_READ.into(),
+                    }),
                 });
                 continue;
             }
@@ -767,6 +792,7 @@ async fn go(b: &mut Body<'_>, at: [i32; 3]) -> Result<(), String> {
             at,
             GotoOpts {
                 goal: Some(Arc::new(near_container((at[0], at[1], at[2])))),
+                see: Some(at),
                 cancel: Some(b.cancel.clone()),
                 max_nodes: Some(40000),
                 ..GotoOpts::default()
@@ -1000,7 +1026,11 @@ impl Boxes {
             if let Err(e) = self.visit(b, i, &[], None).await {
                 let at = {
                     let mut s = lk(&self.stock);
-                    s.chests[i].reader = None;
+                    if (b.cancel)() {
+                        s.chests[i].reader = None;
+                    } else {
+                        s.fail(i, &self.me, &e, h.date_now());
+                    }
                     s.chests[i].at
                 };
                 (b.log)(&format!(

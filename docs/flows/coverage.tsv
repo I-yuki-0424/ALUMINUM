@@ -407,6 +407,7 @@ scripts/t26/ports.sh	pending
 scripts/t26/probe_mine.js	pending
 scripts/t26/profile.sh	pending
 scripts/t26/rcon.sh	pending
+scripts/t26/reach.js	pending
 scripts/t26/reads.js	pending
 scripts/t26/reads_probe.js	pending
 scripts/t26/replay.js	pending

@@ -162,11 +162,11 @@ impl BuildJob {
                 let it = self.item_of(&tk).unwrap_or_else(|| "undefined".into());
                 if self.out_of_stock.as_ref().is_some_and(|o| o.has(&it)) {
                     let tr = TaskRef::new(tk);
-                    self.park(&tr, &format!("out of stock: {it}"));
+                    self.park(&tr, &self.no_item_why(&it, "out of stock: "));
                 } else {
                     // (TASK-099) kept with its task, so that stock coming back brings it back (`stock`), not only the next survey
                     let tr = TaskRef::new(tk);
-                    self.park(&tr, &format!("missing_item {it}"));
+                    self.park(&tr, &self.no_item_why(&it, "missing_item "));
                 }
                 continue;
             }
@@ -1222,7 +1222,7 @@ impl BuildJob {
             if !self.out_of_stock.as_ref().is_some_and(|o| o.has(&it)) {
                 continue;
             }
-            self.park(&tr, &format!("out of stock: {it}"));
+            self.park(&tr, &self.no_item_why(&it, "out of stock: "));
             self.del_task(&k);
             parked += 1;
         }
@@ -1758,7 +1758,9 @@ pub fn repair_wanted(old: &str, new: &str, want: &str) -> bool {
 /// (TASK-099) A cell parked for want of its item (none in any chest, or never in the supply): it comes back when the stock does
 /// (`stock`), never by the revive timer or a quiet round, which would only park it again.
 pub(crate) fn stock_park(why: &str) -> bool {
-    why.starts_with("out of stock: ") || why.starts_with("missing_item ")
+    why.starts_with("out of stock: ")
+        || why.starts_with("missing_item ")
+        || why.starts_with("unreachable stock: ")
 }
 
 /// (TASK-099) How long a failed water refill (no infinite source within reach) keeps the water cells to the chest's filled buckets:
@@ -1766,6 +1768,15 @@ pub(crate) fn stock_park(why: &str) -> bool {
 pub const REFILL_RETRY_MS: f64 = 120_000.0;
 
 impl BuildJob {
+    /// Why a cell is parked for want of `it`: `unreachable stock` when a chest the crew cannot get at holds it, or was never read and may
+    /// hold it, else `word` and the item.
+    pub(crate) fn no_item_why(&self, it: &str, word: &str) -> String {
+        match &self.behind {
+            Some(b) if b.items.contains(it) => format!("unreachable stock: {it}"),
+            Some(b) if b.unread => format!("unreachable stock: {it} (or none: a chest is unread)"),
+            _ => format!("{word}{it}"),
+        }
+    }
     /// (TASK-099) Whether water may be poured from a bucket filled at a water source: no refill failed in the last [`REFILL_RETRY_MS`].
     pub fn refill_ok(&self) -> bool {
         let t = self.stat("refillFailAt");
