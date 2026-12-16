@@ -20,7 +20,8 @@ failures 1,142. 2,514 of 2,530 units were dug and nothing was placed: the last u
 
 Blueprint `easy-ironfarm-lowcost` (private): 1,501 cells that are not air, of which about 226 are right before the first block and 1,275 are to be placed. Rust server, 4 bots, 60 game minutes, `MS_TOOL_VOL=2000`,
 every run `valid=yes`. **Each row is a single run.** Placed = the builder's own count; right = counted by the server's judge at the end, of 1,501. First block and half (638 placed) in game minutes, to the
-30 s between two samples. Before = `5d1ccdc0`; after = `22a602d2` (this branch with main-stage `b9d5b144` merged; the ordinary builder's hill run one commit earlier, before the sweep-only change in `kit.rs`).
+30 s between two samples. Before = `5d1ccdc0`; after = `6f65b5e3` (this branch with main-stage `b9d5b144` merged) plus the change of `af988c66` in
+`sweep/kit.rs`, which only the sweep builder uses; the ordinary builder's hill run was made without it.
 Before and after therefore also differ by what main-stage brought (container contents, the chests' ways).
 
 | Builder | Seed (cells to dig) | Placed | Right | First block | Half | End |
@@ -43,7 +44,7 @@ Before and after therefore also differ by what main-stage brought (container con
 
 ## Why the hill stays under half with the sweep builder (730 of 1,501 right)
 
-Time, not a fault: 9,780 cells to dig. The first part was clear at 9 min, and only 16 of the 85 strokes fit it; 47 cells were placed and the crew went digging. The second part's 1,518 units took from minute 10 to
+Mostly the digging: 9,780 cells. The first part was clear at 9 min, and only 16 of the 85 strokes fit it; 47 cells were placed and the crew went digging. The second part's 1,518 units took from minute 10 to
 46, all four bots in it; the last 134 of them took 12 minutes, with one to three bots holding a unit at the end. Then 51 more strokes had clear ground, and about 650 cells were placed in the last 14 minutes
 (638 placed were reached at 59.2 min, but some of them are wrong, so the judge counts under half). At the cut 754 cells were unbuilt,
 and the 234 "extra" cells are all `packed_mud`, temporary blocks still to be taken away. A longer run was not made.
@@ -57,6 +58,8 @@ and the 234 "extra" cells are all `packed_mud`, temporary blocks still to be tak
 
 ## Open
 
+- **Hill, sweep builder:** from minute 13 to 46 the crew placed nothing (47 placed, 16 of 85 strokes), with 52 cells to place and 32 temporary blocks to take away on the part that was clear: all four bots dug. A
+  builder that finds nothing to do for 20 s digs; why these 52 gave no work was not looked into.
 - **Hill, ordinary builder:** a bot shut itself in at the top of the structure (28,104,45), dug itself out, and each time the whole box was surveyed again: about 50 surveys in the last 6 minutes, and the rate fell from
   about 43 to 18 cells a minute.
 - **The end of a pit:** the last tenth of the units takes a third of its time.
