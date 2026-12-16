@@ -487,7 +487,7 @@ stroke 1 0 0 X 1 0 {end} {y} 1 1 1 own 2 2 11 0\nitems stone bricks\nstate stone
     o + "end\n"
 }
 
-/// What the server has of the lane: (cells right, all cells, temporary blocks left in and around the box).
+/// What the server has of the lane: (cells right, all cells, temporary blocks left on the whole site).
 fn high_count(ls: &mut Lockstep, off: [i32; 3], want: &Blocks) -> (usize, usize) {
     let [x, y, z] = off;
     let right = want
@@ -507,9 +507,10 @@ fn high_count(ls: &mut Lockstep, off: [i32; 3], want: &Blocks) -> (usize, usize)
         })
         .count();
     let mut temps = 0;
-    for dx in 0..HIGH_LEN {
-        for dy in HIGH..HIGH + 4 {
-            for dz in 0..3 {
+    // the whole cleared site, so the columns from the ground up as well
+    for dx in -8..HIGH_LEN + 7 {
+        for dy in 0..32 {
+            for dz in -8..15 {
                 let q = format!(
                     "execute if block {} {} {} minecraft:dirt",
                     x + dx,
@@ -740,7 +741,7 @@ fn high_lane(in_lane: bool) {
     assert_eq!(put, in_lane, "the bot was put into the lane");
     assert_eq!(right, want.len(), "every cell is right");
     assert_eq!(state, "finished");
-    assert_eq!(temps, 0, "temporary blocks left in the lane");
+    assert_eq!(temps, 0, "temporary blocks left on the site");
 }
 
 #[test]
