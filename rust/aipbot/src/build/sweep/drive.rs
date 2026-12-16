@@ -40,6 +40,8 @@ const AWAY_MS: f64 = 10000.0;
 const PARK_MS: f64 = 8000.0;
 const WAY_TRIES: u32 = 20;
 const WAY_MS: f64 = 240000.0;
+/// A bot that found no way to a container leaves them alone this long while there are strokes (ms).
+const FILL_MS: f64 = 15000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
 /// How the runner's reason for a cell begins that holds another block.
@@ -689,6 +691,8 @@ struct BotSt {
     laden: bool,
     /// the containers' goals it has fetched items for: these are no leftovers until the goal is done
     cont: BTreeSet<usize>,
+    /// it found no way to a container: strokes come first until then
+    no_fill: f64,
     /// what it does and since when, for the log
     doing: (String, f64),
     kit: kit::Stats,
@@ -1503,6 +1507,13 @@ impl Sweep {
         let can = self.fillable(dx, me);
         let mine: Vec<usize> = {
             let st = lk(&self.st);
+            // (while strokes are free one bot of the crew fills; three of four at it held five of them up)
+            let strokes = st.board.as_ref().is_some_and(|b| !b.open().is_empty());
+            let others = st.filling.values().any(|b| *b != dx.name);
+            let no = st.bots.get(&dx.name).map_or(0.0, |b| b.no_fill);
+            if strokes && (others || no > dx.now()) {
+                return false;
+            }
             can.into_iter()
                 .filter(|g| !st.filling.contains_key(g))
                 .collect()
@@ -1613,6 +1624,9 @@ impl Sweep {
                 let until = job.ms() + 15000.0 * n.min(8.0);
                 job.cool.set(task.k.clone(), until);
                 drop(job);
+                if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
+                    b.no_fill = dx.now() + FILL_MS;
+                }
                 if n <= 3.0 {
                     dx.say(&format!(
                         "sweep: {} finds no way to fill {}: {}",
