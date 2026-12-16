@@ -174,7 +174,7 @@ case "held up behind another body" above.
 
 **Region A1**, `REGION=202,30,172,366,53,196 BOTS=12 GAME_MIN=20`, supply, Rust server, one run each, all `valid=yes`:
 
-| | before `5d1ccdc0` (`simci-1216-1844`) | half way `33454622` (`simci-1216-2019`) | **final code `de6d6aad`** (`simci-1217-0017`) |
+| | before `5d1ccdc0` (`simci-1216-1844`) | half way `33454622` (`simci-1216-2019`) | **final code `de6d6aad`** (`simci-1217-0017` on the PC; here `t26/out/msbench-pc/1217-000821-b12-t8-62b6a6466e81-rdcc9`) |
 |---|---|---|---|
 | runs that ended `NoWay` | 13 of 99 | 2 of 45 | **0 of 54** |
 | strokes given up for `NoWay` | 0 | 0 | 0 |
@@ -190,8 +190,10 @@ cells right, job `finished`, no temporary block on the whole site. Old code with
 **Still open, seen in the final A1 run:**
 
 - The three `blocked` strokes (5, 7 and 23; 649 cells) stood at their place and found no floor to run on (`NoFloor`). Not new (26 runs ended so before, 10 now), and not looked into.
-- Eight times a bot was closed in and got out by the crew's old rescue, seven of them by digging one built block (a repeater, pistons); none before. One was at the end of a finished lane without a climbing block
-  left (`0 null`), where the way down through unbuilt cells does not exist; six were at the low end of the lanes at 32 to 35,-50,3 to 4.
+- **A way out needs climbing blocks on board.** One bot ended its run at the end of a finished lane with none left (`Bd0l`, 171,-46,1: `no more cells, 8 cells`, `0 null`). Its `down()` and its trips found no way and
+  it got out by the crew's old rescue, which dug a built repeater. The test's bot has 64 blocks, so it does not cover this.
+- The old rescue (`closed in ... out`) came eight times in all (0 in the first run, 1 in the second). Six were the ordinary builder's bots (`Bd0f`, `Bd0k`) on supply trips from 32 to 35,-50,3 to 4 with over 240 blocks
+  on board, each out by digging a built piston; one was a supply trip after a finished stroke, with nothing built dug. None was a return to a stroke. Why the ordinary builder gets shut in there was not looked into.
 
 ## The default: off
 
