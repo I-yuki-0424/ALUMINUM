@@ -1,7 +1,7 @@
 //! The contents of a blueprint's containers (TASK-20261216-101) on the in-process simulator, once with the ordinary builder and once with the
 //! sweep builder: two survival bots build a small machine of three strokes whose containers hold items, from a chest. Three kinds that went
 //! wrong: a row of hoppers over hoppers (an unlocked hopper gives its items to the one under it: the lock, redstone blocks, comes with a later
-//! stroke, which also closes the row in), droppers a later stroke closes in, a hopper outside the strokes. Every stack is read back from the
+//! stroke, which also closes the row in), droppers a later stroke closes in, a hopper and a chest outside the strokes. Every stack is read back from the
 //! server a while after the build ended, so that items that do not stay count as wrong. Prints `CONTENTS builder= containers= right= ...`.
 //! Skipped without the cached CI world.
 
@@ -79,7 +79,7 @@ state redstone_block -\nstate oak_planks -\nstate stone -\nafter 2 -\n"
 }
 
 type Blocks = BTreeMap<[i32; 3], (String, Vec<(String, String)>)>;
-/// The blueprint: the strokes' cells and two hoppers outside them.
+/// The blueprint: the strokes' cells, two hoppers and a chest outside them.
 fn blueprint() -> Blocks {
     let p = text::read(&plan_text()).expect("plan");
     let mut m = BTreeMap::new();
@@ -97,6 +97,8 @@ fn blueprint() -> Blocks {
         let p = [("enabled", "true"), ("facing", "down")].map(|(a, b)| (a.into(), b.into()));
         assert!(m.insert([x, 3, 5], ("hopper".into(), p.to_vec())).is_none());
     }
+    let p = [("facing", "south"), ("type", "single")].map(|(a, b)| (a.into(), b.into()));
+    assert!(m.insert([8, 3, 5], ("chest".into(), p.to_vec())).is_none());
     m
 }
 
@@ -112,6 +114,10 @@ fn contents() -> BTreeMap<[i32; 3], Stacks> {
     m.insert([12, 1, 5], vec![(0, "stone", 1), (4, "cobblestone", 2)]);
     m.insert([4, 3, 5], vec![(0, "cobblestone", 4)]);
     m.insert([11, 3, 5], vec![(2, "redstone", 3)]);
+    m.insert(
+        [8, 3, 5],
+        vec![(0, "stone", 9), (13, "redstone", 2), (26, "cobblestone", 3)],
+    );
     m
 }
 fn items_tag(s: &Stacks) -> Nbt {
@@ -218,7 +224,12 @@ fn build(swept: bool) {
         "--capture",
         &cap,
         "--addr",
-        "contents-sim:25565",
+        // (one address each: the two tests run side by side in one process)
+        if swept {
+            "contents-sweep:25565"
+        } else {
+            "contents-old:25565"
+        },
     ]
     .iter()
     .map(|s| s.to_string())
@@ -413,7 +424,7 @@ fn build(swept: bool) {
     // every container, also those that must stay empty
     let mut n = 0;
     for (c, (b, _)) in &want {
-        if b != "hopper" && b != "dropper" {
+        if !["hopper", "dropper", "chest"].contains(&b.as_str()) {
             continue;
         }
         n += 1;

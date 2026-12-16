@@ -628,6 +628,20 @@ impl BuildJob {
                 }
             }
         }
+        // the containers to fill, at any height: what is placed early (a stroke's hopper) stands above the window below
+        let fills = self.stage == Stage::Place && !self.wrapping;
+        if fills {
+            for gi in 0..self.t.contents.len() {
+                let k = self.t.contents[gi].k.clone();
+                if self.claims.has(&k) || self.contents_done.contains(&k) {
+                    continue;
+                }
+                let Some(tr) = self.task(&k) else { continue };
+                if self.live(&tr) && self.ready(&tr, bot, now, None, false) {
+                    ready.push(tr);
+                }
+            }
+        }
         let (lo, hi) = if self.stage == Stage::Place {
             (self.frontier, self.frontier_max + self.win())
         } else {
@@ -659,7 +673,10 @@ impl BuildJob {
             self.buckets.set(k.clone(), live.clone());
             for tr in &live {
                 let tk = tr.snap();
-                if self.claims.has(&tk.k) || tk.kind == Kind::Untemp {
+                if self.claims.has(&tk.k)
+                    || tk.kind == Kind::Untemp
+                    || fills && tk.kind == Kind::Contents
+                {
                     continue;
                 }
                 if !in_sec(tk.x, tk.z) {

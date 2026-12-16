@@ -731,6 +731,9 @@ impl BuildJob {
                     return format!("its items would not stay: {w}");
                 }
             }
+            if self.stage != Stage::Prepare {
+                return "ready".into();
+            }
         }
         if tk.stage() != self.stage
             && !tk.after.is_some_and(|a| a.stage() == self.stage)
