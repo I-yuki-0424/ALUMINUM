@@ -28,7 +28,7 @@ One line per condition: `condition | tool | arguments | seeds or worlds | n`; `#
 ## What runs
 
 - **Parallel:** an msbench run takes its host from `scripts/pc/host.sh` (the PC only inside its 50 % share); at most 2 bench runs on the VPS (`EVAL_VPS_MAX`, others' bench containers count);
-  one run at a time waits for a host, at most `EVAL_PAR=8` go at once. Suite conditions run one at a time, their 3 worlds in parallel.
+  one run at a time is starting (waits for a host, or ships to the PC), at most `EVAL_PAR=8` go at once. Suite conditions run one at a time, their 3 worlds in parallel.
 - **Repeats:** a valid run is never repeated; an INVALID one (or one that did not start) is run again at most twice. A run stopped before its end is started again.
 - **Sample:** equal simulated runs are identical, so the sample is different seeds. On natural terrain the world seed; on the flat site `MS_START_SEED=n`: the simulated server's world (random) seed
   is one of its own, its `Level.random` is moved on (`n mod 500 + 1` dropped items draw from it), and the crew starts on other free cells beside the chests, in another order

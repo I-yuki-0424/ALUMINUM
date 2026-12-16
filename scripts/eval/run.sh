@@ -230,9 +230,14 @@ class Job:
     def __init__(self, key, proc, parts, tags=()):
         self.keys, self.proc, self.parts, self.tags, self.t0 = key, proc, parts, list(tags), time.time()          # parts: [(dir, meta, world)]
 
-    def waiting_for_host(self):
+    def starting(self):
+        """An msbench run that waits for a host, or is on the PC and has not reported from there yet (its first `msbench-pc: N min:` line): it may still be shipping the tree, and two
+        runs that ship the same tree at once fail ("shipping the tree failed")."""
         d, meta, _ = self.parts[0]
-        return meta['tool'] == 'msbench' and self.proc.poll() is None and not os.path.exists(f'{d}/host')
+        if meta['tool'] != 'msbench' or self.proc.poll() is not None:
+            return False
+        host = R.read_text(f'{d}/host').strip()
+        return not host or (host == 'pc' and not R.re.search(r'^msbench-pc: \d+ min:', R.read_text(f'{d}/err'), R.re.M))
 
 
 def start_msbench(c, seed, role, commit, lock):
@@ -381,8 +386,8 @@ while True:
     want = pending({k for j in running for k in j.keys})
     if not want and not running:
         break
-    # one msbench run at a time waits for a host, so only one of them asks the machines; one suite condition at a time has the real worlds
-    if time.time() >= not_before and len(running) < PAR and not any(j.waiting_for_host() for j in running):
+    # one msbench run at a time is starting (only one asks the machines, only one ships to the PC); one suite condition at a time has the real worlds
+    if time.time() >= not_before and len(running) < PAR and not any(j.starting() for j in running):
         for w in want:
             c, seed, role = w[4], w[5], w[6]
             if c['tool'] == 'msbench':
