@@ -1,0 +1,24 @@
+%% root: tools/sim/src
+flowchart TB
+  A["serve/mod.rs open()"] --> Q{"a recorded trace or region files?"}
+  Q -->|trace| T["replay.rs Trace parse(), world()<br/>first snapshot of every chunk"]
+  Q -->|regions| F["serve/mod.rs load_regions_full()<br/>r chunks around the centre"]
+  DT["data.rs from_file(), parse()<br/>block states, shapes, items"] --> A
+  F --> AN["anvil.rs open(), chunk_nbt()"] --> INF["inflate.rs zlib()"] --> NB["nbt.rs parse()"]
+  F --> CS["anvil.rs chunk_sections(), chunk_biomes()"] --> TI["tile.rs Tile<br/>window of chunks + extra ones"]:::data
+  F --> LC["light.rs chunk_light()<br/>saved light"]
+  F --> ST["serve/structs.rs read()<br/>structure starts, references"]
+  T --> TI
+  TI --> SN["sim.rs Sim new()<br/>block world, edits over the tile"]
+  SN --> SV["serve/mod.rs Server new()<br/>players, containers, rules"]
+  SV --> PB["poi.rs build()<br/>points of interest from the blocks"]
+  SV --> OS["serve/saved.rs open_saved()<br/>random sequences, weather, dragon fight, raids"]
+  OS --> LE["serve/saved.rs load_entities(), load_entity()"]
+  OS --> DO["serve/dims.rs dims_open()<br/>other levels wait until first used"]
+  DO --> GE["serve/wgen.rs gen_enable()<br/>generator settings from level.dat"]
+  GE --> DY["serve/mod.rs world_day_time()"]
+  DY --> SS{"SIM_SAVE set?"}
+  SS -->|yes| LX["serve/save.rs load_level_extra(), load_saved_chunks()<br/>times, rules, containers, waiting ticks"]
+  SS -->|no| RD["Server ready"]
+  LX --> RD
+classDef data fill:#eef6ff,stroke:#557

@@ -1,0 +1,18 @@
+%% root: tools/sim/src
+flowchart LR
+  T["serve/mod.rs tick_level()<br/>after the level's steps"] --> TI["serve/entities.rs track_items()"]
+  T --> TF["serve/falling.rs track_falling()"]
+  T --> TM["serve/mob/track.rs track_mobs()"]
+  T --> TP["serve/tracking.rs track_players()"]
+  TM --> W{"watched?<br/>serve/mob/track.rs watches(), view_r()<br/>serve/tracking.rs chunk_tracked()"}
+  W -->|newly in range| SP["serve/mob/track.rs spawn_mob_to(), spawn_object_to()<br/>bundle: spawn, data, attributes, equipment, motion"]
+  W -->|out of range| DE["serve/mob/track.rs destroy_for()"]
+  W -->|still in range| CH["serve/mob/track.rs send_mob_changes(), send_object_changes()<br/>each kind on its update interval"]
+  SP --> ME["serve/mob/track.rs mob_meta()<br/>entity data per family"]
+  CH --> ME
+  TM --> DM["damage and hurt events<br/>serve/mob/track.rs damage_type_id()"]
+  TP --> PS["serve/tracking.rs spawn_player_to(), pair_living()"]
+  TP --> PC["serve/tracking.rs send_changes()<br/>position, head, pose, equipment"]
+  TP --> PD["serve/tracking.rs destroy_to()"]
+  SO["serve/sound.rs play_sound()<br/>sounds.rs sound_id()"] --> OUT
+  SP & DE & CH & PS & PC & PD & TI & TF & DM --> OUT["serve/mod.rs send()<br/>out list of the answer"]

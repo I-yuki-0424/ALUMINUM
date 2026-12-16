@@ -1,0 +1,25 @@
+%% root: tools/sim/src
+%% root: rust/aipbot/src
+flowchart TB
+  M["main.rs main()<br/>binary forgeaip-sim"]
+  M -->|serve| S["serve/mod.rs run()"]
+  M -->|dt| D["serve/dt.rs run()<br/>differential scenarios"]
+  M -->|run| R["run.rs run()<br/>RL environment, file API"]
+  M -->|replay| P["replay.rs run()"]
+  M -->|compare| C["replay.rs run_compare()"]
+  M -->|export| E["export.rs run()<br/>region files to tiles"]
+  S --> O["serve/mod.rs open()"] --> L["serve/mod.rs serve_lines()<br/>one JSON request per line"]
+  L --> H["serve/mod.rs Server handle()"]
+  D --> H
+  LIB["lib.rs<br/>the same modules as a library"] --> B
+  B["main.rs of aipbot: sim serve, sim run"] --> BS["host/sim.rs serve_sim(), serve_inner()<br/>bots + server in one process"]
+  B --> BR["host/sim.rs run(), run_scenario()"]
+  BS --> BO["host/sim.rs WorldOpts parse(), open()"] --> O
+  BR --> BO
+  BS -->|per tick| LS["host/sim.rs Lockstep step()"] --> H
+  HU["scripts/sim/human.sh<br/>human mode: SIM_HUMAN=1, speed 1"] --> BS
+  subgraph bench["bench: ignored cargo tests, no subcommand"]
+    B2["wg/e2_bench.rs, wg/e6_bench.rs<br/>generation, load, save, light"]
+    B3["serve/e3_bench.rs<br/>server ticks, E3_DIGEST"]
+  end
+  B3 --> H

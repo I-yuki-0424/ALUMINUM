@@ -1,0 +1,22 @@
+%% root: tools/sim/src
+flowchart TB
+  W["serve/mob/lightning.rs<br/>weather_tick()"] --> A["weather.rs advance()<br/>clear, rain and thunder times,<br/>levels"]
+  A --> E["serve/mob/lightning.rs<br/>weather_event()<br/>rain and thunder levels to every<br/>client"]
+  A --> SD["weather.rs sky_darken()"]
+  C["serve/mob/lightning.rs<br/>weather_command()"] --> A
+  T["ticking.rs chunks_next()"] --> TR["weather.rs thunder_roll()<br/>1 in 100000 per chunk in a<br/>thunderstorm"]
+  TR -->|Step::Thunder| TS["serve/mob/lightning.rs<br/>thunder_strike()"]
+  TS --> LT["serve/mob/lightning.rs<br/>lightning_target()<br/>rod, then an entity, then the<br/>surface"]
+  TS --> RN{"rain at that place?"}
+  RN -->|yes, small chance| SK["trap horse:<br/>serve/mob/lightning.rs<br/>set_trap()<br/>later skeleton_trap_tick()"]
+  RN -->|yes| AB["serve/mob/lightning.rs<br/>add_bolt()"]
+  AB --> BT["serve/mob/lightning.rs<br/>tick_bolts(), bolt_tick()"]
+  BT --> F["serve/mob/lightning.rs<br/>bolt_fire()"]
+  BT --> R["components.rs lightning_strike()<br/>lightning rod power"]
+  BT --> CO["serve/mob/lightning.rs<br/>clear_copper()"]
+  BT --> H["serve/mob/lightning.rs<br/>thunder_hit()<br/>creeper, pig, villager,<br/>mooshroom, players"]
+  P["ticking.rs tick_chunk_rest()"] --> TP["weather.rs tick_precipitation()"]
+  TP --> FR["weather.rs should_freeze()"]
+  TP --> SN["weather.rs should_snow()"]
+  TP --> CA["weather.rs<br/>handle_precipitation()<br/>cauldrons fill"]
+  TE["weather.rs temperature(),<br/>precipitation_at(), raining_at()<br/>biome and height"] --> FR & SN

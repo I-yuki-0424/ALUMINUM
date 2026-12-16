@@ -1,0 +1,19 @@
+%% root: tools/sim/src
+flowchart TB
+  S["wg/structure/mod.rs starts_in()"] --> P{"wg/structure/mod.rs is_structure_chunk()<br/>potential_chunk(), is_ring_chunk(), should_generate()"}
+  P -->|yes| T["wg/structure/mod.rs try_generate(), generate()<br/>biome check"]
+  T --> J["wg/structure/jigsaw.rs find(), children()<br/>village, outpost, bastion, ancient city, trail ruins, trial chambers"]
+  T --> M["wg/structure/mineshaft.rs, stronghold.rs, fortress.rs"]
+  T --> O["wg/structure/monument.rs, mansion.rs"]
+  T --> X["wg/structure/templates.rs, simple.rs<br/>shipwreck, ruin, portal, igloo, temple, hut, treasure"]
+  J & M & O & X --> ST["start with its pieces, kept per chunk"]
+  ST --> R["wg/structure/mod.rs references()<br/>8 chunks around"]
+  R --> B["wg/structure/mod.rs beard()<br/>input of NOISE"]
+  R --> PL["wg/structure/place.rs place_step()<br/>per decoration step, before the features"]
+  PL --> PP["wg/structure/post.rs post_process()"]
+  PP --> P1["wg/structure/post.rs template_piece(), pool_piece()"]
+  P1 --> TM["wg/structure/tmpl.rs place_in_world(), process_infos()<br/>processors, rotation, mirror"]
+  PP --> P2["wg/structure/mspieces.rs, shpieces.rs, nfpieces.rs,<br/>pieces.rs, jungle.rs"]
+  PP --> P3["wg/structure/monument.rs, mansion.rs"]
+  TM & P2 & P3 --> SK["blocks in the region; chests, spawners and<br/>entities in a sink for serve/wgen.rs gen_noise()"]
+  TAG["serve/wgen.rs structures_tag()<br/>serve/structs.rs holds(), mobs_at()"] --- ST

@@ -1,0 +1,28 @@
+%% root: tools/sim/src
+flowchart TB
+  D["serve/dig.rs dig_action()"] -->|0 start, 1 abort, 2 stop| B["serve/dig.rs break_action()"]
+  D -->|3, 4 drop item| TH["serve/entities.rs throw()"]
+  D -->|5, 6 release, swap hands| HA["held item state"]
+  B --> RE{"in reach?<br/>serve/players.rs can_reach()"}
+  RE -->|no| NO["nothing happens"]
+  RE -->|yes| GM{"creative, or progress 1.0 in one tick?<br/>serve/dig.rs progress()"}
+  GM -->|yes| DA["serve/dig.rs destroy_and_ack()"]
+  GM -->|no, start| ST["cell and start tick kept"]
+  ST -->|stop| G7{"progress since start at least 0.7?"}
+  G7 -->|yes| DA
+  G7 -->|no| DE["kept as delayed"]
+  DE -->|every tick| DD["serve/dig.rs delayed_destroy()<br/>breaks at 1.0"]
+  SP["serve/dig.rs tool_speed(), destroy_progress()<br/>tool, haste, water, ground"] --> GM
+  DD --> DS
+  DA --> DS["serve/dig.rs destroy()"]
+  DA -->|refused| BU["serve/mod.rs block_update()<br/>the old block back"]
+  DS -->|1| BE["serve/mod.rs drop_be()<br/>container contents"]
+  DS -->|2| BP["sim.rs break_block_pub()<br/>block to air"]
+  BP --> SE["sim.rs set()"] --> OS["redstone.rs on_set()<br/>neighbours, shapes"]
+  BP --> PU["sim.rs pop_unsupported()<br/>torches, rails, vines"]
+  DS -->|3| LO["serve/loot.rs block_loot(), roll()<br/>serve/mob/xp.rs block_experience()"]
+  DS -->|4| WE["serve/dig.rs wear()<br/>tool damage, hunger"]
+  DS -->|5| WH{"where do the drops go?<br/>Rt.pop_drops"}
+  WH -->|served world: not vanilla| PK["serve/players.rs add()<br/>straight into the digger's pack"]
+  WH -->|differential test, or the pack is full| PO["serve/entities.rs pop()<br/>item entity"]
+  D --> AK["serve/mod.rs ack()<br/>sequence sent at the tick's end"]

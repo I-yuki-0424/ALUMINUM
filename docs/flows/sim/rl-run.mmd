@@ -1,0 +1,23 @@
+%% root: tools/sim/src
+flowchart TB
+  R["run.rs run()<br/>file API of the learner"] --> LO["tile.rs load()<br/>scenario.rs load(), preset(), stages()"]
+  LO --> NE["run.rs new_episode(), find_start()"]
+  NE --> SS["scenario.rs start(), give_kit(), try_place()"]
+  NE --> AN["sim.rs spawn_animals()"]
+  NE --> SO["run.rs send_obs()"]
+  SO --> CA["obs.rs candidates()<br/>64 concrete commands"]
+  SO --> OB["obs.rs observe()"]
+  OB --> SN["scan.rs scan(), nearest()<br/>blocks per goal group"]
+  SO --> PO["run.rs poll()<br/>waits for the action lines"]
+  PO --> EX["run.rs exec()"]
+  EX --> DO["sim.rs do_move(), do_mine(), do_tunnel(), do_place(), do_craft(), do_smelt()"]
+  DO --> PL["sim.rs plan_walk(), approach()<br/>path and reach"]
+  DO --> FI["sim.rs finish(), advance()"]
+  FI --> LT["level.rs tick()<br/>fluids and redstone off"]
+  FI --> BC["sim.rs body_clock()<br/>hunger, air, in steps of 20 ticks"]
+  BC --> MO["mobs.rs mobs_step(), spawn_hostile(), hurt()<br/>a simple model, not serve/mob"]
+  EX --> AT["mobs.rs do_attack()"]
+  EX --> RW["run.rs score(), progress()<br/>reward terms"]
+  RW --> EN{"scenario.rs ended()?"}
+  EN -->|yes| NE
+  EN -->|no| SO

@@ -1,0 +1,19 @@
+%% root: tools/sim/src
+flowchart TB
+  R["replay.rs run()"] --> EX["replay.rs expand(), load_trace()<br/>recorded traces of real bots"]
+  EX --> PA["replay.rs Trace parse()<br/>chunks, block updates, commands"]
+  PA --> WO["replay.rs world(), tables()"]
+  WO --> RE["replay.rs replay()"]
+  RE --> LS["replay.rs load_state()<br/>state before each command"]
+  LS --> SC["replay.rs sim_command()"]
+  SC --> S1["sim.rs do_move(), do_mine_opts(), do_craft()"]
+  SC --> S2["moves.rs do_pillar(), do_descend(), do_bridge()"]
+  S1 & S2 --> OU["replay.rs outcome(), delta()"]
+  OU --> AG["replay.rs agree(), categorize()"]
+  AG --> SU["replay.rs summary(), table(), write_out()"]
+  C["replay.rs run_compare()"] --> CP["replay.rs compare()<br/>two traces of one plan"] --> AG
+  E["export.rs run()"] --> E1["anvil.rs open(), chunk_nbt(), chunk_sections()"]
+  E1 --> E2["every chunk of the square fully generated?"]
+  E2 -->|yes| E3["tile.rs from_blocks(), save()<br/>tile file for the RL environment"]
+  P["paths.rs data_root(), fixture()<br/>AIP_DATA, else the user's data folder"] -.-> PT["tests and benches: cached worlds, oracle dumps"]
+  PH["physics.rs step(), travel(), do_move()<br/>one client tick of a player, checked by golden traces"]

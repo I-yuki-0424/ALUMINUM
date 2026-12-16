@@ -1,0 +1,29 @@
+%% root: tools/sim/src
+flowchart TB
+  GT["serve/wgen.rs gen_tick()<br/>nearest missing chunks, SIM_GEN_PER_TICK"] --> GC
+  GJ["serve/wgen.rs gen_join(), gen_around()"] --> GC
+  GO["op chunk, spawn search, portal"] --> GC
+  GC["serve/wgen.rs gen_chunks()"] --> K{"generator"}
+  K -->|debug, void| SI["serve/wgen.rs gen_simple()"]
+  K -->|noise or flat| IN["serve/wgen.rs init()<br/>serve/wgen_w9.rs init_flat()"]
+  IN --> LP["serve/wgen.rs load_protos()<br/>half-made chunks of the save"]
+  LP --> BG["serve/wgen_w10.rs w10_before_gen()<br/>saved chunks are loaded, not made"]
+  BG --> GN["serve/wgen.rs gen_noise()"]
+  GN --> PL["need: the 3 x 3 around each chunk decorated"]
+  PL --> FT["serve/wgen.rs fchunk_of_tile()<br/>saved neighbours read"]
+  PL --> AC["serve/wgen_pool.rs ask_carvers(), carvers_on_workers()<br/>CARVERS chunks on worker threads"]
+  AC --> EN["wg/feature/mod.rs ensure(), make()"]
+  EN --> CA{"cached? wg/gcache.rs get()"}
+  CA -->|no| GP["wg/mod.rs generate_carved_post()"] --> PUC["wg/gcache.rs put()"]
+  CA -->|yes| DE
+  PUC --> DE["wg/feature/mod.rs decorate()<br/>in z, x order"]
+  FT --> DE
+  DE --> TC["serve/wgen.rs tile_chunk(), put_chunk()"]
+  TC --> FC["serve/wgen.rs finish_chunk()"]
+  SI --> FC
+  FC --> F1["light.rs add_chunk()"]
+  F1 --> F2["serve/wgen.rs spawn_original_mobs()"]
+  F2 --> F3["serve/wgen.rs post_process()<br/>fluids and shapes at the marks"]
+  FC --> W8["serve/wgen_w8.rs w8_full(), w8_take_bes(), w8_poi()<br/>serve/wgen_w9.rs w9_spawn()"]
+  GN --> WS["serve/wgen_w8.rs w8_diff(), w8_write_saved()<br/>features that reach into saved chunks"]
+  GT --> PF["serve/wgen_pool.rs w8_prefetch()<br/>next chunks ahead of the players"]

@@ -1,0 +1,29 @@
+%% root: tools/sim/src
+flowchart TB
+  S["redstone.rs set_block()<br/>Level.setBlock with its flags"] --> PU["redstone.rs put()"]
+  PU --> AP["redstone.rs after_put()"]
+  AP --> R1["redstone.rs on_remove()"]
+  R1 --> R2["redstone.rs on_place()"]
+  R2 --> R3["redstone.rs<br/>block_entity_placed()"]
+  R3 --> R4["redstone.rs<br/>update_neighbors_at(),<br/>output_update()"]
+  R4 --> R5["redstone.rs indirect_shapes(),<br/>neighbour_shapes()"]
+  R5 --> PO["poi.rs on_block_state_change()"]
+  R4 --> Q["redstone.rs run_updates(),<br/>step_update()<br/>one stack of neighbour updates"]
+  R5 --> Q
+  Q -->|neighbour changed| NC["redstone.rs<br/>neighbor_changed_state()"]
+  Q -->|shape| US["redstone.rs update_shape(),<br/>update_or_destroy()"]
+  NC -->|wire| W["redstone.rs wire_update(),<br/>wire_target()"]
+  NC -->|torch| T["redstone.rs torch_powered()"]
+  NC -->|repeater, comparator| DI["redstone.rs diode_check()"]
+  NC -->|piston| PI["redstone.rs check_extend()"]
+  NC -->|doors, rails, lamps, notes, dispensers ...| CO["components.rs neighbor_changed()"]
+  W --> S
+  T & DI --> SC["redstone.rs schedule()<br/>delay, priority, sub tick order"]
+  SC --> TS["redstone.rs tick_scheduled(),<br/>tick_block()"]
+  TS --> TT["redstone.rs torch_tick(),<br/>too_often()<br/>burn-out"]
+  TS --> RT["redstone.rs repeater_tick(),<br/>comparator_refresh(),<br/>observer_tick()"]
+  TT & RT --> S
+  SG["redstone.rs signal(),<br/>best_neighbor_signal(),<br/>has_neighbor_signal()<br/>components.rs signal(), direct()"] -.->|power, read by every part below| NC
+  CS["container readings<br/>redstone.rs container_changed()"] --> DI
+  OF["SIM_REDSTONE=0 turns it off"]:::off -.-> S
+classDef off stroke-dasharray:5 4,fill:#fff

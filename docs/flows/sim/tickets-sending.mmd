@@ -1,0 +1,28 @@
+%% root: tools/sim/src
+%% root: rust/aipbot/src
+flowchart TB
+  subgraph level["what ticks (server side)"]
+    T["tickets.rs tickets_refresh()<br/>SIM_TICKETS=1, else every loaded<br/>chunk ticks"]
+    T --> L1["tickets.rs main_level()<br/>players 31 + distance beyond the<br/>view, spawn, forceload"]
+    T --> L2["tickets.rs tick_level()<br/>simulation distance"]
+    L1 --> A1["tickets.rs full(), listed()<br/>33 loaded, 32 in the chunk list"]
+    L2 --> A2["tickets.rs block_range(),<br/>entity_range()<br/>random ticks, entity ticks"]
+    W1["serve/wgen_w10.rs w10_tick()"] --> W2["serve/wgen_w10.rs w10_load()<br/>saved chunk back, w10_attach()"]
+    W1 --> W3["serve/wgen_w10.rs<br/>w10_unload_pass()<br/>saved, then dropped with its<br/>entities"]
+    W3 --> W4["serve/wgen_w11.rs w11_tags(),<br/>w11_remove()"]
+    W1 --> W5["serve/wgen_w11.rs w11_view(),<br/>w11_stored_tick()"]
+  end
+  subgraph send["what a client gets (front end)"]
+    M["the player's chunk changes<br/>host/sim_front.rs<br/>update_tracking()"] --> VI["serve/chunk_send.rs View<br/>contains(), difference()"]
+    VI -->|entered, already loaded| MP
+    VI -->|entered| LR["serve/chunk_send.rs Loader<br/>request()"]
+    VI -->|left| DC["serve/chunk_send.rs drop_chunk()<br/>forget packet when it was sent"]
+    ET["host/sim_front.rs end_tick()"] --> LT["serve/chunk_send.rs Loader<br/>tick()<br/>workers and latency in game<br/>ticks"]
+    LR --> LT
+    LT -->|ready| MP["serve/chunk_send.rs<br/>mark_pending()"]
+    MP --> NB["serve/chunk_send.rs next_batch()<br/>quota, unacknowledged batches,<br/>nearest first"]
+    NB --> SC["host/sim_front.rs send_chunk(),<br/>column()"]
+    SC --> AK["client answers:<br/>serve/chunk_send.rs<br/>on_batch_received()"] --> NB
+    PR["serve/chunk_send.rs SimProfile<br/>from_env()<br/>SIM_PROFILE quiet or loaded"] --> LT
+  end
+  SC --> G["serve/wgen.rs gen_chunks()<br/>when the world does not hold it<br/>yet"]
