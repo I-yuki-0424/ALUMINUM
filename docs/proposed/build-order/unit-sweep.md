@@ -29,9 +29,10 @@ The drive's loop asks `Sweep::turn` once per round. True: the round was the swee
    notes and one line per stroke. A stroke with a click on a cell the blueprint wants otherwise, or one the check names (`stroke <id>`, only when it counts wrong cells), is marked
    `NOT RUN` and its cells stay with the rest. A check that counts wrong cells and names no stroke: no stroke is run.
 2. **Clear**: until a survey finds nothing to dig, the ordinary builder clears the site (pit included) and gets no other task. Cells not loaded hold the start back for 20 s only.
-3. **Strokes**: board -> refill from the pack and the boxes in it -> if short, one trip for this and the nearest free strokes -> run. A stroke not begun waits until all its items are on board; after three
-   trips in vain it begins with what there is. An item that is nowhere in the stock sends its stroke to the rest after three shorts, one that is only slow to come after 15.
-   A bot without a stroke waits up to 5 s, then works on the rest.
+3. **Strokes**: board -> refill from the pack and the boxes in it -> if short, leftovers away, then one trip for this and the nearest free strokes -> run. A stroke not begun waits until all its
+   items are on board: after a short trip it is left alone for 15 s and the next trip is for it alone; after six it begins with what there is. An item that is nowhere in the stock sends its
+   stroke to the rest after three shorts, one that is only slow to come after 15. A stroke run before asks for the items of its open cells only. Nobody gets a stroke that could go on for fewer
+   than 8 cells behind one that stands still. A bot without a stroke waits up to 5 s (13 s when it has just found no way to one), then works on the rest.
 4. **Close**: when no stroke is left (or the job wraps up), a new survey gives every remaining cell to the ordinary builder.
 
 **What the rest must not touch** (`Hold`, read by the job and by the mover's search): no task, temporary block or own block in the cells and lanes of unfinished strokes; no digging of
@@ -43,6 +44,9 @@ run and every 10 s. After a restart it counts only for the same plan at the same
 
 **Stats** (the builder's own count): `sweepPlaced`, `restPlaced` (`placed` is both), `sweepStrokes` done/total, `sweepCells`, `restCells`; time table `sweepRun`, `sweepWait`,
 `sweepFetch`, `sweepRefill`, `sweepBetween`, `sweepRest` (bot time since the strokes began; `run_share` is the first over their sum).
+The crew's counters (`sweepAlready`, `sweepMissed`, `sweepAgain`, `sweepDropped`, `sweepRefills`, `sweepRunTicks`, `sweepWaitTicks`, `sweepBetweenTicks`), the kit's (`kitTrips`, `kitEmpty`,
+`kitRefills`, `kitOpened`, `kitStows`, `kitStuck`) and `longestStallS` are in the progress line, too. After 60 game seconds without a new cell the log says `[no new cell]` with what every bot does and what
+the free strokes wait for, and once more when it is over.
 
 ## The check
 
@@ -133,6 +137,48 @@ needs more kinds than fit (chests, hoppers, droppers, observers) stops half way,
 These runs differ because planning ended by wall time then; the next section has the runs since. At the end of one, 65 of 73 strokes had run and 796 of their cells went to the rest: strokes of two to six blocks of a kind cost a trip each.
 Next step for the default: a blueprint too small or too mixed for strokes should go straight to the old builder. The limit has to come from blueprints between 2,000 and 55,000 cells, which nobody
 has measured; a limit chosen to let CI-build through would prove nothing. A blueprint with no stroke goes to the old builder already.
+
+## The standstill (TASK-20261216-101, 2026-12-16)
+
+The placing curve had flat stretches of one to five minutes (from minute 16 in the first run where it was seen). `scripts/sim/stall_report.py LOG` finds every stretch over 60 game seconds without a new cell and
+says per bot what it did; msbench prints `longest_stall_s`. Share of the bots' time in the stretches with fewer than 10 new cells a minute, logs from before the fixes:
+
+| what the bots did | real server, 4 bots | Rust server, 4 bots | whole blueprint, 12 bots | region run before the fixes |
+|---|---|---|---|---|
+| leftovers put away | 19.9 % | 33.2 % | 17.8 % | 28.6 % |
+| the rest has no way to its cells | 8.9 % | 28.7 % | 13.7 % | 20.0 % |
+| the rest, or waiting for a stroke | 21.9 % | 11.7 % | 11.8 % | 14.1 % |
+| items for a stroke came back short | 12.3 % | 6.1 % | 17.3 % | 10.2 % |
+| items for a stroke that then ran | 11.2 % | 6.8 % | 26.1 % | 7.2 % |
+| standing behind a body that does not come on | 9.2 % | | | 5.5 % |
+
+Causes and what was done (the bench's stock was not at fault: it holds every item the crop needs plus 5 %; `build_t.js` now ends with exit 2 when it does not):
+
+1. **Leftovers** went into the nearest chest, which was full: the pack stayed full and the next kit did not fit. They go to any chest with room, then into the boxes of the shelf; before every trip, not in the middle
+   of the work; the crew's and the old builder's chest index tell each other what they changed.
+2. **Kits that never fit**: 80 shulker boxes (one to a slot) or 30 kinds. Such boxes are left to the rest; kinds that do not fit loose come in closed boxes, opened on the lane.
+3. **A second run asked for the items of the whole stroke again**; with 5 % spare in the stock it never got them, and 26 strokes waited behind it until the end. It asks for the cells still open.
+4. **Standing behind a stroke that nobody runs**, 20 s each time, for the rest of the run; also behind one whose bot is still on its way. Not handed out any more.
+5. **A short stroke went round the crew**, each bot walking for it. It is left alone for a while, and its bot keeps what it has fetched for other strokes.
+6. **The same run again for nothing**: the second run for cells that have no block beside them placed none. It is left out.
+
+Region 202,30,172,281,53,196, 4 bots, 30 game min, supply, `valid=yes`, Rust server:
+
+| | before (5d1ccdc0) | after |
+|---|---|---|
+| state | stalled at 18.9 min | time up at 30 min |
+| cells placed (of 26,919) | 5,514 | 24,502 |
+| cells per game minute | 72 | 201 |
+| strokes run | never finished | 66 of 66 |
+| longest time without a new cell | 304 s | 85 s |
+| of the crew's time running strokes | | 12.7 % |
+
+The three runs of the last three commits gave 201, 200 and 201 cells per minute and 95, 97 and 85 s: the last two fixes are within the noise of the rate.
+
+**What is left**: four stretches of 64 to 85 s (game 264, 1058, 1172 and 1601 s), each ending by itself; **the aim of 60 s is not met**. No single cause is left in them: trips of 20 to 60 s for a stroke's items
+(22 %) or for the rest (22 %), waiting (15 %), the rest finds no way to its cells (12 %). Four bots run a stroke in 8 to 15 s and then fetch and climb for 50 to 100 s, so now and then all four are on
+the way at once, most of all near the end, when the strokes left are one chain (51, 65, 66) and one bot can work. Shorter by: fewer and shorter trips, the way into a lane left half way and the first run's return
+pass over cells that have nothing beside them (30 s, `exec.rs` `pass_over`), and a rest that takes only cells it can reach.
 
 ## Equal runs are equal (TASK-20261216-101, 2026-12-16)
 
