@@ -440,14 +440,15 @@ async function main() {
         console.log(`[judge] examples: ${ex.slice(0, 120).map((w) => `${w.at.join(',')} ${w.want} <- ${w.has}`).join('; ').replace(/minecraft:/g, '')}`);
     }
     if (process.env.JUDGE_ALL === '1') console.log(`[judge] all: ${wrong.map((w) => `${w.at.join(',')}${/(^|:)air/.test(w.has) ? '' : '!'}`).join(' ')}`);   // every wrong cell (! = another block stands there)
+    if (process.env.JUDGE_ALL === '1') console.log(`[judge] other state: ${dynamic.map((w) => `${w.at.join(',')} ${w.want}`).join('; ').replace(/minecraft:/g, '')}`);   // every cell right but for what the world decides
     for (const w of wrong.slice(0, 40)) console.log(`  wrong ${w.at.join(',')} want ${w.want} has ${w.has}`);
     // the containers' contents (the blueprint's block-entity Items, owner addendum 3): every stack of every container the blueprint fills, renamed ones included, and nothing
     // beside them: slot, item, count and custom name from the server (judge.js judgeContainers); JUDGE=cells: not asked, RESULT says judged=cells
     const inBp = containerCells(placedBp).length, tc = T.clock.wall();
     const CJ = NOJUDGE || process.env.JUDGE === 'cells' ? null : await judgeContainers(srv, placedBp, M, { budgetMs: CONTENTS_JUDGE_MS, wall: () => T.clock.wall(), strip });
     if (CJ && CJ.total) {
-        console.log(`[judge] contents: ${CJ.checked} containers checked; WRONG ${CJ.wrong.length}; of ${CJ.total} in the blueprint (${(100 * CJ.checked / CJ.total).toFixed(1)} %), ${Math.round((T.clock.wall() - tc) / 1000)} s wall`);
-        for (const w of CJ.wrong.slice(0, 20)) console.log(`  contents ${w.at} want ${w.want} has ${w.has}`);
+        console.log(`[judge] contents: ${CJ.checked} containers checked; WRONG ${CJ.wrong.length}; of ${CJ.total} in the blueprint (${(100 * CJ.checked / CJ.total).toFixed(1)} %), ${Math.round((T.clock.wall() - tc) / 1000)} s wall; ${Object.entries(CJ.kinds).map(([k, n]) => `${k}=${n}`).join(' ')}`);
+        for (const w of CJ.wrong.slice(0, process.env.JUDGE_ALL === '1' ? undefined : 20)) console.log(`  contents ${w.at} ${w.kind}${w.named ? ' (renamed items only)' : ''} want ${w.want} has ${w.has}`);
         const SJ = CJ.stacks; console.log(`[judge] stacks: right ${SJ.right}/${SJ.total} renamed ${SJ.renamedRight}/${SJ.renamed} containers ${CJ.checked}`); for (const w of SJ.wrong.slice(0, 20)) console.log(`  stack ${w.at} slot ${w.slot} want ${w.want} has ${w.has}`);
     }
     // ---- the verdict: valid? how far? correct? (validity.js result; its line is the run's last, its code the exit code) ----
@@ -456,10 +457,10 @@ async function main() {
     // an untouched site that passes the judge measures nothing
     const valid = verdict.valid && controlFails;
     FINAL = V8.result({ valid, ...(verdict.valid ? { why: valid ? null : 'negative_control_passed' } : { why: verdict.why, bot: verdict.bot, at: verdict.at }), state, cells, cellsShare: NOJUDGE ? 1 : J.sampled,
-        containers: CJ ? { wrong: CJ.wrong.length, checked: CJ.checked, total: CJ.total } : null, hasContainers: inBp > 0, ownDeaths: verdict.own.length });
+        containers: CJ ? { wrong: CJ.wrong.length, checked: CJ.checked, total: CJ.total, kinds: CJ.kinds } : null, hasContainers: inBp > 0, ownDeaths: verdict.own.length });
     const pass = FINAL.code === 0;
     const bEnd = job ? await B({ leftover: true }) : null;
-    rep.trial(`${parsed.meta.name}${NETHER ? '@nether' : ''}`, pass, { state, err, minutes: Math.round((Date.now() - t0) / 6000) / 10, strict, wrong: wrong.length, wrongBy, wrongHas, wrongCells: wrong.slice(0, Number(process.env.WRONG_LIST || 80)), dynamic: dynamic.length, dynamicBy: dynBy, dynamicCells: dynamic.slice(0, 40), phaseCells: J.phase.length, contents: CJ ? { checked: CJ.checked, total: CJ.total, wrong: CJ.wrong.length, cells: CJ.wrong.slice(0, 40) } : null, stacks: CJ ? { total: CJ.stacks.total, right: CJ.stacks.right, renamed: CJ.stacks.renamed, renamedRight: CJ.stacks.renamedRight, cells: CJ.checked } : null, verdict: FINAL.line, controlFails, box: M, size: [sx, sy, sz], chest: C, boxes: boxes.length, result: res, status: st, history: bEnd ? bEnd.history : null, temps: { ...temps.summary, cells: temps.cells.slice(0, 200) }, pauses: bEnd ? bEnd.pauses : PZ.table(), leftover: bEnd ? bEnd.leftover : null, seed });
+    rep.trial(`${parsed.meta.name}${NETHER ? '@nether' : ''}`, pass, { state, err, minutes: Math.round((Date.now() - t0) / 6000) / 10, strict, wrong: wrong.length, wrongBy, wrongHas, wrongCells: wrong.slice(0, Number(process.env.WRONG_LIST || 80)), dynamic: dynamic.length, dynamicBy: dynBy, dynamicCells: dynamic.slice(0, 40), phaseCells: J.phase.length, contents: CJ ? { checked: CJ.checked, total: CJ.total, kinds: CJ.kinds, wrong: CJ.wrong.length, cells: CJ.wrong.slice(0, 40) } : null, stacks: CJ ? { total: CJ.stacks.total, right: CJ.stacks.right, renamed: CJ.stacks.renamed, renamedRight: CJ.stacks.renamedRight, cells: CJ.checked } : null, verdict: FINAL.line, controlFails, box: M, size: [sx, sy, sz], chest: C, boxes: boxes.length, result: res, status: st, history: bEnd ? bEnd.history : null, temps: { ...temps.summary, cells: temps.cells.slice(0, 200) }, pauses: bEnd ? bEnd.pauses : PZ.table(), leftover: bEnd ? bEnd.leftover : null, seed });
     rep.write({ seed, file: FILE, required: '100 %', ...(verdict.valid && !valid ? { valid: false, invalid_why: 'negative_control_passed' } : {}) });
     await srv.cmd(`forceload remove ${M.x - 16} ${M.z - 16} ${M.x + sx + 16} ${M.z + sz + 16}`);
     await svc.stop(); console.log(FINAL.line); process.exit(FINAL.code);

@@ -20,7 +20,7 @@ use crate::build::target::Target;
 use crate::build::task::{Kind, Stage, Task};
 use crate::proto::json::Json;
 use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -668,6 +668,8 @@ struct State {
     short_all: HashMap<(usize, String), u32>,
     /// strokes without a way: tries, when the first one was, until when it is parked
     noway: HashMap<usize, (u32, f64, f64)>,
+    /// the containers' goals bots are on their way to fill: goal -> bot
+    filling: HashMap<usize, String>,
     /// the board's placed cells already in the job's stats
     flushed: u64,
     /// ms of all bots: fetch, refill, waiting for a stroke, the rest's work
@@ -707,6 +709,7 @@ impl Default for Sweep {
                 shorts: HashMap::new(),
                 short_all: HashMap::new(),
                 noway: HashMap::new(),
+                filling: HashMap::new(),
                 flushed: 0,
                 fetch: 0.0,
                 refill: 0.0,
@@ -745,6 +748,14 @@ pub fn restore(crew: &Crew, saved: &Json) {
     if matches!(saved, Json::Obj(_)) {
         let sw = crew.sweep.get_or_init(Arc::default);
         lk(&sw.st).saved = Some(saved.clone());
+    }
+}
+
+/// A bot's goals in [`State::filling`], given back at the end of its turn or when the drive's future is dropped on the way.
+struct Filling<'a>(&'a Sweep, &'a str);
+impl Drop for Filling<'_> {
+    fn drop(&mut self) {
+        lk(&self.0.st).filling.retain(|_, b| b != self.1);
     }
 }
 
@@ -1163,6 +1174,9 @@ impl Sweep {
                 board.park(*i, false);
             }
         });
+        if !board.holds(&dx.name) && self.fill(dx, mv, setup).await {
+            return true;
+        }
         let o = board.off.map(f64::from);
         let p = crate::build::drive::bot::pos(&dx.io.bot());
         match board.take(&dx.name, [p[0] - o[0], p[1] - o[1], p[2] - o[2]]) {
@@ -1305,6 +1319,242 @@ impl Sweep {
                 }
                 true
             }
+        }
+    }
+
+    /// The goals of containers that can be filled now, nearest to `me` first: they stand, no unfinished stroke has their cell, and their
+    /// items would stay in them.
+    fn fillable(&self, dx: &Dx, me: [f64; 3]) -> Vec<usize> {
+        let hold = lk(&self.st).hold.clone();
+        let Some(hold) = hold else { return Vec::new() };
+        let bot = dx.io.bot();
+        let job = dx.crew.job();
+        let now = job.ms();
+        let mut out: Vec<(f64, usize)> = Vec::new();
+        for (gi, g) in job.t.contents.iter().enumerate() {
+            let c = (g.x, g.y, g.z);
+            let seen = |c: Cell| crate::build::drive::bot::seen(&bot, c);
+            if job.contents_done.contains(&g.k)
+                || job.parked.has(&g.k)
+                || job.cool.get(&g.k).copied().unwrap_or(0.0) > now
+                || job.available.as_ref().is_some_and(|a| !a.has(&g.item))
+                || hold.open_cell(c)
+                || !seen(c).is_some_and(|h| S::matches(job.t.state_of(g.i), &h))
+                || !job.contents_first_open(gi, &|_| false).is_empty()
+                || job.contents_wait(gi, &mut |c| seen(c)).is_some()
+            {
+                continue;
+            }
+            let d = [f64::from(g.x), f64::from(g.y), f64::from(g.z)];
+            let d: f64 = (0..3).map(|a| (d[a] + 0.5 - me[a]).powi(2)).sum();
+            out.push((d, gi));
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        out.into_iter().map(|e| e.1).collect()
+    }
+
+    /// The items of goals `gis` as a stroke's need (its cells are those of `like`), as many as fit into `room` pack slots.
+    fn items_for(&self, dx: &Dx, like: &Stroke, gis: &[usize], room: f64) -> Option<Stroke> {
+        let k = like.clicks.first()?;
+        let mut want: BTreeMap<String, f64> = BTreeMap::new();
+        {
+            let bot = dx.io.bot();
+            let job = dx.crew.job();
+            for &gi in gis {
+                let g = &job.t.contents[gi];
+                let old = want.clone();
+                *want.entry(g.item.clone()).or_default() += g.count;
+                let slots: f64 = want
+                    .iter()
+                    .map(|(k, n)| (n / supply::stack_of_bot(&bot, k).max(1.0)).ceil())
+                    .sum();
+                if slots > room {
+                    want = old;
+                    break;
+                }
+            }
+        }
+        if want.is_empty() {
+            return None;
+        }
+        let mut s = like.clone();
+        (s.to, s.period) = (s.from, 1);
+        s.items = want.keys().cloned().collect();
+        s.clicks = Vec::new();
+        for (i, n) in want.values().enumerate() {
+            let c = Click {
+                item: i as u8,
+                phase: 0,
+                ..k.clone()
+            };
+            s.clicks.extend((0..*n as usize).map(|_| c.clone()));
+        }
+        Some(s)
+    }
+
+    /// Fills the nearest container whose items this bot carries, and those beside it; none carried: one bot of the crew fetches them.
+    /// False: there is none for this bot.
+    async fn fill(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, setup: &Setup) -> bool {
+        /// The eye comes this close to a container (the server allows more).
+        const REACH: f64 = 4.0;
+        /// Pack slots a trip for containers fills at most.
+        const SLOTS: f64 = 18.0;
+        if dx.crew.job().t.contents.is_empty() {
+            return false;
+        }
+        let me = crate::build::drive::bot::pos(&dx.io.bot());
+        let can = self.fillable(dx, me);
+        let mine: Vec<usize> = {
+            let st = lk(&self.st);
+            can.into_iter()
+                .filter(|g| !st.filling.contains_key(g))
+                .collect()
+        };
+        if mine.is_empty() {
+            return false;
+        }
+        let carried = |dx: &Dx, gi: usize| {
+            let have = dx.hands.carried();
+            let job = dx.crew.job();
+            let g = &job.t.contents[gi];
+            get(&have, &g.item) >= g.count
+        };
+        let _off = Filling(self, &dx.name);
+        let Some(&first) = mine.iter().find(|g| carried(dx, **g)) else {
+            // one trip for all of them
+            if setup.kit.is_some() || lk(&self.st).filling.len() >= 60 {
+                return false;
+            }
+            let like = lk(&self.st).board.as_ref().and_then(|b| {
+                b.plan
+                    .strokes
+                    .iter()
+                    .find(|s| !s.clicks.is_empty())
+                    .cloned()
+            });
+            let Some(want) = like.and_then(|s| self.items_for(dx, &s, &mine, SLOTS)) else {
+                return false;
+            };
+            self.claim_fill(dx, &mine);
+            let src = lk(&self.st)
+                .bots
+                .get_mut(&dx.name)
+                .and_then(|b| b.src.take());
+            // (the first stroke makes the source)
+            let Some(mut src) = src else { return false };
+            let t0 = dx.now();
+            self.down(dx, mv).await;
+            let temp = dx.crew.job().temp_item.clone();
+            let r = {
+                let mut body = Body {
+                    hands: &dx.hands,
+                    mover: &mut *mv,
+                    cancel: dx.cancel_fn(&dx.cancel),
+                    log: &*dx.crew.log,
+                    temp,
+                };
+                src.fetch(&mut body, &[&want]).await
+            };
+            let t1 = dx.now();
+            {
+                let mut st = lk(&self.st);
+                st.fetch += t1 - t0;
+                if let Some(b) = st.bots.get_mut(&dx.name) {
+                    b.src = Some(src);
+                }
+            }
+            let got = mine.iter().filter(|g| carried(dx, **g)).count();
+            dx.say(&format!(
+                "sweep: {} fetched the items of {got} of {} containers' goals{}",
+                dx.name,
+                mine.len(),
+                r.err().map_or(String::new(), |e| format!(": {e}"))
+            ));
+            let have = dx.hands.carried();
+            let mut job = dx.crew.job();
+            let until = job.ms() + 60000.0;
+            for gi in mine {
+                let g = &job.t.contents[gi];
+                let (k, has) = (g.k.clone(), get(&have, &g.item) >= g.count);
+                if !has {
+                    job.cool.set(k, until);
+                }
+            }
+            return true;
+        };
+        self.claim_fill(dx, &[first]);
+        let task = dx.crew.job().contents_task(first);
+        let c = (task.x, task.y, task.z);
+        let near = move |x: i32, y: i32, z: i32| {
+            let eye = [f64::from(x) + 0.5, f64::from(y) + 1.62, f64::from(z) + 0.5];
+            crate::build::facts::box_dist(eye, c) <= REACH
+                && !(x == c.0 && z == c.2 && (y == c.1 || y + 1 == c.1))
+        };
+        let f = [0, 1, 2].map(|a| me[a].floor() as i32);
+        if !near(f[0], f[1], f[2]) {
+            let mut g = Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| near(x, y, z));
+            let r = mv
+                .goto(
+                    [c.0, c.1, c.2],
+                    GotoOpts {
+                        goal: Some(&mut *g),
+                        cancel: dx.cancel.c.clone(),
+                        tries: 1,
+                        max_nodes: 40000.0,
+                        ..GotoOpts::default()
+                    },
+                )
+                .await;
+            if !r.ok {
+                let mut job = dx.crew.job();
+                let n = job.fails.get(&task.k).copied().unwrap_or(0.0) + 1.0;
+                job.fails.set(task.k.clone(), n);
+                let until = job.ms() + 15000.0 * n.min(8.0);
+                job.cool.set(task.k.clone(), until);
+                drop(job);
+                if n <= 3.0 {
+                    dx.say(&format!(
+                        "sweep: {} finds no way to fill {}: {}",
+                        dx.name,
+                        task.k,
+                        r.why.unwrap_or_default()
+                    ));
+                }
+                return true;
+            }
+        }
+        // what is in reach from here
+        let me = crate::build::drive::bot::pos(&dx.io.bot());
+        let eye = [me[0], me[1] + 1.62, me[2]];
+        let mut n = 0;
+        for gi in self.fillable(dx, me) {
+            if dx.is(&dx.cancel) {
+                break;
+            }
+            let tk = dx.crew.job().contents_task(gi);
+            let other = lk(&self.st).filling.get(&gi).is_some_and(|b| *b != dx.name);
+            if other
+                || crate::build::facts::box_dist(eye, (tk.x, tk.y, tk.z)) > REACH + 0.2
+                || !carried(dx, gi)
+            {
+                continue;
+            }
+            self.claim_fill(dx, &[gi]);
+            let done = crate::build::drive::work::set_contents(dx, mv, &tk).await;
+            n += usize::from(done.ok);
+            let mut job = dx.crew.job();
+            let now = job.ms();
+            job.report(&dx.name, &[done], now);
+        }
+        if n > 0 {
+            stat_add(&mut dx.crew.job(), "contentsInSweep", n as f64);
+        }
+        true
+    }
+    fn claim_fill(&self, dx: &Dx, gis: &[usize]) {
+        let mut st = lk(&self.st);
+        for g in gis {
+            st.filling.insert(*g, dx.name.clone());
         }
     }
 
@@ -1720,6 +1970,34 @@ impl Sweep {
                 break;
             }
         }
+        // what the containers of these strokes hold, if it can be put in as soon as they stand
+        let goals: Vec<usize> = {
+            let job = dx.crew.job();
+            if job.t.contents_at.is_empty() {
+                Vec::new()
+            } else {
+                let o = board.off;
+                let mut v: Vec<usize> = out
+                    .iter()
+                    .flat_map(cells_of)
+                    .filter_map(|(c, _)| {
+                        job.t
+                            .contents_at
+                            .get(&(c[0] + o[0], c[1] + o[1], c[2] + o[2]))
+                    })
+                    .flatten()
+                    .copied()
+                    .filter(|&g| {
+                        !job.contents_done.contains(&job.t.contents[g].k)
+                            && job.contents_wait(g, &mut |_| None).is_none()
+                    })
+                    .collect();
+                v.sort_unstable();
+                v.dedup();
+                v
+            }
+        };
+        out.extend(self.items_for(dx, first, &goals, 4.0));
         if let (Some(t), Some(k)) = (dx.crew.job().temp_item.clone(), first.clicks.first()) {
             let mut s = first.clone();
             (s.from, s.to, s.period) = (0, CLIMB - 1, 1);

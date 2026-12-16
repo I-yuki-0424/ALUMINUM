@@ -8,7 +8,7 @@ use crate::act::inputs::Frame;
 use crate::bot::Bot;
 use crate::client::inv::contents::{self, Goal};
 use crate::proto::json::Json;
-use crate::proto::v767::play_s;
+use crate::proto::v767::{play_s, types};
 use crate::skills::motion::{aim_at_block, approach_block, Cross};
 use crate::skills::runner::{fail, j, Ctx, Reason, R};
 
@@ -145,7 +145,10 @@ fn close_window(bot: &mut Bot) {
 }
 
 /// container.js `openWindow`: approach, aim, press use, wait for the native client's loaded window.
-async fn open_window(cx: &mut Ctx, cell: [i32; 3]) -> R<()> {
+async fn open_window(cx: &mut Ctx, cell: [i32; 3], blind: bool) -> R<()> {
+    if blind {
+        return open_blind(cx, cell).await;
+    }
     approach_block(cx, cell, None, None).await?;
     let hit = aim_at_block(
         cx,
@@ -177,6 +180,64 @@ async fn open_window(cx: &mut Ctx, cell: [i32; 3]) -> R<()> {
         look,
     )
     .await?;
+    grid(cx)
+}
+
+/// The same for a block its neighbours hide: the look goes to its middle, the click names the cell.
+async fn open_blind(cx: &mut Ctx, cell: [i32; 3]) -> R<()> {
+    let look = {
+        let b = cx.bot();
+        let body = &b.act.body;
+        let p = body.entity.pos;
+        let d = [
+            f64::from(cell[0]) + 0.5 - p[0],
+            f64::from(cell[1]) + 0.5 - (p[1] + body.eye_height),
+            f64::from(cell[2]) + 0.5 - p[2],
+        ];
+        Frame {
+            yaw: Some(crate::act::jsmath::atan2(-d[0], -d[2])),
+            pitch: Some(crate::act::jsmath::atan2(
+                d[1],
+                (d[0] * d[0] + d[2] * d[2]).sqrt(),
+            )),
+            sneak: false,
+            ..Frame::default()
+        }
+    };
+    cx.phase("open", vec![("blind", Json::Bool(true))]);
+    for _ in 0..2 {
+        cx.tick(look).await?;
+    }
+    {
+        let mut b = cx.bot();
+        b.out.push(play_s::Packet::BlockPlace(play_s::BlockPlace {
+            hand: 0,
+            location: types::Position {
+                x: cell[0],
+                y: cell[1],
+                z: cell[2],
+            },
+            direction: 1,
+            cursor_x: 0.5,
+            cursor_y: 0.5,
+            cursor_z: 0.5,
+            inside_block: false,
+            sequence: 0,
+        }));
+        b.swing_arm();
+    }
+    cx.until_f(
+        |cx| cx.bot().inv.native.cur.as_ref().is_some_and(|c| c.loaded),
+        20.0,
+        Reason::NotConfirmed,
+        look,
+    )
+    .await?;
+    grid(cx)
+}
+
+/// The open window must be a container's grid.
+fn grid(cx: &mut Ctx) -> R<()> {
     let (menu, ty) = {
         let b = cx.bot();
         let c = b.inv.native.cur.as_ref();
@@ -198,7 +259,8 @@ async fn open_window(cx: &mut Ctx, cell: [i32; 3]) -> R<()> {
     Ok(())
 }
 
-/// set_contents {x, y, z, contents | signal + item, exact?}
+/// set_contents {x, y, z, contents | signal + item, exact?, blind?}. `blind`: the block is closed in by others; it is opened by a click on the
+/// cell itself (the server asks for the distance only), without a look for a face in sight.
 pub async fn set_contents(cx: &mut Ctx, a: &Json) -> R<Json> {
     let cell = [
         a.get("x").int().unwrap_or(0) as i32,
@@ -222,7 +284,8 @@ pub async fn set_contents(cx: &mut Ctx, a: &Json) -> R<Json> {
             ]),
         );
     }
-    open_window(cx, cell).await?;
+    let blind = a.get("blind").bool().unwrap_or(false);
+    open_window(cx, cell, blind).await?;
     let r = set_contents_open(cx, a, &b0, exact).await;
     close_window(&mut cx.bot());
     r
