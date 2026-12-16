@@ -45,6 +45,10 @@
 #   MS_SEED=      (TASK-099) a NATURAL world instead of the superflat one: the seed of a world in $AIP_DATA/sim/worlds/<seed> (level.dat + meta.json; the Rust server
 #                 generates its terrain), e.g. MS_SEED=1910909542698516191 (build_t's CI world); the site is drawn as build_t.js draws it on natural terrain (dry land,
 #                 seeded draws, the same site run to run); no FLAT=1. Unset = the superflat world 88088, as before. Part of the run's key (-n<4 hex>)
+#   MS_START_SEED=n  (TASK-20261216-101, flat site only) another sample of the same build: the world (random) seed of the simulated server is one of its own, its Level.random is moved on,
+#                 and the crew starts on other cells beside the chests in another order (scripts/t26/build_t.js START_SEED; scripts/eval/run.sh, docs/implemented/EVALUATION-v1.md). Unset = as before
+#   BENCH_ENV=MS_OWN_SRC=1   the bench's clone is this tree's own ($AIP_DATA/simci/repo-eval-<tree>; unused ones go after 7 days; MS_SRC wins). The shared clone repo-msbench can be checked out by
+#                 the next bench while a run that is starting still loads its code from it, so that the run executes another tree: scripts/eval/run.sh sets this
 #   BENCH_ENV="A=b C=d"   more NAME=value settings for build_t.js (e.g. SIM_FAST=1; PROGRESS_MS=15000 samples the progress lines more often)
 # Output: TWO lines. First the numbers:
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<cells the server confirms per bot-minute | none> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
@@ -74,6 +78,11 @@ BENCH_ENV=${BENCH_ENV:-}; case " $BENCH_ENV " in *" BENCH_MODE="*) ;; *) BENCH_E
 BENCH_MODE=$(sed -n 's/.* BENCH_MODE=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV "); 
 # the sweep builder's switches travel the same way
 for k in BUILD_SWEEP BUILD_KIT; do case " $BENCH_ENV " in *" $k="*) ;; *) [ -z "${!k:-}" ] || BENCH_ENV="$BENCH_ENV $k=${!k}" ;; esac; done; export BENCH_ENV BENCH_MODE
+# the start seed travels in BENCH_ENV too (the PC side reads it from there)
+[[ ${MS_START_SEED:-} =~ ^([0-9]{1,9})?$ ]] || { echo "msbench: MS_START_SEED must be a number (at most 9 digits)" >&2; exit 2; }
+[ -z "${MS_START_SEED:-}" ] || case " $BENCH_ENV " in *" START_SEED="*) ;; *) BENCH_ENV="$BENCH_ENV START_SEED=$MS_START_SEED" ;; esac
+START_SEED=$(sed -n 's/.* START_SEED=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV ")
+[[ $START_SEED =~ ^([0-9]{1,9})?$ ]] && { [ -z "$START_SEED" ] || [ -z "${MS_SEED:-}" ]; } || { echo "msbench: MS_START_SEED is for the flat site (no MS_SEED), a number" >&2; exit 2; }
 SWEEP=$(sed -n 's/.* BUILD_SWEEP=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV "); KITV=$(sed -n 's/.* BUILD_KIT=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV ")
 [[ $SWEEP =~ ^[01]?$ && $KITV =~ ^(boxes|given)?$ ]] || { echo "msbench: BUILD_SWEEP must be 0 or 1, BUILD_KIT boxes or given" >&2; exit 2; }
 [ "$BENCH_MODE" = place ] && [ "$KITV" = boxes ] && { echo "msbench: BENCH_MODE=place gives the kit: no BUILD_KIT=boxes" >&2; exit 2; }
@@ -97,6 +106,7 @@ MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-1}; MS_TOOL_VOL=${MS_TOOL_VOL:-300650}
 for a in $BENCH_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{0,100}$ ]] || { echo "msbench: bad BENCH_ENV entry $a" >&2; exit 2; }; done
 MS_SEED=${MS_SEED:-}; [[ $MS_SEED =~ ^(-?[0-9]{1,20})?$ ]] || { echo "msbench: MS_SEED must be a world seed" >&2; exit 2; }
 OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=${MS_SEED:-88088}; FLATW=$AIP_DATA/sim/worlds/$SEED
+[ -z "$START_SEED" ] || SEED=$(( 88088000000000 + START_SEED ))          # (the flat world's level.dat stays FLATW's: the seed the server takes is the plan line's, SIM_SEED)
 [ -f "$FLATW/level.dat" ] || { echo "msbench: no level.dat at $FLATW (the superflat build_ci world of scripts/ci/plan.txt, or MS_SEED's world)" >&2; exit 2; }
   KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}$([ "$SWEEP" = 1 ] && echo -s)${MS_PLAN:+-p}${MS_TAG:+-$MS_TAG}${MS_SEED:+-n$(printf %s "$MS_SEED" | md5sum | cut -c1-4)}          # one run per (BOTS, REGION, line or old) at a time
   mkdir -p "$BENCH/bp" "$BENCH/worlds/$SEED/region" "$BENCH/ci-$KEY"
@@ -118,6 +128,9 @@ rm -f "$TMPIDX"
 if [ "$TREE" = "$(git -C "$HERE" rev-parse 'HEAD^{tree}')" ]; then SNAP=$(git -C "$HERE" rev-parse HEAD); else SNAP=$(git -C "$HERE" commit-tree "$TREE" -p HEAD -m "msbench snapshot of the working tree") || exit 2; fi
 git -C "$HERE" update-ref "refs/msbench/$TAG" "$SNAP" || exit 2
 export GIT_LFS_SKIP_SMUDGE=1; SRC=${MS_SRC:-$AIP_DATA/simci/repo-msbench}
+if [ -z "${MS_SRC:-}" ]; then case " $BENCH_ENV " in *" MS_OWN_SRC=1 "*)          # this tree's own clone: nobody else's tree is ever checked out under a run
+  SRC=$AIP_DATA/simci/repo-eval-${TREE:0:12}; mkdir -p "$SRC"; touch "$SRC"
+  find "$AIP_DATA/simci" -mindepth 1 -maxdepth 1 -type d -name 'repo-eval-*' -mtime +7 -exec rm -rf {} + 2>/dev/null ;; esac; fi
 # the bench's clone is shared by runs with different BOTS: one run at a time prepares it (ci.sh fetches, checks out and builds in it, up to its "simulated CI run" line), then the next one may
 exec 6>"$BENCH/src.lock"; flock 6
 [ -d "$SRC/.git" ] || git clone -q --no-checkout "$COMMON" "$SRC" || exit 2

@@ -1,0 +1,9 @@
+# scripts/eval/run.sh scripts/eval/plans/final-real.txt   the final evaluation on real Fabric 1.21.1 test worlds (docs/implemented/EVALUATION-v1.md): three worlds in parallel per condition,
+# one condition at a time. It replaces the test worlds EVAL_FIRST_WORLD (1) .. +2 (up.sh --new).
+# condition | tool | arguments | seeds or worlds | n          `group/arm`: two arms of one comparison (second minus first, same worlds)
+# Set first (files of the owner's, never in the repository): EVAL_MAIN_STORAGE, EVAL_IRONFARM (easy-ironfarm-lowcost)
+# region (a) on a superflat site, 4 bots, 30 game minutes
+a/old     | suite | LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 FLAT=1 LIMIT_MIN=30 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=10 SPEED=1               | world:1601,1602,1603 | 3
+a/sweep   | suite | LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 FLAT=1 LIMIT_MIN=30 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=10 SPEED=1 BUILD_SWEEP=1 | world:1601,1602,1603 | 3
+# (c) on three new natural worlds, 4 bots, 60 game minutes, the default builder
+c         | suite | LITEMATIC=${EVAL_IRONFARM} BOTS=4 SEED_SITE=1 LIMIT_MIN=60 WRAP_MIN=0 EARLY=0 TOOL_VOL=2000 SPEED=1                                                                  | world:new | 3

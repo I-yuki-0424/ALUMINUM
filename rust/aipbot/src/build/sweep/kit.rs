@@ -281,6 +281,10 @@ pub struct Chest {
     pub stale: bool,
     /// it took nothing more with this many slots used (0: not met yet)
     full_at: usize,
+    /// why it could not be read: the reason, by whom, when, how often (tried again as drive/chests.rs `due` says)
+    failed: Option<(String, String, f64, u32)>,
+    /// the crew's chest list (drive/chests.rs) has it as left out: nothing is put into it
+    out: bool,
 }
 impl Chest {
     fn room(&self) -> usize {
@@ -354,7 +358,12 @@ impl Stock {
         not: &HashSet<usize>,
     ) -> Option<usize> {
         let free = self.chests.iter().enumerate().filter(|(i, c)| {
-            !c.read && !not.contains(i) && c.reader.as_ref().is_none_or(|r| r.0 == me || r.1 < now)
+            !c.read
+                && !not.contains(i)
+                && c.reader.as_ref().is_none_or(|r| r.0 == me || r.1 < now)
+                && c.failed.as_ref().is_none_or(|(_, by, at, n)| {
+                    crate::build::drive::chests::due(me, by, *n, now - at, false, false)
+                })
         });
         // (the nearest one, the first of these)
         let far =
@@ -402,6 +411,28 @@ impl Stock {
         c.seen = now;
         c.stale = false;
         c.reader = None;
+        c.failed = None;
+    }
+    /// Chest `i` could not be read.
+    fn fail(&mut self, i: usize, me: &str, why: &str, now: f64) {
+        if let Some(c) = self.chests.get_mut(i) {
+            let n = c.failed.as_ref().map_or(0, |f| f.3) + 1;
+            c.reader = None;
+            c.failed = Some((why.to_string(), me.to_string(), now, n));
+        }
+    }
+    /// The chest at `at` is to be read again at once.
+    pub fn again(&mut self, at: [i32; 3]) {
+        if let Some(c) = self.chests.iter_mut().find(|c| c.at == at) {
+            c.failed = None;
+            c.read = false;
+        }
+    }
+    /// The chests the crew's list has as left out now: exactly these.
+    pub fn shut(&mut self, out: &[[i32; 3]]) {
+        for c in &mut self.chests {
+            c.out = out.contains(&c.at);
+        }
     }
     /// The ordinary builder took from or put into the chest at `at`: what the index says of it is old.
     pub fn touched(&mut self, at: [i32; 3]) {
@@ -426,11 +457,14 @@ impl Stock {
         })
         .collect()
     }
-    /// The nearest chest to `p` with room for more, not one of `not`.
+    /// The nearest chest to `p` with room for more, not one of `not` nor one that cannot be used.
     fn roomy(&self, p: [f64; 3], not: &HashSet<usize>) -> Option<usize> {
         let d = |c: &Chest| (f64::from(c.at[0]) - p[0]).abs() + (f64::from(c.at[2]) - p[2]).abs();
         (0..self.chests.len())
-            .filter(|i| !not.contains(i) && self.chests[*i].room() > 0)
+            .filter(|i| {
+                let c = &self.chests[*i];
+                !not.contains(i) && !c.out && c.failed.is_none() && c.room() > 0
+            })
             .min_by(|x, y| d(&self.chests[*x]).total_cmp(&d(&self.chests[*y])))
     }
     /// What the chests read so far hold, as the old builder's supply read gives it.
@@ -445,7 +479,10 @@ impl Stock {
             if !c.read {
                 out.failed.push(supply::Failed {
                     at: c.at,
-                    why: Some("not read".into()),
+                    why: Some(match &c.failed {
+                        Some(f) => f.0.clone(),
+                        None => supply::NOT_READ.into(),
+                    }),
                 });
                 continue;
             }
@@ -763,6 +800,8 @@ pub trait Source: Send {
     fn stow<'a>(&'a mut self, _b: &'a mut Body<'_>, _want: &'a Counts) -> Step<'a, usize> {
         Box::pin(async { 0 })
     }
+    /// Items in the pack that are no stroke's but stay there (the contents of containers it has still to fill): never a leftover.
+    fn spare(&mut self, _items: Counts) {}
     fn stats(&self) -> Stats {
         Stats::default()
     }
@@ -883,6 +922,8 @@ pub struct Boxes {
     pub shelf: Option<Shelf>,
     /// the closed boxes in the pack belong to the trip under way
     keep: bool,
+    /// [`Source::spare`]
+    spared: Counts,
 }
 impl Drop for Boxes {
     fn drop(&mut self) {
@@ -902,6 +943,7 @@ async fn go(b: &mut Body<'_>, at: [i32; 3]) -> Result<(), String> {
             at,
             GotoOpts {
                 goal: Some(Arc::new(near_container((at[0], at[1], at[2])))),
+                see: Some(at),
                 cancel: Some(b.cancel.clone()),
                 max_nodes: Some(40000),
                 ..GotoOpts::default()
@@ -1066,8 +1108,8 @@ async fn take_up(b: &mut Body<'_>, c: [i32; 3]) -> Result<(), String> {
     ))
 }
 
-/// Loose stacks up to `want` out of the open box; when slots are short, loose stacks nothing in `want` asks for go into it first.
-async fn unload(h: &Hands, want: &Counts) -> Result<(), String> {
+/// Loose stacks up to `want` out of the open box; when slots are short, loose stacks nothing in `want` or `spared` asks for go into it first.
+async fn unload(h: &Hands, want: &Counts, spared: &Counts) -> Result<(), String> {
     let size = |k: &str| supply::stack_of_bot(&h.io.bot(), k);
     let short = missing(want, &loose(&pack_now(h)));
     let inside = supply::carried(&h.window_items());
@@ -1085,6 +1127,7 @@ async fn unload(h: &Hands, want: &Counts) -> Result<(), String> {
             || is_tool(&it.name)
             || FOOD.contains(&&*it.name)
             || supply::has(want, &it.name)
+            || supply::has(spared, &it.name)
         {
             continue;
         }
@@ -1116,7 +1159,16 @@ impl Boxes {
             stats: Stats::default(),
             shelf: None,
             keep: false,
+            spared: Counts::new(),
         }
+    }
+    /// `want` and what is spared.
+    fn kept(&self, want: &Counts) -> Counts {
+        let mut all = want.clone();
+        for (k, n) in &self.spared {
+            bump(&mut all, k, *n);
+        }
+        all
     }
 
     /// Every chest read once, the crew's bots sharing them out; a chest that cannot be read is said and left out.
@@ -1135,7 +1187,11 @@ impl Boxes {
             if let Err(e) = self.visit(b, i, &[], None).await {
                 let at = {
                     let mut s = lk(&self.stock);
-                    s.chests[i].reader = None;
+                    if (b.cancel)() {
+                        s.chests[i].reader = None;
+                    } else {
+                        s.fail(i, &self.me, &e, h.date_now());
+                    }
                     s.chests[i].at
                 };
                 (b.log)(&format!(
@@ -1255,7 +1311,7 @@ impl Boxes {
                 r = supply::open(h, c).await;
             }
             if r.is_ok() {
-                r = unload(h, want).await;
+                r = unload(h, want, &self.spared).await;
                 supply::close_safe(h).await;
                 h.sleep_c(150.0).await;
             }
@@ -1318,7 +1374,7 @@ impl Boxes {
             go(b, at).await?;
             supply::open(h, at).await?;
         }
-        let r = unload(h, want).await;
+        let r = unload(h, want, &self.spared).await;
         let left = supply::carried(&h.window_items());
         let empty = left.is_empty();
         c.lock().unwrap_or_else(|e| e.into_inner()).holds = Some(left);
@@ -1419,7 +1475,8 @@ impl Boxes {
         let mut bad: Vec<supply::BoxRef> = Vec::new();
         let size = |k: &str| supply::stack_of_bot(&h.io.bot(), k);
         // what the strokes before left over goes back first: its slots are needed, and others wait for it
-        if !surplus(&h.pack(), &want, b.temp.as_deref(), self.keep).is_empty() {
+        let kept = self.kept(&want);
+        if !surplus(&h.pack(), &kept, b.temp.as_deref(), self.keep).is_empty() {
             walked = true;
             self.put_all(b, &want).await;
         }
@@ -1566,6 +1623,7 @@ impl Boxes {
     /// [`surplus`] into the chests with room, then into the shelf's open boxes. How many stacks found no place.
     async fn put_all(&mut self, b: &mut Body<'_>, want: &Counts) -> usize {
         let h = b.hands;
+        let want = &self.kept(want);
         let temp = b.temp.clone();
         let keep = self.keep;
         let left = |h: &Hands| surplus(&h.pack(), want, temp.as_deref(), keep).len();
@@ -1768,7 +1826,8 @@ impl Source for Boxes {
                 Some(s) => {
                     let size = |k: &str| supply::stack_of_bot(&b.hands.io.bot(), k);
                     let mine = own_slots(&b.hands.pack(), b.temp.as_deref());
-                    let room = 36.0 - (mine + SPARE) as f64;
+                    let spared: f64 = self.spared.iter().map(|(k, n)| (n / size(k)).ceil()).sum();
+                    let room = 36.0 - (mine + SPARE) as f64 - spared;
                     let (want, packed) = split(&want, room, &size);
                     let r = self.shelf_trip(b, &want, &s).await;
                     if !packed.is_empty() && !(b.cancel)() {
@@ -1839,6 +1898,9 @@ impl Source for Boxes {
     }
     fn stow<'a>(&'a mut self, b: &'a mut Body<'_>, want: &'a Counts) -> Step<'a, usize> {
         Box::pin(self.put_all(b, want))
+    }
+    fn spare(&mut self, items: Counts) {
+        self.spared = items;
     }
     fn stats(&self) -> Stats {
         self.stats
@@ -1941,8 +2003,30 @@ mod tests {
         let mut s = stock(&[full, vec![pile(0, "stone", 64.0)]]);
         let near = [0.0, 0.0, 0.0];
         assert_eq!(s.roomy(near, &HashSet::new()), Some(1));
+        // one the crew cannot use is no place for them, until it can be
+        s.shut(&[s.chests[1].at]);
+        assert_eq!(s.roomy(near, &HashSet::new()), None);
+        s.shut(&[]);
+        s.fail(1, "a", "not reached", 0.0);
+        assert_eq!(s.roomy(near, &HashSet::new()), None);
+        s.again(s.chests[1].at);
+        assert_eq!(s.roomy(near, &HashSet::new()), Some(1));
         s.chests[1].full_at = 1;
         assert_eq!(s.roomy(near, &HashSet::new()), None);
+    }
+    /// What a bot carries for containers it has still to fill is no leftover.
+    #[test]
+    fn kit_contents_still_to_fill_are_no_leftovers() {
+        let mut b = Boxes::new(Stock::shared(&[[0, 0, 0]]), "a");
+        let pack = [
+            pile(9, "paper", 64.0),
+            pile(10, "hopper", 64.0),
+            pile(11, "hopper", 64.0),
+        ];
+        let want = c(&[("hopper", 60.0)]);
+        assert_eq!(surplus(&pack, &b.kept(&want), None, false), [9, 11]);
+        b.spare(c(&[("paper", 5.0), ("hopper", 10.0)]));
+        assert!(surplus(&pack, &b.kept(&want), None, false).is_empty());
     }
 
     /// Stroke 10 of the region (dispensers, chests, hoppers, ...): 33 stacks for 27 free slots. Shulker boxes go in no box.

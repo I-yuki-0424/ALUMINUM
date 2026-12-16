@@ -80,6 +80,23 @@ pub fn is_container(n: &str) -> bool {
     ) || shulker(n)
 }
 
+/// Blocks a hopper pushes into or pulls out of.
+pub fn has_inventory(n: &str) -> bool {
+    is_container(n)
+        || matches!(
+            n,
+            "furnace"
+                | "blast_furnace"
+                | "smoker"
+                | "brewing_stand"
+                | "crafter"
+                | "composter"
+                | "chiseled_bookshelf"
+                | "decorated_pot"
+                | "jukebox"
+        )
+}
+
 fn step(d: &str) -> Option<(i32, i32)> {
     Some(match d {
         "north" => (0, -1),

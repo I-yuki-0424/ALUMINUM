@@ -319,6 +319,11 @@ pub trait JobBot {
     /// `P.clickable(botWorld(bot, over), at, f, {faces: up_only ? ['up'] : default})`
     fn clickable(&mut self, over: &Over, at: Cell, f: Stance, up_only: bool)
         -> Option<Self::Click>;
+    /// A click on cell `at` that its own faces hide: the server asks for the distance only (a container closed in by its neighbours is
+    /// opened so, as the sweep's clicks are). None: this bot does not do it.
+    fn blind_click(&mut self, _at: Cell) -> Option<Self::Click> {
+        None
+    }
     /// recover.js `getBack(bot, block, item)`: Ok, or the reason
     fn get_back(&mut self, block: &str, item: &str) -> Result<(), String>;
     /// `this.pool ? [...this.pool.bots] : [[name, bot]]` filtered by `b.entity && getBack(b, block, item).ok`: the names, in the pool's order
@@ -662,6 +667,13 @@ pub struct L2Stat {
     pub other: f64,
 }
 
+/// What the chests left out hold (drive/chests.rs): the items last seen in them; `unread`: one was never read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Behind {
+    pub items: HashSet<String>,
+    pub unread: bool,
+}
+
 /// One build (job.js `BuildJob`).
 pub struct BuildJob {
     pub t: Arc<Target>,
@@ -720,6 +732,8 @@ pub struct BuildJob {
     pub lost: OrdMap<String, f64>,
     pub supply: Option<SupplyTotals>,
     pub out_of_stock: Option<OrdMap<String, ()>>,
+    /// what the chests left out hold (drive/chests.rs); None: every chest is in use
+    pub behind: Option<Behind>,
     pub parts: Option<(Vec<Part>, bool)>,
     /// (TASK-092, A1) the crew's tour areas (`job/tour.rs`), recomputed after a load
     pub tour: tour::Tours,
@@ -898,6 +912,7 @@ impl BuildJob {
             lost: OrdMap::new(),
             supply: None,
             out_of_stock: None,
+            behind: None,
             parts: None,
             tile_sec: None,
             local: None,
@@ -1194,7 +1209,13 @@ impl BuildJob {
             };
             let held = gs.iter().any(|&gi| {
                 let g = &self.t.contents[gi];
-                g.closed && !self.contents_done.contains(&g.k) && !self.parked.has(&g.k)
+                g.closed
+                    && !self.contents_done.contains(&g.k)
+                    && !self.parked.has(&g.k)
+                    // (one that waits for a neighbour is opened through the closing block later)
+                    && self
+                        .contents_wait(gi, &mut |c| bot.seen(c.0, c.1, c.2))
+                        .is_none()
             });
             if !held {
                 continue;
@@ -1240,6 +1261,82 @@ impl BuildJob {
                     .collect()
             })
             .unwrap_or_default()
+    }
+    /// What goal `gi`'s container waits for before its items stay in it, as `seen` shows the world; None: they stay.
+    /// A hopper the blueprint shows locked gives its items away until its lock stands, one that is open until what it points at stands
+    /// (and is filled); and a hopper under any container pulls them out until it is locked, or filled itself.
+    pub fn contents_wait(
+        &self,
+        gi: usize,
+        seen: &mut dyn FnMut(Cell) -> Option<St>,
+    ) -> Option<String> {
+        let g = &self.t.contents[gi];
+        let unfilled = |c: Cell| {
+            let at = self.t.contents_at.get(&c);
+            at.is_some_and(|v| {
+                v.iter().any(|&o| {
+                    let k = &self.t.contents[o].k;
+                    !self.contents_done.contains(k) && !self.parked.has(k)
+                })
+            })
+        };
+        // does the hopper at `c`, which the blueprint has as `w`, not stand as it must (locked, if it is so there)?
+        let amiss = |seen: &mut dyn FnMut(Cell) -> Option<St>, c: Cell, w: &St| {
+            seen(c)
+                .filter(|h| S::bare(&h.name) == "hopper")
+                .is_none_or(|h| {
+                    w.prop("enabled") == Some("false") && h.prop("enabled") != Some("false")
+                })
+        };
+        let me = (g.x, g.y, g.z);
+        let want = self.t.state_of(g.i);
+        if S::bare(&want.name) == "hopper" {
+            let d = want
+                .prop("facing")
+                .map_or([0, -1, 0], super::mover::sight::vec_of);
+            let to = (g.x + d[0], g.y + d[1], g.z + d[2]);
+            let w = self.t.at(to.0, to.1, to.2);
+            if let Some(w) = w.filter(|w| super::contents::has_inventory(S::bare(&w.name))) {
+                if amiss(&mut *seen, me, want) {
+                    return Some("it is not locked yet".into());
+                }
+                if want.prop("enabled") != Some("false") {
+                    let stands = seen(to).is_some_and(|h| S::bare(&h.name) == S::bare(&w.name));
+                    if !stands || S::bare(&w.name) != "hopper" && unfilled(to) {
+                        let n = S::bare(&w.name);
+                        return Some(format!(
+                            "the {n} at {},{},{} it points at does not stand filled yet",
+                            to.0, to.1, to.2
+                        ));
+                    }
+                }
+            }
+        }
+        let under = (g.x, g.y - 1, g.z);
+        let w = self.t.at(under.0, under.1, under.2)?;
+        if S::bare(&w.name) != "hopper" {
+            return None;
+        }
+        if amiss(&mut *seen, under, w) {
+            return Some(format!(
+                "the hopper under it at {},{},{} would take the items",
+                under.0, under.1, under.2
+            ));
+        }
+        (w.prop("enabled") != Some("false") && unfilled(under)).then(|| {
+            format!(
+                "the hopper under it at {},{},{} is not filled yet",
+                under.0, under.1, under.2
+            )
+        })
+    }
+    /// Is anything left to build (what a container waits for may still come)?
+    pub fn still_building(&self) -> bool {
+        self.f.hold.is_some()
+            || self.tasks.values().any(|t| {
+                let t = t.get();
+                !matches!(t.kind, Kind::Contents | Kind::Untemp) && !self.parked.has(&t.k)
+            })
     }
     /// `_closedGoals(tk)`: indexes into `t.contents`.
     pub fn closed_goals(&self, tk: &Task) -> Vec<usize> {

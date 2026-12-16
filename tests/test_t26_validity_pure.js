@@ -217,6 +217,17 @@ test('a container with a stack it should not have, or a renamed one missing its 
     const r = await J.judgeContainers(S, bp, { x: 0, y: 0, z: 0 });
     assert.strictEqual(r.wrong.length, 2); assert.deepStrictEqual([r.stacks.right, r.stacks.total, r.stacks.renamed, r.stacks.renamedRight], [1, 2, 1, 0]);
 });
+test('a wrong container is not placed, another block, empty or wrongly filled; renamed stacks apart', async () => {
+    const it = (id, name) => ({ Slot: 0, id: `minecraft:${id}`, count: 1, ...(name ? { components: { 'minecraft:custom_name': `"${name}"` } } : {}) });
+    const bp = { palette: [{ name: 'minecraft:hopper' }], blocks: [it('stone'), it('stone'), it('stone'), it('stone'), it('stone', 'f'), it('stone')].map((i, x) => ({ x, y: 0, z: 0, s: 0, nbt: { Items: [i] } })) };
+    const holds = ['air', 'dirt', 'hopper', 'hopper', 'hopper', 'hopper'], none = 'The target block is not a block entity';
+    const items = [none, none, '[]', '[{Slot: 0b, count: 2, id: "minecraft:stone"}]', '[]', '[{Slot: 0b, count: 1, id: "minecraft:stone"}]'];
+    const S = { cmd: async (c) => { const x = Number(/block (\d+)/.exec(c)[1]); return /^data/.test(c) ? items[x] : c.endsWith(`minecraft:${holds[x]}`) ? 'Test passed' : 'Test failed'; } };
+    const r = await J.judgeContainers(S, bp, { x: 0, y: 0, z: 0 });
+    assert.deepStrictEqual(r.kinds, { not_placed: 1, wrong_block: 1, empty: 2, wrong_items: 1, named: 1 });
+    const c = { wrong: r.wrong.length, checked: r.checked, total: r.total, kinds: r.kinds }, { cells } = await judgedRow([['stone', 'stone', 5]]);
+    assert.ok(V.result({ valid: true, state: 'finished', cells, containers: c, hasContainers: true }).line.endsWith(' containers=not_placed:1,wrong_block:1,empty:2,wrong_items:1,named:1'));
+});
 test('suite.js exits 0 only for a passed suite, 5 when a world is no measurement', async () => {
     const dir = path.join(TMP, 'suite'), put = (w, o) => write(path.join(dir, `build_t-w${w}.json`), JSON.stringify({ world: w, seed: 's', passed: 0, trials: [{ bot: 'x', ok: true }], ...o }));
     const code = () => spawnSync(process.execPath, [path.join(ROOT, 'scripts/t26/suite.js'), dir, 'build_t'], { encoding: 'utf8' }).status;
