@@ -216,12 +216,18 @@ pub fn map_region(svc: &Arc<Service>, args: &Json) -> Result<Json, Error> {
     region_of(&svc.maps, args_of(args, &["dim", "rx", "rz", "top"])?)
 }
 
-/// world.js `mapRefresh`: the server writes its chunks (`save-all flush`), then the cached regions are forgotten.
+/// world.js `mapRefresh`: the server writes its chunks (`save-all flush`), then the cached regions are forgotten. `flush: false`: plain
+/// `save-all`, which does not make the server wait for the disk (the saves while somebody looks at a map, remote_where.js `mapWatch`).
 pub fn map_refresh(svc: &Arc<Service>, args: &Json) -> Result<Json, Error> {
-    args_of(args, &[])?;
+    let flush = match get(args_of(args, &["flush"])?, "flush") {
+        Json::Null => true,
+        v => v
+            .bool()
+            .ok_or_else(|| Error::invalid("flush: true or false"))?,
+    };
     rcon(
         svc,
-        "save-all flush",
+        if flush { "save-all flush" } else { "save-all" },
         "refreshing the map needs RCON (save-all)",
     )?;
     svc.maps.invalidate();
@@ -458,6 +464,9 @@ mod tests {
         );
         assert_eq!(map_index(&svc, &a("{}")).unwrap_err().status, 503);
         assert_eq!(map_refresh(&svc, &a("{}")).unwrap_err().status, 503);
+        let r = |s| map_refresh(&svc, &a(s)).unwrap_err().status;
+        assert_eq!(r(r#"{"flush":false}"#), 503);
+        assert_eq!(r(r#"{"flush":1}"#), 400);
         assert_eq!(
             super::super::players::players(&svc, &a("{}"))
                 .unwrap_err()

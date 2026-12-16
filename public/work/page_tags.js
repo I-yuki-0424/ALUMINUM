@@ -90,11 +90,10 @@ function tagsPage() {
         return api('POST', '/api/sites', body);
     }, (r) => `${r.name} saved`, load);
     const here = act(async () => {
-        const r = OperatorPick.pickOperator(await api('GET', '/api/players'), { dim: dimSel.value }); if (r.error) throw new Error(r.error);
-        const p = r.player;
+        const p = await OperatorPick.me({ dim: dimSel.value });
         ['x', 'y', 'z'].forEach((k, i) => { xyz[i].value = Math.floor(p.pos[k]); });
-        return { p, others: r.others };
-    }, (r) => `position of ${r.p.name} (${(r.p.dimension || '').replace('minecraft:', '') || 'dimension unknown'})${r.others.length ? `; also online: ${r.others.join(', ')}` : ''}: stand next to the block, adjust y if needed`, () => {});
+        return p;
+    }, (p) => `${OperatorPick.text(p)}: stand next to the block, adjust y if needed`, () => {});
     const el = h('div', { class: 'grid-12' },
         h('div', { class: 'span-12' }, panel('Tagged blocks', h('div', { class: 'stack' }, tableBox))),
         h('div', { class: 'span-12' }, panel('Ender Storage: colours and what they are used for', enderBox)),
