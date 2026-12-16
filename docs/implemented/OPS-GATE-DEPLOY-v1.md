@@ -11,6 +11,7 @@ owner / Claude  --push-->  main-stage  --gate (scripts/ops/gate.sh, every 5 min)
 - People push to `main-stage` (or merge into it), never to `main`. Pull requests go to `main-stage` too.
 - GitHub branch protection on `main` requires the commit status `aip-gate`, for admins as well (`enforce_admins`), and allows no force push and no deletion (set on 2026-12-16; until then
   `main` had no protection, and PRs 71-129 went to it directly). A push or a merge of a commit without the gate's PASS is refused by GitHub.
+  Tried on 2026-12-16 with an empty, unjudged commit: `remote: error: GH006: Protected branch update failed for refs/heads/main. - Required status check "aip-gate" is expected.`
 - The gate always judges the **newest** `main-stage` commit S against `main` M. A commit replaced on `main-stage` during a run is never judged on its own.
 - On PASS the gate sets the status `aip-gate` = success on S (its text is the score, for example `9/11 pass, 2 known failures within limits`) and pushes S to `main` as a fast-forward (`git push origin S:refs/heads/main`, never forced).
 - The deploy turns each new `main` commit into a release and moves the services onto it: each world when it is idle, or 6 h after it fell behind at the latest. The hub moves right away.
@@ -46,7 +47,7 @@ Per test, `baseline.json` holds:
 
 - `seeds`: the fixed seed of `plan.txt` (cached real region files), then four drawn ones whose worlds the Rust server generates (`scripts/sim/mkworld.py`).
 - `require`: `{pass, of}`, how many of the seeds must pass. A seed passes when every trial of its run does; a crash, a run without a result and an INVALID run are not a pass.
-- `known_failure` (only for a test that misses `require` today): `reason`, `issue`, and limits: `max_wrong` and `max_containers_wrong` (on each seed), `min_pass`, `max_no_result`.
+- `known_failure` (only for a test that misses `require` today): `reason`, `issue`, and limits: `max_wrong` and `max_containers_wrong` (on every seed), `max_median_wrong` (the median of the seeds: catches a fault that makes all seeds a little worse), `min_pass`, `max_no_result`.
 - `measured`: the figures of the run the limits were set from: commit, n, and min, median and max of the game time, the wrong cells and the wrong containers.
 
 The commit FAILS when:
@@ -58,6 +59,13 @@ The commit FAILS when:
 - the fixed seed, run twice, gives two different `[det]` hashes.
 
 `last.json` (`sim`) lists every test with its verdict per seed, and the known failures with their numbers and limits. When S accepts more than `main`'s `baseline.json` did (a lower `require`, a higher limit, other seeds, a new known failure), the PASS text ends with `limits loosened: <which>`.
+
+The runs repeat exactly (the same bot and server code gives the same `[det]` hash and the same wrong cells), so a commit that changes no behaviour meets the measured figures to the cell; the
+margin above them is only for changes of behaviour.
+
+Negative control (2026-12-16, the real gate on a local stand-in for GitHub, checks a to d stubbed): `main-stage` `1bc71210` with a builder that skips every second block and counts it
+as right is refused. `build_t` passes on 0 of 5 seeds (4 without the fault), and `build_ci`'s median rises from 1,018 to 1,247 wrong cells (limit 1,120). `place_c` does not change
+with that fault (it builds through another path), so it cannot show faults of this kind.
 
 To measure again after an intended change of behaviour (push the work to a `stage-<topic>` branch first):
 

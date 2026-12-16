@@ -344,6 +344,7 @@ run('one', T('good', [P, F, P]) + weak)
 run('two', T('good', [F, F, P]) + weak)
 run('invalid', T('good', ['no_result', 'invalid', P]) + weak)
 run('wrong', good + T('weak', [F, F, F], [100, 90, 121], [5, 5, 5]))
+run('median', good + T('weak', [F, F, F], [111, 112, 113], [5, 5, 5]))
 run('cont', good + T('weak', [F, F, F], [100, 90, 110], [5, 7, 5]))
 run('crash', good + T('weak', [F, 'no_result', F], [100, None, 110], [5, None, 5]))
 run('unjudged', good + T('weak', [F, F, F], [100, None, 110], [5, 5, 5]))
@@ -360,6 +361,7 @@ def base(name, f):
 base('ok', lambda t: None)
 base('loose', lambda t: t['weak']['known_failure'].update(max_wrong=500))
 base('strict', lambda t: t['weak']['known_failure'].update(max_wrong=500, max_containers_wrong=9))
+base('median', lambda t: t['weak']['known_failure'].update(max_median_wrong=105))
 base('noissue', lambda t: t['weak']['known_failure'].pop('issue'))
 base('nolimit', lambda t: [t['weak']['known_failure'].pop(k) for k in ('max_wrong', 'max_containers_wrong')])
 base('seeds2', lambda t: t['good'].update(seeds=['7', '8'], require={'pass': 2, 'of': 2}))
@@ -372,6 +374,7 @@ PY
   t "too few seeds pass = FAIL"            'is two "good: 1/3 pass, needs 2"'
   t "crash and INVALID are no pass"        'is invalid "good: 1/3 pass, needs 2"'
   t "known failure with more wrong cells"  'is wrong "weak: wrong 121 > 120"'
+  t "known failure with a worse median"    'jd ok median | jq -e .ok >/dev/null && jd median | jq -e .ok >/dev/null && jd median median | jq -e ".fails == [\"weak: median wrong 112 > 105\"]" >/dev/null'
   t "known failure, more wrong containers" 'is cont "weak: containers wrong 7 > 6"'
   t "known failure that crashes"           'is crash "weak: no result: s1"'
   t "known failure without its number"     'is unjudged "weak: wrong: not judged on every seed"'

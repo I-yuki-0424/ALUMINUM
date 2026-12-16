@@ -6,14 +6,14 @@
 RUN.json = <ci home>/runs/<id>.json of scripts/ci/history.js, made with SEEDS=<n> RERUN=1 scripts/sim/ci.sh. BASELINE.json = scripts/ci/baseline.json of the judged commit:
   tests.<name>.seeds           the fixed seed of plan.txt, then the generated worlds' (kinds fixed, s1, s2 ...)
   tests.<name>.require         {pass, of}: at least `pass` of the `of` seeds pass (a seed passes when every trial of its run does)
-  tests.<name>.known_failure   {reason, issue, max_wrong?, max_containers_wrong?, min_pass?, max_no_result?}: the test misses `require` and that is accepted while it gets no
-                               worse: no seed has more wrong cells or containers, at least min_pass seeds pass, at most max_no_result (0) seeds end without a counted result
+  tests.<name>.known_failure   {reason, issue, max_wrong?, max_median_wrong?, max_containers_wrong?, min_pass?, max_no_result?}: the test misses `require` and that is accepted while it gets no
+                               worse: no seed has more wrong cells or containers, the median seed no more wrong cells than max_median_wrong, at least min_pass seeds pass, at most max_no_result (0) seeds end without a counted result
 The run FAILS for: a required test below `pass`; a known failure beyond a limit; a known failure that meets `require` (take it off the list); a test without an entry or an entry
 without a run; a seed not run; a fixed seed whose two runs have different [det] hashes. `loosened`: what BASELINE accepts that OLD_BASELINE did not.
 """
 import json, statistics, sys
 
-LIMITS = ('max_wrong', 'max_containers_wrong', 'min_pass', 'max_no_result')
+LIMITS = ('max_wrong', 'max_median_wrong', 'max_containers_wrong', 'min_pass', 'max_no_result')
 
 
 class Bad(Exception):
@@ -41,7 +41,7 @@ def entries(base):
             continue
         if not str(k.get('reason') or '').strip() or not str(k.get('issue') or '').strip():
             raise Bad(f'baseline {n}: a known failure needs reason and issue')
-        if not any(x in k for x in LIMITS[:3]):
+        if not any(x in k for x in LIMITS[:4]):
             raise Bad(f'baseline {n}: a known failure needs a limit')
         for x in LIMITS:
             if x in k:
@@ -91,6 +91,8 @@ def judge(run, base, old=None):
                     bad.append(f'{what} {max(have)} > {kf[key]}')
                 if key in kf and len(have) < len(R) - len(nores):
                     bad.append(f'{what}: not judged on every seed')
+            if 'max_median_wrong' in kf and (len(wrong) < len(R) - len(nores) or wrong and statistics.median(wrong) > kf['max_median_wrong']):
+                bad.append(f'median wrong {statistics.median(wrong) if wrong else "unknown"} > {kf["max_median_wrong"]}')
             if passed < kf.get('min_pass', 0):
                 bad.append(f'{passed}/{q["of"]} pass, known {kf["min_pass"]}')
         ok = not bad
@@ -136,7 +138,7 @@ def stats(v):
 
 def measure(run, base):
     for n, b in base['tests'].items():
-        R = [t for t in run['tests'] if t['name'] == n and t['kind'] != 'rerun']
+        R = sorted((t for t in run['tests'] if t['name'] == n and t['kind'] != 'rerun'), key=lambda t: t['kind'])
         got = {t['kind']: t['verdict'] for t in R}
         if len(R) != len(b['seeds']) or any(str(t['seed']) not in [str(s) for s in b['seeds']] for t in R):
             raise Bad(f'{n}: the run has not the seeds of the baseline')
