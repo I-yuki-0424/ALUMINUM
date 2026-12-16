@@ -3,7 +3,8 @@
 //! hill (9,900 cells for a 45 x 23 x 46 blueprint) that was the whole run.
 //!
 //! A pit digs everything in its box, so a part's pit never reaches into a part that is built on; what the blueprint has within a cell of a part
-//! that is not clear waits with it. Off with BUILD_PARTS=0; a site with little to dig, or a crew of one, is one part as before.
+//! that is not clear waits with it. Only for the sweep builder: the ordinary drive has half its crew on a small part then, with few stances, and
+//! ends later than with one pit. BUILD_PARTS=1 cuts for both, 0 for none. A site with little to dig, or a crew of one, is one part as before.
 
 use super::{BuildJob, PitBox, PIT_ROUNDS};
 use crate::build::ledger::Cell;
@@ -43,6 +44,8 @@ pub struct Ground {
     pub later: Vec<Cell>,
     /// the cut was decided (once per job)
     pub decided: bool,
+    /// the sweep builder builds this site: only it gains from parts
+    pub sweep: bool,
     /// the sweep builder's wish: cut the site across x (true) or z
     pub across_x: Option<bool>,
     /// (after a restart) columns the crew has built on already: no pit there
@@ -114,14 +117,20 @@ impl BuildJob {
         if !self.ground.decided && !tasks.is_empty() {
             self.ground.decided = true;
             let n = tasks.iter().filter(|t| dig(self, t)).count();
-            let off = |k: &str| std::env::var(k).is_ok_and(|v| v == "0");
+            let env = |k: &str| std::env::var(k).unwrap_or_default();
+            // the ordinary drive is faster with everyone in one pit (docs/proposed/sim-real/unit-natural.md)
+            let wanted = match env("BUILD_PARTS").as_str() {
+                "0" => false,
+                "1" => true,
+                _ => self.ground.sweep,
+            };
             if n >= MIN_CELLS
                 && self.bots.len() >= 2
                 && self.pit_factory.is_some()
                 && (self.pit_rounds == 0 || !self.ground.built.is_empty())
                 && self.stat("placed") == 0.0
-                && !off("BUILD_PARTS")
-                && !off("BUILD_PIT")
+                && wanted
+                && env("BUILD_PIT") != "0"
             {
                 let (x, z) = self.site_xz();
                 let across = self.ground.across_x.unwrap_or(x.1 - x.0 >= z.1 - z.0);

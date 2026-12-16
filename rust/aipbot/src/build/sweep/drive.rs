@@ -102,14 +102,16 @@ fn footprint(s: &Stroke) -> [i32; 4] {
 }
 
 /// The unfinished strokes that reach into a part of the site that is not clear.
-fn undug(board: &Board, g: &crate::build::job::ground::Ground) -> std::collections::BTreeSet<usize> {
+fn undug(
+    board: &Board,
+    g: &crate::build::job::ground::Ground,
+) -> std::collections::BTreeSet<usize> {
     let o = board.off;
     let strokes = board.plan.strokes.iter().enumerate();
     strokes
         .filter(|(i, s)| {
             let r = footprint(s);
-            !board.is_done(*i)
-                && !g.open_box([r[0] + o[0], r[1] + o[0], r[2] + o[2], r[3] + o[2]])
+            !board.is_done(*i) && !g.open_box([r[0] + o[0], r[1] + o[0], r[2] + o[2], r[3] + o[2]])
         })
         .map(|(i, _)| i)
         .collect()
@@ -813,6 +815,7 @@ pub fn prepare(
     paced: bool,
 ) -> Arc<Sweep> {
     let sw = crew.sweep.get_or_init(Arc::default).clone();
+    crew.job().ground.sweep = true;
     sw.setup.get_or_init(|| Setup {
         bots: bots.max(1),
         kit,
@@ -1122,7 +1125,11 @@ impl Sweep {
             }
         }
         let across_x = cut_across_x(&board, dx.crew.job().site_xz());
-        let built = if again { begun_columns(&board) } else { Vec::new() };
+        let built = if again {
+            begun_columns(&board)
+        } else {
+            Vec::new()
+        };
         let hold = Arc::new(Hold::new(board.clone()));
         st.plan = name;
         st.board = Some(board);
@@ -1277,7 +1284,10 @@ impl Sweep {
             }
             drop(st);
             if !free.is_empty() {
-                dx.say(&format!("sweep: {} more strokes have clear ground", free.len()));
+                dx.say(&format!(
+                    "sweep: {} more strokes have clear ground",
+                    free.len()
+                ));
             }
         }
         if away > now {

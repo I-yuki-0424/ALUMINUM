@@ -263,9 +263,11 @@ pub async fn run_unit(
 /// cells were never dug.
 fn worn_out(r: Json) -> Json {
     let tool = matches!(reason_of(&r), Some("stuck" | "precondition_failed"))
-        && r.get("detail").get("unmet").items().iter().any(|u| {
-            u.get("need").str() == Some("tool_held")
-        });
+        && r.get("detail")
+            .get("unmet")
+            .items()
+            .iter()
+            .any(|u| u.get("need").str() == Some("tool_held"));
     if tool {
         j::merge(r, j::o(vec![("reason", j::s("missing_tool"))]))
     } else {

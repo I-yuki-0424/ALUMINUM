@@ -148,6 +148,12 @@ pub async fn recover_ground(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -
         return false;
     }
     let now = dx.now();
+    // (TASK-20261216-101) rubble a bot threw out to have room (`KeepRubble`) is not the build's: picked up again it is thrown out again, and on
+    // natural ground that went on for a third of the crew's time
+    let rubble = dx.crew.temp_kinds();
+    let surplus = |cause: &str, item: &str| {
+        matches!(cause, "toss" | "unknown") && rubble.iter().any(|k| k == item)
+    };
     let best = {
         let bot = dx.io.bot();
         let p = B::pos(&bot);
@@ -159,6 +165,7 @@ pub async fn recover_ground(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -
             let Some(item) = &r.item else { continue };
             if r.fate.is_some()
                 || !dx.crew.builds_with(item)
+                || surplus(r.cause.cause, item)
                 || now - r.at < 15000.0
                 || now - r.at > 270000.0
                 || ds.ground_tries.get(&r.id).copied().unwrap_or(0.0) >= 3.0

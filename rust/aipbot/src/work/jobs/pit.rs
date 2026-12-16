@@ -872,7 +872,7 @@ impl PitState {
     /// `mine 812x 431s, station 96x 120s`, the longest first.
     pub fn spent_text(&self) -> String {
         let mut v: Vec<_> = self.spent.iter().collect();
-        v.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
+        v.sort_by(|a, b| b.1 .1.total_cmp(&a.1 .1));
         let t: Vec<String> = v
             .iter()
             .map(|(k, (n, ms))| format!("{k} {n}x {:.0}s", ms / 1000.0))
