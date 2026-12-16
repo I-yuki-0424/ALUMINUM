@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
-"""scripts/sim/natural-world.py SEED...   make $AIP_DATA/sim/worlds/<SEED>/ for the Rust server from the seed alone (TASK-20261216-101).
+"""scripts/sim/natural-world.py SEED...   make $AIP_DATA/sim/worlds/<SEED>/ for msbench.sh's MS_SEED from the seed alone (TASK-20261216-101).
 
-The server generates the terrain and computes the spawn itself (meta.json spawn "auto"), so no region files of a real server are needed
-(scripts/sim/regions.sh makes those, for parity work). An existing world is left as it is. Seeds and their ground: scripts/sim/natural-seeds.txt.
+The Rust server generates the terrain and computes the spawn itself (meta.json spawn "auto"), so no region files of a real server are needed
+(scripts/sim/regions.sh makes those, for parity work). An existing world is left as it is. scripts/eval/run.sh calls it for its world seeds;
+seeds and their ground: scripts/sim/natural-seeds.txt.
 """
-import gzip, json, os, re, struct, sys
-
-
-def level_dat(seed):
-    def name(s):
-        return struct.pack('>H', len(s)) + s.encode()
-    wgs = b'\x04' + name('seed') + struct.pack('>q', seed) + b'\x00'
-    data = b'\x0a' + name('WorldGenSettings') + wgs + b'\x00'
-    return gzip.compress(b'\x0a' + name('') + b'\x0a' + name('Data') + data + b'\x00', mtime=0)
+import json, os, re, subprocess, sys
 
 
 def main():
@@ -22,12 +15,10 @@ def main():
         sys.exit(__doc__)
     for s in seeds:
         d = os.path.join(root, s)
-        if os.path.exists(os.path.join(d, 'level.dat')):
+        if os.path.exists(os.path.join(d, 'level.dat')) and os.path.exists(os.path.join(d, 'meta.json')):
             print(f'{d}: there already')
             continue
-        os.makedirs(os.path.join(d, 'region'), exist_ok=True)
-        with open(os.path.join(d, 'level.dat'), 'wb') as f:
-            f.write(level_dat(int(s)))
+        subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mkworld.py'), d, s], check=True)
         with open(os.path.join(d, 'meta.json'), 'w') as f:
             json.dump({'seed': int(s), 'spawn': ['auto'], 'r': 16, 'version': '1.21.1', 'made': 'natural-world.py'}, f)
         print(f'{d}: made')

@@ -350,6 +350,8 @@ scripts/sim/msb_regions.py	pending
 scripts/sim/msbench-pc.sh	pending
 scripts/sim/msbench-set.sh	pending
 scripts/sim/msbench.sh	pending
+scripts/sim/natural-seeds.txt	pending
+scripts/sim/natural-world.py	pending
 scripts/sim/parity.sh	pending
 scripts/sim/pc-lib.sh	pending
 scripts/sim/play.js	pending

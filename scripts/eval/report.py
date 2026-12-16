@@ -41,28 +41,33 @@ def expand(s, env):
 
 
 def seed_file(path):
-    """A file of world seeds: the first field of every line that is not empty and not a # comment."""
-    out = []
+    """A file of world seeds (scripts/sim/natural-seeds.txt): the first field of every line that is not empty and not a # comment -> ([seed], {seed: 'NAME=value ...'}): the line's
+    NAME=value fields are more BENCH_ENV for that seed's runs."""
+    out, more = [], {}
     try:
         with open(path, encoding='utf-8') as f:
             for line in f:
                 w = line.split('#', 1)[0].replace(',', ' ').split()
                 if w and re.fullmatch(r'-?[0-9]{1,20}', w[0]):
                     out.append(w[0])
+                    kv = re.findall(r'(?<!\S)[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{1,100}(?!\S)', line.split('#', 1)[0])
+                    if kv:
+                        more[w[0]] = ' '.join(kv)
     except OSError as e:
         raise Bad(f'the seed file cannot be read: {e.strerror}')
-    return out
+    return out, more
 
 
 def seeds_of(spec, n, env, new_seeds):
-    """`start:1-5` | `start:3,7` (flat site, msbench: MS_START_SEED) | `world:11,12` | `world:file:PATH` (the first n) | `world:new` (n random ones, kept by the runner)."""
+    """-> (kind, seeds, {seed: more BENCH_ENV}). `start:1-5` | `start:3,7` (flat site, msbench: MS_START_SEED) | `world:11,12` | `world:file:PATH` (the first n) | `world:new` (n random ones, kept by the runner)."""
     kind, _, rest = spec.partition(':')
     if kind not in ('start', 'world') or not rest:
         raise Bad(f'seeds must be start:... or world:..., not {spec}')
     if kind == 'world' and rest == 'new':
-        return kind, new_seeds(n)
+        return kind, new_seeds(n), {}
+    more = {}
     if kind == 'world' and rest.startswith('file:'):
-        seeds = seed_file(expand(rest[5:], env))
+        seeds, more = seed_file(expand(rest[5:], env))
     else:
         seeds = []
         for part in rest.split(','):
@@ -77,7 +82,7 @@ def seeds_of(spec, n, env, new_seeds):
         raise Bad(f'{spec}: {len(seeds)} seeds, {n} wanted')
     if len(set(seeds[:n])) != n:
         raise Bad(f'{spec}: the same seed twice is not another sample')
-    return kind, seeds[:n]
+    return kind, seeds[:n], {k: v for k, v in more.items() if k in seeds[:n]}
 
 
 def parse_plan(text, env, new_seeds=None):
@@ -106,11 +111,13 @@ def parse_plan(text, env, new_seeds=None):
                 raise Bad(f'plan line {no}: {k} is the runner\'s own')
         if any(c['name'] == name for c in out):
             raise Bad(f'plan line {no}: condition {name} twice')
-        kind, got = seeds_of(seeds, int(n), env, new_seeds)
+        kind, got, more = seeds_of(seeds, int(n), env, new_seeds)
         if tool == 'suite' and kind != 'world':
             raise Bad(f'plan line {no}: a suite run takes world seeds')
+        if tool == 'suite' and more:
+            raise Bad(f'plan line {no}: a suite run cannot give single seeds their own settings ({", ".join(more)})')
         group, _, arm = name.partition('/')
-        out.append({'name': name, 'group': group, 'arm': arm, 'tool': tool, 'args': kv, 'kind': kind, 'seeds': got})
+        out.append({'name': name, 'group': group, 'arm': arm, 'tool': tool, 'args': kv, 'kind': kind, 'seeds': got, 'seed_env': more})
     for g, cs in groups(out).items():
         if len(cs) > 2:
             raise Bad(f'group {g}: {len(cs)} arms, a comparison has two')

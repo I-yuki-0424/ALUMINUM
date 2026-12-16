@@ -1,10 +1,11 @@
 # Natural building sites for msbench.sh (MS_SEED=<seed>, the small blueprint 45 x 23 x 46 and SEED_SITE=1): five kinds of ground (TASK-20261216-101).
+# One seed per line, the seed first: scripts/eval/run.sh reads it as `world:file:scripts/sim/natural-seeds.txt`, the NAME=value field goes to that seed's BENCH_ENV.
 # dig = cells of the box to clear as the site's first survey counted them; box = the corner the site draw gives.
 # spawn "auto": the Rust server computes it; a world that is not there yet is made from its seed with scripts/sim/natural-world.py <seed>.
-# env: extra BENCH_ENV. The shore's draws lie in the sea, so its box is given.
-# name   seed                  spawn      box            dig    env                     terrain
-plain    7909747904445256419   0,78,0     7,79,4         1940   -                       savanna, grass and a few acacias
-forest   8573729881198107154   64,71,48   71,67,52       7463   -                       oak and birch wood on dirt
-hill     1910909542698516191   0,91,0     7,88,4         9780   -                       stone hillside with birches, up to 22 above the box's floor
-shore    1391                  auto       -110,63,-27    556    SITE_BOX=-110,63,-27    beach beside the sea
-desert   1138                  auto       7,70,4         2893   -                       sand over sandstone
+# The shore's draws lie in the sea, so its box is given.
+# seed                 name     spawn      box            dig    env                     terrain
+7909747904445256419    plain    0,78,0     7,79,4         1940   -                       savanna, grass and a few acacias
+8573729881198107154    forest   64,71,48   71,67,52       7463   -                       oak and birch wood on dirt
+1910909542698516191    hill     0,91,0     7,88,4         9780   -                       stone hillside with birches, up to 22 above the box's floor
+1391                   shore    auto       -110,63,-27    556    SITE_BOX=-110,63,-27    beach beside the sea
+1138                   desert   auto       7,70,4         2893   -                       sand over sandstone

@@ -154,6 +154,25 @@ printf '%s' '${MS(10)}'; exit 3
     assert.deepStrictEqual(fs.readFileSync(calls, 'utf8').trim().split('\n').slice(16).map((l) => l.slice(0, 4)), ['0 4 ']);
 });
 
+test('natural-seeds.txt: the five seeds, each with its own settings, reach the bench; its world is made', () => {
+    const d = tmp(), calls = path.join(d, 'calls'), stub = path.join(d, 'stub.sh');
+    const file = path.join(ROOT, 'scripts/sim/natural-seeds.txt');
+    write(stub, `#!/usr/bin/env bash\necho "$MS_SEED $BENCH_ENV" >> ${calls}\nprintf '%s' '${MS(10)}'; exit 3\n`);
+    write(path.join(d, 'bp.litematic'), 'x');
+    write(path.join(d, 'plan.txt'), 'c | msbench | MS_LITEMATIC=${BP} BOTS=4 BENCH_ENV=A=1 | world:file:${SEEDS} | 5\n');
+    const r = spawnSync('bash', [path.join(ROOT, 'scripts/eval/run.sh'), path.join(d, 'plan.txt'), '--label', 'nat'], { encoding: 'utf8', timeout: 120000,
+        env: { ...process.env, AIP_DATA: path.join(d, 'data'), EVAL_HOME: path.join(d, 'eval'), EVAL_HOST: 'none', EVAL_MSBENCH: stub, EVAL_TICK: '0.05', BP: path.join(d, 'bp.litematic'), SEEDS: file } });
+    assert.strictEqual(r.status, 3, r.stdout + r.stderr);
+    const lines = new Set(fs.readFileSync(calls, 'utf8').trim().split('\n'));
+    assert.ok(lines.has('1391 A=1 SITE_BOX=-110,63,-27 MS_OWN_SRC=1') && lines.has('1138 A=1 MS_OWN_SRC=1'), [...lines].join('\n'));
+    assert.strictEqual(lines.size, 5);
+    for (const l of lines) {
+        const w = path.join(d, 'data/sim/worlds', l.split(' ')[0]);
+        assert.ok(fs.existsSync(path.join(w, 'level.dat')));
+        assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(w, 'meta.json'), 'utf8')).spawn, ['auto']);
+    }
+});
+
 (async () => {
     let ran = 0;
     for (const [name, f] of cases) { if (!PY) { console.log(`SKIP ${name} (no python3 here)`); continue; } await f(); ran++; console.log(`ok   ${name}`); }
