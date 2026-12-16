@@ -17,6 +17,8 @@ const NOT_STARTED: i32 = i32::MIN;
 const TRIES: u32 = 3;
 /// Cells a start in the direction the bot ran last counts as farther away (it comes back along the next lane).
 const SAME_DIR: f64 = 12.0;
+/// How the reason of a stroke begins that is given up because no way leads to it ([`Board::give_up`]).
+pub const NO_WAY: &str = "no way: ";
 
 pub(crate) fn add(a: &AtomicU64, n: u64) {
     a.fetch_add(n, Relaxed);
@@ -116,6 +118,39 @@ struct Inner {
     gone: Vec<bool>,
     /// not handed out for now (no way to it was found)
     parked: Vec<bool>,
+    /// strokes given back because the body in front did not come on: the step they could go to then
+    behind: Vec<Option<i32>>,
+    given: Vec<Given>,
+}
+
+/// A stroke that was closed with cells left to the ordinary builder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Given {
+    pub stroke: u32,
+    /// `noWay`, `noItem`, `blocked`, `fell`, `plan`, or `closed` (the strokes were over)
+    pub class: &'static str,
+    pub why: String,
+    /// how many cells, and the corners of the box around them (blueprint)
+    pub cells: usize,
+    pub lo: [i32; 3],
+    pub hi: [i32; 3],
+}
+impl Given {
+    fn new(stroke: u32, class: &'static str, why: &str, left: &[([i32; 3], String)]) -> Given {
+        let end = |f: fn(i32, i32) -> i32| {
+            let all = left.iter().map(|c| c.0);
+            all.reduce(|a, b| [0, 1, 2].map(|k| f(a[k], b[k])))
+                .unwrap_or_default()
+        };
+        Given {
+            stroke,
+            class,
+            why: why.to_string(),
+            cells: left.len(),
+            lo: end(i32::min),
+            hi: end(i32::max),
+        }
+    }
 }
 
 /// What [`Board::take`] gives.
@@ -213,6 +248,8 @@ impl Board {
                 rest: Vec::new(),
                 gone: vec![false; n],
                 parked: vec![false; n],
+                behind: vec![None; n],
+                given: Vec::new(),
             }),
             plan,
             off,
@@ -279,6 +316,11 @@ impl Board {
     /// May stroke `i` start at `from` now?
     fn ready(&self, h: &Inner, i: usize) -> bool {
         let s = &self.plan.strokes[i];
+        // the body in front has not moved since this one was given back behind it: whoever took it would stand there again, perhaps on the
+        // very lane that the stroke in front needs
+        if h.behind[i].is_some_and(|l| self.limit(i) == Some(l)) {
+            return false;
+        }
         let rules = self.after[i].iter().all(|&(o, gap)| {
             if h.hold[o] == Hold::Done {
                 return true;
@@ -415,6 +457,11 @@ impl Board {
             }
             // not the stroke's fault: the next run goes on from there
             Stop::Missing(_) | Stop::Food | Stop::Shared | Stop::Died | Stop::Cancelled => {
+                let s = &self.plan.strokes[i];
+                let step = (r.at - s.from) * i32::from(s.dir);
+                h.behind[i] = self
+                    .limit(i)
+                    .filter(|l| r.stop == Stop::Cancelled && step >= *l);
                 h.hold[i] = Hold::Open;
                 h.from[i] = r.at;
                 self.count_lanes(&h);
@@ -431,6 +478,14 @@ impl Board {
             }
             let left = self.open_cells(i, r);
             h.gone[i] = true;
+            let class = match &r.stop {
+                Stop::NoWay(_) => "noWay",
+                Stop::Plan(_) => "plan",
+                Stop::Fell => "fell",
+                _ => "blocked",
+            };
+            h.given
+                .push(Given::new(self.plan.strokes[i].id, class, &why, &left));
             h.rest
                 .extend(left.into_iter().map(|(c, w)| (c, format!("{why}: {w}"))));
         } else {
@@ -522,11 +577,24 @@ impl Board {
             left: Vec::new(),
         };
         let left = self.open_cells(i, &r);
+        let class = if why.starts_with(NO_WAY) {
+            "noWay"
+        } else if why.starts_with("no ") && why.split(' ').count() == 2 {
+            "noItem"
+        } else {
+            "closed"
+        };
+        h.given
+            .push(Given::new(self.plan.strokes[i].id, class, why, &left));
         h.rest
             .extend(left.into_iter().map(|(c, _)| (c, why.to_string())));
         h.hold[i] = Hold::Done;
         self.done[i].store(true, SeqCst);
         self.count_lanes(&h);
+    }
+    /// The strokes given up so far, without the first `n`.
+    pub fn given(&self, n: usize) -> Vec<Given> {
+        self.lock().given.iter().skip(n).cloned().collect()
     }
     /// What a restart needs: the finished strokes' ids, and (id, position) of those begun.
     pub fn progress(&self) -> (Vec<u32>, Vec<(u32, i32)>) {
@@ -718,6 +786,50 @@ mod tests {
             assert_eq!(t == Take::Done, k == 2, "{t:?}");
         }
         assert_eq!(b.stats.strokes.load(Relaxed), 1);
+    }
+
+    /// Stroke 64 of the real run (TASK-20261216-101): it stood 30 times behind stroke 24, whose second run needed the lane it stood on.
+    #[test]
+    fn a_held_up_stroke_comes_back_when_the_one_in_front_has_moved() {
+        let b = board(&[
+            (24, 0, 0, -1, 63, 0, 1, &[]),
+            (64, 0, 0, -1, 63, 0, 1, &["24 6"]),
+        ]);
+        assert_eq!(got(b.take("a", AT0)), (0, 63));
+        b.moved(0, 63, 64);
+        // the first stroke is to be run again from its start, the other one has come up behind its end
+        b.ended(0, &ran(Stop::Shared, 63));
+        {
+            let mut h = b.lock();
+            h.from[1] = 6;
+        }
+        assert_eq!(got(b.take("b", AT0)), (1, 6));
+        b.ended(1, &ran(Stop::Cancelled, 6));
+        assert_eq!(got(b.take("b", AT0)), (0, 63));
+        assert_eq!(b.take("a", AT0), Take::Wait);
+        b.ended(0, &ran(Stop::Done, 0));
+        assert_eq!(got(b.take("a", AT0)), (1, 6));
+    }
+
+    #[test]
+    fn what_is_given_up_is_listed_with_its_reason() {
+        let b = board(&[
+            (1, 0, 0, 1, 0, 9, 1, &[]),
+            (2, 0, 0, 1, 0, 9, 2, &[]),
+            (3, 0, 0, 1, 0, 9, 3, &[]),
+            (4, 0, 0, 1, 0, 9, 4, &[]),
+        ]);
+        b.give_up(0, &format!("{NO_WAY}no plan"));
+        b.give_up(1, "no stone");
+        b.give_up(2, "no stroke is left");
+        for _ in 0..TRIES {
+            b.take("a", AT0);
+            b.ended(3, &ran(Stop::Fell, 0));
+        }
+        let v = b.given(0);
+        let v: Vec<_> = v.iter().map(|g| (g.stroke, g.class)).collect();
+        assert_eq!(v, [(1, "noWay"), (2, "noItem"), (3, "closed"), (4, "fell")]);
+        assert_eq!(b.given(3).len(), 1);
     }
 
     #[test]
