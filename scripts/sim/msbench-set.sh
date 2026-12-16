@@ -12,7 +12,7 @@
 #   R1 plain blocks (glass, quartz slabs and stairs, soul soil, concrete)   R2 high cells over open air (29-40 up)   R3 powered/activator rails, parallel and ascending
 #   R4 a sorter row (hoppers, comparators, repeaters, chests, barrels)      R5 a piston / observer / slime / honey machine   R6 water cells with their walls   A1 one arm: long parallel lanes (only with REGIONS=A1)
 # Env: REGIONS="R1 R2 ..." (all six), BOTS_LIST="1 4 12", GAME_MIN=30, CAP=45 (wall minutes per run: the PC is shared), PAR=6 (runs at once; the PC's slots: MSBENCH_PC_THREADS = 2 x PAR unless set: a set with PAR=1 then takes any free slot of the shared PC),
-# JUDGE=1 (also the containers' contents; msbench.sh: the cells are judged by default; JUDGE=0 = no rate), BENCH_MODE=supply|place (msbench.sh), BENCH_ENV="A=b C=d" (more NAME=value settings for build_t.js and the host, e.g.
+# JUDGE=cells|0 (msbench.sh: cells and containers are judged by default; JUDGE=0 = no rate), BENCH_MODE=supply|place (msbench.sh), BENCH_ENV="A=b C=d" (more NAME=value settings for build_t.js and the host, e.g.
 # BUILD_PLAN=line SIM_FAST=1; a BUILD_PLAN in the environment is passed on too), MS_LITEMATIC (the VPS path of the blueprint; default the owner's copy), STAGGER=45 (seconds between run starts: the
 # first one ships and builds the tree), MSBENCH_SH (the bench script; default the one next to this file), FORCE=1.
 # Output: $AIP_DATA/t26/out/msbench-set/LABEL/{summary.tsv, runs/<region>-b<bots>.{line,err,log}, set.log}. Exit 0 when every run produced a VALID line, 1 otherwise, 2 bad setup.

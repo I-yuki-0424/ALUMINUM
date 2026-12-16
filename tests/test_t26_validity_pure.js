@@ -176,7 +176,7 @@ test('result: complete and correct is exit 0', async () => {
         [RESULT('VALID', 'complete', 'yes', [0, 0, 0, 0], '0/2', 'cells+contents'), 0]);
 });
 test('result: the two runs with 126 wrong cells are exit 3, the wrong cells by kind', async () => {
-    const a = await fromFixture('bench-a.log'), b = await fromFixture('bench-b.log');
+    const a = await fromFixture('bench-a.txt'), b = await fromFixture('bench-b.txt');
     assert.deepStrictEqual(verdictOf({ valid: true, state: 'timeout', cells: a.cells, containers: a.containers, hasContainers: true }),
         [RESULT('VALID', 'timeout', 'no', [126, 116, 2, 8], '4/8', 'cells+contents'), 3]);
     assert.deepStrictEqual(verdictOf({ valid: true, state: 'stalled', cells: b.cells, containers: b.containers, hasContainers: true }),
@@ -278,7 +278,7 @@ test('msbench: complete and correct is exit 0, 126 wrong and unjudged are not', 
     const good = await run({ test: 'build_t' }), bench = V.benchRate({ ...JUDGED, verdict: good.v });
     const done = msbench([...benchLog(good, bench, { state: 'finished', cells: { wrong: 0, unbuilt: 0, misplaced: 0, extra: 0 }, containers: { wrong: 0, checked: 2, total: 2 } }), '[build_ci w0] PASS farm {"state":"finished"}']);
     assert.deepStrictEqual([done.code, done.last], [0, RESULT('VALID', 'complete', 'yes', [0, 0, 0, 0], '0/2', 'cells+contents')], done.err);
-    for (const [f, gameMin, state, progress, counts, cw] of [['bench-a.log', 60, 'time_up', 'timeout', [126, 116, 2, 8], '4/8'], ['bench-b.log', 103, 'stalled', 'stalled', [126, 100, 3, 23], '26/26']]) {
+    for (const [f, gameMin, state, progress, counts, cw] of [['bench-a.txt', 60, 'time_up', 'timeout', [126, 116, 2, 8], '4/8'], ['bench-b.txt', 103, 'stalled', 'stalled', [126, 100, 3, 23], '26/26']]) {
         const x = await fromFixture(f), r = msbench([...x.lines, V.line(good.v), `[bench] ${JSON.stringify(bench)}`, resultOf(good, { state: progress, cells: x.cells, containers: x.containers })], { gameMin });
         assert.match(r.out, new RegExp(` state=${state} .* valid=yes `), r.err);
         assert.deepStrictEqual([r.code, r.last], [3, RESULT('VALID', progress, 'no', counts, cw, 'cells+contents')]);
