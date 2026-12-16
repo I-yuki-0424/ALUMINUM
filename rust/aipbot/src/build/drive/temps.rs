@@ -940,7 +940,7 @@ pub async fn fell(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -> usize {
         ledger_fail(dx, c, &format!("fell: no way beside it: {why}"));
     }
     let mut top = c.1;
-    while r.ok && !cancel.is_set() {
+    while r.ok && !cancel.c.is_set() {
         let y = B::feet(&dx.io.bot()).1;
         while top >= foot && top >= y - 1 {
             let k = (c.0, top, c.2);
