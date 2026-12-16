@@ -192,6 +192,9 @@ struct Pass {
     score: f64,
 }
 
+/// [`Planner::touches`] of one lane in one direction, and the tick it was found at.
+type Found = Mutex<(u32, Vec<Option<Touch>>)>;
+
 struct Planner<'a> {
     w: &'a World,
     ls: Vec<L>,
@@ -214,7 +217,7 @@ struct Planner<'a> {
     boxes: Vec<([i32; 2], [i32; 2], [i32; 2])>,
     vers: Vers,
     /// per (lane, direction): [`Planner::touches`] as found last
-    touch: Vec<[Mutex<(u32, Vec<Option<Touch>>)>; 2]>,
+    touch: Vec<[Found; 2]>,
 }
 
 fn lk<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
