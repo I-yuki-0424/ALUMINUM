@@ -47,6 +47,8 @@
 #                 seeded draws, the same site run to run); no FLAT=1. Unset = the superflat world 88088, as before. Part of the run's key (-n<4 hex>)
 #   MS_START_SEED=n  (TASK-20261216-101, flat site only) another sample of the same build: the world (random) seed of the simulated server is one of its own, its Level.random is moved on,
 #                 and the crew starts on other cells beside the chests in another order (scripts/t26/build_t.js START_SEED; scripts/eval/run.sh, docs/implemented/EVALUATION-v1.md). Unset = as before
+#   BENCH_ENV=MS_OWN_SRC=1   the bench's clone is this tree's own ($AIP_DATA/simci/repo-eval-<tree>; unused ones go after 7 days; MS_SRC wins). The shared clone repo-msbench can be checked out by
+#                 the next bench while a run that is starting still loads its code from it, so that the run executes another tree: scripts/eval/run.sh sets this
 #   BENCH_ENV="A=b C=d"   more NAME=value settings for build_t.js (e.g. SIM_FAST=1; PROGRESS_MS=15000 samples the progress lines more often)
 # Output: TWO lines. First the numbers:
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<cells the server confirms per bot-minute | none> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
@@ -125,6 +127,9 @@ rm -f "$TMPIDX"
 if [ "$TREE" = "$(git -C "$HERE" rev-parse 'HEAD^{tree}')" ]; then SNAP=$(git -C "$HERE" rev-parse HEAD); else SNAP=$(git -C "$HERE" commit-tree "$TREE" -p HEAD -m "msbench snapshot of the working tree") || exit 2; fi
 git -C "$HERE" update-ref "refs/msbench/$TAG" "$SNAP" || exit 2
 export GIT_LFS_SKIP_SMUDGE=1; SRC=${MS_SRC:-$AIP_DATA/simci/repo-msbench}
+if [ -z "${MS_SRC:-}" ]; then case " $BENCH_ENV " in *" MS_OWN_SRC=1 "*)          # this tree's own clone: nobody else's tree is ever checked out under a run
+  SRC=$AIP_DATA/simci/repo-eval-${TREE:0:12}; mkdir -p "$SRC"; touch "$SRC"
+  find "$AIP_DATA/simci" -mindepth 1 -maxdepth 1 -type d -name 'repo-eval-*' -mtime +7 -exec rm -rf {} + 2>/dev/null ;; esac; fi
 # the bench's clone is shared by runs with different BOTS: one run at a time prepares it (ci.sh fetches, checks out and builds in it, up to its "simulated CI run" line), then the next one may
 exec 6>"$BENCH/src.lock"; flock 6
 [ -d "$SRC/.git" ] || git clone -q --no-checkout "$COMMON" "$SRC" || exit 2

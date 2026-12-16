@@ -3,7 +3,7 @@
 # VPS and the owner's PC in parallel and writes one report that concludes with numbers or says INCONCLUSIVE (scripts/eval/report.py; docs/implemented/EVALUATION-v1.md).
 # Running it again with the same label goes on: a valid run is never repeated, an INVALID one is run again at most twice. `msbench` runs take their host from scripts/pc/host.sh
 # (the PC only inside its 50 % share) with at most EVAL_VPS_MAX=2 bench runs on the VPS; `suite` runs are scripts/t26/suite.sh on real test worlds, one condition at a time, 3
-# worlds in parallel. State and report: $AIP_DATA/t26/out/eval/<label>/{plan.json, runs/, report.md}. Do not edit the tree while it runs (a condition with two commits is refused).
+# worlds in parallel. Each msbench run has a bench clone of its tree (MS_OWN_SRC). State and report: $AIP_DATA/t26/out/eval/<label>/{plan.json, runs/, report.md}. Do not edit the tree while it runs (a condition with two commits is refused).
 # Env: the variables the plan names (blueprint paths: files of the owner's, never in the repository), EVAL_PAR=8 (msbench runs at once at most), EVAL_VPS_MAX=2,
 # EVAL_FIRST_WORLD=1 (the first test world of the suite runs), MSBENCH_ON=vps|pc pins a host. Test only: EVAL_HOME, EVAL_HOST=none (no host pick), EVAL_MSBENCH, EVAL_SUITE,
 # EVAL_T26_OUT, EVAL_TICK. Exit: report.py's (0 every conclusion has its numbers, 3 not), 2 bad plan or setup, 130 stopped.
@@ -196,6 +196,7 @@ def msbench_env(c, seed, tag):
     e = {k: v for k, v in os.environ.items() if k not in MS_ENV}
     e.update({'EARLY': '0', 'CKPT': '0'})          # every run goes its full game minutes; the runner resumes by runs, not by checkpoints
     e.update(c['args'])
+    e['BENCH_ENV'] = f'{e.get("BENCH_ENV", "")} MS_OWN_SRC=1'.strip()          # no other tree under a run (msbench.sh)
     e['MS_TAG'] = tag
     e['MS_SEED' if c['kind'] == 'world' else 'MS_START_SEED'] = seed
     return e
@@ -240,8 +241,8 @@ class Job:
         return not host or (host == 'pc' and not R.re.search(r'^msbench-pc: \d+ min:', R.read_text(f'{d}/err'), R.re.M))
 
 
-def start_msbench(c, seed, role, commit, lock):
-    d, meta = new_record(c, seed, role, commit)
+def start_msbench(c, seed, role, lock):
+    d, meta = new_record(c, seed, role, commit_now())
     n = int(digest(label, c['name'], seed, role, meta['attempt'])[:12], 16)
     tag = 'e' + ''.join('0123456789abcdefghijklmnopqrstuvwxyz'[n // 36 ** i % 36] for i in range(4))
     if c['kind'] == 'world':
@@ -277,9 +278,9 @@ def suite_command(c, batch, run):
     return test, ['bash', script, test, str(len(batch))] + [f'{k}={v}' for k, v in a.items()], e
 
 
-def start_suite(c, seeds, commit, lock):
+def start_suite(c, seeds, lock):
     batch = suite_batch(c, seeds)
-    parts = []
+    parts, commit = [], commit_now()
     for seed, world in batch:
         d, meta = new_record(c, seed, 'sample', commit)
         meta['host'] = f'vps real world {world}'
@@ -372,8 +373,7 @@ def on_signal(sig, frame):
 signal.signal(signal.SIGTERM, on_signal)
 signal.signal(signal.SIGINT, on_signal)
 signal.signal(signal.SIGHUP, on_signal)
-commit = commit_now()
-print(f'eval: {label}: {len(plan)} conditions, commit {commit}, state {ev}', flush=True)
+print(f'eval: {label}: {len(plan)} conditions, commit {commit_now()}, state {ev}', flush=True)
 while True:
     for j in [j for j in running if j.proc.poll() is not None]:
         running.remove(j)
@@ -391,10 +391,10 @@ while True:
         for w in want:
             c, seed, role = w[4], w[5], w[6]
             if c['tool'] == 'msbench':
-                running.append(start_msbench(c, seed, role, commit, lock))
+                running.append(start_msbench(c, seed, role, lock))
                 break
             if not any(j.parts[0][1]['tool'] == 'suite' for j in running):
-                running.append(start_suite(c, [x[5] for x in want if x[4] is c], commit, lock))
+                running.append(start_suite(c, [x[5] for x in want if x[4] is c], lock))
                 break
     time.sleep(TICK)
 sys.exit(R.report(ev))

@@ -128,7 +128,7 @@ test('the runner: an INVALID run is repeated at most twice, a second start repea
     const d = tmp(), stub = path.join(d, 'stub.sh'), calls = path.join(d, 'calls');
     // seed 2 is INVALID once in each arm; seed 5 of the sweep arm always
     write(stub, `#!/usr/bin/env bash
-arm=\${BUILD_SWEEP:-0}; echo "$arm $MS_START_SEED $MS_TAG" >> ${calls}
+arm=\${BUILD_SWEEP:-0}; case " $BENCH_ENV " in *" MS_OWN_SRC=1 "*) ;; *) exit 2 ;; esac; echo "$arm $MS_START_SEED $MS_TAG" >> ${calls}
 l=$(mktemp -d ${d}/log-XXXXXX); echo "ran msbench fixed 88088 10 3 20 hash-$arm-$MS_START_SEED" > $l/tests.txt; echo "msbench: log $l/msbench-fixed.log (wall 10 s, test exit 0)" >&2
 if { [ $MS_START_SEED = 2 ] && [ $(grep -c "^$arm 2 " ${calls}) = 1 ]; } || { [ $arm = 1 ] && [ $MS_START_SEED = 5 ]; }; then printf '%s' '${BAD}'; exit 5; fi
 printf '%s' '${MS(10)}'; exit 3
