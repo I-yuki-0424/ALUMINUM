@@ -412,6 +412,7 @@ async function main() {
         console.log(`[judge] examples: ${ex.slice(0, 120).map((w) => `${w.at.join(',')} ${w.want} <- ${w.has}`).join('; ').replace(/minecraft:/g, '')}`);
     }
     if (process.env.JUDGE_ALL === '1') console.log(`[judge] all: ${wrong.map((w) => `${w.at.join(',')}${/(^|:)air/.test(w.has) ? '' : '!'}`).join(' ')}`);   // every wrong cell (! = another block stands there)
+    if (process.env.JUDGE_ALL === '1') console.log(`[judge] other state: ${dynamic.map((w) => `${w.at.join(',')} ${w.want}`).join('; ').replace(/minecraft:/g, '')}`);   // every cell right but for what the world decides
     for (const w of wrong.slice(0, 40)) console.log(`  wrong ${w.at.join(',')} want ${w.want} has ${w.has}`);
     // the containers' contents (the blueprint's block-entity Items, owner addendum 3): every stack of every container the blueprint fills, renamed ones included, and nothing
     // beside them: slot, item, count and custom name from the server (judge.js judgeContainers); JUDGE=cells: not asked, RESULT says judged=cells

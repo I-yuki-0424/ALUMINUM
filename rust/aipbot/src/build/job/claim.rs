@@ -1944,6 +1944,26 @@ impl BuildJob {
                     .collect();
                 self.say(&format!("lowest cells left: {}", parts.join(" | ")));
             }
+            let open: Vec<String> = (0..self.t.contents.len())
+                .filter(|&gi| !self.contents_done.contains(&self.t.contents[gi].k))
+                .take(8)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|gi| {
+                    let k = self.t.contents[gi].k.clone();
+                    let w = match self.task(&k) {
+                        _ if self.parked.has(&k) => "parked".into(),
+                        Some(t) => self.why_not(&t, bot, now),
+                        None => "no task: not placed yet".into(),
+                    };
+                    let n = self.fails.get(&k).copied().unwrap_or(0.0);
+                    let by = if self.claims.has(&k) { ", claimed" } else { "" };
+                    format!("{k} ({w}{by}, x{})", js::num_str(n))
+                })
+                .collect();
+            if !open.is_empty() {
+                self.say(&format!("containers to fill: {}", open.join(" | ")));
+            }
             let first: Vec<String> = doable
                 .iter()
                 .take(3)
