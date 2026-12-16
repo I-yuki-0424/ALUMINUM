@@ -82,6 +82,8 @@ pub struct GotoOpts<'g> {
     pub lava_cost: f64,
     pub max_drop: Option<f64>,
     pub budget_ms: f64,
+    /// how high a column of its own may be that the bot walks away from (deeper: only to the cell beside its top)
+    pub lean_depth: f64,
 }
 impl Default for GotoOpts<'_> {
     fn default() -> Self {
@@ -94,6 +96,7 @@ impl Default for GotoOpts<'_> {
             lava_cost: 0.0,
             max_drop: None,
             budget_ms: 4000.0,
+            lean_depth: super::LEAN_DEPTH,
         }
     }
 }
@@ -2401,6 +2404,7 @@ impl<H: MoverHooks> Mover<H> {
             lava_cost,
             max_drop: md,
             budget_ms,
+            lean_depth,
         } = o;
         let mut cell_goal =
             move |_: &mut super::GoalCx<'_>, x: i32, y: i32, z: i32| [x, y, z] == to;
@@ -2453,6 +2457,7 @@ impl<H: MoverHooks> Mover<H> {
                 lava_cost,
                 max_drop,
                 budget_ms,
+                lean_depth,
                 ..PlanOpts::default()
             };
             self.track().planned(try_no == 0);

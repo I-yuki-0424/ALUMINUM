@@ -1,25 +1,40 @@
 'use strict';
-// Tag page "My position": the operator is chosen by the page's dimension (and name), not as the first non-bot of /api/players.
+// Whose position the console's buttons use: the player chosen under "I am", or the only human online; never just the first of /api/players.
+// (Every button pressed in a real browser: tests/browser/console_map.js.)
 const assert = require('assert');
-const { pickOperator } = require('../public/work/operator_pick.js');
+const fs = require('fs'), path = require('path');
+const { pickOperator, currentName } = require('../public/work/operator_pick.js');
 
-// the list order of RCON `list` = join order: a human in the nether first, the operator second, a bot the host had dropped from its map third
+// the list order of RCON `list` = join order: three humans, the operator last, and a bot
 const list = [
-    { name: 'Guest', bot: false, pos: { x: 12, y: 70, z: -3 }, dimension: 'minecraft:the_nether' },
-    { name: 'Seia_Y', bot: false, pos: { x: -420, y: 64, z: 903 }, dimension: 'minecraft:overworld' },
+    { name: 'Ann_1', bot: false, pos: { x: 12, y: 70, z: -3 }, dimension: 'minecraft:the_nether' },
+    { name: 'Bob_2', bot: false, pos: { x: 50, y: 65, z: 60 }, dimension: 'minecraft:overworld' },
     { name: 'Pit1', bot: true, pos: { x: 1, y: 2, z: 3 }, dimension: 'minecraft:overworld' },
+    { name: 'Cy_3', bot: false, pos: { x: -420, y: 64, z: 903 }, dimension: 'minecraft:overworld' },
 ];
-// the old page: find(q => !q.bot && q.pos) = Guest, whose nether coordinates went into an overworld tag
-assert.strictEqual(list.find((q) => !q.bot && q.pos).name, 'Guest');
-assert.strictEqual(pickOperator(list, { dim: 'overworld' }).player.name, 'Seia_Y');
-assert.strictEqual(pickOperator(list, { dim: 'nether' }).player.name, 'Guest');
-assert.deepStrictEqual(pickOperator(list, { dim: 'overworld' }).others, ['Guest']);
-assert.strictEqual(pickOperator(list, { dim: 'overworld', name: 'Seia_Y' }).player.name, 'Seia_Y');
-assert.match(pickOperator(list, { dim: 'end' }).error, /Guest is in minecraft:the_nether.*not in minecraft:the_end/);
-assert.match(pickOperator(list, { name: 'Nobody' }).error, /Nobody is not online/);
-assert.match(pickOperator([list[2]], {}).error, /no operator online/);
-assert.match(pickOperator(null, {}).error, /no operator online/);
-// no dimension known (a failed Dimension read): still usable when nothing else fits
-assert.strictEqual(pickOperator([{ name: 'A', bot: false, pos: { x: 1, y: 2, z: 3 }, dimension: null }], { dim: 'overworld' }).error !== undefined, true);
-assert.strictEqual(pickOperator([{ name: 'A', bot: false, pos: { x: 1, y: 2, z: 3 }, dimension: null }], {}).player.name, 'A');
+assert.deepStrictEqual(pickOperator(list, { name: 'Cy_3' }).player.pos, { x: -420, y: 64, z: 903 });
+assert.strictEqual(pickOperator(list, { dim: 'overworld', name: 'Cy_3' }).player.name, 'Cy_3');
+// several online and none chosen: the page asks, also when only one of them is in the page's dimension
+assert.deepStrictEqual(pickOperator(list, {}).ask, ['Ann_1', 'Bob_2', 'Cy_3']);
+assert.deepStrictEqual(pickOperator(list, { dim: 'nether' }).ask, ['Ann_1', 'Bob_2', 'Cy_3']);
+assert.strictEqual(pickOperator(list, {}).player, undefined);
+// exactly one human: that one
+assert.strictEqual(pickOperator([list[2], list[3]], { dim: 'overworld' }).player.name, 'Cy_3');
+assert.strictEqual(currentName([list[2], list[3]], null), 'Cy_3'); assert.strictEqual(currentName(list, null), null); assert.strictEqual(currentName([list[0]], 'Cy_3'), 'Cy_3');
+// the chosen one offline, in another dimension, without a position: said, nobody else is taken
+assert.match(pickOperator(list.slice(0, 3), { name: 'Cy_3' }).error, /Cy_3 is not online \(online: Ann_1, Bob_2/);
+assert.match(pickOperator(list, { dim: 'end', name: 'Cy_3' }).error, /Cy_3 is in the overworld, not in the end/);
+assert.match(pickOperator([{ ...list[3], pos: null }], {}).error, /did not give a position for Cy_3/);
+assert.match(pickOperator([list[2]], {}).error, /no player is online/);
+assert.match(pickOperator(null, {}).error, /no player is online/);
+// an unknown dimension (a failed read) fits only a button that does not ask for one
+assert.ok(pickOperator([{ ...list[3], dimension: null }], { dim: 'overworld' }).error); assert.strictEqual(pickOperator([{ ...list[3], dimension: null }], {}).player.name, 'Cy_3');
+
+// no page picks the first human of the list by itself, and only operator_pick.js (the buttons) and work.js (the poll) read the list
+const dir = path.join(__dirname, '..', 'public', 'work');
+for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.js'))) {
+    const t = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert.ok(!/\.find\(\((\w+)\) => !\1\.bot/.test(t), `${f} takes the first human of the player list: use OperatorPick.me()`);
+    if (!['operator_pick.js', 'work.js'].includes(f)) assert.ok(!t.includes("'/api/players'"), `${f} reads the player list itself: use OperatorPick.me()`);
+}
 console.log('operator pick: ok');

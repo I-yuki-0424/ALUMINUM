@@ -3,7 +3,7 @@
 //! runs one stroke (true) or has nothing for this bot (false), and the drive goes on with what [`Hold`] lets it have. Without BUILD_SWEEP a
 //! crew has no [`Sweep`] and the drive never asks. Overview: docs/proposed/build-order/unit-sweep.md.
 
-use super::crew::{Board, Take, STALL_MS};
+use super::crew::{Board, Take, NO_WAY, STALL_MS};
 use super::exec::{run_stroke, Ran, Stop};
 use super::kit::{self, Body, Boxes, SharedStock, Source, Stock};
 use super::types::{Axis, Click, Plan, Stroke};
@@ -13,7 +13,7 @@ use crate::build::drive::work::{dbot, pool_names};
 use crate::build::drive::{lk, progress_now, stat_add, stat_set, Crew, Dx};
 use crate::build::job::{JobBot, PIT_ROUNDS};
 use crate::build::ledger::{Cell, Mark, TempLedger};
-use crate::build::mover::{block_at, DigTool, GoalCx, GotoOpts, Mover, ViewMemo};
+use crate::build::mover::{block_at, DigTool, GoalCx, GotoOpts, GotoResult, Mover, ViewMemo};
 use crate::build::state as S;
 use crate::build::supply;
 use crate::build::target::Target;
@@ -82,6 +82,8 @@ pub struct Hold {
     temp: String,
     /// bots on the way to the start of their stroke, and what their climbing blocks may stand in ([`Climb`])
     climbs: RwLock<Vec<(String, Climb)>>,
+    /// bot -> the stroke it goes on with half way: what is not built of it yet is the only free side of its lane ([`Hold::keeps_from`])
+    runs: RwLock<HashMap<String, usize>>,
 }
 
 /// Where a bot that has a stroke to run may put the blocks it climbs on.
@@ -151,6 +153,7 @@ impl Hold {
             temp: S::bare(&board.plan.temp_block).to_string(),
             mode: AtomicU8::new(CLEARING),
             climbs: RwLock::default(),
+            runs: RwLock::default(),
             board,
             cells,
             lanes,
@@ -192,7 +195,9 @@ impl Hold {
             && (self.open_cell(c) || self.open_lane(c, -1, 2))
     }
     /// [`Hold::keeps`] for the climbing blocks of one bot: the start of a stroke is often in the middle of lanes and cells of later ones. What
-    /// is left there is dug by the bot that runs them ([`Sweep::clear_start`], [`Sweep::free_lane`]).
+    /// is left there is dug by the bot that runs them ([`Sweep::clear_start`], [`Sweep::free_lane`]). A lane left half way has walls on both
+    /// sides and often the stroke's own blocks behind it: the way in and out is what the stroke has not built yet, and nobody else's work
+    /// is there (`run_stroke` digs what stands in it before it goes on).
     pub fn keeps_from(&self, bot: &str, c: Cell) -> bool {
         let climb = {
             let v = self.climbs.read().unwrap_or_else(|e| e.into_inner());
@@ -204,13 +209,26 @@ impl Hold {
         if self.mode.load(SeqCst) != STROKES || self.temps.contains(&c) {
             return false;
         }
+        let own = {
+            let v = self.runs.read().unwrap_or_else(|e| e.into_inner());
+            v.get(bot).copied()
+        };
         let cells = self.cells.get(&c).is_some_and(|v| {
             v.iter().any(|&i| {
                 !self.board.is_done(i as usize)
+                    && own != Some(i as usize)
                     && (climb == Climb::Lanes || self.board.is_taken(i as usize))
             })
         });
-        cells || self.lane(c, -1, 2, &|i| self.board.is_taken(i))
+        cells || self.lane(c, -1, 2, &|i| own != Some(i) && self.board.is_taken(i))
+    }
+    /// The bot goes on with stroke `i` half way (None: it has none).
+    fn runs(&self, bot: &str, i: Option<usize>) {
+        let mut v = self.runs.write().unwrap_or_else(|e| e.into_inner());
+        match i {
+            Some(i) => v.insert(bot.to_string(), i),
+            None => v.remove(bot),
+        };
     }
     fn climb(&self, bot: &str, how: Option<Climb>) {
         let mut v = self.climbs.write().unwrap_or_else(|e| e.into_inner());
@@ -728,6 +746,8 @@ struct State {
     filling: HashMap<usize, String>,
     /// the board's placed cells already in the job's stats
     flushed: u64,
+    /// the board's given up strokes already in the log and the job's stats
+    given: usize,
     /// ms of all bots: fetch, refill, waiting for a stroke, the rest's work
     fetch: f64,
     refill: f64,
@@ -772,6 +792,7 @@ impl Default for Sweep {
                 noway: HashMap::new(),
                 filling: HashMap::new(),
                 flushed: 0,
+                given: 0,
                 fetch: 0.0,
                 refill: 0.0,
                 wait: 0.0,
@@ -1280,6 +1301,10 @@ impl Sweep {
                     name: &dx.name,
                     on: true,
                 };
+                let hold = lk(&self.st).hold.clone();
+                if let Some(h) = &hold {
+                    h.runs(&dx.name, (from != board.plan.strokes[i].from).then_some(i));
+                }
                 if !self.supply(dx, mv, setup, &board, i, from).await {
                     let r = Ran {
                         stop: if dx.is(&dx.cancel) {
@@ -1296,7 +1321,6 @@ impl Sweep {
                 let t1 = dx.now();
                 let id = board.plan.strokes[i].id;
                 self.does(dx, &format!("runs stroke {id}, or is on its way to it"));
-                let hold = lk(&self.st).hold.clone();
                 let cleared = self.clear_start(dx, mv, i, from).await;
                 if cleared > 0 {
                     dx.say(&format!(
@@ -1352,7 +1376,7 @@ impl Sweep {
                         e.0 >= WAY_TRIES && now - e.1 > WAY_MS
                     };
                     if over {
-                        board.give_up(i, w);
+                        board.give_up(i, &format!("{NO_WAY}{w}"));
                     } else {
                         board.park(i, true);
                     }
@@ -2161,7 +2185,18 @@ impl Sweep {
         if f[1] <= ground + 3 {
             return;
         }
-        let ok = {
+        // out of a lane half done the blocks to stand on go into what is not built yet
+        let hold = lk(&self.st).hold.clone();
+        if let Some(h) = hold.as_ref().filter(|h| !h.board.holds(&dx.name)) {
+            // (the stroke it had is somebody else's by now)
+            h.runs(&dx.name, None);
+        }
+        let _off = Climbing(hold.as_deref(), &dx.name);
+        let mut ok = GotoResult::default();
+        for how in [Climb::Lanes, Climb::Cells] {
+            if let Some(h) = &hold {
+                h.climb(&dx.name, Some(how));
+            }
             let mut g = Box::new(move |cx: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
                 // (nothing over it: the way off is not through what is being built)
                 y == ground && {
@@ -2184,20 +2219,24 @@ impl Sweep {
                 f[2] + FAR,
             ]
             .map(f64::from);
-            mv.goto(
-                [f[0], ground, f[2]],
-                GotoOpts {
-                    goal: Some(&mut *g),
-                    cancel: dx.cancel.c.clone(),
-                    tries: 2,
-                    max_nodes: 120_000.0,
-                    max_drop: Some(drop),
-                    bx: Some(bx),
-                    ..GotoOpts::default()
-                },
-            )
-            .await
-        };
+            ok = mv
+                .goto(
+                    [f[0], ground, f[2]],
+                    GotoOpts {
+                        goal: Some(&mut *g),
+                        cancel: dx.cancel.c.clone(),
+                        tries: 2,
+                        max_nodes: 120_000.0,
+                        max_drop: Some(drop),
+                        bx: Some(bx),
+                        ..GotoOpts::default()
+                    },
+                )
+                .await;
+            if ok.ok || !ok.why.as_deref().is_some_and(|w| w.contains("no plan")) {
+                break;
+            }
+        }
         if !ok.ok {
             dx.say(&format!(
                 "sweep: {} finds no way down from {f:?}: {}",
@@ -2334,6 +2373,7 @@ impl Sweep {
             }
         }
         job.orphan_of(OWNER, "has run its strokes");
+        job.far_temps = true;
         job.ok_at = job.ms();
         job.stage = Stage::Survey;
     }
@@ -2392,6 +2432,8 @@ impl Sweep {
                 sum.1 += one.1;
             }
         }
+        let given = b.given(st.given);
+        st.given += given.len();
         let gaps = v(&b.stats.wait_ticks) as f64 * 50.0;
         let times = [
             ("sweepRun", v(&b.stats.run_ticks) as f64 * 50.0 - gaps),
@@ -2402,11 +2444,28 @@ impl Sweep {
             ("sweepRest", st.rest),
         ];
         drop(st);
+        for g in given.iter().filter(|g| g.class != "closed") {
+            dx.say(&format!(
+                "sweep: stroke {} given up ({}), {} cells in {:?}..{:?} go to the rest: {}",
+                g.stroke, g.class, g.cells, g.lo, g.hi, g.why
+            ));
+        }
         let total = b.plan.strokes.len();
         let done = total - b.unfinished().len();
         let mut job = dx.crew.job();
         if new > 0 {
             stat_add(&mut job, "placed", new as f64);
+        }
+        for g in &given {
+            let mut v = match job.stats.get(&"sweepGivenUp".to_string()) {
+                Some(Json::Obj(v)) => v.clone(),
+                _ => Vec::new(),
+            };
+            match v.iter_mut().find(|e| e.0 == g.class) {
+                Some((_, Json::Num(n))) => *n += 1.0,
+                _ => v.push((g.class.into(), Json::Num(1.0))),
+            }
+            stat_set(&mut job, "sweepGivenUp", Json::Obj(v));
         }
         let rest = (job.stat("placed") - placed as f64).max(0.0);
         stat_set(&mut job, "sweepPlaced", Json::Num(placed as f64));
