@@ -445,6 +445,12 @@ impl Stock {
             c.stale = true;
         }
     }
+    /// What the index says of every chest is in doubt: the next trip that lacks something looks into them again.
+    pub fn doubt(&mut self) {
+        for c in self.chests.iter_mut().filter(|c| c.read) {
+            c.stale = true;
+        }
+    }
     /// What each chest read so far holds, with the time it was seen.
     pub fn holds(&self) -> Vec<([i32; 3], Counts, f64)> {
         let seen = self.chests.iter().filter(|c| c.read);

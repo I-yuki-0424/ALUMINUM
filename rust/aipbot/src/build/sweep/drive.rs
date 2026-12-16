@@ -736,6 +736,8 @@ struct State {
     open_since: Option<f64>,
     /// item -> fetches in a row that did not bring it
     shorts: HashMap<String, u32>,
+    /// items the index had in no chest, for which the chests were looked into once more before a stroke was given up
+    looked: HashSet<String>,
     /// trips after which a stroke not begun still lacked an item
     short_all: HashMap<(usize, String), u32>,
     /// the cells a run of a stroke left open: its next run needs the items of these, not of the whole stroke again
@@ -787,6 +789,7 @@ impl Default for Sweep {
                 began: 0.0,
                 open_since: None,
                 shorts: HashMap::new(),
+                looked: HashSet::new(),
                 short_all: HashMap::new(),
                 left: HashMap::new(),
                 noway: HashMap::new(),
@@ -2008,7 +2011,15 @@ impl Sweep {
                         || stock
                             .is_some_and(|s| s.lock().unwrap_or_else(|e| e.into_inner()).has(it));
                     if n_short >= if has { 5 * SHORTS } else { SHORTS } {
-                        give = Some(it.clone());
+                        if !has && setup.kit.is_none() && st.looked.insert(it.clone()) {
+                            // somebody may have filled a chest since it was read
+                            st.shorts.remove(it);
+                            if let Some(s) = &st.stock {
+                                s.lock().unwrap_or_else(|e| e.into_inner()).doubt();
+                            }
+                        } else {
+                            give = Some(it.clone());
+                        }
                     }
                 }
             }
