@@ -264,7 +264,28 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
 
 /// The operator's walk to a cell in this dimension (commands.js move_to): legs past [`TRAVEL_FAR`] (env.travel), then the last step
 /// by climb.js `climbTo`. move_to's cell arm and `go` both walk this way.
+/// A reflex (a fight, a fall, air) takes the body from the walk: the walk goes on after it. Before, the short walk ended `cancelled` there,
+/// though nobody had cancelled it.
 pub async fn walk_to(env: &mut BotEnv, t: [i32; 3]) -> Json {
+    use crate::nav::env::Env;
+    for _ in 0..WALK_AGAIN {
+        let r = walk_once(env, t).await;
+        if r.get("reason").str() != Some("cancelled") || env.cancel.is_set() {
+            return r;
+        }
+        let mut i = 0;
+        while i < 200 && env.rules.preempted() && !env.cancel.is_set() {
+            env.sleep(100.0).await;
+            i += 1;
+        }
+    }
+    walk_once(env, t).await
+}
+
+/// How often a walk that a reflex ended starts again.
+const WALK_AGAIN: u32 = 20;
+
+async fn walk_once(env: &mut BotEnv, t: [i32; 3]) -> Json {
     let h = env.feet();
     if aipcore::jsmath::hypot2(f64::from(h[0] - t[0]), f64::from(h[2] - t[2])) > TRAVEL_FAR {
         let r = env
@@ -664,7 +685,13 @@ impl SvcBrain {
                     let b = bot_state_line(d);
                     eprintln!("[night] {me} reflex {kind}{b}");
                 }
-                ("warn", format!("{me}: reflex {kind}{drop}{bucket}{at}"))
+                let mob = d.get("mob").str().map_or(String::new(), |m| {
+                    format!(" ({m} at {:.1})", d.get("dist").num().unwrap_or(0.0))
+                });
+                (
+                    "warn",
+                    format!("{me}: reflex {kind}{mob}{drop}{bucket}{at}"),
+                )
             }
             "reflex_end" => (
                 "info",

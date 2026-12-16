@@ -1522,3 +1522,54 @@ fn _send_check(crew: Arc<Crew>, io: Arc<Io>, rules: Arc<Rules>) {
 
 #[allow(dead_code)]
 type Unused = (Arc<Mutex<FeedState>>, Option<Vec<Done>>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::job::BuildJob;
+    use crate::build::pauses::Pauses;
+    use crate::build::recover::Recover;
+    use crate::build::target::Target;
+    use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
+
+    /// A drive that is dropped half way leaves no mark of its bot in the crew (the supply read was waited for for ever), another bot's marks
+    /// stay, and its pause record ends with it.
+    #[test]
+    fn a_dropped_drive_leaves_no_marks() {
+        let state = |n: &str| PState {
+            name: n.into(),
+            props: Default::default(),
+        };
+        let bp = Blueprint {
+            size: [1, 1, 1],
+            palette: vec![state("minecraft:air"), state("minecraft:stone")],
+            blocks: vec![BpBlock {
+                x: 0,
+                y: 0,
+                z: 0,
+                s: 1,
+                nbt: None,
+            }],
+            entities: Vec::new(),
+            data_version: 0,
+            offset: None,
+        };
+        let t = Arc::new(Target::new(&bp, [0, 64, 0]).expect("target"));
+        let job = BuildJob::new(t, Arc::new(|| 0.0), Arc::new(|_: &str| {}));
+        let pauses = Arc::new(Mutex::new(Pauses::new(Arc::new(|| 0.0), Arc::new(|| 0.0))));
+        let crew = Crew::new(job, Some(pauses.clone()), Arc::new(Recover::new()));
+        assert!(lk(&pauses).attach("a"));
+        {
+            let mut ds = crew.ds();
+            ds.supply_reading = Some("a".into());
+            ds.repacking = Some("b".into());
+        }
+        drop(Gone {
+            crew: crew.clone(),
+            name: "a".into(),
+        });
+        assert_eq!(crew.ds().supply_reading, None);
+        assert_eq!(crew.ds().repacking.as_deref(), Some("b"));
+        assert!(lk(&pauses).attach("a"), "its record was closed");
+    }
+}

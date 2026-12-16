@@ -2196,6 +2196,38 @@ mod tests {
         assert!(b2_ahead(&b)[0] > 0.9, "towards it: {:?}", b2_ahead(&b));
     }
 
+    /// After two fights in a row against the same foe without a blow landed or taken the walk goes on: that foe is left alone for a while. A
+    /// blow taken ends that at once, and so does the time.
+    #[test]
+    fn a_foe_fought_in_vain_is_left_alone() {
+        let seen = [("zombie", [3.5, 1.0, 0.5], None)];
+        let k = kit();
+        let (stone, air) = (sid(&k, "stone"), sid(&k, "air"));
+        let v = world(move |_, y, _| Some(if y <= 0 { stone } else { air }));
+        let r = Rules::default();
+        let fights = |vain: (i32, u32, f64), hurt: bool| {
+            let (_, mut b) = b2_run(20.0, false, &seen, None, 0);
+            let mut w = Watcher::attach(&b, &r);
+            w.vain = vain;
+            if hurt {
+                b.session.state.health = Some(17.0);
+                w.health(&b, 20000.0);
+            }
+            let mut ev = Vec::new();
+            for t in 0..8 {
+                let now = 20000.0 + 50.0 * f64::from(t);
+                step(&mut w, &mut b, &r, &v, now, true, &mut ev);
+            }
+            w.kind() == Some("fight")
+        };
+        assert!(fights((0, 0, 0.0), false), "a foe in reach is fought");
+        assert!(fights((50, 1, 19000.0), false), "once in vain: again");
+        assert!(!fights((50, 2, 19000.0), false), "twice: left alone");
+        assert!(fights((51, 2, 19000.0), false), "another foe is fought");
+        assert!(fights((50, 2, 9000.0), false), "later it is tried again");
+        assert!(fights((50, 2, 19000.0), true), "a blow taken is answered");
+    }
+
     /// Unit B2FIGHT: low and being shot, the bot runs to cover from the archer (a wall piece beside it); on open ground there is none and the
     /// walk goes on (no flee in the open, no chase); behind a wall it walks on.
     #[test]

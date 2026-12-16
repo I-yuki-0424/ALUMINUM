@@ -82,7 +82,7 @@ async function setup(kind, n) {
         fs.writeFileSync(`${data}/state.json`, JSON.stringify({ settings: {}, seq: 1, sites: [], placed: [], temps: [], bots: [], jobs: [{ id: 'j1', kind: 'construct', name: 'smoke', spec: { file: 'smoke.litematic', placement: { pos: p, rotation: 'NONE', mirror: 'NONE' }, dim: 'overworld', origin: p }, state: 'running', bots: [BOT], created: Date.now() }] }));
     }
     const sock = `${data}/aipbot.sock`;
-    const host = run(`host-${kind}`, BIN, ['serve', '--socket', sock, '--data', data, '--server', `127.0.0.1:${GAME}`, '--rcon', `127.0.0.1:${RCON}`, '--max-bots', '4', '--world', '/world'], { AIPBOT_MODELS: `${APP}/models/experts`, AIPBOT_RCON_PASSWORD: PW });
+    const host = run(`host-${kind}`, BIN, ['serve', '--socket', sock, '--data', data, '--server', `127.0.0.1:${GAME}`, '--rcon', `127.0.0.1:${RCON}`, '--max-bots', '4', '--world', '/world'], { AIPBOT_MODELS: `${APP}/models/experts`, AIPBOT_RCON_PASSWORD: PW, ...(process.env.SMOKE_EXTRA ? { NIGHT_TRACE: 1 } : {}) });
     let con;
     await do_('console', async () => {
         await until('the bot host serves', 30000, () => fs.existsSync(sock));

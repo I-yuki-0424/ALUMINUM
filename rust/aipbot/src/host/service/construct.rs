@@ -1398,4 +1398,25 @@ mod unit099_tests {
         assert_eq!(lock(&s.inner).bots["Work1"].job.str(), Some("j2"));
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// The operator's word: a bot held by Stop, or with a command running, is not taken back by its job; let go, it is.
+    #[test]
+    fn a_held_bot_goes_back_to_its_job_only_when_let_go() {
+        let (s, d) = svc("hold");
+        let st = format!(
+            r#"{{"settings":{{}},"seq":2,"sites":[],"placed":[],"temps":[],"bots":[],"jobs":[{}]}}"#,
+            job("j2", 1.0)
+        );
+        std::fs::write(d.join("state.json"), st).expect("state");
+        s.restore().expect("restore");
+        online(&s, "Work1");
+        let at = |s: &Service| lock(&s.inner).bots["Work1"].job.str().map(String::from);
+        lock(&s.inner).bots.get_mut("Work1").expect("bot").hold = Some("j2".into());
+        s.construct_resume(&["Work1".to_string()]);
+        assert_eq!(at(&s), None, "held");
+        s.unhold(|r| r.name == "Work1");
+        s.construct_resume(&["Work1".to_string()]);
+        assert_eq!(at(&s).as_deref(), Some("j2"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
