@@ -118,7 +118,7 @@ impl BuildJob {
             self.ground.decided = true;
             let n = tasks.iter().filter(|t| dig(self, t)).count();
             let env = |k: &str| std::env::var(k).unwrap_or_default();
-            // the ordinary drive is faster with everyone in one pit (docs/proposed/sim-real/unit-natural.md)
+            // the ordinary drive is faster with everyone in one pit (docs/proposed/sim-real/unit-101-natural.md)
             let wanted = match env("BUILD_PARTS").as_str() {
                 "0" => false,
                 "1" => true,

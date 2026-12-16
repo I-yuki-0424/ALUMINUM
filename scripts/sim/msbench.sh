@@ -44,7 +44,8 @@
 #                 whole main storage runs out of before its first progress line: bp-survey harness_error, bp-sizes whole12); raise CI_MEM with it; unset = node's default, as before
 #   MS_SEED=      (TASK-099) a NATURAL world instead of the superflat one: the seed of a world in $AIP_DATA/sim/worlds/<seed> (level.dat + meta.json; the Rust server
 #                 generates its terrain), e.g. MS_SEED=1910909542698516191 (build_t's CI world); the site is drawn as build_t.js draws it on natural terrain (dry land,
-#                 seeded draws, the same site run to run); no FLAT=1. Unset = the superflat world 88088, as before. Part of the run's key (-n<4 hex>)
+#                 seeded draws, the same site run to run); no FLAT=1. Unset = the superflat world 88088, as before. Part of the run's key (-n<4 hex>).
+#                 Five seeds with different ground: scripts/sim/natural-seeds.txt; a world from its seed alone: scripts/sim/natural-world.py <seed>
 #   MS_START_SEED=n  (TASK-20261216-101, flat site only) another sample of the same build: the world (random) seed of the simulated server is one of its own, its Level.random is moved on,
 #                 and the crew starts on other cells beside the chests in another order (scripts/t26/build_t.js START_SEED; scripts/eval/run.sh, docs/implemented/EVALUATION-v1.md). Unset = as before
 #   BENCH_ENV=MS_OWN_SRC=1   the bench's clone is this tree's own ($AIP_DATA/simci/repo-eval-<tree>; unused ones go after 7 days; MS_SRC wins). The shared clone repo-msbench can be checked out by
