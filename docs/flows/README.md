@@ -22,7 +22,8 @@ They show what the code does, not what other documents say about it.
 1. Edit the `.mmd`. One flow per file, about 40 boxes at most (the check refuses more than 45): split it when it grows. No line numbers.
 2. `scripts/flows/render.sh` renders what changed (docker, pinned mermaid-cli; `--png DIR` also writes images to look at).
 3. A new diagram also gets a heading, one sentence, its image and its link in this file, and its name in [coverage.tsv](coverage.tsv).
-4. `python3 scripts/flows/check.py` and `scripts/flows/render.sh --check` must pass. `npm test` runs both (`tests/test_flows_pure.js`).
+4. `python3 scripts/flows/check.py` and `scripts/flows/render.sh --check` must pass. `npm test` runs both (`tests/test_flows_pure.js`); without python3,
+   as in the gate's `node:20-slim`, it runs only the second and prints SKIP for the rest, so run `check.py` yourself.
 
 **Added, renamed or removed a file or directory?** `check.py` fails until [coverage.tsv](coverage.tsv) has its row. Name the diagram that shows it, or run
 `python3 scripts/flows/check.py --add-pending` to add `pending` rows. Delete the row of a file that is gone. The inventory is every directory and top-level file of `tools/sim/src`,
