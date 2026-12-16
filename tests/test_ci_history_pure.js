@@ -58,6 +58,19 @@ assert.strictEqual(change(fb(700), fb(571)).rate, 'worse');
 assert.strictEqual(change(fb(575), fb(571)).rate, 'same');
 assert.strictEqual(change({ verdict: 'pass', rate: 1, kind: 'fixed', seed: '1' }, null), null);
 assert.strictEqual(change({ verdict: 'pass', rate: 1, kind: 'random', seed: '1', sec: 10 }, { verdict: 'pass', rate: 1, kind: 'random', seed: '2', sec: 10, run: 'x' }).sameSeed, false);
+// 5. several seeds (scripts/sim/ci.sh SEEDS, RERUN): the [det] hash, the wrong containers and an INVALID run are in the record; the rerun is in no count
+fs.mkdirSync(path.join(root, 'ci-m1-s1'), { recursive: true });
+const B = (wrong, c) => ({ bot: 'b', ok: false, detail: { wrongBy: { 'minecraft:rail': wrong }, contents: { checked: 9, wrong: c } } });
+fs.writeFileSync(path.join(root, 'ci-m1-s1', 'move_a-w9.json'), JSON.stringify({ test: 'move_a', sec: 9, valid: false, invalid_why: 'host_crash bot=b', trials: [T(true)] }));
+run('m1', 'x', [
+    { line: 'ran build_t fixed 5 60 1 20 00112233aabbccdd', name: 'build_t', sec: 40, trials: [B(7, 3)] },
+    { line: 'ran build_t rerun 5 60 1 20 00112233aabbccdd', name: 'build_t', kind: 'rerun', sec: 40, trials: [B(7, 3)] },
+    { line: 'ran move_a s1 6 60 0 20 -' },
+]);
+const m1 = JSON.parse(fs.readFileSync(path.join(ci, 'runs', 'm1.json'), 'utf8'));
+assert.deepStrictEqual(m1.tests.map((t) => [t.kind, t.verdict, t.wrong ?? null, t.cwrong ?? null, t.det]), [['fixed', 'fail', 7, 3, '00112233aabbccdd'], ['rerun', 'fail', 7, 3, '00112233aabbccdd'], ['s1', 'invalid', null, null, null]]);
+assert.strictEqual(m1.tests[2].invalid, 'host_crash bot=b');
+assert.deepStrictEqual([m1.pass, m1.ran], [0, 2]);
 assert.ok(record);
 fs.rmSync(root, { recursive: true, force: true });
 console.log('test_ci_history_pure: ok');

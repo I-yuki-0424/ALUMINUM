@@ -8,16 +8,23 @@ Every change reaches `main` only through the branch `main-stage` and a gate on t
 owner / Claude  --push-->  main-stage  --gate (scripts/ops/gate.sh, every 5 min)-->  main  --deploy (scripts/ops/deploy.sh, every 5 min)-->  creative, survival, hub
 ```
 
-- People push to `main-stage` (or merge into it), never to `main`. GitHub branch protection on `main` requires the commit status `aip-gate`.
+- People push to `main-stage` (or merge into it), never to `main`. Pull requests go to `main-stage` too.
+- GitHub branch protection on `main` requires the commit status `aip-gate`, for admins as well (`enforce_admins`), and allows no force push and no deletion (set on 2026-12-16; until then
+  `main` had no protection, and PRs 71-129 went to it directly). A push or a merge of a commit without the gate's PASS is refused by GitHub.
 - The gate always judges the **newest** `main-stage` commit S against `main` M. A commit replaced on `main-stage` during a run is never judged on its own.
-- On PASS the gate sets the status `aip-gate` = success on S and pushes S to `main` as a fast-forward (`git push origin S:refs/heads/main`, never forced).
+- On PASS the gate sets the status `aip-gate` = success on S (its text is the score, for example `9/11 pass, 2 known failures within limits`) and pushes S to `main` as a fast-forward (`git push origin S:refs/heads/main`, never forced).
 - The deploy turns each new `main` commit into a release and moves the services onto it: each world when it is idle, or 6 h after it fell behind at the latest. The hub moves right away.
 
 ## 2. The gate (`scripts/ops/gate.sh`)
 
 Nothing to do when: `main-stage` does not exist, S == M, S is already in `main` (an old scratch use of `main-stage`), or S is already judged (`state.json`).
 
-The gate does not start when another gate run holds the lock, or when `/` has less than 60 GB free (`GATE_MIN_FREE_GB`). It tries again on the next tick.
+When the gate **cannot run**, the commit says so: status `error`, `aip-gate cannot run: <reason>` (once per commit and reason; also in `ops/gate/cannot.json`), and the unit ends with exit 1. It tries again on the next tick. The reasons:
+
+- **Disk**: `/` has less than 60 GB free (`GATE_MIN_FREE_GB`). The gate first deletes the build caches in `/mnt/data/forgeaip-play/aip/target/` that nothing wrote to for 3 days (never `gate` or `main-merge`, nor one that a process or a container uses); only when that is not enough does it report the error.
+- **Lock**: another gate run has held the lock, or a manual run the simulated CI's lock, for more than 3 h (`GATE_LOCK_MAX`).
+- **Protection**: each run reads `main`'s branch protection back from GitHub. If the `aip-gate` check, `enforce_admins`, or the ban on force pushes or deletion is missing, nothing is judged or published.
+- **Twice an ERROR in a row** (see the outcomes below), whatever the cause.
 
 FAIL at once when M is not an ancestor of S: "not based on main". Rebase `main-stage` on `main` and push again.
 
@@ -29,31 +36,54 @@ The checks run in a detached worktree at S (`/mnt/data/forgeaip-play/ops/gate/wt
 | b | `npm audit --omit=dev --audit-level=high --json` | any high or critical advisory (the counts are kept in the report) |
 | c | `scripts/bot/test.sh` (fmt, clippy -D warnings, every aipbot test) | exit != 0 |
 | d | `NAME=gate scripts/pc/validate.sh fast 14` (the merge gate: tools/sim gate, oracles, host_sim, differential catalogue) | the last line is not exactly `VERDICT: OK` |
-| e | the simulated CI, `REF=<S's sha> scripts/sim/ci.sh` (the gate's own history `ops/gate/simci`, own clone `ops/gate/simci-repo`) | a test that passes on main's last gated commit does not pass on S (a regression) |
+| e | the simulated CI on 5 seeds per test, `SEEDS=5 RERUN=1 REF=<S's sha> scripts/sim/ci.sh` (the gate's own history `ops/gate/simci`, own clone `ops/gate/simci-repo`), judged by `scripts/ci/judge.py` | any rule of "How (e) judges" is broken |
 
-For (e) the verdicts are read from the run's record in `ops/gate/simci/history.jsonl` (`scripts/ci/history.js`), keyed by `name/kind`.
+### How (e) judges
 
-- The baseline is the verdict set of main's last gated commit, kept in `state.json` (`baseline`).
-- When there is none, or `main` moved without the gate, the gate first runs the simulated CI on M to record one.
-- Every other change (fail to pass, a time) is reported in the run log, not judged.
+The limits are absolute and checked in: `scripts/ci/baseline.json` of the judged commit. What `main` did last is not asked, so a change that reached `main` around the gate can never become the measure.
+
+Per test, `baseline.json` holds:
+
+- `seeds`: the fixed seed of `plan.txt` (cached real region files), then four drawn ones whose worlds the Rust server generates (`scripts/sim/mkworld.py`).
+- `require`: `{pass, of}`, how many of the seeds must pass. A seed passes when every trial of its run does; a crash, a run without a result and an INVALID run are not a pass.
+- `known_failure` (only for a test that misses `require` today): `reason`, `issue`, and limits: `max_wrong` and `max_containers_wrong` (on each seed), `min_pass`, `max_no_result`.
+- `measured`: the figures of the run the limits were set from: commit, n, and min, median and max of the game time, the wrong cells and the wrong containers.
+
+The commit FAILS when:
+
+- a test passes on fewer seeds than `require` says;
+- a known failure is worse than one of its limits;
+- a known failure meets `require`: take the `known_failure` off the list in the same change;
+- a test has no entry, a seed did not run, or an entry has no run;
+- the fixed seed, run twice, gives two different `[det]` hashes.
+
+`last.json` (`sim`) lists every test with its verdict per seed, and the known failures with their numbers and limits. When S accepts more than `main`'s `baseline.json` did (a lower `require`, a higher limit, other seeds, a new known failure), the PASS text ends with `limits loosened: <which>`.
+
+To measure again after an intended change of behaviour (push the work to a `stage-<topic>` branch first):
+
+```bash
+REF=origin/stage-<topic> LABEL=base SEEDS=5 RERUN=1 JOBS=6 scripts/sim/ci.sh      # exit 75 = another simulated CI or a sweep holds the lock: try again
+python3 -I scripts/ci/judge.py judge <simci>/runs/<id>.json scripts/ci/baseline.json               # what the gate would say
+python3 -I scripts/ci/judge.py measure <simci>/runs/<id>.json scripts/ci/baseline.json > new.json  # the same file with `measured` renewed; limits are edited by hand
+```
 
 There are three outcomes:
 
-- **PASS**: the status is success and `main` moves to S. If posting the status or the push fails, the PASS is kept as unpublished, and only the publishing is retried on the next tick.
+- **PASS**: the status is success and `main` moves to S. If `main` moved during the run, S gets `failure` instead (rebase `main-stage`), so that no commit keeps a success that could not reach `main`. If posting the status or the push fails, the PASS is kept as unpublished, and only the publishing is retried on the next tick.
 - **FAIL**: the status is `failure`, with a description of at most 140 characters naming the check (a status that could not be posted is posted on the next tick). S is not judged again: push a new commit.
-- **ERROR**: the cause is outside the commit (`npm ci`, the audit service unreachable, the simulated-CI lock held by a manual run, the worktree). Nothing is posted, and S is judged again on the next tick.
+- **ERROR**: the cause is outside the commit (`npm ci`, the audit service unreachable, the worktree, the simulated CI's lock). S is judged again on the next tick; the second ERROR in a row sets the status `error` with the reason.
 
 Every check has a time limit (npm test 45 min, bot tests 3 h, validate 5 h, simulated CI 4 h); a check that times out counts as FAIL.
 
-`--dry-run` fetches and prints the decision. `--selftest` checks the decision logic offline: ancestor, already judged, regressions, disk floor, the parsers.
+`--dry-run` fetches and prints the decision. `--selftest` checks every rule offline: the decision, the judge on made-up runs, the protection's answers, the cache pruning, and whole runs against a local repository in GitHub's place.
 
 ### Where to see why a commit was refused
 
 - On GitHub: the commit's status `aip-gate` (its description names the check).
-- `/mnt/data/forgeaip-play/ops/gate/last.json`: sha, main, verdict, description, each check with result, seconds and detail.
+- `/mnt/data/forgeaip-play/ops/gate/last.json`: sha, main, verdict, description, each check with result, seconds and detail, and `sim` (above).
 - `ops/gate/runs/<time>-<sha8>.log` (kept 90 days; deploy logs 30 days): the whole run, plus `.npmtest.log`, `.audit.json`, `.bottest.log` and `.validate.log` next to it. The simulated CI's own folder is `/mnt/data/forgeaip-play/t26/out/simci-<id>-gate`.
-- `ops/gate/state.json`: `judged` (sha -> verdict, description, report, published) and `baseline`.
-- `ops/gate/last-poll`: the last tick's decision.
+- `ops/gate/state.json`: `judged` (sha -> verdict, description, report, published) and `errors` (ERRORs in a row).
+- `ops/gate/last-poll`: the last tick's decision; `ops/gate/cannot.json`: the last reason it could not run.
 
 To judge the same commit again after an ERROR, do nothing. After a FAIL whose cause was outside the commit, delete its entry: `jq 'del(.judged["<sha>"])'` on `state.json`.
 
@@ -112,9 +142,9 @@ A bad commit on `main` is fixed by a new commit through `main-stage` (a revert),
 
 ## 4. What the owner does
 
-- Work on `fix/*` or `owner/*` as before (CONTRIBUTING.md), then `git push origin HEAD:main-stage` (or merge into `main-stage` and push). Never push to `main`.
+- Work on `fix/*` or `owner/*` as before (CONTRIBUTING.md), then `git push origin HEAD:main-stage` (or merge into `main-stage` and push). Never push to `main`: GitHub refuses it, for the owner's account too.
 - `main-stage` must be based on the current `main`: `git fetch && git rebase origin/main` first. Otherwise the gate refuses with "not based on main".
-- Watch the commit's `aip-gate` status on GitHub. When it is green, `main` has the commit, and the consoles follow within minutes (a busy world within 6 h).
+- Watch the commit's `aip-gate` status on GitHub. `error` means that the gate itself cannot run, and why; `failure` names the check. When it is green, `main` has the commit, and the consoles follow within minutes (a busy world within 6 h).
 
 ## 5. Units and cut-over
 
@@ -129,4 +159,11 @@ Install them by hand once:
 2. Run `scripts/ops/deploy.sh --prepare` (it makes the first release and `current`; nothing restarts).
 3. Run `scripts/ops/gate.sh --dry-run`, then `cp deploy/systemd/aip-*.{service,timer} ~/.config/systemd/user/ && systemctl --user daemon-reload`.
 4. Run `systemctl --user enable --now aip-gate.timer aip-deploy.timer`.
-5. On GitHub, require the status check `aip-gate` on `main` (and do not require pull requests). The gate's direct push passes the protection because S already carries the success status.
+5. Protect `main` on GitHub (done on 2026-12-16). The gate's direct push passes the protection because S already carries the success status:
+
+```bash
+gh api -X PUT repos/I-yuki-0424/ALUMINUM/branches/main/protection --input - <<'JSON'
+{"required_status_checks": {"strict": false, "contexts": ["aip-gate"]}, "enforce_admins": true, "required_pull_request_reviews": null, "restrictions": null,
+ "allow_force_pushes": false, "allow_deletions": false}
+JSON
+```
