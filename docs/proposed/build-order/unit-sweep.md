@@ -168,23 +168,30 @@ beside such a column and takes both away from the top down (`drive/temps.rs` `fe
 
 **No access column per arm was added to the plan.** First climbs to free lanes worked, and the returns fail at the lane, where a column at the arm's foot does not help.
 
-**Strokes 21 and 64 of the real run** (from its log's positions; the plan's order rules were not printed, so this is the likely reading): 21 stood 6 cells, the smallest gap, behind stroke 17, which had stopped at 60
-for want of `soul_soil`; it ended when that item was given up. 64 stood 6 behind stroke 24 in the same lane, and 24 could not go on because 64 held the lane. Both are the third point above.
+**Strokes 21 and 64 of the real run: the likely reading, not proven** (from its log's positions; the plan's order rules were not printed and the real run was not repeated). 21 stood 6 cells, the smallest gap,
+behind stroke 17, which had stopped at 60 for want of `soul_soil`; it ended when that item was given up. 64 stood 6 behind stroke 24 in the same lane, and 24 could not go on because 64 held the lane. Both are the
+case "held up behind another body" above.
 
-**Region A1**, `REGION=202,30,172,366,53,196 BOTS=12 GAME_MIN=20`, supply, one run each, both `valid=yes`:
+**Region A1**, `REGION=202,30,172,366,53,196 BOTS=12 GAME_MIN=20`, supply, Rust server, one run each, all `valid=yes`:
 
-| | before `5d1ccdc0` (`simci-1216-1844`) | after `33454622` (`simci-1216-2019`) |
-|---|---|---|
-| runs that ended `NoWay` | 13 of 99 | 2 of 45 |
-| strokes given up for `NoWay` | 0 | 0 |
-| strokes given up for want of an item | 8 | 2 |
-| right cells (server) | 12,120 | 12,587 |
-| new right cells per bot-minute | 46.6 | 48.6 |
+| | before `5d1ccdc0` (`simci-1216-1844`) | half way `33454622` (`simci-1216-2019`) | **final code `de6d6aad`** (`simci-1217-0017`) |
+|---|---|---|---|
+| runs that ended `NoWay` | 13 of 99 | 2 of 45 | **0 of 54** |
+| strokes given up for `NoWay` | 0 | 0 | 0 |
+| strokes given up, by reason | (not counted then) | 2 `noItem` | 3 `noItem`, 3 `blocked` |
+| right cells (server) | 12,120 | 12,587 | 15,940 |
 
-The two left are one bot at the start of stroke 10, whose climbing block was refused under its head (`pillar (in air, under grass_block, over the head air)`); its third try got in and ran to 31. A `NoWay` line always
-says `0 cells left`: the cells are not counted there. One run each, so the rate is no proven gain. The run does not reach the close, so it does not test `fell`.
+`de6d6aad` also holds main-stage's container and chest work (PRs 137 to 139). This is one run on one seed: it shows that the returns find their way, and is **no proven gain in speed**. The run does not reach the close, so
+it does not test `fell`; the two tests do. **The whole blueprint (45 of 121 runs `NoWay` at 12 bots) was not measured again;** the evaluation of a later phase does that.
 
-**Tests** (`sweep_drive_sim.rs`): `sweep_high_lane_left_half_way_is_reached_from_the_chest` and `sweep_high_lane_lets_a_bot_out_that_is_walled_in`, a lane 20 blocks up, half done, walls on both sides.
+**Tests** (`sweep_drive_sim.rs`): `sweep_high_lane_left_half_way_is_reached_from_the_chest` and `sweep_high_lane_lets_a_bot_out_that_is_walled_in`, a lane 20 blocks up, half done, walls on both sides. Final code: 397 of 397
+cells right, job `finished`, no temporary block on the whole site. Old code with the same tests: 383 and 390 of 397, job still `running` after ten game minutes.
+
+**Still open, seen in the final A1 run:**
+
+- The three `blocked` strokes (5, 7 and 23; 649 cells) stood at their place and found no floor to run on (`NoFloor`). Not new (26 runs ended so before, 10 now), and not looked into.
+- Eight times a bot was closed in and got out by the crew's old rescue, seven of them by digging one built block (a repeater, pistons); none before. One was at the end of a finished lane without a climbing block
+  left (`0 null`), where the way down through unbuilt cells does not exist; six were at the low end of the lanes at 32 to 35,-50,3 to 4.
 
 ## The default: off
 
