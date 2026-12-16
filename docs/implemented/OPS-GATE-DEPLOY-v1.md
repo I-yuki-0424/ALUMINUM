@@ -59,7 +59,7 @@ To judge the same commit again after an ERROR, do nothing. After a FAIL whose ca
 
 ## 3. The deploy (`scripts/ops/deploy.sh`)
 
-**Which commit.** The newest commit of `main` that has the status `aip-gate` = success and descends from the current release. GitHub's status decides; when GitHub does not answer, the verdicts in the gate's `state.json` do. When there is none (a commit reached `main` without the gate), the current release stays: nothing is rolled back, the run log says `main tip <sha> has no aip-gate success`, and `status.json` has `tip_gated: false`. A release that went out before this rule stays until a newer gated commit exists, and `status.sh` marks its containers `UNGATED`.
+**Which commit.** The newest commit of `main` that has the status `aip-gate` = success and descends from the current release. GitHub's status is asked for the newest 100 commits; the PASS verdicts in the gate's `state.json` count too (older commits, or GitHub not answering). When there is none (a commit reached `main` without the gate), the current release stays: nothing is rolled back, the run log says `main tip <sha> has no aip-gate success`, and `status.json` has `tip_gated: false`. A release that went out before this rule stays until a newer gated commit exists, and `status.sh` marks its containers `UNGATED`.
 
 Releases are blue/green: `/mnt/data/forgeaip-play/deploy/releases/<sha>` is a detached worktree of the deploy clone (`deploy/repo`) at the commit chosen above. Each release gets:
 
@@ -77,7 +77,7 @@ Per standing world (creative, survival):
 
 - **Which jobs hold a deploy**: a job is running when the world's `console-data/<world>/state.json` or the console's view (`/w/<world>/api/state` on the hub) says `running`. Each run classifies it:
   - **offline**: none of its bots is online (also a bot that is no longer in the roster). It holds nothing.
-  - **stuck**: its progress counters (`progress`, `pit.done`, `pit.round` of `/api/jobs/<id>`) have not changed for 30 min (`DEPLOY_STUCK`). It holds nothing.
+  - **stuck**: its progress counters (`progress` without `leased`, `pit.done`, `pit.round` of `/api/jobs/<id>`) have not changed for 30 min (`DEPLOY_STUCK`). It holds nothing.
   - **working**: anything else with a bot online. It holds the deploy.
   - **unknown**: the console does not answer, or `state.json` is unreadable. It counts as working.
   A job that holds nothing is not cancelled or edited. A construct job resumes after the restart (`construct_resume`).
@@ -98,7 +98,7 @@ Pruning keeps the newest 3 releases (`DEPLOY_KEEP`), plus every release that a c
 
 ### Test worlds and the other containers
 
-- **Test worlds** (the containers of slot 1-9: `forgeaip-w*-N`, `forgeaip-w*-dev-N`, `fabric121-console-test-N`, `fabric121-aipbot-test-N`) are not updated. One that nobody uses for 2 h (`DEPLOY_TEST_IDLE`) is stopped: `docker stop` by name, the hub leaves its network and drops it from the world list. Used means: a player or bot is online (`rcon-cli list`; no answer counts as used), or another container (a harness run) is on the world's network. The world volume and the bot data are kept; `scripts/t26/up.sh N` starts the world again.
+- **Test worlds** (the containers of slot 1-9: `forgeaip-w*-N`, `forgeaip-w*-dev-N`, `fabric121-console-test-N`, `fabric121-aipbot-test-N`) are not updated. One that nobody uses for 2 h (`DEPLOY_TEST_IDLE`) is stopped: `docker stop` by name, the hub leaves its network and drops it from the world list. Used means: a player or bot is online (`rcon-cli list`; no answer counts as used), or another container (a harness run) is on the world's network. The world volume is kept; `scripts/t26/up.sh N` starts the world again (its console starts on empty bot data, as at every start).
 - **`aipsim-human`** (the owner's play server, `scripts/sim/human.sh`) is never touched. Its world is not saved: the region files are mounted read-only and everything built lives in the container's memory, so `human.sh down` / `up` would lose it.
 - **Game servers** of creative and survival run a server image, not the repository.
 

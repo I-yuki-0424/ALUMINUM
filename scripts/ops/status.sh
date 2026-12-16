@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/ops/status.sh [--json | --write FILE]   what every standing container runs (docs/implemented/OPS-GATE-DEPLOY-v1.md section 3): one line per running
 # fabric121-*, forgeaip-w*-* and aipsim-human container: name, commit (or its source), commits behind the gated main, age (since start), reason.
-# Gated main = what scripts/ops/deploy.sh deploys (newest commit of main with aip-gate = success, else the current release). Read only.
+# BEHIND counts against the deploy target of scripts/ops/deploy.sh (the newest commit of main with aip-gate = success, else the current release). Read only.
 # Exit 1 when a managed service (creative, survival, hub) has been behind it for over 1 h. deploy.sh writes --write ops/deploy/status.json every run.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/deploy.sh"
@@ -52,7 +52,7 @@ status_main() {
   now=$(date +%s)
   gated=$(mktemp) || return 2
   gated_target "$REPO" "$(current_sha)" "$gated" 2>/dev/null
-  gated_of_state "$GATE_STATE" >> "$gated"      # for older commits than GitHub's answer covers
+  local newest; newest=$(git -C "$REPO" rev-list --topo-order "$TIP" 2>/dev/null | grep -m1 -Fxf "$gated")
   prevj=$(cat "$OPS/status.json" 2>/dev/null); jq -e . <<< "$prevj" >/dev/null 2>&1 || prevj='{}'
   declare -gA USE=()
   local w; for w in creative survival; do running "$(console_of "$w")" && WATCH[$w]=$(observe "$w" "$STATE"); done
@@ -82,12 +82,12 @@ status_main() {
              managed: ($svc != ""), gated: (if $g == "" then null else $g == "true" end), late: ($since != "" and $now - ($since | tonumber) > $late), reason: $why}]' <<< "$rows")
   done
   rm -f "$gated"
-  local doc; doc=$(jq -n --argjson at "$now" --arg tip "$TIP" --arg t "$TARGET" --argjson g "$TIP_GATED" --arg f "$GATED_FROM" --argjson c "$rows" \
-    '{at: $at, main_tip: $tip, tip_gated: ($g == 1), target: $t, gate_from: $f, late: [$c[] | select(.late) | .name], containers: $c}')
+  local doc; doc=$(jq -n --argjson at "$now" --arg tip "$TIP" --arg t "$TARGET" --argjson g "$TIP_GATED" --arg f "$GATED_FROM" --arg n "$newest" --argjson c "$rows" \
+    '{at: $at, main_tip: $tip, tip_gated: ($g == 1), newest_gated: (if $n == "" then null else $n end), target: $t, gate_from: $f, late: [$c[] | select(.late) | .name], containers: $c}')
   case $mode in
     json) echo "$doc";;
     write) local tmp; tmp=$(mktemp "$(dirname "$out")/.status.XXXXXX") && echo "$doc" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$out" || { rm -f "${tmp:-}"; echo "status: cannot write $out" >&2; return 2; };;
-    *) echo "gated main ${TARGET:0:8} | main tip ${TIP:0:8} $([ "$TIP_GATED" = 1 ] && echo gated || echo 'NOT gated') | gate answered by: $GATED_FROM | $(date '+%F %T')"
+    *) echo "deploy target ${TARGET:0:8} | newest gated ${newest:0:8} | main tip ${TIP:0:8} $([ "$TIP_GATED" = 1 ] && echo gated || echo 'NOT gated') | gate answered by: $GATED_FROM | $(date '+%F %T')"
        { printf 'NAME\tCOMMIT / SOURCE\tBEHIND\tAGE\tREASON\n'
          jq -r '.containers[] | [.name, (if .commit then .commit[0:8] else .source end), .behind_shown, .age, (if .late then "LATE; " else "" end) + .reason] | @tsv' <<< "$doc"
        } | column -t -s $'\t';;

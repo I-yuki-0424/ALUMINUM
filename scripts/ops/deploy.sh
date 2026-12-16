@@ -84,6 +84,8 @@ classify_jobs() {
        why: ((if $st.unreadable == true then ["state.json unreadable"] else [] end) + [$jobs | to_entries[] | "\(.key) \(.value.verdict)"] | join(", ")),
        jobs: $jobs}'
 }
+# progress_fp JOB_DETAIL: the counters that move when a job gets on (not `leased`: claims taken and given back are no progress)
+progress_fp() { jq -cS '[((.progress // null) | if type == "object" then del(.leased) else . end), .pit.done, .pit.round]' <<< "$1" 2>/dev/null || echo null; }
 # players_of RCON_LIST_ANSWER: the number of players online, or nothing
 players_of() { sed 's/\x1b\[[0-9;]*m//g' <<< "$1" | sed -n 's/.*There are \([0-9][0-9]*\) of a max.*/\1/p' | head -1; }
 # test_decision IN_USE IDLE_SINCE NOW MAX -> keep | stop   (IN_USE: empty = nobody, else who)
@@ -135,8 +137,9 @@ gh_history() {
 }
 gated_list() {   # gated_list OUT_FILE: the commits with aip-gate = success; GATED_FROM says who answered
   local j l; j=$(gh_history) || j=
-  if l=$(gated_of_history "$j"); then GATED_FROM=github; else l=$(gated_of_state "$GATE_STATE"); GATED_FROM=gate-state; fi
-  printf '%s\n' "$l" | grep -E '^[0-9a-f]{40}$' > "$1"; return 0
+  if l=$(gated_of_history "$j"); then GATED_FROM=github; else l=; GATED_FROM=gate-state; fi
+  # the gate's own record too: GitHub is asked for the newest 100 commits only, and the gate passed every commit it ever set success on
+  printf '%s\n' "$l" "$(gated_of_state "$GATE_STATE")" | grep -E '^[0-9a-f]{40}$' > "$1"; return 0
 }
 current_sha() { local c; c=$(readlink -f "$DROOT/current" 2>/dev/null) || return 0; is_sha "${c##*/}" && [ -f "$c/.ready" ] && echo "${c##*/}"; }
 gated_target() {   # gated_target REPO CURRENT_SHA GATED_OUT -> sets TIP TARGET (empty: nothing to deploy) TIP_GATED GATED_FROM
@@ -158,7 +161,7 @@ live_view() {   # live_view WORLD -> {ok, bots, jobs with the progress counters 
   s=$(curl -sf --max-time 8 "$base/state") && jq -e '(.bots | type) == "array" and (.jobs | type) == "array"' <<< "$s" >/dev/null 2>&1 || { echo '{"ok":false}'; return 0; }
   for id in $( { jq -r '.jobs[]? | select(.state == "running") | .id' <<< "$s"; jq -r '.jobs[]? | select(.state == "running") | .id' "$(datadir_of "$1")/state.json" 2>/dev/null; } | grep -E '^j[0-9]{1,9}$' | sort -u); do
     d=$(curl -sf --max-time 8 "$base/jobs/$id") || d='{}'
-    fps=$(jq -c --arg id "$id" --argjson f "$(jq -cS '[.progress, .pit.done, .pit.round]' <<< "$d" 2>/dev/null || echo null)" '.[$id] = $f' <<< "$fps")
+    fps=$(jq -c --arg id "$id" --argjson f "$(progress_fp "$d")" '.[$id] = $f' <<< "$fps")
   done
   jq -c --argjson f "$fps" '{ok: true, bots: [.bots[] | {name, state}], jobs: ([.jobs[] | {id, state, bots}] as $j
     | $j + [$f | keys[] | select(. as $k | [$j[].id] | index($k) | not) | {id: ., state: "gone", bots: []}] | map(. + {fp: ($f[.id] // null)}))}' <<< "$s" || echo '{"ok":false}'
@@ -182,11 +185,11 @@ test_use() {   # test_use N -> who uses test world N (empty = nobody)
   others=$(docker ps --filter "network=${server}_net" --format '{{.Names}}' | grep -vxF "$mine" | xargs)
   [ -z "$others" ] || echo "harness containers: $others"
 }
-stop_test_world() {   # stop_test_world N RELEASE: containers by name, watchers and consoles first, the server last; nothing is removed by hand
+stop_test_world() {   # stop_test_world N: containers by name, watchers and consoles first, the server last; nothing is removed by hand
   local n=$1 server c; server=$(test_server "$n")
   for c in $(test_containers "$n" | grep -vxF "${server:-none}") $server; do say "test world $n unused: docker stop $c"; docker stop -t 60 "$c" >/dev/null || say "docker stop $c failed"; done
   [ -n "$server" ] && docker network disconnect "${server}_net" "$(console_of hub)" >/dev/null 2>&1
-  [ -x "$2/scripts/t26/worlds.sh" ] && "$2/scripts/t26/worlds.sh" unregister "test$n" >/dev/null 2>&1
+  "$OPS_DIR/../t26/worlds.sh" unregister "test$n" >/dev/null 2>&1
   return 0
 }
 started_of() { date -d "$(docker inspect -f '{{.State.StartedAt}}' "$1" 2>/dev/null)" +%s 2>/dev/null || date +%s; }
@@ -195,14 +198,14 @@ idle_since() {
   [ -z "$4" ] && [[ $1 =~ ^[0-9]+$ ]] || { echo "$3"; return; }
   [ "$2" -gt "$1" ] && echo "$2" || echo "$1"
 }
-tend_test_worlds() {   # tend_test_worlds RELEASE
+tend_test_worlds() {
   local n use since now c t newest; now=$(date +%s)
   for n in $(test_slots); do
     use=$(test_use "$n"); since=$(jq -r --arg n "$n" '.test[$n].since // empty' "$STATE")
     newest=0; for c in $(test_containers "$n"); do t=$(started_of "$c"); [ "$t" -gt "$newest" ] && newest=$t; done
     since=$(idle_since "$since" "$newest" "$now" "$use")
     st_jq --arg n "$n" --argjson s "$since" --arg u "$use" '.test[$n] = {since: $s, use: $u}'
-    [ "$(test_decision "$use" "$since" "$now" "$TEST_IDLE")" = stop ] && stop_test_world "$n" "$1"
+    [ "$(test_decision "$use" "$since" "$now" "$TEST_IDLE")" = stop ] && stop_test_world "$n"
   done
   return 0
 }
@@ -331,7 +334,7 @@ main() {
   done
   [ "$DRY" = 1 ] || st_jq --arg tip "$TIP" --arg t "$sha" --argjson g "$TIP_GATED" --arg f "$GATED_FROM" '.gate = {tip: $tip, tip_gated: ($g == 1), target: $t, from: $f}'
   is_sha "$sha" || { say "no gated commit on main and no release: nothing to deploy"; exit 0; }
-  [ "$MODE" != run ] || [ "$DRY" = 1 ] || tend_test_worlds "$DROOT/releases/$sha"
+  [ "$MODE" != run ] || [ "$DRY" = 1 ] || tend_test_worlds
   # quiet when everything already runs the target release
   if [ "$DRY" = 0 ] && [ "$cur" = "$DROOT/releases/$sha" ] && [ -f "$cur/.ready" ] && [ "$MODE" = run ]; then
     local all=1; for w in creative survival hub; do
@@ -412,11 +415,15 @@ selftest() {
   $g update-ref refs/remotes/origin/main "$D"
   answer() { printf '{"data":{"repository":{"ref":{"target":{"history":{"nodes":['; local sep=""; for x in "$@"; do printf '%s{"oid":"%s","status":{"context":{"state":"SUCCESS"}}}' "$sep" "$x"; sep=,; done; printf '%s{"oid":"%040d","status":null}]}}}}}}' "$sep" 0; }
   gh_history() { cat "$tmp/gh.json" 2>/dev/null; }
+  GATE_STATE=$tmp/none.json
   gt() { gated_target "$tmp/r" "$1" "$tmp/gated" && echo "$TARGET $TIP_GATED $GATED_FROM"; }
   answer "$C" "$A" > "$tmp/gh.json"
   t "ungated tip: newest gated commit" '[ "$(gt "$B")" = "$C 0 github" ]'
   answer "$A" > "$tmp/gh.json"
   t "ungated tip: current kept"        '[ "$(gt "$B")" = "$B 0 github" ]'
+  answer > "$tmp/gh.json"; printf '{"judged":{"%s":{"verdict":"PASS"}}}' "$C" > "$tmp/old.json"; GATE_STATE=$tmp/old.json
+  t "gated beyond GitHub's answer"     '[ "$(gt "$B")" = "$C 0 github" ]'
+  GATE_STATE=$tmp/none.json
   answer "$D" "$C" > "$tmp/gh.json"
   t "gated tip is the target"          '[ "$(gt "$B")" = "$D 1 github" ]'
   rm "$tmp/gh.json"; printf '{"judged":{"%s":{"verdict":"PASS"},"%s":{"verdict":"FAIL"}}}' "$C" "$D" > "$tmp/gate.json"; GATE_STATE=$tmp/gate.json
@@ -424,6 +431,8 @@ selftest() {
   GATE_STATE=$tmp/none.json
   t "no answer at all: current kept"   '[ "$(gt "$B")" = "$B 0 gate-state" ]'
   t "nothing gated, no release: none"  '[ "$(gt "")" = " 0 gate-state" ]'
+  t "claim churn is no progress"       '[ "$(progress_fp "{\"progress\":{\"done\":1,\"leased\":2}}")" = "$(progress_fp "{\"progress\":{\"done\":1,\"leased\":5}}")" ]'
+  t "a finished task is progress"      '[ "$(progress_fp "{\"progress\":{\"pending\":9}}")" != "$(progress_fp "{\"progress\":{\"pending\":8}}")" ]'
   t "players counted"                  '[ "$(players_of "There are 2 of a max of 30 players online: a, b")" = 2 ] && [ -z "$(players_of "refused")" ]'
   t "unused test world stops at 2 h"   '[ "$(test_decision "" 1000 8200 7200)" = stop ] && [ "$(test_decision "" 1000 8199 7200)" = keep ]'
   t "used test world is kept"          '[ "$(test_decision "1 players online" 0 999999 7200)" = keep ]'
