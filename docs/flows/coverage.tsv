@@ -357,6 +357,7 @@ scripts/sim/record.js	pending
 scripts/sim/regions.sh	pending
 scripts/sim/seed_probe.js	pending
 scripts/sim/seed_run.sh	pending
+scripts/sim/stall_report.py	pending
 scripts/sim/sweep-selftest.txt	pending
 scripts/sim/sweep.py	pending
 scripts/sim/sweep.sh	pending
