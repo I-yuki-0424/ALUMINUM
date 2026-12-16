@@ -376,10 +376,17 @@ pub async fn retry(dx: &Dx, mv: &mut Mover<DriveHooks>) -> bool {
     if let Some(sw) = &sweep {
         // (a kit's trip may have read it meanwhile)
         let stock = sw.stock(dx);
-        let s = stock.lock().map(|s| s.as_read()).ok();
-        if let Some(mut s) = s {
-            let out = out(dx);
-            s.holds.retain(|h| out.contains(&(h.0[0], h.0[1], h.0[2])));
+        // (what was seen of it since the try that failed, not before)
+        let late: Option<(SupplyRead, Vec<[i32; 3]>)> = stock.lock().ok().map(|s| {
+            let ds = dx.crew.ds();
+            let l = s.holds().into_iter().filter(|h| {
+                let c = ds.chests.iter().find(|c| c.at == h.0);
+                c.is_some_and(|c| c.out() && h.2 > c.tried_at)
+            });
+            (s.as_read(), l.map(|h| h.0).collect())
+        });
+        if let Some((mut s, late)) = late {
+            s.holds.retain(|h| late.contains(&h.0));
             if !s.holds.is_empty() {
                 s.read = s.holds.iter().map(|h| h.0).collect();
                 s.failed.clear();
