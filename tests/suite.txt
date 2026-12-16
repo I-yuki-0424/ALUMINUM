@@ -130,3 +130,4 @@ tests/test_work_remote_reads_pure.js
 tests/test_work_remote_commands_pure.js
 tests/test_work_operator_pick_pure.js
 tests/test_t26_validity_pure.js
+tests/browser/console_map.js

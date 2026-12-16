@@ -13,4 +13,5 @@ module.exports = (service) => async (req, url, m, p) => {
         return { rx: r.rx, rz: r.rz, mtime: r.mtime, chunks: r.chunks, names: r.names, idx: r.idx ? r.idx.toString('base64') : null, h: r.h ? r.h.toString('base64') : null };
     }
     if (m === 'POST' && p === '/api/map/refresh') return service.mapRefresh();
+    if (m === 'POST' && p === '/api/map/watch') return service.mapWatch ? service.mapWatch() : { saved: false, nextMs: 30000 };          // (the JS service saves by its own timer)
 };
