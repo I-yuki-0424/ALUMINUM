@@ -839,4 +839,4 @@ Environment: `SMOKE_SETUPS=empty,job`, `SMOKE_KEEP_GOING=1` (all steps, the firs
 | this change, `SMOKE_BREAK=1` | exit 1, `SMOKE FAIL empty/walk: go: 10.0 blocks to walk, arrived not within 25 s` |
 
 By hand on a copy of natural terrain at night, Hard, mobs on: before, 60-block walks did not arrive within 60 s (the bot had dug in 3 blocks); now they take 14-19 s unless the bot is killed. A bot without armour
-still dies to mobs on some of these walks (4 of 6 legs arrived in the last run); the smoke test itself runs by day without mobs and does not cover this.
+still dies to mobs on some of these walks (4 of 6 legs arrived within 60 s in the last run); it respawns and walks on to the same place from its spawn, with the command still running; the smoke test itself runs by day without mobs and does not cover this.
