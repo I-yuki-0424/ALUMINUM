@@ -26,7 +26,9 @@ use crate::build::drive::bot::bodies;
 use crate::build::facts::seen_of;
 use crate::build::ledger::Cell;
 use crate::build::mover::plan::PathNode;
-use crate::build::mover::{GoalCx, GotoOpts, Mover, MoverHooks, MoverRef, PlanOpts};
+use crate::build::mover::{
+    DigTool, GoalCx, GotoOpts, Mover, MoverHooks, MoverRef, PlanOpts, LEAN_DEPTH,
+};
 use crate::build::state::{bare, item_of, matches, St};
 use crate::build::survey::replaceable;
 use crate::data::Registry;
@@ -1102,7 +1104,14 @@ fn feet_of(to: [i32; 3], off: [i32; 3], size: [i32; 3]) -> Vec<(Vec<[i32; 3]>, [
     sides.iter().map(way).collect()
 }
 
-/// To one of `cells` by way of the ground beside the box: the way up is planned from there first, so no side is walked to in vain.
+/// On the way up to a lane a bot may walk away from a column of any height: the search lets it only as far as the cell beside the top of one
+/// deeper than [`LEAN_DEPTH`], and where the lanes around stand no column fits beside the start. The column is the crew's to take away.
+const ANY_DEPTH: f64 = 1000.0;
+/// Steps in front of the place a stroke stopped at that the bot may come into the lane by (as far as the floor was laid ahead).
+const AHEAD: i32 = 8;
+
+/// To one of `cells` by way of the ground beside the box: the way up is planned from there first, so no side is walked to in vain. The second
+/// value: how the search of each side ended (`no more cells` = the whole space of that side was looked through).
 async fn climb<H: MoverHooks>(
     mv: &mut Mover<H>,
     to: [i32; 3],
@@ -1110,38 +1119,101 @@ async fn climb<H: MoverHooks>(
     off: [i32; 3],
     size: [i32; 3],
     cancel: &Cancel,
-) -> Option<crate::build::mover::GotoResult> {
+) -> (Option<crate::build::mover::GotoResult>, String) {
     /// ground cells of a side tried
     const SPOTS: usize = 3;
     let mut last = None;
+    let mut sides = String::new();
     for (spots, bx) in feet_of(to, off, size) {
         for foot in spots.into_iter().take(SPOTS) {
             if cancel.is_set() {
-                return last;
+                return (last, sides);
             }
             let o = PlanOpts {
                 temps: mv.temps(),
                 bx: Some(bx),
                 max_drop: drop_of(&mv.io),
+                lean_depth: ANY_DEPTH,
                 ..PlanOpts::default()
             };
             let own = cells.to_vec();
             let mut g = move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| own.contains(&[x, y, z]);
-            if mv.plan(foot, &mut g, to, &o, 0, None).await.is_err() {
+            if let Err(l) = mv.plan(foot, &mut g, to, &o, 0, None).await {
+                sides += &format!(
+                    "; from {},{},{}: {} after {}",
+                    foot[0],
+                    foot[1],
+                    foot[2],
+                    l.why.as_str(),
+                    l.nodes
+                );
                 continue;
             }
-            let below = go(mv, foot, &[foot], None, cancel).await;
+            let below = go(mv, foot, &[foot], None, LEAN_DEPTH, cancel).await;
             if below.ok && !cancel.is_set() {
-                let r = go(mv, to, cells, Some(bx), cancel).await;
+                let r = go(mv, to, cells, Some(bx), ANY_DEPTH, cancel).await;
                 if r.ok {
-                    return Some(r);
+                    return (Some(r), sides);
                 }
                 last = Some(r);
             }
             break;
         }
     }
-    last
+    (last, sides)
+}
+
+/// Does a block stand under step `st` of the lane, and none the bot put there to climb on?
+fn floor_at<H: MoverHooks>(mv: &Mover<H>, s: &Stroke, off: [i32; 3], st: i32) -> bool {
+    let p = s.from + st * i32::from(s.dir);
+    let [x, y, z] = world(s.axis, off, p, s.feet[0] - 1, s.feet[1]);
+    let b = mv.io.bot();
+    let there = b
+        .session
+        .world()
+        .and_then(|w| w.snapshot_for(b.session.bot).state(x, y, z))
+        .is_some_and(|v| !replaceable(b.kit.reg.state_name(v)));
+    drop(b);
+    there && !mv.mine.contains_key(&(x, y, z))
+}
+
+/// On a lane half done: the bot's own blocks it came up on, out of the stroke's cells and the body's way before it goes on (the highest first).
+async fn clear_own<H: MoverHooks>(mv: &mut Mover<H>, s: &Stroke, off: [i32; 3], cancel: &Cancel) {
+    let feet = mv.io.bot().act.body.entity.pos;
+    let under = [0, 1, 2].map(|a| (feet[a] - if a == 1 { 0.5 } else { 0.0 }).floor() as i32);
+    let per = i32::from(s.period.max(1));
+    let mut v: Vec<(i32, i32, i32)> = mv
+        .mine
+        .keys()
+        .copied()
+        .filter(|&(x, y, z)| {
+            let (p, c) = match s.axis {
+                Axis::X => (x - off[0], z - off[2]),
+                Axis::Z => (z - off[2], x - off[0]),
+            };
+            let y0 = y - off[1];
+            let body = c == s.feet[1] && (s.feet[0] - 1..s.feet[0] + 3).contains(&y0);
+            let cell = s
+                .clicks
+                .iter()
+                .any(|k| (k.y, k.c) == (y0, c) && p.rem_euclid(per) == i32::from(k.phase));
+            let d = [x, y, z].map(f64::from);
+            let far = (d[0] + 0.5 - feet[0]).powi(2)
+                + (d[1] + 0.5 - feet[1] - 1.62).powi(2)
+                + (d[2] + 0.5 - feet[2]).powi(2);
+            (s.from.min(s.to)..=s.from.max(s.to)).contains(&p)
+                && (body || cell)
+                && far <= REACH * REACH
+                && [x, y, z] != under
+        })
+        .collect();
+    v.sort_unstable_by_key(|c| (std::cmp::Reverse(c.1), c.0, c.2));
+    for c in v {
+        if cancel.is_set() {
+            return;
+        }
+        mv.dig([c.0, c.1, c.2], DigTool::Auto).await;
+    }
 }
 
 /// The mover to one of `cells`; `bx`: the space its search stays in.
@@ -1150,6 +1222,7 @@ async fn go<H: MoverHooks>(
     to: [i32; 3],
     cells: &[[i32; 3]],
     bx: Option<[f64; 6]>,
+    lean_depth: f64,
     cancel: &Cancel,
 ) -> crate::build::mover::GotoResult {
     let cells = cells.to_vec();
@@ -1164,6 +1237,7 @@ async fn go<H: MoverHooks>(
             tries: 3,
             bx,
             max_drop,
+            lean_depth,
             ..GotoOpts::default()
         },
     )
@@ -1252,18 +1326,46 @@ pub async fn run_stroke<H: MoverHooks>(
     };
     if !near {
         let at = |st: i32| world(s.axis, off, s.from + st * dir, s.feet[0], s.feet[1]);
-        let cells: Vec<[i32; 3]> = (lo..=hi).map(at).collect();
+        // where a block of the build stands under the feet, if there is such a cell: one the bot would have to lay is in the stroke's way
+        let on: Vec<i32> = (lo..=hi).filter(|st| floor_at(mv, s, off, *st)).collect();
+        let cells: Vec<[i32; 3]> = if on.is_empty() {
+            (lo..=hi).map(at).collect()
+        } else {
+            on.iter().map(|st| at(*st)).collect()
+        };
         let to = at(if matches!((s.floor, step), (Floor::Own, 0)) {
             -1
         } else {
             step
         });
-        let mut r = go(mv, to, &cells, None, cancel).await;
+        // a lane left half way is open in front only: in at the end of what stands, then back along the lane
+        let mut doors = cells.clone();
+        if step > 0 && !on.is_empty() {
+            for st in hi + 1..=(hi + AHEAD).min(len - 1) {
+                if !floor_at(mv, s, off, st) {
+                    break;
+                }
+                doors.push(at(st));
+            }
+        }
+        let mut r = go(mv, to, &doors, None, LEAN_DEPTH, cancel).await;
         // a tall climb is lost in the search of the whole site: from the ground beside the box, up in a narrow space
         if !r.ok && !cancel.is_set() && r.why.as_deref().is_some_and(|w| w.contains("no plan")) {
-            if let Some(c) = climb(mv, to, &cells, off, board.plan.size, cancel).await {
+            let (c, sides) = climb(mv, to, &doors, off, board.plan.size, cancel).await;
+            if let Some(c) = c {
                 r = c;
             }
+            if let Some(w) = r.why.as_mut().filter(|_| !r.ok) {
+                if on.is_empty() && matches!(s.floor, Floor::Built | Floor::Ground) {
+                    w.push_str("; no block of the build under the start");
+                }
+                w.push_str(&sides);
+            }
+        }
+        if r.ok && step > 0 {
+            clear_own(mv, s, off, cancel).await;
+            r = go(mv, to, &cells, None, LEAN_DEPTH, cancel).await;
+            clear_own(mv, s, off, cancel).await;
         }
         if cancel.is_set() {
             return ended(Stop::Cancelled);

@@ -85,6 +85,17 @@ function fakeHost(sock) {
     assert.ok(H.maxOpen === 1, `at most one map_region in flight (saw ${H.maxOpen})`);
     await assert.rejects(svc.mapRefresh(), (e) => e.status === 503 && /save-all/.test(e.message));
 
+    // status(): the world folder is readable (asked in the background), a construct job gets its box, a job without progress gets an empty one
+    svc.jobs.set('j1', { id: 'j1', kind: 'construct', state: 'running', spec: { origin: { x: 10, y: 64, z: -20 } }, summary: { size: [3, 4, 5] }, progress: { total: 1, done: 0 } });
+    svc.jobs.set('j2', { id: 'j2', kind: 'build', state: 'paused', spec: null });
+    const st = svc.status(); assert.strictEqual(st.map, true); assert.strictEqual(st.mapWhy, null);
+    assert.deepStrictEqual(st.jobs[0].box, { x0: 10, x1: 12, z0: -20, z1: -16, y0: 64, y1: 67 });
+    assert.strictEqual(st.jobs[1].box, null); assert.deepStrictEqual(st.jobs[1].progress, { total: 0, done: 0, stuck: 0 });
+    // somebody looks at a map: one save (without flush) in 30 s, the refusal is told and not repeated at once
+    const n1 = H.seen.filter((q) => q.m === 'map_refresh').length, two = await Promise.all([route({}, new URL('http://x/'), 'POST', '/api/map/watch'), svc.mapWatch()]);
+    assert.strictEqual(H.seen.filter((q) => q.m === 'map_refresh').length, n1 + 1); assert.deepStrictEqual(last('map_refresh').a, { flush: false });
+    assert.strictEqual(two[0].saved, false); assert.match(two[0].why, /RCON/); assert.ok(two[1].nextMs > 25000 && two[1].nextMs <= 30000);
+
     await svc.stop();
     H.server.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -55,7 +55,7 @@ memorised; the pit area should be selected on the map; the page looked sparse. W
 - **Pits: range selection like a spreadsheet.** The Pits page holds its own copy of the map. Drag over it: the selection snaps to **chunks**
   (shown as "2 × 2 chunks"); **Alt** drags single blocks; Shift extends; right-drag / Ctrl-drag pans; the wheel zooms. The coordinate fields
   follow the selection and can be typed for any area (large, or not on chunk boundaries); typing moves the selection on the map. "Top = ground"
-  reads the terrain; "Operator chunk" selects the chunk the operator stands in.
+  reads the terrain; "My chunk" (until v29 "Operator chunk") selects the chunk your own player stands in.
 - **Bots page (after the AWS instance list):** filter, state filter, checkboxes, bulk actions (stop, resume, remove), a detail pane with
   tabs (Commands, Summary, Inventory, History). Kit and auto-kit are gone from the UI (DPOD concern, owner 2026-11-05); the restock logic stays
   in the service, off by default.
@@ -789,3 +789,18 @@ Owner: chests to capture build and mining footage. **Helper** page (`public/work
 - **Where:** next to the named bot, else x z (y optional), else beside the placement, else the first bot online; Overworld only. Ring search (4-block steps, 32 blocks, 60 spots) for ground flat under the whole block (from the bot's level or the given y by a scan down, so a pit's floor counts; without a level the world's heightmap through a marker), solid non-tree floor, two free non-fluid cells over each chest half, clear of the blueprint's box with a 4-block margin. Nothing is cleared except the plant or leaf the chest itself replaces; a blueprint in another dimension is refused. Unloaded chunks are force-loaded for the time of the work and released (those that were not loaded or force-loaded before). At most 150 double chests.
 - **Label and tag:** the chest's custom name (both halves; "Materials: <name> (1/3)", "Mining kit", "Travel kit", name cut to `[A-Za-z0-9 _.-]`, 40 characters) and a site with the same label: purpose `materials` for blueprint chests, `free` for kits (existing purposes; the Tag Tool, the Tags page, the supply logic and the display's tag columns see them). Names `hm1..`, `hk1..`, `ht1..`.
 - **Run and audit:** the call returns at once (`started`, chest count); the work runs in the background (one at a time, 409 otherwise); every switch change, refusal, start and end is a Log line (`note`), the last result is in `GET /api/helper`. Not tested against a server (owner: no tests); the unit tests of the console and the remote service pass.
+
+## v29 (2026-12-16, `TASK:20261216-101`): the map shows the world, "I am", plain results
+
+- **Why the map stayed empty.** The Rust host sends a `construct` job (a Litematica build) without `box`. One such open job threw in `MapView.fit` and `draw` and in the Map page's `update`: the Map page was never centred (it stayed at 0, 0) and the drawing ended before
+  bots and players. Seen on a standing world through a GET-only proxy, repeated by the test. Now `remote.js` `jobForPage` gives every job a `progress` and, from `spec.origin` + `summary.size`, a `box`; the page leaves out a job that still has none.
+- **Other causes fixed:** a saved view was kept for all worlds together and restored unchecked (now `map.<world>.<page>`; a view, dimension or layer that shows nothing goes back to Fit); a failed region list was stored as an empty one; a failed region was asked for again at every
+  drawing (now after 5 s, 10 s ... 60 s, the older picture stays); Fit with people farther apart than the widest zoom showed the empty middle; the Overview map had no dimension choice; a nameless block made its region fail.
+- **What is wrong is said on the map:** world folder not readable (`status()` has `map: true | false | null` and `mapWhy`; `null` = not known yet), request failed with its reason, nothing saved in this dimension, nothing from this layer down, no saved terrain here, each with **Fit** and **Show me**.
+- **Updates.** The setting `mapSave` had no effect on the Rust host. A page with a map on the screen now sends `POST /api/map/watch`; the service asks the server for `save-all` (no flush) at most once in 30 s for all viewers together (`mapSave` 60 to 300 makes it longer). Nobody looks = no save.
+  Host: `map_refresh {flush: false}`.
+- **I am** (header, kept in this browser per world): the list of the humans online; the only one is preselected. `OperatorPick.me()` (`public/work/operator_pick.js`) is the one function behind My position (Tags), My chunk (Pits), = my position (Structures), my position and Come to me (commands),
+  Show me (maps) and the inventory panes. Several online and none chosen: the button asks and remembers. Offline or in another dimension: said, nobody else is taken. The host's `go` without a target refuses with the names when several players are online (it took the first).
+- **Commands:** one line per bot, followed until the command has ended: not started and why, running, done, or failed with the reason in words (`REASON_TEXT` in `cmd.js`).
+- **Tests:** `scripts/work/browser_test.sh` (`tests/browser/console_map.js`: hub, world console, service and page are real, the Rust host is a fake; headless Chromium of the Playwright image, no network; `TREE=<older checkout>` runs it against other code, `OUT=DIR` writes screenshots). `npm test` skips it where there is
+  no Chromium. Also `tests/test_work_operator_pick_pure.js`, `tests/test_work_remote_where_pure.js`.

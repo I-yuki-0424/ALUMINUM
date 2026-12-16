@@ -61,7 +61,7 @@ function InvPane(o) {
     }
     function buildWho() {
         const k = kindSel.value; who.replaceChildren();
-        if (k === 'operator') who.append(h('select', { class: 'sel', onchange: () => pane.load() }, [h('option', { value: '', text: 'choose player' }), ...(o.players() || []).filter((p) => !p.bot).map((p) => h('option', { value: p.name, text: p.name }))]));
+        if (k === 'operator') { who.append(h('select', { class: 'sel', onchange: () => pane.load() }, [h('option', { value: '', text: 'choose player' }), ...(o.players() || []).filter((p) => !p.bot).map((p) => h('option', { value: p.name, text: p.name }))])); const me = OperatorPick.myName(), sel = $('select', who); if (me && [...sel.options].some((x) => x.value === me)) sel.value = me; }         // "I am" in the header
         else if (k === 'bot') who.append(h('select', { class: 'sel', onchange: () => pane.load() }, [h('option', { value: '', text: 'choose bot' }), ...o.S().bots.filter((b) => b.state === 'online').map((b) => h('option', { value: b.name, text: b.name }))]));
         else who.append(cx, cy, cz, h('button', { class: 'btn small', onclick: () => pane.load() }, 'Load'), near);
     }
@@ -74,7 +74,7 @@ function InvPane(o) {
     pane.restore = () => {
         const k = o.keep && Keep.get(o.keep); if (!k || !k.target || !['operator', 'bot', 'container'].includes(k.kind)) return false;
         if (k.kind === 'container' && Number.isInteger(k.target.x) && Number.isInteger(k.target.y) && Number.isInteger(k.target.z)) { pane.setTarget('container', k.target); return true; }
-        if (k.kind !== 'container' && typeof k.target.name === 'string') { pane.setTarget(k.kind, k.target.name); return true; }
+        if (k.kind !== 'container' && typeof k.target.name === 'string') { pane.setTarget(k.kind, (k.kind === 'operator' && OperatorPick.myName()) || k.target.name); return true; }          // (the person's own inventory follows "I am", not whoever was shown last)
         return false;
     };
     pane.syncOptions = () => {                      // players and bots come and go: rebuild the list only when it changed (an open dropdown must stay open)
@@ -126,6 +126,7 @@ function InvPane(o) {
     });
     near.addEventListener('change', () => { if (near.value) { const [x, y, z] = near.value.split(',').map(Number); cx.value = x; cy.value = y; cz.value = z; pane.load(); } });
     kindSel.addEventListener('change', () => { buildWho(); tgt = null; data = null; render(); status.textContent = ''; pane.load(); });
+    OperatorPick.onChange(() => { const me = OperatorPick.myName(); if (me && kindSel.value === 'operator' && pane.el.isConnected) pane.setTarget('operator', me); });
     buildWho();
     pane.el = h('div', { class: 'invpane' }, h('div', { class: 'row' }, kindSel, who), status, grid, info);
     PANES.set(id, pane);

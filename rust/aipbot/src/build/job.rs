@@ -705,6 +705,8 @@ pub struct BuildJob {
     /// stock index holds it: a build never asks for an item outside the blueprint, the chests and the chosen temporary block (unit-099).
     pub seal_item: String,
     pub untemps: RefSet,
+    /// temporary blocks far from every bot are offered as well (the strokes of a sweep are over)
+    pub far_temps: bool,
     pub sector: OrdMap<String, usize>,
     pub temp_item: Option<String>,
     /// walk, dig, place, trip, idle, claim, peer (ms)
@@ -890,6 +892,7 @@ impl BuildJob {
             available: None,
             seal_item: String::new(),
             untemps: RefSet::default(),
+            far_temps: false,
             sector: OrdMap::new(),
             tour: tour::Tours::default(),
             temp_item: None,

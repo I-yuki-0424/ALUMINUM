@@ -1110,6 +1110,13 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 bench(dx, mv, &dx.cancel).await;
                 dx.pz_end(w);
                 dx.crew.job().floods.delete(&name);
+            } else if idle % 5 == 1
+                && !wrapping
+                && stage == Stage::Cleanup
+                && dx.crew.job().far_temps
+                && super::temps::fell(dx, mv, &dx.cancel).await > 0
+            {
+                // (BUILD_SWEEP) the columns the bots came up to the lanes on
             } else if idle % 5 == 1 && !wrapping {
                 let w = dx.pz_begin("wait: step aside");
                 let c = crew_now(dx);

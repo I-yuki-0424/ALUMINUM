@@ -1,5 +1,5 @@
 //! The operator command `go` (docs/proposed/bot-rust/unit-console-commands.md): to a cell (x, y, z, optionally in another dimension)
-//! or to a player (the one named, else the first player on the server who is not a bot). It replaces come / move_to / journey /
+//! or to a player (the one named, else the only player on the server who is not a bot; with several it refuses and names them). It replaces come / move_to / journey /
 //! expert_walk on the console. In this dimension it walks as the operator's move_to ([`super::brain::walk_to`]: legs past
 //! TRAVEL_FAR, then climb.js `climbTo`); into another one it goes as journey (a tagged gate that leads there). A player is followed:
 //! after each walk the player's position is read again, and when the player moved on the bot walks again ([`ROUNDS`] at most).
@@ -57,8 +57,8 @@ pub fn plan_to(at: [i32; 3], dim: Option<&str>, bot_dim: &str) -> Plan {
     }
 }
 
-/// The players to ask for a position, in order (operator.js `come`): the named one, else every player who is neither this bot nor
-/// another bot of the host.
+/// The player to ask for a position: the named one, else the only player who is neither this bot nor another bot of the host. Several
+/// and none named: refused (the first of the list was another person than the one who pressed the button).
 pub fn candidates(
     list: &str,
     want: Option<&str>,
@@ -74,10 +74,13 @@ pub fn candidates(
                 .into_iter()
                 .filter(|n| n != me && !bots.contains(n))
                 .collect();
-            if v.is_empty() {
-                Err("no player is online who is not a bot".into())
-            } else {
-                Ok(v)
+            match v.len() {
+                0 => Err("no player is online who is not a bot".into()),
+                1 => Ok(v),
+                _ => Err(format!(
+                    "several players are online ({}): say which one",
+                    v.join(", ")
+                )),
             }
         }
     }
@@ -435,7 +438,17 @@ mod tests {
                 }
             ))
         );
-        // no player: the first one on the server who is neither this bot nor another bot
+        // several players and none named: refused with their names, never the first of the list
+        let three = "There are 4 of a max of 20 players online: Ann_1, Bob_2, Bot_1, Cy_3";
+        assert_eq!(
+            candidates(three, None, "Bot_1", &bots()),
+            Err("several players are online (Ann_1, Bob_2, Cy_3): say which one".into())
+        );
+        assert_eq!(
+            candidates(three, Some("Cy_3"), "Bot_1", &bots()),
+            Ok(vec!["Cy_3".to_string()])
+        );
+        // no player named: the only one on the server who is neither this bot nor another bot
         assert_eq!(
             candidates(LIST, None, "Bot_1", &bots()),
             Ok(vec!["Seia_Y".to_string()])

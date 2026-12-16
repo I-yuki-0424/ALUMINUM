@@ -491,6 +491,7 @@ scripts/wg/oracle.sh	pending
 scripts/wg/region_compare.py	pending
 scripts/wg/spawn_oracle.sh	pending
 scripts/work/browser_check_t077.js	pending
+scripts/work/browser_test.sh	pending
 scripts/work/demo_show.py	pending
 scripts/work/desync_live.js	pending
 scripts/work/display_live.js	pending

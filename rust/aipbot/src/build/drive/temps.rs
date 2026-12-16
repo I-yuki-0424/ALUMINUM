@@ -873,6 +873,114 @@ pub async fn sweep(
     n
 }
 
+/// The temporary columns of four blocks and more (top, foot), the least failed and nearest to `me` first.
+fn columns(dx: &Dx, me: Cell) -> Vec<(Cell, i32)> {
+    let job = dx.crew.job();
+    let l = &job.f.ledger;
+    let mut v: Vec<(f64, i32, Cell, i32)> = l
+        .map
+        .values()
+        .filter(|e| !l.has((e.c.0, e.c.1 + 1, e.c.2)) && sweepable(&job, e, &dx.name, true))
+        .filter_map(|e| {
+            let (x, top, z) = e.c;
+            let mut foot = top;
+            while l.has((x, foot - 1, z)) {
+                foot -= 1;
+            }
+            let d = (x - me.0).pow(2) + (z - me.2).pow(2);
+            (top - foot >= 3).then_some((e.fails.iter().map(|f| f.1).sum(), d, e.c, foot))
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    v.into_iter().map(|c| (c.2, c.3)).collect()
+}
+
+/// (BUILD_SWEEP) One column a bot came up to a lane on: its top is under the lane's floor now, out of reach from the ground and no place to
+/// stand on. This bot goes up beside it on a column of its own, and takes both away from the top down. The blocks dug.
+pub async fn fell(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -> usize {
+    let name = dx.name.clone();
+    let t0 = dx.now();
+    let me = B::feet(&dx.io.bot());
+    let pick = {
+        let l = columns(dx, me);
+        let mut ds = dx.crew.ds();
+        let taken: Vec<Cell> = ds
+            .sweeping
+            .iter()
+            .filter(|(k, _)| **k != name)
+            .map(|(_, c)| *c)
+            .collect();
+        let p = l
+            .into_iter()
+            .find(|(c, _)| !taken.iter().any(|t| (t.0, t.2) == (c.0, c.2)));
+        if let Some((c, _)) = p {
+            ds.sweeping.set(name.clone(), c);
+        }
+        p
+    };
+    let Some((c, foot)) = pick else { return 0 };
+    let at = (c.1 - 2).max(foot);
+    let mut g = Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
+        y == at && (x - c.0).abs() + (z - c.2).abs() == 1
+    });
+    let r = mv
+        .goto(
+            [c.0, at, c.2],
+            GotoOpts {
+                goal: Some(&mut *g),
+                cancel: cancel.c.clone(),
+                tries: 2,
+                ..GotoOpts::default()
+            },
+        )
+        .await;
+    let mut n = 0;
+    if !r.ok {
+        let why = r.why.unwrap_or_default();
+        ledger_fail(dx, c, &format!("fell: no way beside it: {why}"));
+    }
+    let mut top = c.1;
+    while r.ok && !cancel.c.is_set() {
+        let y = B::feet(&dx.io.bot()).1;
+        while top >= foot && top >= y - 1 {
+            let k = (c.0, top, c.2);
+            if under_crew(dx, k) || !mv.dig([k.0, k.1, k.2], DigTool::Auto).await {
+                break;
+            }
+            let mut job = dx.crew.job();
+            job.drop_temp(k);
+            job.inc("untemp");
+            drop(job);
+            (top, n) = (top - 1, n + 1);
+        }
+        if top >= foot && top >= y - 1 {
+            ledger_fail(dx, (c.0, top, c.2), &format!("fell: {}", mv.dig_why));
+            break;
+        }
+        if top < foot {
+            break;
+        }
+        let to = (top - 2).max(foot);
+        let mut g = move |_: &mut GoalCx<'_>, _: i32, y: i32, _: i32| y <= to;
+        mv.unpillar(None, &mut g, &cancel.c, true).await;
+        if B::feet(&dx.io.bot()).1 >= y {
+            break;
+        }
+    }
+    let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
+    let own = mv.unpillar(None, &mut never, &cancel.c, true).await;
+    dx.crew.ds().sweeping.delete(&name);
+    dx.say(&format!(
+        "{name}: took the column at {},{} away: {n} of {} blocks, {own} of its own",
+        c.0,
+        c.2,
+        c.1 - foot + 1
+    ));
+    let t2 = dx.now();
+    time_add(&mut dx.crew.job(), "untemp", t2 - t0);
+    n
+}
+
 /// (TASK-092, A2) Has `c` a face open to the air (`air(x, y, z)`) on the side of the eye `e`.
 pub fn open_face(c: Cell, e: [f64; 3], air: &mut dyn FnMut(i32, i32, i32) -> bool) -> bool {
     let (x, y, z) = (f64::from(c.0), f64::from(c.1), f64::from(c.2));

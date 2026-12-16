@@ -91,7 +91,7 @@ function placePage() {
         return api('POST', '/api/jobs/layout', { ...s, name: name.value.trim() || undefined, bots: [...picked].filter((n) => S && S.bots.some((x) => x.name === n)), start });
     }, (r) => `job ${r.id} created${start ? ' and started' : ''}`);
     const el = h('div', { class: 'grid-12' },
-        h('div', { class: 'span-8' }, panel('Choose the place', [h('p', { class: 'muted small', text: 'Drag over the map (single blocks). Right-drag or Ctrl-drag pans; the wheel zooms. For a wall drag along the line it should follow; the green marks show start and end. The numbers on the right can be typed too.' }), host], { actions: [h('button', { class: 'btn small', onclick: () => mv && mv.fit() }, 'Fit'), ...mapTools(() => mv)] })),
+        h('div', { class: 'span-8' }, panel('Choose the place', [h('p', { class: 'muted small', text: 'Drag over the map (single blocks). Right-drag or Ctrl-drag pans; the wheel zooms. For a wall drag along the line it should follow; the green marks show start and end. The numbers on the right can be typed too.' }), host], { actions: [h('button', { class: 'btn small', onclick: () => mv && mv.home() }, 'Fit'), ...mapTools(() => mv)] })),
         h('div', { class: 'span-4' }, panel('Place blocks', [
             h('div', { class: 'row tight' }, kindBtns), explain,
             h('div', { class: 'grid-form' }, field('x from', f.x0), field('x to', f.x1), field('z from', f.z0), field('z to', f.z1), field('level y', f.y), field('height', f.height)),

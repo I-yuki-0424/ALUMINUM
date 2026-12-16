@@ -31,7 +31,7 @@
     }
     /** Fill `rgba` (Uint8ClampedArray, side*side*4) from a region payload { names, idx, h }: colour by block, shade by the height step to the north. */
     function paintRegion(names, idx, h, rgba, side) {
-        const cols = names.map(blockColor);
+        const cols = names.map((n) => (n ? blockColor(n) : [128, 128, 128]));                 // (a nameless block is grey: it used to make the whole region fail)
         for (let z = 0; z < side; z++) for (let x = 0; x < side; x++) {
             const i = z * side + x, k = idx[i], o = i * 4;
             if (!k) { rgba[o + 3] = 0; continue; }
