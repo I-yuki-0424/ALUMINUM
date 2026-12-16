@@ -13,7 +13,7 @@
 # failed is kept as "unpublished" and only published again; success is set only on a commit that main can still fast-forward to.
 # A gate that CANNOT run says so on the commit (status `error` with the reason): less than GATE_MIN_FREE_GB (60) GB free on / after the stale build caches were
 # deleted, another gate run or the simulated CI's lock holding for GATE_LOCK_MAX (10800) s, main not protected on GitHub, a second ERROR in a row.
-# State, reports: $GATE_ROOT (/mnt/data/forgeaip-play/ops/gate): state.json, last.json, cannot.json (the last reason it could not run), runs/<time>-<sha8>.{log,json},
+# State, reports: $GATE_ROOT (/mnt/data/forgeaip-play/ops/gate): state.json, last.json, cannot.json (the last reason it could not run), progress.json (the check that runs now), runs/<time>-<sha8>.{log,json},
 # repo/ (own clone), wt/ (the worktree), nm/<lock hash>/ (node_modules per package-lock.json), simci/ (the gate's own simulated-CI history), simci-repo/ (ci.sh's clone).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -154,6 +154,10 @@ sim_ci() {   # sim_ci SHA NM_DIR
   echo "$ROOT/simci/runs/$id.json"
 }
 
+# step N NAME: which of the 5 checks runs since when (progress.json, removed at the end); the Update page reads it from the summary
+step() { jq -n --arg s "$S" --argjson n "$1" --arg name "$2" --argjson t0 "$T0" --argjson t "$(date +%s)" '{sha: $s, step: $n, of: 5, name: $name, started: $t0, at: $t}' > "$ROOT/.progress.$$" && mv -f "$ROOT/.progress.$$" "$ROOT/progress.json"; summary; }
+summary() { "$HERE/scripts/ops/update-request.sh" --summary "$(dirname "$ROOT")" >/dev/null 2>&1 9>&-; return 0; }
+
 # ---- one run --------------------------------------------------------------------------------------------------------------------------------
 CHECKS='[]'; SIM=null
 check_done() { CHECKS=$(jq -c --arg n "$1" --arg r "$2" --argjson s "$3" --arg d "${4:-}" '. + [{name: $n, result: $r, sec: $s, detail: $d}]' <<< "$CHECKS"); }
@@ -203,7 +207,7 @@ check_protection() {
 # (e) the simulated CI on SEEDS seeds per test against the limits of S's own baseline.json (scripts/ci/judge.py of THIS release)
 check_sim() {   # check_sim NM_DIR
   local t rc rec j why loose
-  t=$(date +%s); say "(e) SEEDS=$SEEDS RERUN=1 REF=${S:0:8} scripts/sim/ci.sh"
+  t=$(date +%s); step 5 "simulated CI"; say "(e) SEEDS=$SEEDS RERUN=1 REF=${S:0:8} scripts/sim/ci.sh"
   rec=$(sim_ci "$S" "$1"); rc=$?
   [ "$rc" = 75 ] && { check_done sim-ci error $(( $(date +%s) - t )) "lock held"; cannot cilock "the simulated CI's lock was held for over $((LOCK_MAX / 60)) min"; finish ERROR "simulated CI lock held"; return 1; }
   [ "$rc" = 0 ] || { check_done sim-ci fail $(( $(date +%s) - t )) "no result"; finish FAIL "simulated CI gave no result (build failed?)"; return 1; }
@@ -234,14 +238,14 @@ checks_ad() {   # the worktree at S and the checks (a) to (d); sets NMD
   nmd=$(ensure_nm "$S") || { finish ERROR "npm ci failed"; return 1; }; NMD=$nmd
 
   # (a) npm test
-  t=$(date +%s); say "(a) npm test"
+  t=$(date +%s); step 1 "npm test"; say "(a) npm test"
   nice -n 10 timeout 45m docker run --rm --name "aip-gate-npmtest-$$" --network none -v "$WT":/w -v "$nmd/node_modules":/w/node_modules:ro -w /w "$NPM_IMG" npm test > "$ROOT/runs/$TAG.npmtest.log" 2>&1; rc=$?
   docker kill "aip-gate-npmtest-$$" >/dev/null 2>&1; tail -5 "$ROOT/runs/$TAG.npmtest.log"
   [ "$rc" = 0 ] || { check_done npm-test fail $(( $(date +%s) - t )) "exit $rc"; finish FAIL "npm test failed (exit $rc)"; return 1; }
   check_done npm-test ok $(( $(date +%s) - t ))
 
   # (b) npm audit
-  t=$(date +%s); say "(b) npm audit --omit=dev"
+  t=$(date +%s); step 2 "npm audit"; say "(b) npm audit --omit=dev"
   timeout 10m docker run --rm --name "aip-gate-audit-$$" -v "$nmd":/w:ro -w /w "$NPM_IMG" npm audit --omit=dev --audit-level=high --json > "$ROOT/runs/$TAG.audit.json" 2>/dev/null
   docker kill "aip-gate-audit-$$" >/dev/null 2>&1
   n=$(audit_count "$ROOT/runs/$TAG.audit.json") || { check_done npm-audit error $(( $(date +%s) - t )) "no report"; finish ERROR "npm audit gave no report"; return 1; }
@@ -250,14 +254,14 @@ checks_ad() {   # the worktree at S and the checks (a) to (d); sets NMD
   check_done npm-audit ok $(( $(date +%s) - t )) "$(jq -c '.metadata.vulnerabilities' "$ROOT/runs/$TAG.audit.json")"
 
   # (c) the bot host's checks
-  t=$(date +%s); say "(c) scripts/bot/test.sh"
+  t=$(date +%s); step 3 "bot host tests"; say "(c) scripts/bot/test.sh"
   (cd "$WT" && nice -n 10 timeout 3h scripts/bot/test.sh) > "$ROOT/runs/$TAG.bottest.log" 2>&1; rc=$?
   tail -8 "$ROOT/runs/$TAG.bottest.log"
   [ "$rc" = 0 ] || { check_done bot-test fail $(( $(date +%s) - t )) "exit $rc"; finish FAIL "scripts/bot/test.sh failed (exit $rc)"; return 1; }
   check_done bot-test ok $(( $(date +%s) - t ))
 
   # (d) the merge gate of the Rust server
-  t=$(date +%s); say "(d) NAME=gate scripts/pc/validate.sh fast 14"
+  t=$(date +%s); step 4 "Rust server checks"; say "(d) NAME=gate scripts/pc/validate.sh fast 14"
   (cd "$WT" && NAME=gate nice -n 10 timeout 5h scripts/pc/validate.sh fast 14) > "$ROOT/runs/$TAG.validate.log" 2>&1
   tail -12 "$ROOT/runs/$TAG.validate.log"
   out=$(grep -v '^[[:space:]]*$' "$ROOT/runs/$TAG.validate.log" | tail -1)
@@ -280,6 +284,7 @@ main() {
     exit 1
   fi
   date +%s > "$ROOT/lock.since"
+  [ "$DRY" = 1 ] || { rm -f "$ROOT/progress.json"; trap 'rm -f "$ROOT/progress.json"; summary' EXIT; }
   find "$ROOT/runs" -type f -mtime +90 -delete 2>/dev/null
   [ -d "$REPO/.git" ] || git clone -q --no-checkout "$URL" "$REPO" || die "clone failed"
   local fetched=1 d free
@@ -403,7 +408,7 @@ PY
   git init -q --bare "$tmp/hub.git"; git -C "$tmp/r" push -q "$tmp/hub.git" "$A:refs/heads/main" "$B:refs/heads/main-stage"
   gate() {   # gate ROOT [STUB ...]: one run of main() in a subshell
     ( ROOT=$tmp/$1; URL=$tmp/hub.git; DRY=0; TARGETS=$tmp/none; shift
-      gh_status() { echo "$2 ${1:0:8} $3" >> "$tmp/st"; }; gh_protection() { echo "{$u,$c,\"enforce_admins\":{\"enabled\":true},$n}"; }; free_gb() { echo 100; }
+      gh_status() { echo "$2 ${1:0:8} $3" >> "$tmp/st"; }; gh_protection() { echo "{$u,$c,\"enforce_admins\":{\"enabled\":true},$n}"; }; free_gb() { echo 100; }; summary() { cp "$ROOT/progress.json" "$ROOT/progress.seen" 2>/dev/null; }
       checks_ad() { mkdir -p "$WT/scripts/ci"; cp "$tmp/base-ok.json" "$WT/scripts/ci/baseline.json"; NMD=x; }; sim_ci() { echo "$tmp/run-ok.json"; }
       local e; for e in "$@"; do eval "$e"; done; main ) >> "$tmp/gate.log" 2>&1; }
   hub() { git -C "$tmp/hub.git" rev-parse "$1"; }
@@ -434,6 +439,7 @@ PY
   : > "$tmp/st"; gate g9
   t "PASS names the score, main = S"       '[ "$(tail -1 "$tmp/st")" = "success $b8 aip-gate: 1/2 pass, 1 known failure within limits" ] && [ "$(hub main)" = "$B" ]'
   t "last.json lists the known failures"   '[ "$(jq -r "[.verdict, (.sim.known | length), .sim.known[0].test, .description] | join(\" \")" "$tmp/g9/last.json")" = "PASS 1 weak 1/2 pass, 1 known failure within limits" ]'
+  t "the running check is named, then gone" '[ "$(jq -r "[.sha[0:8], .step, .of, .name] | join(\" \")" "$tmp/g9/progress.seen")" = "$b8 5 5 simulated CI" ] && [ ! -e "$tmp/g9/progress.json" ]'
   t "no baseline is recorded from main"    '! grep -q "\"baseline\"" "$tmp/g9/state.json"'
 }
 

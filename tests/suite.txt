@@ -134,3 +134,4 @@ tests/test_eval_report_pure.js
 tests/test_t26_reach_pure.js
 tests/test_work_job_states_pure.js
 tests/test_flows_pure.js
+tests/test_work_update_pure.js

@@ -5,6 +5,7 @@
 //   GET  /metrics               the same figures as Prometheus text (forgeaip_world_*): for the VPS dashboard and anything else that wants to track the worlds
 //   *    /w/<world>/api/...     the same request for that world's console (its session and CSRF value are the hub's business, never the browser's)
 //   GET  /api/ci/*, /api/stuck/*  read from the shared folders (WORK_CI_DIR, WORK_STUCK_DIR), whichever world is selected: the history belongs to the test worlds, not to a console
+//   *    /api/update...         the Update page (hub/update.js): what runs and what waits, from the host's summary; its two requests go to the host as a file
 //   *    /api/...               (no /w/ prefix) the first world: old links and tools keep working
 // WHICH worlds: the registry directory (HUB_REGISTRY, docs/implemented/WORLDS-REGISTRY-v1.md): one small JSON file per world that exists, written by scripts/t26 when a world (and its console) starts, removed when it
 // stops (up to nine test worlds at once, plus the standing creative and survival ones); read again on every list, so a world that appears is usable at once. `worlds` (a fixed list) is for tests and for a hub without a registry.
@@ -16,6 +17,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { Problem } = require('../service');
+const { createUpdate } = require('./update');
 const { MAX_UPLOAD, hostAllowed, send, fail, readBody, Raw } = require('../web/http');
 
 const PUBLIC = path.join(__dirname, '..', '..', '..', 'public', 'work');
@@ -77,7 +79,7 @@ function fromEntry(o) {
     } catch (_) { return null; }
 }
 
-function createHub({ worlds = [], registryDir = null, access = null, publicHost = null, allowedHosts = [], stuckDir = null, ciDir = null, now = Date.now, timeoutMs = 30000 }) {
+function createHub({ worlds = [], registryDir = null, access = null, publicHost = null, allowedHosts = [], stuckDir = null, ciDir = null, requestsDir = null, opsDir = null, now = Date.now, timeoutMs = 30000 }) {
     const ups = new Map(), info = new Map(), fixed = new Set();
     const add = (w, meta, isFixed) => {
         const old = ups.get(w.id);
@@ -94,6 +96,7 @@ function createHub({ worlds = [], registryDir = null, access = null, publicHost 
     publicHost = publicHost ? String(publicHost).toLowerCase() : null;
     if (publicHost) allowedHosts = [...allowedHosts, publicHost];
     const local = [require('../web/routes/ci')(null, { ciDir, stuckDir }), require('../web/routes/stuck')(null, { stuckDir, ciDir })];
+    const update = createUpdate({ requestsDir, opsDir, pageDir: PUBLIC, now });
     let scanned = -1e9, probed = { at: 0, list: null };
 
     /** The registry directory, read again (at most every 2 s): worlds that appeared are added, those whose file went are dropped. Returns the world ids in display order. */
@@ -179,6 +182,7 @@ function createHub({ worlds = [], registryDir = null, access = null, publicHost 
             if (o) { let oh = null; try { oh = new URL(o).host; } catch (_) { /* bad */ } if (oh !== req.headers.host) return fail(res, 403, 'cross-origin request refused'); }
         }
         if (p === '/api/worlds' && m === 'GET') { const list = await listWorlds(); return send(res, 200, { default: list.length ? list[0].id : null, worlds: list }); }
+        if (p === '/api/update' || p.startsWith('/api/update/')) return send(res, 200, await update(req, m, p, jwtUser));
         if (LOCAL.test(p)) {
             if (m !== 'GET') return fail(res, 405, 'read only');
             for (const h of local) { const out = await h(req, url, m, p); if (out === undefined) continue; return out instanceof Raw ? send(res, out.status, out.body, out.type, out.extra) : send(res, 200, out); }

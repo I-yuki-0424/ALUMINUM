@@ -24,18 +24,20 @@ hubenv() {
   mkdir -p "$(dirname "$HUBENV")"; umask 077
   grep -E '^(WORK_PUBLIC_HOST|CF_ACCESS_TEAM|CF_ACCESS_AUD|WORK_ALLOWED_EMAILS)=' /mnt/data/forgeaip-play/.env > "$HUBENV" 2>/dev/null || { echo "no $HUBENV and no old settings to make it from: the hub starts without the public name" >&2; : > "$HUBENV"; }
 }
+# the Update page's two folders (docker would make them too, but readable for all)
+opsdirs() { mkdir -p /mnt/data/forgeaip-play/ops/requests /mnt/data/forgeaip-play/ops/public; chmod 700 /mnt/data/forgeaip-play/ops/requests; }
 reconnect() { for c in $(docker ps --format '{{.Names}}' | grep -E '^fabric121-console-test-[1-9]$' || true); do n=${c##*-}; tw_names "$n"; docker network connect "$TW_NET" fabric121-console 2>/dev/null || true; done; }
 case ${1:-status} in
-up) "$TW_REPO/scripts/t26/worlds.sh" standing; hubenv; NODE_IMG=$NODE_IMG "${C[@]}" up -d; reconnect; check;;
+up) "$TW_REPO/scripts/t26/worlds.sh" standing; hubenv; opsdirs; NODE_IMG=$NODE_IMG "${C[@]}" up -d; reconnect; check;;
 down) "${C[@]}" stop;;
 status) "${C[@]}" ps; check;;
 deploy)
   docker run --rm --network none -v "$TW_REPO":/w -w /w "$NODE_IMG" node tests/test_modules_load_pure.js
   # the standing worlds: the bot host (rust) is made current and restarted first, then the console (creative.sh / survival.sh restart-console)
   "$TW_REPO/scripts/t26/creative.sh" restart-console; "$TW_REPO/scripts/t26/survival.sh" restart-console
-  "$TW_REPO/scripts/t26/worlds.sh" standing; hubenv
+  "$TW_REPO/scripts/t26/worlds.sh" standing; hubenv; opsdirs
   NODE_IMG=$NODE_IMG "${C[@]}" up -d --force-recreate; reconnect; sleep 15; check;;
-hub) "$TW_REPO/scripts/t26/worlds.sh" standing; hubenv; NODE_IMG=$NODE_IMG "${C[@]}" up -d --force-recreate; reconnect; sleep 15; check;;
+hub) "$TW_REPO/scripts/t26/worlds.sh" standing; hubenv; opsdirs; NODE_IMG=$NODE_IMG "${C[@]}" up -d --force-recreate; reconnect; sleep 15; check;;
 test)
   N=${2:?world number 1..9}; tw_names "$N"; CN=fabric121-console-test-$N
   [ "$(docker inspect -f '{{.State.Health.Status}}' "$TW_SERVER" 2>/dev/null)" = healthy ] || { echo "test world $N is not up: scripts/t26/up.sh $N" >&2; exit 1; }
