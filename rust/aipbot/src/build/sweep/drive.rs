@@ -41,6 +41,8 @@ const WAY_TRIES: u32 = 20;
 const WAY_MS: f64 = 240000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
+/// How the runner's reason for a cell begins that holds another block.
+const WRONG: &str = "wrong block";
 /// Cells behind the body of a run that a click still reaches.
 const BEHIND: i32 = 6;
 /// A stroke whose items did not come is left alone this long: another one first (ms).
@@ -1314,6 +1316,9 @@ impl Sweep {
                         r.stop = Stop::Cancelled;
                     }
                 }
+                if matches!(&r.stop, Stop::Missing(w) if w == "a second run") && hopeless(&r.left) {
+                    r.stop = Stop::Done;
+                }
                 let (way, all) = (board.way(i) as f64 / 20.0, (dx.now() - t1) / 1000.0);
                 if let (Stop::NoWay(w), true) = (&r.stop, r.at == from) {
                     // as often the moment's or the runner's fault as the stroke's: later, perhaps by another bot
@@ -1360,7 +1365,7 @@ impl Sweep {
                     ));
                 }
                 if !r.left.is_empty() {
-                    let cells = r.left.iter().filter(|c| c.1 != "wrong block");
+                    let cells = r.left.iter().filter(|c| !c.1.starts_with(WRONG));
                     let cells = cells.map(|c| c.0).collect();
                     lk(&self.st).left.insert(i, cells);
                 }
@@ -2187,6 +2192,12 @@ fn part(s: &Stroke, slots: f64, size: &dyn Fn(&str) -> f64) -> Stroke {
     }
     o
 }
+/// Can a second run bring none of the cells the first one left? They want a block beside them that is no cell of the stroke (one that waits for
+/// another cell of it has that one in the list, with another reason), or hold a wrong block: the same run of 30 s again, with the same end.
+fn hopeless(left: &[([i32; 3], String)]) -> bool {
+    left.iter()
+        .all(|c| c.1.starts_with("no block beside it") || c.1.starts_with(WRONG))
+}
 /// `s` with the clicks of the cells `left` only: one period as long as the stroke.
 fn only(s: &Stroke, left: &HashSet<[i32; 3]>) -> Stroke {
     let n = (s.to - s.from).abs() + 1;
@@ -2335,6 +2346,10 @@ state sticky_piston facing=up\nstate observer facing=south\nclick 0 1 0 0 0 0 1 
         let mut c = s.clone();
         c.from = 5;
         assert_eq!(part(&c, 20.0, &|_| 64.0).to, 0);
+        let c = |w: &str| ([0, 0, 0], w.to_string());
+        let none = [c("no block beside it (air)"), c("wrong block (chest)")];
+        assert!(hopeless(&none));
+        assert!(!hopeless(&[none[0].clone(), c("a body in the cell (air)")]));
         // a second run asks for the items of the cells the first one left, not for the whole stroke again
         let all: Vec<[i32; 3]> = cells_of(s).map(|c| c.0).collect();
         let two: HashSet<[i32; 3]> = [all[7], all[900]].into();
