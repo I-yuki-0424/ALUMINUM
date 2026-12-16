@@ -9,6 +9,8 @@ for (const f of files) { const d = JSON.parse(fs.readFileSync(path.join(dir, f),
 const k = trials.filter((t) => t.ok).length, n = trials.length, rate = n ? k / n : 0, need = REQUIRED[test] ?? 1;
 const scale = !n ? 'no rate' : rate >= 1 ? 'success' : rate >= 0.9 ? 'WIP' : 'failure';
 console.log(`${test}: ${k}/${n} trials on ${worlds.length} worlds = ${(100 * rate).toFixed(0)} % -> ${scale}; required ${(100 * need).toFixed(0)} %: ${n && rate >= need && worlds.length >= 3 ? 'PASSED' : 'NOT PASSED'}${worlds.length < 3 ? ' (fewer than 3 worlds: not evidence)' : ''}`);
+// 0 = PASSED, 5 = not passed and a world is no measurement, 1 = not passed
+process.exitCode = n && rate >= need && worlds.length >= 3 ? 0 : invalid.length ? 5 : 1;
 for (const d of invalid) console.log(`  INVALID world ${d.world} ${d.seed}: ${d.invalid_why} (not counted)`);
 for (const w of worlds.sort((a, b) => a.world - b.world)) console.log(`  world ${w.world} ${w.seed}: ${w.passed}/${w.of}`);
 for (const t of trials.filter((x) => x.detail && x.detail.fixturesKept && x.detail.fixturesKept.length)) console.log(`  fixtures kept w${t.world} ${t.bot}: ${JSON.stringify(t.detail.fixturesKept)}`);

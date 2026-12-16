@@ -62,9 +62,10 @@ BOTS=12 GAME_MIN=30 CAP=25 scripts/sim/msbench.sh                               
 BOTS=12 GAME_MIN=30 REGION=138,0,138,233,56,233 scripts/sim/msbench.sh             # a 96 x 57 x 96 box of it
 ```
 
-It prints one line: `MSBENCH bots=.. placed=.. right_server=.. valid=yes|no rate=.. steady=.. startup_s=.. temps_per_block=.. trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. speed=.. state=..`
+It prints two lines: `MSBENCH bots=.. placed=.. right_server=.. valid=yes|no rate=.. steady=.. startup_s=.. temps_per_block=.. trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. speed=.. state=..`
 (`rate` = cells the server confirms per bot-minute over the whole run, `steady` = after the first placement; `placed` is the builder's own count. A run that something unrelated disturbed
-prints `valid=no rate=none why=..` and exits 5: CLAUDE.md "Measurement validity"). It runs through `scripts/sim/ci.sh`, so it is **VPS-bound** (see PORTABLE.md,
+prints `valid=no rate=none why=..` and exits 5: CLAUDE.md "Measurement validity"). The last line is the verdict, `RESULT validity=.. progress=.. correct=..`,
+and the exit code agrees with it: 0 = complete and correct, 3 = a valid measurement of a build that is not (a timed speed run ends so), 5 = invalid. It runs through `scripts/sim/ci.sh`, so it is **VPS-bound** (see PORTABLE.md,
 "Files that follow this guide, and those that do not"). It also needs a main storage blueprint. Method and baselines are in `docs/proposed/sim-real/unit-msbench.md`.
 The blueprint-free builder regression test is the `build_ci` line of `scripts/ci/plan.txt` (`tests/fixtures/CI-build.litematic`, 1,908 cells). Whether `scripts/dev.sh sim build_ci` runs it is unverified.
 

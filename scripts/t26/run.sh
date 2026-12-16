@@ -23,8 +23,9 @@ if [ "$RT" = rust ]; then
   EXTRA+=(-e BOT_RUNTIME=rust -e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot)
 else EXTRA+=(-e BOT_RUNTIME=js); fi
 # the server's death messages since the start (docker logs: RCON does not give them), for scripts/t26/validity.js: what killed a bot decides whether the run counts
+# the script's exit code is the harness's (`wait $!` last; the trap's `|| true`: under set -e a failed kill of an ended `docker logs` replaced it with 1)
 DL=$(mktemp -d "$TW_HOME/out/.deaths-XXXXXX"); chmod 755 "$DL"; docker logs -f --since 1s "$TW_SERVER" > "$DL/log" 2>/dev/null & DLP=$!
-trap 'kill $DLP 2>/dev/null; rm -rf "$DL"' EXIT; trap 'docker kill "live-$TW_TAG-$TW_N-$$" >/dev/null 2>&1; exit 143' INT TERM
+trap 'kill $DLP 2>/dev/null || true; rm -rf "$DL"' EXIT; trap 'docker kill "live-$TW_TAG-$TW_N-$$" >/dev/null 2>&1; exit 143' INT TERM
 EXTRA+=(-e "DEATH_LOG=/out/${DL##*/}/log")
 docker run --rm --name "live-$TW_TAG-$TW_N-$$" --network "$TW_NET" --memory "${MEM:-3g}" -v "${REPO:-$SELF}":/app:ro -v "$SELF/node_modules":/app/node_modules:ro -v "$TW_HOME/out":/out -v "$TW_REPLAYS":/replays "${ASSETS[@]}" -w /app \
   "${TW_ENV[@]}" "${GIT_ENV[@]}" "${EXTRA[@]}" \

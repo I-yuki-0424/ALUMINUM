@@ -239,6 +239,7 @@ async function replaySettled(S, svc, names, rec, has = serverHas) {
 function notValid(e) {
     console.log(`[validity] INVALID ${e.message} bot=- at=0.0`);
     try { if (REPORTER) REPORTER.write({ valid: false, invalid_why: e.message }); } catch (x) { console.error(x.message); }
+    if (REPORTER && REPORTER.onInvalid) REPORTER.onInvalid(e.message);          // (build_t: its RESULT line is the run's last)
     process.exit(2);
 }
 
