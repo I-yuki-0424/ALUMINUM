@@ -188,7 +188,7 @@ A plain client `ProbeUser` (mineflayer in its own container on the world's netwo
 The goal is 300 game minutes. The README and PLAN figure of 270 (3.7x) at 12 bots is not reproduced by `c195a931` (199) or main (201); the best crew output measured here is 383 per minute with 48 bots, which does not run in real time. In order of what the numbers point to:
 1. **The 26 % loss between `unit-scale.md`'s C arm (5,955) and `c195a931` (4,379)** at 12 bots, in `1527fcef..c195a931` (not bisected). Finding it is worth more than any tuning of this task.
 2. **The gain that went missing** (section 2.1): placement on the way gives +29 % on its own branch and +4 % on main, and comes back only with PRs 108 and 109 both out. Whether that is an interaction or the luck of one trajectory is open; a second site or seed would settle it.
-3. **Natural terrain:** nothing is placed in 30 minutes because the site clearing eats the run (sections 4.1 and 5.5). The main-storage blueprint was benched on a flat world only.
+3. **Natural terrain:** nothing is placed in 30 minutes because the site clearing eats the run (sections 4.1 and 5.5; fixed since, `unit-101-natural.md`). The main-storage blueprint was benched on a flat world only.
 4. **Empty supply trips:** 82-89 % of all trips from 24 bots up (the parallel supply loses and stays off).
 5. **Above 12 bots the host is slower than real time** (0.63 at 48 on the PC); the worker rounds are off by default (`unit-099-workers.md`: not deterministic across worker counts, no wall gain).
 

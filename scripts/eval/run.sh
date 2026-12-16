@@ -196,21 +196,16 @@ def msbench_env(c, seed, tag):
     e = {k: v for k, v in os.environ.items() if k not in MS_ENV}
     e.update({'EARLY': '0', 'CKPT': '0'})          # every run goes its full game minutes; the runner resumes by runs, not by checkpoints
     e.update(c['args'])
-    e['BENCH_ENV'] = f'{e.get("BENCH_ENV", "")} MS_OWN_SRC=1'.strip()          # no other tree under a run (msbench.sh)
+    e['BENCH_ENV'] = ' '.join(f'{e.get("BENCH_ENV", "")} {c["seed_env"].get(seed, "")} MS_OWN_SRC=1'.split())          # no other tree under a run (msbench.sh)
     e['MS_TAG'] = tag
     e['MS_SEED' if c['kind'] == 'world' else 'MS_START_SEED'] = seed
     return e
 
 
 def natural_world(seed):
-    """msbench.sh reads level.dat and meta.json of a natural world; a seed seen for the first time gets them (the simulated server generates the terrain and its spawn)."""
-    d = f'{data}/sim/worlds/{seed}'
-    if os.path.isfile(f'{d}/level.dat') and os.path.isfile(f'{d}/meta.json'):
-        return
-    if subprocess.run([sys.executable, '-I', f'{here}/scripts/sim/mkworld.py', d, seed]).returncode != 0:
+    """msbench.sh reads level.dat and meta.json of a natural world; a seed seen for the first time gets them."""
+    if subprocess.run([sys.executable, '-I', f'{here}/scripts/sim/natural-world.py', seed], env={**os.environ, 'AIP_DATA': data}, stdout=sys.stderr).returncode != 0:
         die(f'no world for seed {seed}')
-    with open(f'{d}/meta.json', 'w', encoding='utf-8') as f:
-        json.dump({'seed': int(seed), 'spawn': ['auto'], 'r': 16, 'version': '1.21.1', 'made': 'eval'}, f)
 
 
 def det_of(d):
@@ -356,7 +351,7 @@ except (OSError, ValueError):
     old = {}
 for c in plan:
     o = old.get(c['name'])
-    if o and records(c['name']) and any(o[k] != c[k] for k in ('tool', 'args', 'kind')):
+    if o and records(c['name']) and (any(o[k] != c[k] for k in ('tool', 'args', 'kind')) or (o.get('seed_env') or {}) != c['seed_env']):
         die(f'{c["name"]} is not the condition its runs in {ev} were made with: take another --label')
 with open(f'{ev}/plan.json', 'w', encoding='utf-8') as f:
     json.dump(plan, f, indent=1)

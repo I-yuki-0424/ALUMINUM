@@ -94,8 +94,9 @@ planner puts a power source behind what it feeds, so the torch cannot come earli
   takes 61 s and is charged 0.6 s. There the simulated crew starts earlier than a real one, at CI-build by about a minute.
 - The check drives the crew, not the host service: the save to and restore from state.json in `construct.rs` are not tested (the given kit and `msbench.sh` are: section "Region A1").
 - A board of over 80,000 cells has had no dry build.
-- Clearing a natural site before the strokes is not tested (the test site is empty).
-- After a restart no new pit is dug: blocks left by the crew are taken away as temporary blocks, other terrain is parked.
+- Natural ground: five seeds with a small blueprint, one run each, on the Rust server only (`../sim-real/unit-101-natural.md`); the main storage was never built on natural ground. A site with much to dig is cleared in parts,
+  and strokes whose ground is clear run while the next part is dug.
+- After a restart only the parts of such a site that nothing was built on are dug (not tested); elsewhere blocks left by the crew are taken away as temporary blocks, other terrain is parked.
 
 ## The whole main storage with supply (2026-12-16)
 

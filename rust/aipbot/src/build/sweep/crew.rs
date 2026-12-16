@@ -642,6 +642,10 @@ impl Board {
     pub fn is_taken(&self, i: usize) -> bool {
         self.taken[i].load(SeqCst)
     }
+    /// Was stroke `i` begun (its next position is not its first)?
+    pub fn begun(&self, i: usize) -> bool {
+        self.lock().from[i] != self.plan.strokes[i].from
+    }
     /// Is stroke `i` finished (or given up)? No lock.
     pub fn is_done(&self, i: usize) -> bool {
         self.done[i].load(SeqCst)

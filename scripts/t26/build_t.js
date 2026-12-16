@@ -346,7 +346,10 @@ async function main() {
             const progress = async () => { const b = await B({ reset: true, sinceMs: 60000 }), s0 = b.status, gNow = G0 + Date.now() - t0;
                 const s = { ...s0, stats: addNum(RES && RES.stats, s0.stats), time: addNum(RES && RES.time, s0.time) }, placed = Number(s.stats.placed || 0);
                 if (!first && placed > 0) first = { gameMs: gNow, placed };
-                if (!moved || placed !== moved.placed) moved = { gameMs: gNow, placed, real: placed > 0 };          // (a resumed build has had its first placement: its stall clock runs from the resume)
+                // (a site cleared in parts, build/job/ground.rs: units the pit digs while nothing is placed are progress too)
+                const dug = b.pit ? b.pit.round * 1e6 + b.pit.done : 0;
+                if (moved && dug !== moved.dug && placed === moved.placed) { moved.gameMs = gNow; moved.dug = dug; }
+                if (!moved || placed !== moved.placed) moved = { gameMs: gNow, placed, dug, real: placed > 0 };          // (a resumed build has had its first placement: its stall clock runs from the resume)
                 // the blocks still to place: `right` is the last survey's count (the job surveys at its start), so what was placed since that survey comes off it
                 if (!seen || s.right !== seen.right) seen = { right: s.right, placed };
                 const rate = first && gNow > first.gameMs ? (placed - first.placed) / ((gNow - first.gameMs) / 60000) : 0, todo = Math.max(0, s.total - s.right - (placed - seen.placed));
