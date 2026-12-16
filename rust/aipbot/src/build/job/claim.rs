@@ -1412,6 +1412,8 @@ impl BuildJob {
                     }
                     let may_build_up = self.wrapping
                         || self.endgame
+                        // (a sweep's columns stand under the lanes they led to: from the ground their tops are out of reach)
+                        || (self.far_temps && self.stage == Stage::Cleanup)
                         || self
                             .f
                             .ledger
