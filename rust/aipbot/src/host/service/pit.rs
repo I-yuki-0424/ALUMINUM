@@ -151,6 +151,44 @@ pub fn fetch_script(detail: &Json) -> Option<Json> {
     .ok()
 }
 
+/// Unit mineb-last: the pit's `missing_item` script. A fill or seal short of blocks (`tried` holds cobblestone) before any unit of the job
+/// was dug (`fresh`) that no container gives
+/// quarries them: low-value blocks dug from the natural terrain near the bot, outside the box (its ring of two, the work area) (the script's `quarry` step,
+/// a remedy of the job's router, never inside the atomic fill). T26 mine_b real-mnb-r6: a first-layer lake needs ~300 blocks before
+/// anything is dug, and nothing gave them.
+pub fn pit_fetch_script(detail: &Json) -> Option<Json> {
+    let sc = fetch_script(detail)?;
+    let fill = detail.get("fresh").bool() == Some(true)
+        && detail
+            .get("tried")
+            .items()
+            .iter()
+            .any(|v| v.str() == Some("cobblestone"));
+    if !fill {
+        return Some(sc);
+    }
+    // the quarry first: the terrain beside the bot is nearer than any container (r6: every take walked to the chests and failed)
+    let mut steps: Vec<Json> = vec![j::o(vec![
+        (
+            "quarry",
+            j::o(vec![("count", j::i(128)), ("radius", j::i(24))]),
+        ),
+        ("optional", j::b(true)),
+    ])];
+    for n in ["cobblestone", "dirt"] {
+        steps.push(j::o(vec![
+            ("if", j::o(vec![("has", j::s(n))])),
+            ("then", j::a(vec![j::o(vec![("return", j::s("ok"))])])),
+        ]));
+    }
+    steps.extend(sc.get("steps").items().iter().cloned());
+    crate::work::bot::script::validate(&j::o(vec![
+        ("name", j::s("fetch-item")),
+        ("steps", j::a(steps)),
+    ]))
+    .ok()
+}
+
 /// The unit's stop (env.js `unitCancel`: the operator's cancel, the wrap-up's `__stopUnit`, an attack while `defend` is on, drowning),
 /// evaluated at every physics tick, as the JS getter is read at the runner's checks. Not sticky: a cause that passes lets the next
 /// command run (the JS getter reads false again).
@@ -763,6 +801,7 @@ impl Service {
         let mut sv = vec![
             ("box", bx.to_json()),
             ("depot", depot.clone().unwrap_or(Json::Null)),
+            ("keepMin", spec.keep_min.map_or(Json::Null, j::i)),
             ("lanes", j::i(lanes)),
             ("method", j::s(&method)),
             ("road", j::b(road)),
@@ -778,11 +817,8 @@ impl Service {
             ));
         }
         // _pitPolicy(depot)
-        let mut pol = Vec::new();
-        if let Some(d) = &depot {
-            pol.push(("depot", d.clone()));
-            pol.push(("storeMin", d.get("minValue").clone()));
-        }
+        let pol = pit_policy_pairs(depot.as_ref(), spec.keep_min);
+        let mut pol = pol;
         pol.push((
             "discardWorn",
             j::b(g.settings.get("discardWorn").bool() != Some(false)),
@@ -1128,7 +1164,8 @@ impl Service {
                         ),
                         (
                             "missing_item".into(),
-                            Box::new(|r: &Json| fetch_script(r.get("detail"))) as worker::Handler,
+                            Box::new(|r: &Json| pit_fetch_script(r.get("detail")))
+                                as worker::Handler,
                         ),
                     ]
                 } else {
@@ -2548,7 +2585,7 @@ impl crate::build::drive::run::PitWork for HostPitWork {
                     ),
                     (
                         "missing_item".into(),
-                        Box::new(|r: &Json| fetch_script(r.get("detail"))) as worker::Handler,
+                        Box::new(|r: &Json| pit_fetch_script(r.get("detail"))) as worker::Handler,
                     ),
                 ]
             } else {
@@ -2672,9 +2709,64 @@ fn construct_pit_note(ev: &str, d: &Json) -> Option<String> {
     }
 }
 
+/// The pit's policy keys from its depot and its rank: `keepMin` (0..100, the owner's "which mined items to keep") wins over the depot's `minValue`; it applies
+/// with or without a carried depot (the tagged containers take what the rank lets through, the rest is thrown away; never anything worth `neverToss`, 60).
+pub(super) fn pit_policy_pairs(
+    depot: Option<&Json>,
+    keep_min: Option<i64>,
+) -> Vec<(&'static str, Json)> {
+    let mut pol = Vec::new();
+    let depot = depot.filter(|d| matches!(d, Json::Obj(_)));
+    if let Some(d) = depot {
+        pol.push(("depot", d.clone()));
+    }
+    match (keep_min, depot) {
+        (Some(k), _) => pol.push(("storeMin", j::i(k))),
+        (None, Some(d)) => pol.push(("storeMin", d.get("minValue").clone())),
+        _ => {}
+    }
+    pol
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pit with no carried container and rank 40: the policy carries `storeMin` 40 and no depot; the rank wins over a depot's own `minValue`.
+    #[test]
+    fn pit_keep_rank_reaches_the_policy_without_a_depot() {
+        let pol = j::o(pit_policy_pairs(None, Some(40)));
+        assert_eq!(pol.get("storeMin").num(), Some(40.0));
+        assert!(pol.get("depot").absent());
+        let d = j::o(vec![("kind", j::s("shulker")), ("minValue", j::i(10))]);
+        assert_eq!(
+            j::o(pit_policy_pairs(Some(&d), Some(70)))
+                .get("storeMin")
+                .num(),
+            Some(70.0)
+        );
+        assert_eq!(
+            j::o(pit_policy_pairs(Some(&d), None)).get("storeMin").num(),
+            Some(10.0)
+        );
+        assert!(pit_policy_pairs(None, None).is_empty());
+    }
+
+    /// The unload decision under that policy: stone is thrown away, coal and ores are stored in a tagged container, nothing worth 60+ is thrown away.
+    #[test]
+    fn pit_keep_rank_decides_toss_or_deposit() {
+        let p = crate::work::bot::upkeep::policy_of(&j::o(pit_policy_pairs(None, Some(40))));
+        assert_eq!(p.store_min, 40.0);
+        assert!(p.value_of("stone") < p.store_min);
+        assert!(p.value_of("coal") >= p.store_min);
+        assert!(p.value_of("raw_iron") >= p.never_toss);
+        assert!(p.value_of("diamond") >= p.never_toss);
+        // the janitor's rule: thrown away = below the rank and below neverToss
+        let tossed = |n: &str| {
+            p.store_min > 0.0 && p.value_of(n) < p.store_min && p.value_of(n) < p.never_toss
+        };
+        assert!(tossed("stone") && !tossed("coal") && !tossed("raw_iron") && !tossed("diamond"));
+    }
 
     /// The built-in scripts (scripts/bot/pit_scripts.js's file) are what the Rust validator makes of them, every one of BUILT_IN.
     #[test]
@@ -2716,5 +2808,24 @@ mod tests {
         assert_eq!(st[2].get("take").get("item").str(), Some("dirt"));
         assert_eq!(st[4].get("return").str(), Some("fail"));
         assert!(fetch_script(&Json::parse("{}").unwrap_or(Json::Null)).is_none());
+    }
+
+    /// Unit mineb-last: a fill shortage (cobblestone tried) quarries before it fails; another shortage is fetch_script's.
+    #[test]
+    fn mineb_last_fill_shortage_quarries() {
+        let d = Json::parse(
+            r#"{"why":"no block to seal water with","fresh":true,"tried":["cobblestone","dirt"]}"#,
+        )
+        .unwrap_or(Json::Null);
+        let sc = pit_fetch_script(&d).unwrap_or(Json::Null);
+        let st = sc.get("steps").items();
+        assert_eq!(st.len(), 8);
+        assert_eq!(st[0].get("quarry").get("count").int(), Some(128));
+        assert_eq!(st[7].get("return").str(), Some("fail"));
+        let d = Json::parse(r#"{"item":"torch"}"#).unwrap_or(Json::Null);
+        assert_eq!(pit_fetch_script(&d), fetch_script(&d));
+        // once a unit was dug the stock comes from the dig: no quarry
+        let d = Json::parse(r#"{"tried":["cobblestone","dirt"]}"#).unwrap_or(Json::Null);
+        assert_eq!(pit_fetch_script(&d), fetch_script(&d));
     }
 }

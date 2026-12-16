@@ -208,6 +208,10 @@ pub async fn work(
                 c.tk.kind == Kind::Contents || job.fails.get(&c.tk.k).copied().unwrap_or(0.0) > 0.0
             })
     };
+    if super::onway::on() {
+        let armed: Vec<Task> = tasks.iter().map(|c| c.tk.clone()).collect();
+        super::onway::arm(&name, &armed);
+    }
     let r = mv
         .goto(
             [station.0, station.1, station.2],
@@ -219,6 +223,7 @@ pub async fn work(
             },
         )
         .await;
+    super::onway::disarm(&name);
     let t1 = dx.now();
     // where walking goes (TASK-092): level, climbing (ending more than a block higher) or coming down
     let dy = B::pos(&dx.io.bot())[1] - y0;
@@ -666,13 +671,12 @@ pub async fn work(
         if tk.kind == Kind::Fix {
             mv.hold_nothing().await;
             if let Way::Fix(c) = &way {
-                mv.click(tk.cell(), c.face, c.hit, ClickOpts::default())
-                    .await;
+                let o = fix_opts(tk.fix.as_ref());
+                mv.click(tk.cell(), c.face, c.hit, o).await;
                 let clicks = tk.fix.as_ref().map_or(f64::NAN, |f| f.clicks);
                 let mut k = 1.0;
                 while k < clicks {
-                    mv.click(tk.cell(), c.face, c.hit, ClickOpts::default())
-                        .await;
+                    mv.click(tk.cell(), c.face, c.hit, o).await;
                     k += 1.0;
                 }
             }
@@ -702,13 +706,13 @@ pub async fn work(
             continue;
         }
         if tk.kind == Kind::Pour {
-            let ok = pour(dx, mv, tk).await;
-            let r = if ok {
-                let bot = dx.io.bot();
-                let job = dx.crew.job();
-                holds(&job, &bot, tk)
-            } else {
-                (false, Some("no ray into the cell".into()))
+            let r = match pour(dx, mv, tk).await {
+                Ok(()) => {
+                    let bot = dx.io.bot();
+                    let job = dx.crew.job();
+                    holds(&job, &bot, tk)
+                }
+                Err(why) => (false, Some(why.into())),
             };
             results.push(res(tk, r));
             continue;
@@ -984,9 +988,10 @@ pub async fn work(
                 };
                 if let Some((face, hit)) = c {
                     mv.hold_nothing().await;
+                    let o = fix_opts(Some(&fx));
                     let mut k = 0.0;
                     while k < fx.clicks {
-                        mv.click(tk.cell(), face, hit, ClickOpts::default()).await;
+                        mv.click(tk.cell(), face, hit, o).await;
                         k += 1.0;
                     }
                 }
@@ -1077,6 +1082,20 @@ pub async fn work(
         }
         let goals = dx.crew.job().closed_goals(&r.tk);
         for g in goals {
+            // rule 1: a sorter's filter waits for its lower hopper (done before, or set earlier in this batch); its task comes later
+            let set: Vec<String> = results
+                .iter()
+                .filter(|d| d.ok && d.tk.kind == Kind::Contents)
+                .map(|d| d.tk.k.clone())
+                .collect();
+            if !dx
+                .crew
+                .job()
+                .contents_first_open(g, &|k| set.iter().any(|s| s == k))
+                .is_empty()
+            {
+                continue;
+            }
             let ct = dx.crew.job().contents_task(g);
             let c = set_contents(dx, mv, &ct).await;
             if c.ok {
@@ -1244,12 +1263,27 @@ pub async fn set_contents(dx: &Dx, mv: &mut Mover<DriveHooks>, tk: &Task) -> Don
     }
 }
 
+/// The click options of a fix: a fence gate is opened looking along its facing (`look_h`), else the bot looks at the hit point.
+fn fix_opts(fx: Option<&crate::build::task::Fix>) -> ClickOpts {
+    ClickOpts {
+        aim: fx
+            .and_then(|f| f.look_h.clone().flatten())
+            .and_then(|h| place::aim_along(&h)),
+        ..ClickOpts::default()
+    }
+}
+
 /// `pour(job, bot, mv, L)`: the bucket's ray through cell L onto a full neighbour's face.
-pub async fn pour(dx: &Dx, mv: &mut Mover<DriveHooks>, l: &Task) -> bool {
+pub async fn pour(dx: &Dx, mv: &mut Mover<DriveHooks>, l: &Task) -> Result<(), &'static str> {
+    const NO_RAY: &str = "no ray into the cell";
     let item = dx.crew.job().recipe(l).and_then(|r| r.item);
-    let Some(item) = item else { return false };
+    let Some(item) = item else { return Err(NO_RAY) };
+    // (TASK-099) only empty buckets carried: one is filled at a water source on the way
+    if item == "water_bucket" && !super::refill::water(dx, mv, (l.x, l.y, l.z)).await {
+        return Err("no water bucket and no water source to fill one at");
+    }
     if !mv.hold(&item).await {
-        return false;
+        return Err(NO_RAY);
     }
     let target = {
         let bot = dx.io.bot();
@@ -1284,13 +1318,15 @@ pub async fn pour(dx: &Dx, mv: &mut Mover<DriveHooks>, l: &Task) -> bool {
         }
         out
     };
-    let Some(hit) = target else { return false };
+    let Some(hit) = target else {
+        return Err(NO_RAY);
+    };
     mv.look_at_point(hit).await;
     dx.io.bot().activate_item();
     dx.sleep(80.0, "other: drive sleep").await;
     dx.io.bot().deactivate_item();
     dx.sleep(400.0, "other: drive sleep").await;
-    true
+    Ok(())
 }
 
 /// `noteClear(job, name, bot, tk, h)`: a clear task digs a block of the build's own kind.

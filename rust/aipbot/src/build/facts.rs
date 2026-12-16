@@ -51,6 +51,8 @@ pub struct JobFacts {
     pub anchor_at: Option<Cell>,
     /// the target's scaffolding columns (drive/column.rs, TASK-090; set once by the job): raised from their foot, so never a temporary block in them
     pub scaffold_cols: Vec<crate::build::drive::column::Column>,
+    /// (BUILD_SWEEP) what the sweep builder keeps from the crew's other work while its strokes are not finished; None: nothing
+    pub hold: Option<Arc<crate::build::sweep::drive::Hold>>,
 }
 
 impl JobFacts {
@@ -74,6 +76,7 @@ impl JobFacts {
             sites: self.sites.clone(),
             anchor_at: self.anchor_at,
             scaffold_cols: self.scaffold_cols.clone(),
+            hold: self.hold.clone(),
         }
     }
     pub fn new(t: Arc<Target>, ledger: TempLedger) -> JobFacts {
@@ -89,6 +92,7 @@ impl JobFacts {
             sites: Vec::new(),
             anchor_at: None,
             scaffold_cols: Vec::new(),
+            hold: None,
         }
     }
 }
@@ -215,17 +219,39 @@ pub fn touches_shape(
     y: i32,
     z: i32,
 ) -> Option<&'static str> {
-    if name_at(x, y - 1, z).as_deref() == Some("redstone_wire") {
+    touches_shape_by(
+        &mut |a, b, c| name_at(a, b, c).map_or(0, |n| shape_flags(&n)),
+        x,
+        y,
+        z,
+    )
+}
+
+/// What `touches_shape` asks of a cell's name: `SHAPE_WIRE` (a redstone wire), `SHAPE_CONNECTS` (a pane, bars, wall or fence); 0 for any
+/// other block and for no block.
+pub const SHAPE_WIRE: u8 = 1;
+pub const SHAPE_CONNECTS: u8 = 2;
+pub fn shape_flags(n: &str) -> u8 {
+    (if n == "redstone_wire" { SHAPE_WIRE } else { 0 })
+        | (if connects(n) { SHAPE_CONNECTS } else { 0 })
+}
+
+/// `touches_shape` over the cells' `shape_flags` (no name is copied: the rules ask it per searched cell).
+pub fn touches_shape_by(
+    flags: &mut dyn FnMut(i32, i32, i32) -> u8,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> Option<&'static str> {
+    if flags(x, y - 1, z) & SHAPE_WIRE != 0 {
         return Some("wire");
     }
     for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-        let n = name_at(x + dx, y, z + dz).unwrap_or_default();
-        if connects(&n) {
+        let n = flags(x + dx, y, z + dz);
+        if n & SHAPE_CONNECTS != 0 {
             return Some("pane");
         }
-        if n == "redstone_wire"
-            || name_at(x + dx, y - 1, z + dz).as_deref() == Some("redstone_wire")
-        {
+        if n & SHAPE_WIRE != 0 || flags(x + dx, y - 1, z + dz) & SHAPE_WIRE != 0 {
             return Some("wire");
         }
     }
@@ -235,6 +261,11 @@ pub fn touches_shape(
 /// `ownBlockItem(job, x, y, z)`: the item of a plain full block the blueprint has in the cell (no state of its own, standing on the cell
 /// below at most), else None.
 pub fn own_block_item(t: &Target, x: i32, y: i32, z: i32) -> Option<String> {
+    own_block_item_ref(t, x, y, z).map(str::to_string)
+}
+
+/// `own_block_item` without a copy of the item's name (the rules and the stance search ask it per searched cell).
+pub fn own_block_item_ref(t: &Target, x: i32, y: i32, z: i32) -> Option<&str> {
     if !t.inside(x, y, z) {
         return None;
     }
@@ -244,11 +275,12 @@ pub fn own_block_item(t: &Target, x: i32, y: i32, z: i32) -> Option<String> {
     }
     let w = t.state_of(i);
     let n = S::bare(&w.name);
-    if !full(n) || !S::decided_props(&w.name, &w.props).is_empty() {
+    // (`decided_props(..).is_empty()` without collecting the decided properties)
+    if !full(n) || w.props.iter().any(|(k, _)| S::decided(&w.name, k)) {
         return None;
     }
     let r = t.recipe_at(i)?;
-    let item = r.item.clone()?;
+    let item = r.item.as_deref()?;
     r.deps.iter().all(|d| *d == [0, -1, 0]).then_some(item)
 }
 
@@ -325,10 +357,6 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         m
     }
 
-    fn name_at(&mut self, x: i32, y: i32, z: i32) -> Option<String> {
-        let s = self.world.state(x, y, z)?;
-        Some(self.reg.state_name(s).to_string())
-    }
     fn fluid_at(&mut self, x: i32, y: i32, z: i32) -> bool {
         let Some(s) = self.world.state(x, y, z) else {
             return false;
@@ -376,6 +404,16 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
             .iter()
             .any(|c| c.x == x && c.z == z && (c.y0..=c.y1).contains(&y))
         {
+            return false;
+        }
+        // (a crew's own loose block in a lane or a stroke's cell is in the way there)
+        if self.job.hold.as_ref().is_some_and(|h| {
+            h.no_dig((x, y, z))
+                && !self
+                    .world
+                    .state(x, y, z)
+                    .is_some_and(|s| h.loose_temp((x, y, z), self.reg.state_name(s)))
+        }) {
             return false;
         }
         // a plan's temporary block (the line executor's, how "plan") stays until its own U step
@@ -456,13 +494,19 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
     }
     /// `buildBlock`: the blueprint's plain block in the cell when the bot carries it.
     pub fn build_block(&self, x: i32, y: i32, z: i32) -> Option<String> {
+        if self.job.hold.as_ref().is_some_and(|h| h.keeps((x, y, z))) {
+            return None;
+        }
         let it = own_block_item(&self.job.t, x, y, z)?;
         self.bot.items.iter().any(|(n, _)| *n == it).then_some(it)
     }
     /// `doomed`: a block another bot is about to dig (near its stance), or a temporary block due to go that is not this bot's.
     pub fn doomed(&self, c: Cell) -> bool {
         let t0 = self.job.tasks.get(&c);
-        if t0.is_some_and(|k| k == "untemp")
+        // (while the strokes run the blocks other bots climbed on stand at every lane's end: no way leads past them, and none is dug under a bot)
+        let strokes = self.job.hold.as_ref().is_some_and(|h| h.on());
+        if !strokes
+            && t0.is_some_and(|k| k == "untemp")
             && !self.bot.mine.contains(&c)
             && self.job.ledger.get(c).map(|e| &*e.by) != Some(self.bot.name)
         {
@@ -507,6 +551,11 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
             .any(|d| d.x + d.fx == x && d.y + d.fy == y && d.z + d.fz == z)
             || self
                 .job
+                .hold
+                .as_ref()
+                .is_some_and(|h| h.keeps_from(self.bot.name, (x, y, z)))
+            || self
+                .job
                 .sites
                 .iter()
                 .any(|c| (c.0 - x).abs() <= 1 && (c.2 - z).abs() <= 1 && y == c.1 + 1)
@@ -537,18 +586,25 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
     }
     /// `tempCost(x, y, z, view)`: never beside a pane or a wire that stands; the shape cost beside one the blueprint still wants.
     pub fn temp_cost(&mut self, x: i32, y: i32, z: i32) -> f64 {
-        if touches_shape(&mut |a, b, c| self.name_at(a, b, c), x, y, z).is_some() {
+        let reg = self.reg;
+        let world = &mut self.world;
+        let mut seen = |a: i32, b: i32, c: i32| {
+            world
+                .state(a, b, c)
+                .map_or(0, |s| shape_flags(reg.state_name(s)))
+        };
+        if touches_shape_by(&mut seen, x, y, z).is_some() {
             return f64::INFINITY;
         }
-        let t = self.job.t.clone();
+        let t = &self.job.t;
         let mut planned = |a: i32, b: i32, c: i32| {
             if t.inside(a, b, c) {
-                Some(S::bare(&t.state_of(t.idx(a, b, c)).name).to_string())
+                shape_flags(S::bare(&t.state_of(t.idx(a, b, c)).name))
             } else {
-                None
+                0
             }
         };
-        if touches_shape(&mut planned, x, y, z).is_some() {
+        if touches_shape_by(&mut planned, x, y, z).is_some() {
             SHAPE_COST
         } else {
             0.0
@@ -586,7 +642,8 @@ impl<W: World, P: Rules> Rules for CrewRules<'_, W, P> {
             rule::OCCUPIED => b(self.occupied(x, y, z)),
             rule::OTHERS_MOVE => b(self.others_move(c)),
             rule::COLUMN_BUSY => b(self.column_busy(x, z)),
-            rule::BUILD_BLOCK => b(self.build_block(x, y, z).is_some()),
+            rule::BUILD_BLOCK => b(own_block_item_ref(&self.job.t, x, y, z)
+                .is_some_and(|it| self.bot.items.iter().any(|(n, _)| *n == it))),
             rule::TEMP_COST => self.temp_cost(x, y, z),
             rule::NO_PILLAR => b(self.no_pillar(c)),
             rule::NO_TEMP => b(self.no_temp(x, y, z)),

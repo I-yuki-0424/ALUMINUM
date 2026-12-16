@@ -17,7 +17,23 @@ pub struct Slot {
     pub count: f64,
 }
 
-/// `fromBlockEntity(be)` as (stacks without components, how many had components).
+/// A stack's `components` (1.21) or `tag` (1.20 and older) that makes it no different from a fresh stack of its item: only a zero damage
+/// or repair cost (`{Damage: 0}`, `{"minecraft:damage": 0}`). Litematica saves every unused tool that way: the 2x Speed SSI filter's four shears
+/// (bp-survey `contents_wrong`). A fresh stack from the supply is such a stack, so it is a goal like a plain one.
+pub fn plain_extra(e: &Nbt) -> bool {
+    match e {
+        Nbt::Compound(m) => m.iter().all(|(k, v)| {
+            matches!(
+                k.as_str(),
+                "Damage" | "RepairCost" | "minecraft:damage" | "minecraft:repair_cost"
+            ) && simple_number(v) == 0.0
+        }),
+        _ => simple_is_empty(e),
+    }
+}
+
+/// `fromBlockEntity(be)` as (stacks without components, how many had components). A stack whose components are only a zero damage counts
+/// as plain (`plain_extra`); renamed stacks, filled boxes and the rest are skipped (no named or filled stock in the supply).
 pub fn from_block_entity(be: &Nbt) -> (Vec<Slot>, usize) {
     let items = match be.get("Items") {
         Some(l @ Nbt::List(..)) => list(l),
@@ -42,7 +58,7 @@ pub fn from_block_entity(be: &Nbt) -> (Vec<Slot>, usize) {
             continue;
         }
         let extra = it.get("components").or_else(|| it.get("tag"));
-        if extra.is_some_and(|e| !simple_is_empty(e)) {
+        if extra.is_some_and(|e| !plain_extra(e)) {
             skipped += 1;
             continue;
         }
@@ -184,4 +200,70 @@ pub fn blueprint_containers(bp: &Blueprint, origin: [i32; 3]) -> Vec<Container> 
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stack(slot: i8, id: &str, extra: Option<(&str, Nbt)>) -> Nbt {
+        let mut m = vec![
+            ("Slot".to_string(), Nbt::Byte(slot)),
+            ("id".to_string(), Nbt::String(id.to_string())),
+            ("Count".to_string(), Nbt::Byte(1)),
+        ];
+        if let Some((k, v)) = extra {
+            m.push((k.to_string(), v));
+        }
+        Nbt::Compound(m)
+    }
+
+    fn c(kv: &[(&str, Nbt)]) -> Nbt {
+        Nbt::Compound(kv.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+    }
+
+    /// bp-survey contents_wrong: the 2x Speed SSI filter's lower hopper (redstone, four shears saved as `tag: {Damage: 0}`) and its upper one
+    /// (redstone, renamed structure voids). Unused tools are goals; renamed and damaged stacks are skipped and counted.
+    #[test]
+    fn contents_zero_damage_is_plain() {
+        let named = c(&[("display", c(&[("Name", Nbt::String("\"Dummy\"".into()))]))]);
+        let be = c(&[(
+            "Items",
+            Nbt::List(
+                10,
+                vec![
+                    stack(0, "minecraft:redstone", None),
+                    stack(
+                        1,
+                        "minecraft:shears",
+                        Some(("tag", c(&[("Damage", Nbt::Int(0))]))),
+                    ),
+                    stack(
+                        2,
+                        "minecraft:shears",
+                        Some(("components", c(&[("minecraft:damage", Nbt::Int(0))]))),
+                    ),
+                    stack(
+                        3,
+                        "minecraft:shears",
+                        Some(("tag", c(&[("Damage", Nbt::Int(7))]))),
+                    ),
+                    stack(4, "minecraft:structure_void", Some(("tag", named))),
+                    stack(5, "minecraft:stone", Some(("tag", c(&[])))),
+                ],
+            ),
+        )]);
+        let (keep, skipped) = from_block_entity(&be);
+        let got: Vec<(f64, &str)> = keep.iter().map(|s| (s.slot, s.item.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![
+                (0.0, "redstone"),
+                (1.0, "shears"),
+                (2.0, "shears"),
+                (5.0, "stone")
+            ]
+        );
+        assert_eq!(skipped, 2);
+    }
 }

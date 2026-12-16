@@ -178,6 +178,16 @@ Ported since (unit a3b, unit-a3b.md): the structure library (`listStructures`, `
 host's `build_from`; the crew is `spec.bots`), and `deleteJob` / `repairJob` of a build job (host methods `delete_job`, `repair_job`; pit and
 construct jobs still answer `not_ported` there).
 
+Console port scaffold (task TASK:20261213-098): these methods are in the closed protocol and answer `not_ported` (501) until their task lands; `aipbot serve --world <absolute dir>` names the world folder the map methods read (absent: they answer 503 "no world folder is mounted"). JS side: `remote_where.js`, `remote_inventory.js`, `remote_reads.js` (stubs installed after `remote_litematica`).
+
+| Host methods | Host module (`host/service/`) | JS members (RemoteWorkService) | Lands in task |
+|---|---|---|---|
+| `players` | `players.rs` | `players` (remote_where.js) | where: ported (unit-console-where.md) |
+| `surface`, `map_index`, `map_region`, `map_refresh` | `world_view.rs` | `surface`, `mapIndex`, `mapRegion`, `mapRefresh` (remote_where.js) | where: ported (unit-console-where.md) |
+| `inventory`, `move_stack`, `move_all_stacks`, `ender_storage`, `kit_bot` | `inventory.rs` | same names in camelCase (remote_inventory.js) | inventory |
+| `nearby_entities`, `containers_near`, `survey`, `dimensions_list`, `check_range`, `bots_in_range`, `leave_pit`, `tick_query` | `reads.rs` | same names in camelCase, and `rcon` (remote_reads.js) | reads |
+| `catalog` | `catalog.rs` | `catalog()`, `runCommand` (remote.js, unchanged) | commands |
+
 ## 7. Harness
 
 > **Superseded 2026-12-03 (the switch, docs/implemented/BOT-RUST-v1.md section 9):** BOT_RUNTIME defaults to rust on Fabric 1.21.1 (src/work/service/runtime.js);

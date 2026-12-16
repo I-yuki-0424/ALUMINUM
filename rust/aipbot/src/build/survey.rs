@@ -166,6 +166,7 @@ fn rail_steps(t: &Target, have: &Have, over: &mut HashMap<usize, Over>) {
 /// `survey(target, bot, {lit})`: `lit` holds the portals (indexes into `Target::portals`) an ignite task was already made for; the caller
 /// keeps it across surveys as JS does with its Set. Err where JS throws (a piston whose facing is no direction, a recipe error).
 pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Result<Survey, String> {
+    let _p = aipcore::prof::span(aipcore::prof::SURVEY);
     let b = (t.bx, t.size);
     let mut tasks = Vec::new();
     let (mut unknown, mut right, mut dynamic) = (0usize, 0usize, 0usize);
@@ -251,6 +252,18 @@ pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Resu
         let Some(cells) = P::other_phase(t, p)? else {
             continue;
         };
+        // TASK-20261214-098 (unit bp-machines): an extended sticky piston of the blueprint that the world holds retracted, with nothing
+        // built in front of it yet, has never run: the block it would have pulled goes into its blueprint cell, two in front, not into
+        // the head's cell (a block put there is pushed on when the machine first runs, and the move fires the observers around it; the
+        // survey's SelectiveShulker pushed an observer and fired a piston that moved a column up one cell)
+        if p.extended
+            && p.sticky
+            && cells[0].state.is_some()
+            && hv(&have, cells[0].x, cells[0].y, cells[0].z)
+                .is_none_or(|w| S::is_air(S::bare(&w.name)))
+        {
+            continue;
+        }
         let pos: Vec<[i32; 3]> = cells.iter().map(|c| [c.x, c.y, c.z]).collect();
         // a cell in motion leaves the piston's cells alone this survey
         if cells
@@ -390,6 +403,10 @@ pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Resu
         let empty = S::is_air(&h.name) || replaceable(&h.name);
         match r.op {
             super::rules::Op::Pour | super::rules::Op::Ignite => {
+                // (TASK-099) flowing water where a source belongs is poured into (the bucket's ray passes it; the source replaces it), not
+                // cleared: clearing a fluid next to the poured sources never ended (the cell flows again)
+                let empty = empty
+                    || (r.op == super::rules::Op::Pour && S::is_fluid(&h.name) && h.name == wn);
                 let kind = if !empty {
                     Kind::Clear
                 } else if r.op == super::rules::Op::Pour {
@@ -658,5 +675,11 @@ mod tests {
         // negative control: a stone not there at all is placed
         let sv5 = run(vec![((0, 64, 0), ext("false"))]);
         assert!(placed_at(&sv5, "0,65,0"));
+        // an extended sticky piston held retracted with nothing built in front (it has never run): the stone goes into its own cell,
+        // two in front, not into the head's (TASK-20261214-098)
+        let sv6 = run(vec![((2, 64, 0), ext("false"))]);
+        assert_eq!(sv6.phased, 0);
+        assert!(placed_at(&sv6, "2,66,0"));
+        assert!(!placed_at(&sv6, "2,65,0"));
     }
 }

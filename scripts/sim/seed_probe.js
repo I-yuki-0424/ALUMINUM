@@ -12,9 +12,9 @@ const T = require(`${ROOT}/scripts/t26/lib`);
 const KINDS = ['zombie', 'skeleton', 'creeper', 'spider'], open = T.open, command = T.command;
 const strip = (s) => String(s).replace(/§./g, '').trim();
 
-T.command = async (svc, name, cmd, args, limitMin) => {
-    const r = await command(svc, name, cmd, args, limitMin);
-    console.log(`[probe] done ${name} ${cmd} ${JSON.stringify(args)} ok=${r.result && r.result.ok} reason=${r.result && r.result.reason} sec=${r.sec} ticks=${r.ticks} timeout=${r.timeout}`);
+T.command = async (svc, name, cmd, args, limitMin, ...rest) => {
+    const r = await command(svc, name, cmd, args, limitMin, ...rest);   // rest: the early-stop options ({ deaths, stall })
+    console.log(`[probe] done ${name} ${cmd} ${JSON.stringify(args)} ok=${r.result && r.result.ok} reason=${r.result && r.result.reason} sec=${r.sec} ticks=${r.ticks} timeout=${r.timeout}${r.early ? ` early=${r.early}` : ''}`);
     return r;
 };
 const onSurface = T.onSurface;

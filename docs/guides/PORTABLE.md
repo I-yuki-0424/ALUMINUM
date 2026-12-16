@@ -5,7 +5,7 @@ This guide shows how to go from a clean clone to a passing simulated test with n
 ## Three commands
 
 ```bash
-git clone https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git && cd forge1201-MODED-AIPlayer
+git clone https://github.com/I-yuki-0424/ALUMINUM.git && cd ALUMINUM
 scripts/dev.sh build          # builds the image on first use (about 420 MB), `npm ci`, then aipbot + tools/sim in release mode
 scripts/dev.sh sim move_a     # one test of scripts/ci/plan.txt on the Rust server, all inside the container
 ```
@@ -70,7 +70,7 @@ On the path of the four commands everything follows `AIP_DATA` (scripts/env.sh) 
 `scripts/t26/lib.js` (`T26_OUT`). Not touched, and still VPS-bound:
 
 - `scripts/sim/ci.sh`, `sweep.sh`, `sweep_line.sh`, `seed_run.sh`, `regions.sh`: one docker container per test, the cached pristine worlds, the PC shard of sweeps.
-- `scripts/pc/rust.sh`, `gate.sh`, `validate.sh`: builds and the merge gate on the VPS or the owner's PC (`RUST_ON`), fixtures in `$AIP_DATA` (corpus, wg oracle, dt).
+- `scripts/pc/rust.sh`, `gate.sh`, `validate.sh`: builds and the merge gate on the VPS or the owner's PC, whichever has more free capacity (`RUST_ON=auto|pc|vps`, scripts/pc/host.sh), fixtures in `$AIP_DATA` (corpus, wg oracle, dt).
 - `scripts/t26/*` (up, run, suite, console, creative, survival): real Fabric test worlds in docker compose on the rootless docker of the VPS.
 - `scripts/ops/gate.sh`, `deploy.sh`, the consoles and the hub (`scripts/t26/console.sh`): the standing servers, Cloudflare Access, the tailnet, systemd timers.
 - `scripts/dt/*`, `scripts/wg/*`: the differential test and the generation oracle need a real server in docker (tools/dt-mod, tools/wg-oracle-mod).

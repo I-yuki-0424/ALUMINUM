@@ -14,7 +14,7 @@ const net = require('net');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { Sites } = require('../bot/sites');
-const { need, BOT_NAME, DEFAULT_KIT, Problem } = require('./common');
+const { need, BOT_NAME, DEFAULT_KIT, Problem, notPorted } = require('./common');
 
 const PROTOCOL = 1;
 /** Cells per job_detail call that classifies temporary blocks (each [x, y, z] up to ~24 bytes of JSON: under the host's 4 KiB argument cap). */
@@ -23,7 +23,6 @@ const CLASSIFY_CELLS = 150;
 /** A Vec3 when the module is there (the harness reads .x/.y/.z and calls .floored(), .offset(), .distanceTo()). */
 function vec(x, y, z) { try { const { Vec3 } = require('vec3'); return new Vec3(x, y, z); } catch (_) { return { x, y, z }; } }
 
-const notPorted = (what) => new Problem(`${what} is not ported to BOT_RUNTIME=rust yet (docs/proposed/bot-rust/service.md section 6)`, 501);
 
 /** The mirror of one bot (what mineflayer's bot object gave the callers that read it synchronously). */
 class RemoteBot extends EventEmitter {
@@ -380,14 +379,14 @@ class RemoteWorkService extends EventEmitter {
     // ---- the pit job (jobs.js createPit, startJob, pauseJob; workers.js: through the host, rust/aipbot/src/host/service/pit.rs) ---------
 
     /**
-     * jobs.js `createPit(spec)`: { name?, box: {x0, z0, x1, z1, top, bottom}, depot?, bots?, start?, force?, lanes?, method?, road?, plants?, dim? } (`range` is
+     * jobs.js `createPit(spec)`: { name?, box: {x0, z0, x1, z1, top, bottom}, depot?, keepMin? (0..100), bots?, start?, force?, lanes?, method?, road?, plants?, dim? } (`range` is
      * not ported: name the bots). Async (the JS one is sync): resolves with the job view, which is also in `jobs` and is pushed again on every change.
      */
     async createPit(spec) {
         need(spec && typeof spec === 'object', 'spec missing');
         need(spec.range === undefined, 'range is not ported to BOT_RUNTIME=rust: name the bots');
         const a = {};
-        for (const k of ['name', 'box', 'depot', 'bots', 'start', 'force', 'lanes', 'method', 'road', 'plants', 'dim']) if (spec[k] !== undefined && spec[k] !== null) a[k] = spec[k];
+        for (const k of ['name', 'box', 'depot', 'keepMin', 'bots', 'start', 'force', 'lanes', 'method', 'road', 'plants', 'dim']) if (spec[k] !== undefined && spec[k] !== null) a[k] = spec[k];
         const view = await this._call('create_pit', a);
         this.jobs.set(view.id, view);
         return view;
@@ -438,7 +437,8 @@ class RemoteWorkService extends EventEmitter {
     /** `wrapJob(id)`: the build's wrap-up (only the temporary blocks are work from now on). */
     wrapJob(id) { return this._call('wrap_job', { id: String(id) }); }
     botDetail(name) { return this._call('bot_detail', { name }); }
-    catalog() { return require('../operator/catalog').catalog(); }
+    /** The console's command list, served by the host (rust/aipbot/src/host/service/catalog.rs; unit-console-commands). */
+    catalog() { return this._call('catalog', {}); }
 
     /** As WorkService.runCommand: {started, refused, via?}; the started commands are in the mirror (rec.cmd running) when it resolves. */
     async runCommand({ bots, command, args = {} }) {
@@ -584,11 +584,11 @@ function siteWire(s) { const o = {}; for (const k of SITE_KEYS) if (s[k] !== und
 const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep', 'dumpAll', 'storeMin', 'discardWorn', 'food', 'foodItem', 'depot', 'tempReserve', 'value', 'stack'];
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
-for (const m of ['_envFor', '_command', '_actView',
-    'leavePit', 'kitBot',
-    'botsInRange', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
-    'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities',
-    'checkRange', 'dimensionsList', 'rcon']) {
+for (const m of [
+    '_envFor',
+    '_command',
+    '_actView',
+]) {
     Object.defineProperty(RemoteWorkService.prototype, m, { value() { throw notPorted(m); }, writable: true, configurable: true });
 }
 
@@ -602,6 +602,11 @@ for (const m of ['_envFor', '_command', '_actView',
 // The Litematica page (placements, preview, the build from a placement; material reads and supply over RCON): remote_litematica.js (unit a3a),
 // installed after the list above, so its members replace the 501 ones.
 require('./remote_litematica').install(RemoteWorkService);
+
+// The console port (docs/proposed/bot-rust/service.md section 6): maps and players, inventories, reads. Stubs (501) until each task lands.
+require('./remote_where').install(RemoteWorkService);
+require('./remote_inventory').install(RemoteWorkService);
+require('./remote_reads').install(RemoteWorkService);
 
 // The structure library (service/structures.js: .nbt files in <dataDir>/structures, names by STRUCT_NAME, no bot) runs on this side, and a build
 // from a stored structure (jobs.js createBuild: the structure read and edited here) ends in this proxy's _buildFrom: the blueprint is written to the

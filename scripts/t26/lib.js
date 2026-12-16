@@ -5,12 +5,14 @@
 const fs = require('fs');
 const L = require('../real/lib');
 
+const V8 = require('./validity');
 const sleep = L.sleep;
 // the harness's game clock (scripts/t26/clock.js, docs/proposed/bot-rust/harness-clock.md): `clock.sleep(ms)` for the waits that mean game time (the world and the bots go on),
 // `sleep` (wall) for the ones that protect against a hung process or wait for real-time work (a login, chunks sent after a teleport)
 const clock = require('./clock').makeClock();
 const strip = (s) => String(s).replace(/\x1b\[[0-9;]*m/g, '').replace(/§./g, '');
 let CURRENT_DIFFICULTY = null;
+let WATCH = null, REPORTER = null, WALL_CAPPED = false;   // this run's validity watch (validity.js) and reporter; a trial cut by the wall guard before its game time
 let LAST_REPORT = null;                                    // the last reporter write of this run: the verdict its server replay is kept or deleted by (scripts/t26/replay.js)
 const PROFILE = process.env.TW_PROFILE || null;            // the test-world profile (docker/tw/<name>.json): the game version every result is stated with
 const WORLD = Number(process.env.T26_WORLD || 0), RUN = process.env.RUN || `r${Date.now().toString(36)}`, CONTROL = process.env.CONTROL || '';
@@ -26,6 +28,9 @@ async function kit(S, name, { blocks = 64, block = TEMP_BLOCK, best = false, foo
     if (food) await S.must(`give ${name} minecraft:cooked_beef ${food}`);
     await S.cmd(`effect clear ${name}`);
 }
+
+/** The same kit as [[item, count]] for the start check (validity.js): what `kit` gave must be in the pack. */
+const kitOf = ({ blocks = 64, block = TEMP_BLOCK, best = false, food = 32 } = {}) => V8.kitList([...toolItems(best), ...(blocks ? [`minecraft:${block} ${blocks}`] : []), ...(food ? [`minecraft:cooked_beef ${food}`] : [])]);
 
 /** How many of an item a player holds, read by the server (`clear <name> <item> 0` counts without taking). Item tags (#minecraft:logs) work too. */
 async function holds(S, name, item) {
@@ -85,39 +90,88 @@ function budget(bot, limitMin) {
     // and the harness's game clock bounds it too (on the simulator: the host's game time, as Date.now was there before)
     const w0 = clock.wall(), g0 = clock.now(), a0 = age();
     return {
-        over: () => { const a = age(); return clock.wall() - w0 >= limitMin * 60000 * WALL_X || clock.now() - g0 >= limitMin * 60000 || (a0 !== null && a !== null && a - a0 >= limitMin * 1200); },
+        over: () => {
+            const a = age(), wallOver = clock.wall() - w0 >= limitMin * 60000 * WALL_X || clock.now() - g0 >= limitMin * 60000, game = a0 !== null && a !== null ? a - a0 : null;
+            // cut by the wall with less than 95 % of its game time: the server was slower than the test allows for, no measurement (validity.js wall_cap)
+            if (wallOver && game !== null && game < limitMin * 1200 * 0.95) WALL_CAPPED = true;
+            return wallOver || (game !== null && game >= limitMin * 1200);
+        },
         ticks: () => { const a = age(); return a0 !== null && a !== null ? a - a0 : null; },
     };
 }
 
-/** Run a console command on one bot and wait for it (or `limitMin` game minutes, `budget`); returns {result, sec, ticks, timeout}. CONTROL=noop sends nothing (the negative control). */
-async function command(svc, name, cmd, args, limitMin) {
+/**
+ * Early stop (unit es-harness, docs/proposed/sim-real/unit-earlystop.md), on unless EARLY=0: a trial ends as soon as its verdict is decided instead of running to
+ * LIMIT_MIN. (a) A death that the test grades as a failure ends that trial at once (the caller passes its `countDeaths` object; mine_a and mine_b do not grade deaths).
+ * (b) A stall: the test's own progress measure unchanged for STALL_MIN game minutes ends it with state `stalled`, graded like a timeout (the server grades the world as
+ * it is). Game time only: `clock.now()` is the game clock on the simulator (the host's, follow mode) and on a real server; nothing here reads wall time. Every measure
+ * is read from what the harness already holds (the work service's mirror: job views, command state, bot positions) unless a test says otherwise.
+ */
+const EARLY = process.env.EARLY !== '0';
+/** STALL_MIN for a test: the env (0 = no stall rule) or the test's calibrated default (command tests 30, mine_b 45: the unit page's replay over recorded sweeps). */
+const stallMin = (dflt) => { const v = Number(process.env.STALL_MIN ?? dflt); return Number.isFinite(v) && v > 0 ? v : 0; };
+/**
+ * A stall watch over one trial: `min(key, v)` / `max(key, v)` count a new best of a number as progress, `same(key, v)` any change of a value, `moved(key, p)` a move of
+ * more than `tol` blocks away from where the last move ended. `stalled()` = EARLY and `limitMin` game minutes since the last progress.
+ */
+function stallWatch(limitMin, { tol = 1 } = {}) {
+    const best = new Map(); let last = clock.now();
+    const hit = () => { last = clock.now(); };
+    return {
+        min(k, v) { if (v === null || v === undefined || !Number.isFinite(v)) return; const b = best.get(k); if (b === undefined || v < b) { best.set(k, v); hit(); } },
+        max(k, v) { if (v === null || v === undefined || !Number.isFinite(v)) return; const b = best.get(k); if (b === undefined || v > b) { best.set(k, v); hit(); } },
+        same(k, v) { const s = JSON.stringify(v === undefined ? null : v); if (best.has(k) && best.get(k) === s) return; best.set(k, s); hit(); },
+        moved(k, p) {
+            if (!p || !Number.isFinite(p.x)) return; const a = best.get(k);
+            if (!a || Math.max(Math.abs(p.x - a.x), Math.abs(p.y - a.y), Math.abs(p.z - a.z)) > tol) { best.set(k, { x: p.x, y: p.y, z: p.z }); hit(); }
+        },
+        idleMin: () => (clock.now() - last) / 60000,
+        stalled: () => EARLY && limitMin > 0 && clock.now() - last >= limitMin * 60000,
+    };
+}
+
+/**
+ * Run a console command on one bot and wait for it (or `limitMin` game minutes, `budget`); returns {result, sec, ticks, timeout, early}. CONTROL=noop sends nothing (the negative control).
+ * Early stop (above): `o.deaths` = the test's countDeaths object when a death fails the trial (the command is cancelled at the first death: early 'death'); the stall rule
+ * (`o.stall`: opt-in per caller; STALL_MIN, default 30 game minutes) watches the command's own progress and the bot's position (more than one block): neither changed -> cancelled, early 'stalled'.
+ */
+async function command(svc, name, cmd, args, limitMin, o = {}) {
     const t0 = Date.now(), rec = svc.bots.get(name), b = budget(() => (svc.bots.get(name) || {}).bot, limitMin);
     if (CONTROL === 'noop') { await clock.sleep(5000); return { result: null, sec: 5, control: true }; }
     const r = await svc.runCommand({ bots: [name], command: cmd, args });
     if (!r.started || !r.started.length) return { result: { ok: false, refused: r }, sec: 0 };
-    while (!b.over() && rec.cmd && rec.cmd.status === 'running') await clock.sleep(1000);
-    const timeout = !!(rec.cmd && rec.cmd.status === 'running');
-    if (timeout) { rec.cmd.cancel.cancelled = true; await clock.sleep(3000); }
-    return { result: rec.cmd && rec.cmd.result, sec: Math.round((Date.now() - t0) / 1000), ticks: b.ticks(), timeout };
+    const w = stallWatch(o.stall ? o.stallMin ?? stallMin(30) : 0);   // opt-in per caller (o.stall): the T26 tests of the unit page, no other script
+    let early = null;
+    while (!b.over() && rec.cmd && rec.cmd.status === 'running') {
+        if (EARLY && o.deaths && o.deaths[name] > 0) { early = 'death'; break; }
+        const bot = (svc.bots.get(name) || {}).bot;
+        w.moved('pos', bot && bot.entity && bot.entity.position); w.same('progress', rec.cmd.progress);
+        if (w.stalled()) { early = 'stalled'; break; }
+        await clock.sleep(1000);
+    }
+    const running = !!(rec.cmd && rec.cmd.status === 'running'), timeout = running && !early;
+    if (early) console.log(`[early] ${name} ${cmd}: ${early === 'death' ? 'died' : `no progress for ${Math.round(w.idleMin())} game min (STALL_MIN)`}: ended`);
+    if (running) { rec.cmd.cancel.cancelled = true; await clock.sleep(3000); }
+    return { result: rec.cmd && rec.cmd.result, sec: Math.round((Date.now() - t0) / 1000), ticks: b.ticks(), timeout, ...(early ? { early, stalled: early === 'stalled' } : {}) };
 }
 
 /** The test's report: trials [{bot, ok, detail}], written to /out/<RUN>/<test>-w<WORLD>.json; the suite (suite.js) adds the worlds up. */
 function reporter(test) {
-    const trials = [], t0 = Date.now(), meta = { test, world: WORLD, run: RUN, control: CONTROL || null, profile: PROFILE, version: process.env.MC_VERSION || null };
-    return {
+    const trials = [], t0 = Date.now(), val = () => (WATCH && WATCH.v ? V8.fields(WATCH.v) : WATCH ? { valid: false, invalid_why: 'the run ended without a verdict' } : {}), meta = { test, world: WORLD, run: RUN, control: CONTROL || null, profile: PROFILE, version: process.env.MC_VERSION || null };
+    return (REPORTER = {
         meta,
         trial(bot, ok, detail) { trials.push({ bot, ok: !!ok, detail }); console.log(`[${test} w${WORLD}] ${ok ? 'PASS' : 'FAIL'} ${bot} ${JSON.stringify(detail).slice(0, 700)}`); },
         write(extra = {}) {
             const dir = `${process.env.T26_OUT || '/out'}/${RUN}`; fs.mkdirSync(dir, { recursive: true });
             const k = trials.filter((t) => t.ok).length, file = `${dir}/${test}-w${WORLD}${CONTROL ? '-' + CONTROL : ''}.json`;
-            const out = { ...meta, difficulty: CURRENT_DIFFICULTY, speed: require('../../src/transport/time_scale').scale, ...extra, sec: Math.round((Date.now() - t0) / 1000), passed: k, trials };
+            const out = { ...meta, difficulty: CURRENT_DIFFICULTY, speed: require('../../src/transport/time_scale').scale, ...extra, sec: Math.round((Date.now() - t0) / 1000), ...val(), passed: k, trials };
+            if (extra.valid === false) { out.valid = false; out.invalid_why = extra.invalid_why; }
             fs.writeFileSync(file, JSON.stringify(out, null, 1));
             LAST_REPORT = { ...out, json: file };
-            console.log(`[${test} w${WORLD}] ${k}/${trials.length} trials passed${CONTROL ? ' (CONTROL ' + CONTROL + ')' : ''}`);
+            console.log(out.valid === false ? `[${test} w${WORLD}] INVALID, no rate: ${out.invalid_why} (${trials.length} trials not counted)` : `[${test} w${WORLD}] ${k}/${trials.length} trials passed${CONTROL ? ' (CONTROL ' + CONTROL + ')' : ''}`);
             return k;
         },
-    };
+    });
 }
 
 /**
@@ -181,7 +235,19 @@ async function replaySettled(S, svc, names, rec, has = serverHas) {
     return true;
 }
 
-async function open(names, settings = {}, difficulty = 'peaceful') {
+/** A precondition did not hold: the result file says so (valid: false, no trial) and the run stops with exit 2. */
+function notValid(e) {
+    console.log(`[validity] INVALID ${e.message} bot=- at=0.0`);
+    try { if (REPORTER) REPORTER.write({ valid: false, invalid_why: e.message }); } catch (x) { console.error(x.message); }
+    process.exit(2);
+}
+
+/**
+ * `o.subject` (validity.js, owner 2026-12-15): 'work' = the world's preconditions are set and read back here (exit 2 when one did not take), 'survival' = the world stays as it is; the
+ * answer's `watch` is then started by the test once its bots stand ready (`await watch.start({bots, chests})`) and ended before it grades (`await watch.end()`). `o.test`: the test's name
+ * in validity.js OWN_CAUSES; `o.weather` false: the world's weather stays. Without a subject: as before, no verdict.
+ */
+async function open(names, settings = {}, difficulty = 'peaceful', o = {}) {
     const { shared, S } = await L.connectRcon();
     ruleSpellings(shared);
     const seed = strip(await S.cmd('seed'));
@@ -220,13 +286,23 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
         }
     } catch (e) { console.log(`[replay] off: ${e.message}`); }
     await replaySettled(S, svc, names, rec);
+    let watch = null;
+    if (o.subject) {
+        // a survival test with DIFFICULTY=peaceful, or a work test with another one, is no measurement: preconditions() says so
+        const subject = o.subject;
+        if (subject === 'work' && diff !== 'peaceful') notValid(new Error(`precondition: DIFFICULTY=${diff}: this test measures work, not survival`));
+        try { const got = await V8.preconditions(S, names, { subject, weather: o.weather !== false, sleep: clock.sleep }); console.log(`[validity] preconditions (${subject}) read back: ${JSON.stringify(got)}`); } catch (e) { notValid(e); }
+        const w = new V8.Watch({ S, svc, names, test: o.test, subject, clock, sim: clock.kind !== 'server', deathLog: process.env.DEATH_LOG || null, capped: () => WALL_CAPPED });
+        watch = WATCH = w;
+        const start0 = w.start.bind(w); w.start = async (x) => { try { await start0(x); } catch (e) { if (!(e instanceof V8.PreconditionError)) throw e; notValid(e); } };
+    }
     // the two-per-bot measure of the work registry, once a second of wall time (TASK-20261125-075; Temps.sample), printed when the service stops
     if (svc.temps && typeof svc.temps.sample === 'function') {
         const iv = setInterval(() => { try { svc.temps.sample(1); } catch (_) { /* a measure only */ } }, 1000); iv.unref();
         const stop0 = svc.stop.bind(svc);
         svc.stop = async (...a) => { clearInterval(iv); const o = svc.temps.over || { seconds: 0, samples: 0, by: {}, how: {}, cellBound: 0 }; console.log(`[temps] over two: ${o.seconds} bot-seconds of ${o.samples} s sampled; by bot ${JSON.stringify(o.by)}; by what was held ${JSON.stringify(o.how)}; cell-bound peak ${o.cellBound}`); return stop0(...a); };
     }
-    return { shared, S, svc, seed, difficulty: diff };
+    return { shared, S, svc, seed, difficulty: diff, watch };
 }
 
 /**
@@ -239,4 +315,4 @@ function tempTable(rs) {
     return t;
 }
 
-module.exports = { ...L, ...require('./reads'), serverHas, replaySettled, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems, tempTable };
+module.exports = { ...L, ...require('./reads'), validity: V8, serverHas, replaySettled, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, kitOf, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, EARLY, stallMin, stallWatch, reporter, say, open, toolItems, tempTable };

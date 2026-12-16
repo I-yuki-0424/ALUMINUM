@@ -513,3 +513,122 @@ pub fn materials(bp: &Blueprint) -> Vec<(String, f64)> {
     });
     per
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(fields: Vec<(&str, Nbt)>) -> Nbt {
+        Nbt::Compound(
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        )
+    }
+    fn v3(x: i32, y: i32, z: i32) -> Nbt {
+        c(vec![
+            ("x", Nbt::Int(x)),
+            ("y", Nbt::Int(y)),
+            ("z", Nbt::Int(z)),
+        ])
+    }
+    fn region(
+        pos: [i32; 3],
+        size: [i32; 3],
+        names: &[&str],
+        states: Vec<i64>,
+        tiles: Vec<Nbt>,
+    ) -> Nbt {
+        let pal = names
+            .iter()
+            .map(|n| c(vec![("Name", Nbt::String(n.to_string()))]))
+            .collect();
+        c(vec![
+            ("Position", v3(pos[0], pos[1], pos[2])),
+            ("Size", v3(size[0], size[1], size[2])),
+            ("BlockStatePalette", Nbt::List(10, pal)),
+            ("BlockStates", Nbt::LongArray(states)),
+            ("TileEntities", Nbt::List(10, tiles)),
+            ("Entities", Nbt::List(10, Vec::new())),
+        ])
+    }
+
+    /// A region of negative Size (Litematica allows it: the region extends from Position towards smaller coordinates, as the owner's
+    /// 1.18_14m_Debris_Worldeater files have it): its minimum corner is Position + Size + 1 on that axis, its cells are stored from that corner
+    /// (x fastest, then z, then y) with |Size|, and its tile entities are local to that corner (TASK-20261214-098, unit-bp-survey.md).
+    #[test]
+    fn litematic_negative_region_size() {
+        // region "neg": Position (5, 0, 10), Size (-2, 1, -3): min corner (4, 0, 8), 2 x 1 x 3 cells; stone at local (0,0,0) (index 0),
+        // dirt at local (1,0,2) (index 2*2+1 = 5) with a tile entity there; 2 bits per index: 1 | 2 << 10
+        let neg = region(
+            [5, 0, 10],
+            [-2, 1, -3],
+            &["minecraft:air", "minecraft:stone", "minecraft:dirt"],
+            vec![1 | (2 << 10)],
+            vec![c(vec![
+                ("x", Nbt::Int(1)),
+                ("y", Nbt::Int(0)),
+                ("z", Nbt::Int(2)),
+                ("id", Nbt::String("minecraft:barrel".into())),
+            ])],
+        );
+        // region "pos": Position (0, 0, 0), Size (1, 1, 1), one stone
+        let pos = region(
+            [0, 0, 0],
+            [1, 1, 1],
+            &["minecraft:air", "minecraft:stone"],
+            vec![1],
+            Vec::new(),
+        );
+        let root = c(vec![
+            ("Version", Nbt::Int(6)),
+            ("MinecraftDataVersion", Nbt::Int(3955)),
+            (
+                "Metadata",
+                c(vec![
+                    ("Name", Nbt::String("neg".into())),
+                    ("EnclosingSize", v3(6, 1, 11)),
+                ]),
+            ),
+            ("Regions", c(vec![("neg", neg), ("pos", pos)])),
+        ]);
+        let p = parse(&nbtfile::write_file(&root)).expect("a negative Size is a valid region");
+        let r = &p.regions[0];
+        assert_eq!(r.size, [2, 1, 3]);
+        assert_eq!(r.min, [4, 0, 8]);
+        assert_eq!(r.pos, [5, 0, 10]);
+        assert!(r.tiles.contains_key(&(1, 0, 2)));
+        let bp = to_blueprint(&p, false).expect("blueprint");
+        assert_eq!(bp.size, [6, 1, 11]);
+        assert_eq!(bp.offset, Some([0, 0, 0]));
+        let at = |x: i32, y: i32, z: i32| {
+            bp.blocks
+                .iter()
+                .find(|b| (b.x, b.y, b.z) == (x, y, z))
+                .map(|b| (bp.palette[b.s as usize].name.clone(), b.nbt.is_some()))
+        };
+        assert_eq!(at(4, 0, 8), Some(("minecraft:stone".into(), false)));
+        assert_eq!(at(5, 0, 10), Some(("minecraft:dirt".into(), true)));
+        assert_eq!(at(0, 0, 0), Some(("minecraft:stone".into(), false)));
+        assert_eq!(bp.blocks.len(), 3);
+        // a negative axis longer than MAX_SIDE is refused like a positive one (the 530w world eater: 58 x 1 x -536)
+        let long = region(
+            [0, 0, 0],
+            [1, 1, -(bpm::MAX_SIDE + 1)],
+            &["minecraft:air"],
+            vec![0; 9],
+            Vec::new(),
+        );
+        let root = c(vec![
+            ("Version", Nbt::Int(6)),
+            ("Metadata", c(vec![("Name", Nbt::String("long".into()))])),
+            ("Regions", c(vec![("long", long)])),
+        ]);
+        let e = parse(&nbtfile::write_file(&root)).unwrap_err();
+        assert!(
+            e.contains(&format!("bad size 1x1x-{}", bpm::MAX_SIDE + 1)),
+            "{e}"
+        );
+    }
+}

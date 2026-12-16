@@ -3,7 +3,7 @@
 # (e.g. AIPBOT_DEBUG_NOTES=1: the host's debug notes, every unit's end; WHERE=1), the container of scripts/bot/work_simci.sh's `one()` (named pitsim-<label>-<runtime>,
 # killed by name). Log: /mnt/data/forgeaip-play/t26/out/pitsim-<label>-<runtime>.log. RUNTIME rust needs rust/aipbot/bin/aipbot (scripts/bot/build.sh).
 set -uo pipefail
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd); MAIN=/home/coder/projects/forge1201-MODED-AIPlayer
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd); MAIN=/home/coder/projects/ALUMINUM
 LABEL=${1:?label}; RT=${2:?rust|js}; shift 2
 [[ $LABEL =~ ^[a-z0-9-]{1,24}$ && $RT =~ ^(rust|js)$ ]] || { echo "bad LABEL or RUNTIME" >&2; exit 2; }
 . "$HERE/scripts/t26/profile.sh"

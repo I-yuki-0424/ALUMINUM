@@ -84,6 +84,21 @@ impl BuildJob {
         if tk.kind == Kind::Place && self.rail_hold.contains(&tk.k) {
             return false;
         }
+        // rule 1: a sorter's filter is set only after its lower hopper (held before the relaxed shortcut below; parked with it)
+        if tk.kind == Kind::Contents {
+            if let Some(gi) = tk.goal {
+                let open = self.contents_first_open(gi, &|_| false);
+                if !open.is_empty() {
+                    if open.iter().any(|&p| self.parked.has(&self.t.contents[p].k)) {
+                        self.park(tr, "rule 1: the sorter's lower hopper is parked");
+                        if self.live(tr) {
+                            self.del_task(&tk.k);
+                        }
+                    }
+                    return false;
+                }
+            }
+        }
         if tk.kind == Kind::Untemp {
             let up = key(tk.x, tk.y + 1, tk.z);
             if self.task(&up).is_some_and(|u| u.get().kind == Kind::Untemp) {
@@ -122,6 +137,9 @@ impl BuildJob {
             return false;
         }
         if tk.kind == Kind::Place && self.raised_column(tk.x, tk.y, tk.z) {
+            return false;
+        }
+        if tk.kind.placing() && !self.relaxed && self.head_waits(&tk, bot).is_some() {
             return false;
         }
         if self.relaxed {
@@ -654,6 +672,23 @@ impl BuildJob {
         )
     }
 
+    /// An observer that watches a piston head of the blueprint waits until the head stands (machine::watches_head): the cell, else None.
+    pub fn head_waits<B: JobBot>(&self, tk: &Task, bot: &mut B) -> Option<[i32; 3]> {
+        if tk.i < 0 {
+            return None;
+        }
+        let wi = machine::watches_head(&self.t, tk.i as usize)?;
+        let c = self.t.cell(wi);
+        let stands = bot
+            .seen(c[0], c[1], c[2])
+            .is_some_and(|h| S::bare(&h.name) == "piston_head");
+        if stands {
+            None
+        } else {
+            Some(c)
+        }
+    }
+
     /// `whyNot(tk, bot, now)`: the first rule that holds a task (for the stall log).
     pub fn why_not<B: JobBot>(&mut self, tr: &TaskRef, bot: &mut B, now: f64) -> String {
         let tk = tr.snap();
@@ -667,6 +702,21 @@ impl BuildJob {
         }
         if self.cool.get(&tk.k).copied().unwrap_or(0.0) > now {
             return "cooling".into();
+        }
+        if tk.kind.placing() {
+            if let Some(c) = self.head_waits(&tk, bot) {
+                return format!(
+                    "an observer: placed when the piston head it watches stands ({},{},{})",
+                    c[0], c[1], c[2]
+                );
+            }
+        }
+        if tk.kind == Kind::Contents
+            && tk
+                .goal
+                .is_some_and(|gi| !self.contents_first_open(gi, &|_| false).is_empty())
+        {
+            return "waits for the sorter's lower hopper (rule 1)".into();
         }
         if tk.stage() != self.stage
             && !tk.after.is_some_and(|a| a.stage() == self.stage)

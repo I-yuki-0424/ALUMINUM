@@ -115,6 +115,19 @@ fn mark_dead(env: &BotEnv, c: [i32; 3]) {
 
 /// gather.js `find(bot, spec, radius, skip)`: candidates, exposed first, then nearest (from the eyes at 1.6).
 pub fn find(env: &BotEnv, spec: &Spec, radius: i64, skip: &[[i32; 3]]) -> Vec<Cand> {
+    find_with(env, spec, radius, radius as i32, 256, skip)
+}
+
+/// [`find`] over `dy` blocks up and down, at most `max` hits (in the scan's order, chunk by chunk: the quarry takes them all within a
+/// flat slab, as the first 256 of a pit's own chunks were all inside its box, unit mineb-last).
+pub fn find_with(
+    env: &BotEnv,
+    spec: &Spec,
+    radius: i64,
+    dy: i32,
+    max: usize,
+    skip: &[[i32; 3]],
+) -> Vec<Cand> {
     let me = env.io.bot().act.body.entity.pos;
     let hits = {
         let b = env.io.bot();
@@ -124,7 +137,7 @@ pub fn find(env: &BotEnv, spec: &Spec, radius: i64, skip: &[[i32; 3]]) -> Vec<Ca
             let n = crate::skills::world::state_name(reg, s);
             want.iter().any(|x| x == n)
         };
-        find_states(&mut w, me, radius as i32, &mut pred, 256, radius as i32)
+        find_states(&mut w, me, radius as i32, &mut pred, max, dy)
     };
     let mut out = Vec::new();
     for p in hits {
@@ -454,6 +467,25 @@ fn detail_of(o: &Outcome) -> Json {
 
 /// gather.js `gather(bot, {target, count, radius}, {cancel, execute, onProgress, reach})`: `{ok, reason, detail}`.
 pub async fn gather(env: &mut BotEnv, target: &str, count: i64, radius: i64, via: Via) -> Json {
+    gather_away(env, target, count, radius, via, None).await
+}
+
+/// Unit mineb-last: a column zone (x0, z0, x1, z1) gather never mines in nor tunnels through (a pit's box: the judged layers).
+pub type Away = (i32, i32, i32, i32);
+
+fn in_away(a: Option<Away>, c: [i32; 3]) -> bool {
+    a.is_some_and(|(x0, z0, x1, z1)| c[0] >= x0 && c[0] <= x1 && c[2] >= z0 && c[2] <= z1)
+}
+
+/// [`gather`] with the blocks of the `away` columns left alone (the pit's quarry step).
+pub async fn gather_away(
+    env: &mut BotEnv,
+    target: &str,
+    count: i64,
+    radius: i64,
+    via: Via,
+    away: Option<Away>,
+) -> Json {
     let spec = {
         let b = env.io.bot();
         resolve(&b.kit.reg, target)
@@ -525,7 +557,17 @@ pub async fn gather(env: &mut BotEnv, target: &str, count: i64, radius: i64, via
                 ]),
             );
         }
-        let every = find(env, &spec, radius, &skip);
+        let every = if away.is_some() {
+            // only blocks open to the air from the bot's feet up to its head and over (no tunnel, nothing under the feet): a quarry
+            // that dug into the rock left the bot in a pocket of its own 16 blocks out, every walk back to the box failing (r6)
+            let fy = env.feet()[1];
+            let mut e = find_with(env, &spec, radius, 6, usize::MAX, &skip);
+            e.retain(|c| !in_away(away, c.c) && c.exposed && c.c[1] >= fy && c.c[1] <= fy + 3);
+            e.truncate(256);
+            e
+        } else {
+            find(env, &spec, radius, &skip)
+        };
         let reach = (via == Via::Obtain).then(|| reach_of(env));
         let all: Vec<Cand> = match &reach {
             Some(r) => {
@@ -549,7 +591,7 @@ pub async fn gather(env: &mut BotEnv, target: &str, count: i64, radius: i64, via
                     dig_path(&mut kind, c.c, MAX_DIG_IN)
                         .and_then(|core| with_headroom(&mut kind, &core, c.c))
                 };
-                let Some(path) = path else {
+                let Some(path) = path.filter(|p| !p.iter().any(|q| in_away(away, *q))) else {
                     skip.push(c.c);
                     continue;
                 };

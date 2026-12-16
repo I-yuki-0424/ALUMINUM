@@ -1,0 +1,724 @@
+//! The crew's board: which stroke is free, taken or done, who waits for whom, and how far every body has come. Handing strokes out takes a
+//! lock; while placing there is none: a running body writes its own position and reads the one in front of it (atomics).
+
+use super::exec::{run_stroke, Ran, Stop};
+use super::types::{Plan, Stroke};
+use crate::build::mover::{Mover, MoverHooks};
+use crate::skills::exec::NextTick;
+use crate::skills::runner::Cancel;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// No body has been on the stroke yet.
+const NOT_STARTED: i32 = i32::MIN;
+/// Runs that end at the same place without getting on before the stroke's open cells go to the rest.
+const TRIES: u32 = 3;
+/// Cells a start in the direction the bot ran last counts as farther away (it comes back along the next lane).
+const SAME_DIR: f64 = 12.0;
+
+pub(crate) fn add(a: &AtomicU64, n: u64) {
+    a.fetch_add(n, Relaxed);
+}
+
+/// The job's counters (cells, ticks of all bots together).
+#[derive(Debug)]
+pub struct Stats {
+    /// cells right after a click of ours
+    pub placed: AtomicU64,
+    /// cells that held the wanted state before a click
+    pub already: AtomicU64,
+    /// cells left over by a first pass (the return pass runs over them)
+    pub missed: AtomicU64,
+    /// clicks repeated because the server's state was not right
+    pub again: AtomicU64,
+    /// uses picked that the lane motor did not send
+    pub dropped: AtomicU64,
+    pub refills: AtomicU64,
+    /// strokes finished
+    pub strokes: AtomicU64,
+    /// ticks in a stroke
+    pub run_ticks: AtomicU64,
+    /// ticks standing: no stroke free, or the gap to the body in front
+    pub wait_ticks: AtomicU64,
+    /// ticks from getting a stroke to its first step (eating, the way to the start)
+    pub between_ticks: AtomicU64,
+    /// the bots' wall clock (ms) of the first and the last click
+    pub first_ms: AtomicU64,
+    pub last_ms: AtomicU64,
+}
+
+impl Default for Stats {
+    fn default() -> Stats {
+        let z = AtomicU64::default;
+        Stats {
+            placed: z(),
+            already: z(),
+            missed: z(),
+            again: z(),
+            dropped: z(),
+            refills: z(),
+            strokes: z(),
+            run_ticks: z(),
+            wait_ticks: z(),
+            between_ticks: z(),
+            first_ms: AtomicU64::new(u64::MAX),
+            last_ms: z(),
+        }
+    }
+}
+
+impl Stats {
+    pub(crate) fn clicked(&self, ms: f64) {
+        self.first_ms.fetch_min(ms as u64, Relaxed);
+        self.last_ms.fetch_max(ms as u64, Relaxed);
+    }
+    /// For the job's stats: (name, value).
+    pub fn all(&self) -> Vec<(&'static str, u64)> {
+        [
+            ("placed", &self.placed),
+            ("already", &self.already),
+            ("missed", &self.missed),
+            ("again", &self.again),
+            ("dropped", &self.dropped),
+            ("refills", &self.refills),
+            ("strokes", &self.strokes),
+            ("runTicks", &self.run_ticks),
+            ("waitTicks", &self.wait_ticks),
+            ("betweenTicks", &self.between_ticks),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k, v.load(Relaxed)))
+        .collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Hold {
+    Open,
+    Taken(String),
+    Done,
+}
+
+#[derive(Debug)]
+struct Inner {
+    hold: Vec<Hold>,
+    /// where the next run of a stroke begins (blueprint, along the axis)
+    from: Vec<i32>,
+    /// failed runs in a row that ended at `from`
+    fails: Vec<u32>,
+    /// what a bot ran last: (bundle, dir)
+    last: HashMap<String, (u32, i8)>,
+    /// cells given up, with the reason (blueprint)
+    rest: Vec<([i32; 3], String)>,
+    /// strokes given up with open cells: what stands on them comes last
+    gone: Vec<bool>,
+    /// not handed out for now (no way to it was found)
+    parked: Vec<bool>,
+}
+
+/// What [`Board::take`] gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Take {
+    /// run stroke `i` (index into the plan) from `from`
+    Run { i: usize, from: i32 },
+    /// nothing is free now; others are still at work
+    Wait,
+    /// every stroke is done
+    Done,
+    /// strokes are left whose `After` rules can never hold
+    Stuck,
+}
+
+/// The strokes of a plan and who runs which.
+#[derive(Debug)]
+pub struct Board {
+    pub plan: Plan,
+    /// blueprint minimum corner in the world
+    pub off: [i32; 3],
+    pub members: Vec<String>,
+    pub stats: Stats,
+    /// per stroke: the body's position along the axis (blueprint), never going back
+    pos: Vec<AtomicI32>,
+    done: Vec<AtomicBool>,
+    redone: Vec<AtomicBool>,
+    /// per stroke: how many bodies run on its lane (itself not counted)
+    beside: Vec<AtomicU32>,
+    /// per stroke: is it handed out?
+    taken: Vec<AtomicBool>,
+    /// per stroke: ticks its last runner took to its start
+    way: Vec<AtomicU64>,
+    /// per stroke its `After` rules: (index, gap); an unknown stroke counts as finished
+    after: Vec<Vec<(usize, Option<u16>)>>,
+    /// the cells under the lanes (blueprint)
+    floors: HashSet<[i32; 3]>,
+    inner: Mutex<Inner>,
+}
+
+/// Do two strokes run along the same lane somewhere (their bodies would meet)?
+fn same_lane(a: &Stroke, b: &Stroke) -> bool {
+    let (a0, a1) = (a.from.min(a.to), a.from.max(a.to));
+    let (b0, b1) = (b.from.min(b.to), b.from.max(b.to));
+    a.axis == b.axis
+        && a.feet[1] == b.feet[1]
+        && (a.feet[0] - b.feet[0]).abs() < 2
+        && a0 <= b1
+        && b0 <= a1
+}
+
+impl Board {
+    pub fn new(plan: Plan, off: [i32; 3], members: Vec<String>) -> Board {
+        let n = plan.strokes.len();
+        let at: HashMap<u32, usize> = plan
+            .strokes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id, i))
+            .collect();
+        let after = plan
+            .strokes
+            .iter()
+            .map(|s| {
+                s.after
+                    .iter()
+                    .filter_map(|a| Some((*at.get(&a.stroke)?, a.gap)))
+                    .collect()
+            })
+            .collect();
+        Board {
+            stats: Stats::default(),
+            pos: (0..n).map(|_| AtomicI32::new(NOT_STARTED)).collect(),
+            done: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            redone: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            beside: (0..n).map(|_| AtomicU32::new(0)).collect(),
+            taken: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            way: (0..n).map(|_| AtomicU64::new(0)).collect(),
+            after,
+            floors: plan
+                .strokes
+                .iter()
+                .flat_map(|s| {
+                    (s.from.min(s.to)..=s.from.max(s.to)).map(|p| match s.axis {
+                        super::types::Axis::X => [p, s.feet[0] - 1, s.feet[1]],
+                        super::types::Axis::Z => [s.feet[1], s.feet[0] - 1, p],
+                    })
+                })
+                .collect(),
+            inner: Mutex::new(Inner {
+                hold: vec![Hold::Open; n],
+                from: plan.strokes.iter().map(|s| s.from).collect(),
+                fails: vec![0; n],
+                last: HashMap::new(),
+                rest: Vec::new(),
+                gone: vec![false; n],
+                parked: vec![false; n],
+            }),
+            plan,
+            off,
+            members,
+        }
+    }
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // ---- while running (no lock)
+
+    /// The body on stroke `i` is at step `k` of `len`.
+    pub(crate) fn moved(&self, i: usize, k: i32, len: i32) {
+        let s = &self.plan.strokes[i];
+        let d = i32::from(s.dir);
+        let was = self.pos[i].load(Relaxed);
+        if was == NOT_STARTED || (was - s.from) * d < k.min(len - 1) {
+            self.pos[i].store(s.from + k * d, Relaxed);
+        }
+    }
+    /// A body is at the start of stroke `i` after `ticks`.
+    pub(crate) fn came(&self, i: usize, ticks: u64) {
+        add(&self.stats.between_ticks, ticks);
+        self.way[i].store(ticks, Relaxed);
+    }
+    /// The ticks of [`Board::came`], once.
+    pub(crate) fn way(&self, i: usize) -> u64 {
+        self.way[i].swap(0, Relaxed)
+    }
+    /// Where the body of stroke `i` is (blueprint, along the axis); None: it has not started.
+    pub fn at(&self, i: usize) -> Option<i32> {
+        Some(self.pos[i].load(Relaxed)).filter(|p| *p != NOT_STARTED)
+    }
+    /// The farthest step the body of stroke `i` may go to now (None: no limit): `gap` cells behind the bodies in front of it.
+    pub(crate) fn limit(&self, i: usize) -> Option<i32> {
+        let s = &self.plan.strokes[i];
+        let d = i32::from(s.dir);
+        self.after[i]
+            .iter()
+            .filter(|(o, _)| !self.done[*o].load(SeqCst))
+            .filter(|&&(o, _gap)| self.plan.strokes[o].dir == s.dir)
+            .map(|&(o, gap)| {
+                self.at(o)
+                    .map_or(-1, |p| (p - s.from) * d - i32::from(gap.unwrap_or(0)))
+            })
+            .min()
+    }
+    /// May stroke `i` be run a second time for the cells it missed? Once.
+    pub(crate) fn again(&self, i: usize) -> bool {
+        !self.redone[i].swap(true, SeqCst)
+    }
+    /// Does a lane run over this cell?
+    pub(crate) fn is_floor(&self, c: [i32; 3]) -> bool {
+        self.floors.contains(&c)
+    }
+    /// Is another body on the lane of stroke `i`?
+    pub(crate) fn lane_shared(&self, i: usize) -> bool {
+        self.beside[i].load(SeqCst) > 0
+    }
+
+    // ---- handing out
+
+    /// May stroke `i` start at `from` now?
+    fn ready(&self, h: &Inner, i: usize) -> bool {
+        let s = &self.plan.strokes[i];
+        let rules = self.after[i].iter().all(|&(o, gap)| {
+            if h.hold[o] == Hold::Done {
+                return true;
+            }
+            let other = &self.plan.strokes[o];
+            match (gap, self.at(o)) {
+                (Some(g), Some(p)) if other.axis == s.axis => {
+                    (p - h.from[i]) * i32::from(other.dir) >= i32::from(g)
+                }
+                _ => false,
+            }
+        });
+        // two bodies on one lane: only one behind the other with a gap between them
+        let behind = |a: usize, b: usize| self.after[a].iter().any(|r| r.0 == b && r.1.is_some());
+        rules
+            && (0..h.hold.len()).all(|o| {
+                let t = &self.plan.strokes[o];
+                !matches!(h.hold[o], Hold::Taken(_))
+                    || !same_lane(s, t)
+                    || (s.dir == t.dir && behind(i, o))
+            })
+    }
+
+    /// The next stroke for `name`, whose body is at `pos` (blueprint): of the free ones the lowest level, then the bundle it is in, then the
+    /// nearest start (one that runs on in the last direction counts as farther: the next lane is run back).
+    pub fn take(&self, name: &str, pos: [f64; 3]) -> Take {
+        let mut h = self.lock();
+        if let Some(i) = h
+            .hold
+            .iter()
+            .position(|x| matches!(x, Hold::Taken(n) if n == name))
+        {
+            return Take::Run { i, from: h.from[i] };
+        }
+        let last = h.last.get(name).copied();
+        type Key = (bool, bool, u16, bool, f64, u32);
+        let mut best: Option<(Key, usize)> = None;
+        let waits = self.gone_below(&h);
+        for (i, s) in self.plan.strokes.iter().enumerate() {
+            if h.hold[i] != Hold::Open || h.parked[i] || !self.ready(&h, i) {
+                continue;
+            }
+            let (a, c) = match s.axis {
+                super::types::Axis::X => (pos[0], pos[2]),
+                super::types::Axis::Z => (pos[2], pos[0]),
+            };
+            let d = (a - f64::from(h.from[i]) - 0.5).abs()
+                + (c - f64::from(s.feet[1]) - 0.5).abs()
+                + (pos[1] - f64::from(s.feet[0])).abs()
+                + if last.is_some_and(|l| l.1 == s.dir) {
+                    SAME_DIR
+                } else {
+                    0.0
+                };
+            // begun ones first: others wait behind them
+            let key = (
+                waits[i],
+                h.from[i] == s.from,
+                s.level,
+                last.is_some_and(|l| l.0 != s.bundle),
+                d,
+                s.id,
+            );
+            if best.as_ref().is_none_or(|b| key < b.0) {
+                best = Some((key, i));
+            }
+        }
+        if let Some((_, i)) = best {
+            h.hold[i] = Hold::Taken(name.to_string());
+            let s = &self.plan.strokes[i];
+            h.last.insert(name.to_string(), (s.bundle, s.dir));
+            self.count_lanes(&h);
+            return Take::Run { i, from: h.from[i] };
+        }
+        if h.hold.iter().all(|x| *x == Hold::Done) {
+            Take::Done
+        } else if h.hold.iter().any(|x| matches!(x, Hold::Taken(_))) || h.parked.contains(&true) {
+            Take::Wait
+        } else {
+            Take::Stuck
+        }
+    }
+
+    /// Per stroke: does it stand, directly or not, on one that was given up?
+    fn gone_below(&self, h: &Inner) -> Vec<bool> {
+        let mut v = vec![false; h.gone.len()];
+        if !h.gone.contains(&true) {
+            return v;
+        }
+        loop {
+            let mut more = false;
+            for i in 0..v.len() {
+                if !v[i] && self.after[i].iter().any(|&(o, _)| h.gone[o] || v[o]) {
+                    v[i] = true;
+                    more = true;
+                }
+            }
+            if !more {
+                return v;
+            }
+        }
+    }
+
+    fn count_lanes(&self, h: &Inner) {
+        let on = |i: usize| matches!(h.hold[i], Hold::Taken(_));
+        for (i, s) in self.plan.strokes.iter().enumerate() {
+            let n = if on(i) {
+                (0..h.hold.len())
+                    .filter(|&o| o != i && on(o) && same_lane(s, &self.plan.strokes[o]))
+                    .count()
+            } else {
+                0
+            };
+            self.beside[i].store(n as u32, SeqCst);
+            self.taken[i].store(on(i), SeqCst);
+        }
+    }
+
+    /// The run of stroke `i` ended: done (what is left goes to the rest), or given back from where the body was. A stroke that fails
+    /// [`TRIES`] times at the same place is closed with its open cells in the rest.
+    pub fn ended(&self, i: usize, r: &Ran) {
+        let mut h = self.lock();
+        if h.hold[i] == Hold::Done {
+            return;
+        }
+        let failed = match &r.stop {
+            Stop::Done => None,
+            Stop::Blocked(w) | Stop::NoWay(w) | Stop::Plan(w) => Some(w.clone()),
+            Stop::Fell => Some("fell".into()),
+            // it got on and wants its next items: the same bot goes on, nobody else is on the lane
+            Stop::Missing(_) if r.at != h.from[i] && matches!(h.hold[i], Hold::Taken(_)) => {
+                h.from[i] = r.at;
+                return;
+            }
+            // not the stroke's fault: the next run goes on from there
+            Stop::Missing(_) | Stop::Food | Stop::Shared | Stop::Died | Stop::Cancelled => {
+                h.hold[i] = Hold::Open;
+                h.from[i] = r.at;
+                self.count_lanes(&h);
+                return;
+            }
+        };
+        if let Some(why) = failed {
+            h.fails[i] = if r.at == h.from[i] { h.fails[i] + 1 } else { 1 };
+            h.from[i] = r.at;
+            if h.fails[i] < TRIES {
+                h.hold[i] = Hold::Open;
+                self.count_lanes(&h);
+                return;
+            }
+            let left = self.open_cells(i, r);
+            h.gone[i] = true;
+            h.rest
+                .extend(left.into_iter().map(|(c, w)| (c, format!("{why}: {w}"))));
+        } else {
+            h.rest.extend(r.left.iter().cloned());
+        }
+        h.hold[i] = Hold::Done;
+        self.done[i].store(true, SeqCst);
+        add(&self.stats.strokes, 1);
+        self.count_lanes(&h);
+    }
+
+    /// The cells a failed run leaves: its own list, or (it never got to run) every cell of the stroke.
+    fn open_cells(&self, i: usize, r: &Ran) -> Vec<([i32; 3], String)> {
+        if !r.left.is_empty() {
+            return r.left.clone();
+        }
+        let s = &self.plan.strokes[i];
+        let mut out = Vec::new();
+        for p in s.from.min(s.to)..=s.from.max(s.to) {
+            for k in &s.clicks {
+                if p.rem_euclid(i32::from(s.period.max(1))) == i32::from(k.phase) {
+                    let c = match s.axis {
+                        super::types::Axis::X => [p, k.y, k.c],
+                        super::types::Axis::Z => [k.c, k.y, p],
+                    };
+                    out.push((c, "not run".to_string()));
+                }
+            }
+        }
+        out
+    }
+
+    /// A bot leaves the crew: its stroke is free again, from where its body was.
+    pub fn leave(&self, name: &str) {
+        let mut h = self.lock();
+        for i in 0..h.hold.len() {
+            if matches!(&h.hold[i], Hold::Taken(n) if n == name) {
+                h.hold[i] = Hold::Open;
+                if let Some(p) = self.at(i) {
+                    h.from[i] = p;
+                }
+            }
+        }
+        h.last.remove(name);
+        self.count_lanes(&h);
+    }
+
+    // ---- for the build job (drive.rs)
+
+    /// Stroke `i` is not handed out (`on`), or is again.
+    pub fn park(&self, i: usize, on: bool) {
+        self.lock().parked[i] = on;
+    }
+    /// Is stroke `i` handed out to a bot? No lock.
+    pub fn is_taken(&self, i: usize) -> bool {
+        self.taken[i].load(SeqCst)
+    }
+    /// Is stroke `i` finished (or given up)? No lock.
+    pub fn is_done(&self, i: usize) -> bool {
+        self.done[i].load(SeqCst)
+    }
+    /// The strokes not finished, in the plan's order.
+    pub fn unfinished(&self) -> Vec<usize> {
+        (0..self.done.len()).filter(|&i| !self.is_done(i)).collect()
+    }
+    /// The strokes nobody runs and that are not finished, in the plan's order.
+    pub fn open(&self) -> Vec<usize> {
+        let h = self.lock();
+        (0..h.hold.len())
+            .filter(|&i| h.hold[i] == Hold::Open)
+            .collect()
+    }
+    /// Stroke `i` is closed without being run to its end: its cells go to the rest.
+    pub fn give_up(&self, i: usize, why: &str) {
+        let mut h = self.lock();
+        if h.hold[i] == Hold::Done {
+            return;
+        }
+        let r = Ran {
+            stop: Stop::Cancelled,
+            at: h.from[i],
+            left: Vec::new(),
+        };
+        let left = self.open_cells(i, &r);
+        h.rest
+            .extend(left.into_iter().map(|(c, _)| (c, why.to_string())));
+        h.hold[i] = Hold::Done;
+        self.done[i].store(true, SeqCst);
+        self.count_lanes(&h);
+    }
+    /// What a restart needs: the finished strokes' ids, and (id, position) of those begun.
+    pub fn progress(&self) -> (Vec<u32>, Vec<(u32, i32)>) {
+        let h = self.lock();
+        let (mut done, mut at) = (Vec::new(), Vec::new());
+        for (i, s) in self.plan.strokes.iter().enumerate() {
+            match &h.hold[i] {
+                Hold::Done => done.push(s.id),
+                Hold::Taken(_) => at.extend(self.at(i).map(|p| (s.id, p))),
+                Hold::Open if h.from[i] != s.from => at.push((s.id, h.from[i])),
+                Hold::Open => {}
+            }
+        }
+        (done, at)
+    }
+    /// [`Board::progress`] of an earlier board of the same plan; unknown strokes and positions outside a stroke are left out.
+    pub fn restore(&self, done: &[u32], at: &[(u32, i32)]) {
+        let mut h = self.lock();
+        for (i, s) in self.plan.strokes.iter().enumerate() {
+            if done.contains(&s.id) {
+                h.hold[i] = Hold::Done;
+                self.done[i].store(true, SeqCst);
+            } else if let Some((_, p)) = at.iter().find(|a| a.0 == s.id) {
+                if (s.from.min(s.to)..=s.from.max(s.to)).contains(p) {
+                    h.from[i] = *p;
+                }
+            }
+        }
+    }
+
+    /// The cells given up so far, with the reason (blueprint coordinates); the plan's own `rest` is not in it.
+    pub fn rest(&self) -> Vec<([i32; 3], String)> {
+        self.lock().rest.clone()
+    }
+}
+
+/// One bot of the crew: strokes from the board until none is left. Returns how it ended: "finished", "cancelled", "died", "food",
+/// "missing <item>" (its stroke is free again, from where it stopped: the caller fetches items and calls again) or "stuck".
+pub async fn run<H: MoverHooks>(
+    board: &Arc<Board>,
+    name: &str,
+    mv: &mut Mover<H>,
+    cancel: &Cancel,
+) -> String {
+    let end = loop {
+        if cancel.is_set() {
+            break "cancelled".to_string();
+        }
+        let pos = {
+            let p = mv.io.bot().act.body.entity.pos;
+            [
+                p[0] - f64::from(board.off[0]),
+                p[1] - f64::from(board.off[1]),
+                p[2] - f64::from(board.off[2]),
+            ]
+        };
+        match board.take(name, pos) {
+            Take::Done => break "finished".into(),
+            Take::Stuck => break "stuck".into(),
+            Take::Wait => {
+                let after = mv.io.sig().ticks;
+                NextTick {
+                    io: mv.io.clone(),
+                    after,
+                }
+                .await;
+                add(&board.stats.wait_ticks, 1);
+            }
+            Take::Run { i, from } => {
+                let r = run_stroke(mv, board, i, from, cancel).await;
+                board.ended(i, &r);
+                match r.stop {
+                    Stop::Missing(m) => break format!("missing {m}"),
+                    // it stopped on the way: the next run begins with a meal; at the start there was nothing to eat
+                    Stop::Food if r.at == from => break "food".into(),
+                    Stop::Died => break "died".into(),
+                    _ => {}
+                }
+            }
+        }
+    };
+    board.leave(name);
+    end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::sweep::text;
+
+    /// strokes as (id, bundle, level, dir, from, to, c, after lines)
+    #[allow(clippy::type_complexity)]
+    fn board(v: &[(u32, u32, u16, i8, i32, i32, i32, &[&str])]) -> Board {
+        let mut t = String::from("AIPSWEEP 1\nsize 64 4 9\nbots 2\ntemp dirt\n");
+        for (id, b, l, d, from, to, c, after) in v {
+            t += &format!(
+                "stroke {id} {b} {l} X {d} {from} {to} 1 {c} 1 1 built 0 0 0 {}\n",
+                after.len()
+            );
+            for a in *after {
+                t += &format!("after {a}\n");
+            }
+        }
+        t += "end\n";
+        Board::new(text::read(&t).expect("plan"), [0; 3], vec![])
+    }
+    fn ran(stop: Stop, at: i32) -> Ran {
+        Ran {
+            stop,
+            at,
+            left: vec![],
+        }
+    }
+    fn got(t: Take) -> (usize, i32) {
+        match t {
+            Take::Run { i, from } => (i, from),
+            t => panic!("{t:?}"),
+        }
+    }
+    const AT0: [f64; 3] = [0.5, 1.0, 1.5];
+
+    #[test]
+    fn gap_and_finished_rules() {
+        let b = board(&[
+            (10, 0, 0, 1, 0, 63, 1, &[]),
+            (11, 0, 1, 1, 0, 63, 1, &["10 8"]),
+            (12, 0, 2, -1, 63, 0, 4, &["10 -"]),
+        ]);
+        assert_eq!(got(b.take("a", AT0)), (0, 0));
+        assert_eq!(b.take("b", AT0), Take::Wait);
+        b.moved(0, 7, 64);
+        assert_eq!(b.take("b", AT0), Take::Wait);
+        b.moved(0, 8, 64);
+        assert_eq!(got(b.take("b", AT0)), (1, 0));
+        assert_eq!(b.limit(1), Some(0));
+        b.moved(0, 20, 64);
+        // a body never goes back for the others
+        b.moved(0, 3, 64);
+        assert_eq!(b.limit(1), Some(12));
+        assert!(b.lane_shared(0) && b.lane_shared(1));
+        assert_eq!(b.take("c", AT0), Take::Wait);
+        b.ended(0, &ran(Stop::Done, 63));
+        assert_eq!(b.limit(1), None);
+        assert!(!b.lane_shared(1));
+        assert_eq!(got(b.take("c", AT0)), (2, 63));
+    }
+
+    #[test]
+    fn never_towards_each_other_on_one_lane() {
+        let b = board(&[
+            (1, 0, 0, 1, 0, 63, 1, &[]),
+            (2, 0, 0, -1, 63, 0, 1, &[]),
+            (3, 0, 0, -1, 63, 0, 2, &[]),
+        ]);
+        assert_eq!(got(b.take("a", AT0)), (0, 0));
+        // stroke 2 starts at the same distance as stroke 3 for this body, but its lane is taken
+        assert_eq!(got(b.take("b", [63.5, 1.0, 1.5])), (2, 63));
+        assert_eq!(b.take("c", AT0), Take::Wait);
+    }
+
+    #[test]
+    fn runs_back_along_the_next_lane_in_its_bundle() {
+        let b = board(&[
+            (1, 0, 0, 1, 0, 63, 1, &[]),
+            (2, 0, 0, 1, 60, 63, 2, &[]),
+            (3, 1, 0, -1, 63, 0, 1, &[]),
+            (4, 0, 0, -1, 63, 0, 3, &[]),
+            (5, 0, 1, -1, 63, 0, 1, &[]),
+        ]);
+        assert_eq!(got(b.take("a", AT0)).0, 0);
+        b.ended(0, &ran(Stop::Done, 63));
+        assert_eq!(got(b.take("a", [63.5, 1.0, 1.5])).0, 3);
+    }
+
+    #[test]
+    fn a_stroke_comes_back_from_where_its_bot_left() {
+        let b = board(&[(1, 0, 0, 1, 0, 63, 1, &[])]);
+        assert_eq!(got(b.take("a", AT0)), (0, 0));
+        b.moved(0, 30, 64);
+        b.leave("a");
+        assert_eq!(got(b.take("b", AT0)), (0, 30));
+        b.ended(0, &ran(Stop::Missing("stone".into()), 41));
+        assert_eq!(got(b.take("b", AT0)), (0, 41));
+        // three failures at one place close it
+        for k in 0..3 {
+            assert_eq!(b.rest().len(), 0, "{k}");
+            b.ended(0, &ran(Stop::Blocked("Wall".into()), 41));
+            let t = b.take("b", AT0);
+            assert_eq!(t == Take::Done, k == 2, "{t:?}");
+        }
+        assert_eq!(b.stats.strokes.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn rules_that_can_never_hold() {
+        let b = board(&[
+            (1, 0, 0, 1, 0, 9, 1, &["2 -"]),
+            (2, 0, 0, 1, 0, 9, 2, &["1 -"]),
+        ]);
+        assert_eq!(b.take("a", AT0), Take::Stuck);
+    }
+}

@@ -7,7 +7,7 @@ set -euo pipefail
 tw_names "${1:?world number}"; shift; SCRIPT=${1:?script}; shift
 mkdir -p "$TW_HOME/out" "$TW_REPLAYS"
 . "$TW_HOME/.env"; tw_bot_env
-SELF=/home/coder/projects/forge1201-MODED-AIPlayer
+SELF=/home/coder/projects/ALUMINUM
 ASSETS=(); [ -d /mnt/data/forgeaip/mc-assets ] && ASSETS=(-v /mnt/data/forgeaip/mc-assets:/mc-assets:ro)          # block textures for the stuck snapshots (src/debug/, TASK-20261127-084)
 GIT_ENV=(); if g=$(git -C "${REPO:-$SELF}" log -1 --format='%H%n%s' 2>/dev/null); then GIT_ENV=(-e "RUN_SHA=$(sed -n 1p <<< "$g")" -e "RUN_SUBJECT=$(sed -n 2p <<< "$g" | cut -c1-200)"); fi          # the console names a run after the script and this commit (src/debug/names.js)
 EXTRA=(); ARGS=(); for a in "$@"; do case "$a" in --*) ARGS+=("$a");; *=*) EXTRA+=(-e "$a");; *) ARGS+=("$a");; esac; done
@@ -22,6 +22,10 @@ if [ "$RT" = rust ]; then
   else [ -x "${REPO:-$SELF}/rust/aipbot/bin/aipbot" ] || { echo "BOT_RUNTIME=rust: no ${REPO:-$SELF}/rust/aipbot/bin/aipbot (run scripts/bot/build.sh)" >&2; exit 2; }; fi
   EXTRA+=(-e BOT_RUNTIME=rust -e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot)
 else EXTRA+=(-e BOT_RUNTIME=js); fi
-exec docker run --rm --name "live-$TW_TAG-$TW_N-$$" --network "$TW_NET" --memory "${MEM:-3g}" -v "${REPO:-$SELF}":/app:ro -v "$SELF/node_modules":/app/node_modules:ro -v "$TW_HOME/out":/out -v "$TW_REPLAYS":/replays "${ASSETS[@]}" -w /app \
+# the server's death messages since the start (docker logs: RCON does not give them), for scripts/t26/validity.js: what killed a bot decides whether the run counts
+DL=$(mktemp -d "$TW_HOME/out/.deaths-XXXXXX"); chmod 755 "$DL"; docker logs -f --since 1s "$TW_SERVER" > "$DL/log" 2>/dev/null & DLP=$!
+trap 'kill $DLP 2>/dev/null; rm -rf "$DL"' EXIT; trap 'docker kill "live-$TW_TAG-$TW_N-$$" >/dev/null 2>&1; exit 143' INT TERM
+EXTRA+=(-e "DEATH_LOG=/out/${DL##*/}/log")
+docker run --rm --name "live-$TW_TAG-$TW_N-$$" --network "$TW_NET" --memory "${MEM:-3g}" -v "${REPO:-$SELF}":/app:ro -v "$SELF/node_modules":/app/node_modules:ro -v "$TW_HOME/out":/out -v "$TW_REPLAYS":/replays "${ASSETS[@]}" -w /app \
   "${TW_ENV[@]}" "${GIT_ENV[@]}" "${EXTRA[@]}" \
-  "$NODE_IMG" sh -c 'exec node $NODE_ARGS "$0" "$@"' "scripts/t26/$SCRIPT" "${ARGS[@]}"
+  "$NODE_IMG" sh -c 'exec node $NODE_ARGS "$0" "$@"' "scripts/t26/$SCRIPT" "${ARGS[@]}" & wait $!

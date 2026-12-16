@@ -355,6 +355,9 @@ impl MoverHooks for DriveHooks {
     }
     fn build_block(&self, bot: &Bot, c: Cell) -> Option<String> {
         let job = self.job();
+        if job.f.hold.as_ref().is_some_and(|h| h.keeps(c)) {
+            return None;
+        }
         let it = crate::build::facts::own_block_item(&job.t, c.0, c.1, c.2)?;
         B::carries(bot, &it).then_some(it)
     }
@@ -415,6 +418,12 @@ impl MoverHooks for DriveHooks {
     fn on_route_done(&mut self, _bot: &Bot) {
         self.job().f.routes.remove(&self.name);
     }
+    fn on_moves(&mut self, _bot: &Bot, add: &[(&'static str, f64)]) {
+        let mut job = self.job();
+        for (k, v) in add {
+            super::stat_add(&mut job, k, *v);
+        }
+    }
     fn on_pillar(&mut self, bot: &Bot, s: &PathNode) {
         let now = self.now(bot);
         self.job()
@@ -472,6 +481,9 @@ impl MoverHooks for DriveHooks {
     }
     fn log(&mut self, line: &str) {
         self.crew.say(line);
+    }
+    fn walk_tick(&mut self, bot: &mut Bot, seq: &mut i32) {
+        super::onway::tick(self, bot, seq);
     }
 }
 
@@ -699,6 +711,7 @@ pub fn facts_copy(job: &BuildJob, now: crate::build::ledger::Clock) -> JobFacts 
     f.sites = job.f.sites.clone();
     f.anchor_at = job.f.anchor_at;
     f.scaffold_cols = job.f.scaffold_cols.clone();
+    f.hold = job.f.hold.clone();
     f
 }
 

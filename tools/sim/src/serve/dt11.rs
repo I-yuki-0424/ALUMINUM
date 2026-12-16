@@ -2,7 +2,8 @@
 //! Steps: {"join": {"pos", "yaw", "pitch"}} (the player `dtp` joins with entity id 999, confirms the join's teleport, is teleported to `pos`
 //! and confirms that too), {"move": [entry, ...]} (each entry the serverbound packets of one client tick, then one server tick: a teleport the
 //! server sent is confirmed first unless "noconfirm", then the player commands "cmd", then one move packet (position, look, on-ground) unless
-//! "still"; an entry is [x, y, z, ground] or {"pos", "ground", "yaw", "pitch", "cmd", "noconfirm", "still"}), {"leave": {}}. The dump holds the
+//! "still"; an entry is [x, y, z, ground] or {"pos", "ground", "yaw", "pitch", "cmd", "uses", "noconfirm", "still"}), {"leave": {}}. An entry's `uses`
+//! (task t100) are clicks sent before its move packet, each a look packet, a held-slot packet and a use packet (`click`). The dump holds the
 //! player as the entity `minecraft:player` with the saved keys of KEEP and "dt:events": the teleports (["tp", id, x, y, z, yaw, pitch]) and
 //! kicks (["kick", key]) the server sent it since the last dump.
 use super::Server;
@@ -17,7 +18,9 @@ pub const KEEP: [&str; 24] = ["Pos", "Motion", "Rotation", "FallDistance", "Fire
 
 /// The scripted client: what the server sent since the last dump, the teleport to confirm, the look it sends.
 #[derive(Default)]
-pub struct Client { pub on: bool, pub events: Vec<J>, pub tp: Option<i32>, pub look: (f64, f64) }
+pub struct Client { pub on: bool, pub events: Vec<J>, pub tp: Option<i32>, pub look: (f64, f64),
+    /// the on-ground flag of the last move packet (a click's look packet repeats it) and the last block-change sequence number
+    pub ground: bool, pub seq: i64 }
 thread_local! { static C: RefCell<Client> = RefCell::new(Client::default()); }
 
 /// A new scenario: no player.
@@ -60,7 +63,27 @@ pub fn join(srv: &mut Server, a: &J) {
     if let Some(pi) = srv.pidx(NAME) { srv.conn_teleport(pi, p[0], p[1], p[2], yaw, pitch); }
     let a = J::o(vec![("out", J::Arr(std::mem::take(&mut srv.out)))]); seen(&a);
     confirm(srv);
-    C.with(|c| c.borrow_mut().look = (yaw, pitch));
+    C.with(|c| { let mut c = c.borrow_mut(); c.look = (yaw, pitch); c.ground = false; c.seq = 0; });
+}
+
+/// Task t100: one of an entry's `uses`, {"slot", "pos", "face", "cursor", "yaw", "pitch"} (the real side: DtPlayer.use): the look packet (the
+/// entry's look where yaw or pitch is absent), the held-slot packet (when `slot` is there), the use packet with the cursor as floats.
+fn click(srv: &mut Server, u: &J) {
+    if srv.pidx(NAME).is_none() { return; }
+    let (look, ground, seq) = C.with(|c| { let mut c = c.borrow_mut(); c.seq += 1; (c.look, c.ground, c.seq) });
+    let or = |k: &str, d: f64| if u.get(k).is_null() { d } else { u.get(k).f() as f32 as f64 };
+    q(srv, J::o(vec![("op", J::st("move")), ("p", J::st(NAME)), ("yaw", J::Num(or("yaw", look.0))), ("pitch", J::Num(or("pitch", look.1))), ("ground", J::Bool(ground))]).dump());
+    if srv.pidx(NAME).is_some() && !u.get("slot").is_null() { q(srv, format!(r#"{{"op":"held","p":"{}","slot":{}}}"#, NAME, u.get("slot").i())); }
+    if srv.pidx(NAME).is_none() { return; }
+    let face = if u.get("face").s().is_empty() { "up" } else { u.get("face").s() };
+    let fi = super::dt::DIRS.iter().position(|&f| f == face).unwrap_or(1);
+    let cell = u.get("pos").arr();
+    let cur = u.get("cursor").arr();
+    let h = if cur.len() == 3 { [cur[0].f(), cur[1].f(), cur[2].f()] } else { [[0.5, 0.0, 0.5], [0.5, 1.0, 0.5], [0.5, 0.5, 0.0], [0.5, 0.5, 1.0], [0.0, 0.5, 0.5], [1.0, 0.5, 0.5]][fi] };
+    let (c, h) = ([0, 1, 2].map(|k| cell[k].f().floor()), h.map(|v| J::Num(v as f32 as f64)));
+    let [hx, hy, hz] = h;
+    q(srv, J::o(vec![("op", J::st("use_on")), ("p", J::st(NAME)), ("hand", J::n(0)), ("x", J::Num(c[0])), ("y", J::Num(c[1])), ("z", J::Num(c[2])), ("face", J::n(fi as f64)),
+        ("cx", hx), ("cy", hy), ("cz", hz), ("seq", J::Num(seq as f64))]).dump());
 }
 
 /// One entry of a `move` step (the packets only; the runner ticks after it).
@@ -74,10 +97,12 @@ pub fn entry(srv: &mut Server, e: &J) {
     }
     let (y, p) = (get("yaw"), get("pitch"));
     C.with(|c| { let mut c = c.borrow_mut(); if !y.is_null() { c.look.0 = y.f() as f32 as f64; } if !p.is_null() { c.look.1 = p.f() as f32 as f64; } });
+    for u in get("uses").arr() { click(srv, u); }
     let pos = get("pos").arr().to_vec();
     if get("still") == J::Bool(true) || pos.len() != 3 || srv.pidx(NAME).is_none() { return; }
     let (yaw, pitch) = C.with(|c| c.borrow().look);
     let ground = get("ground") == J::Bool(true);
+    C.with(|c| c.borrow_mut().ground = ground);
     q(srv, J::o(vec![("op", J::st("move")), ("p", J::st(NAME)), ("x", J::Num(pos[0].f())), ("y", J::Num(pos[1].f())), ("z", J::Num(pos[2].f())), ("yaw", J::Num(yaw)), ("pitch", J::Num(pitch)), ("ground", J::Bool(ground))]).dump());
 }
 

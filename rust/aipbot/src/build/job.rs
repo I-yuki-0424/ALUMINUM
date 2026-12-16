@@ -26,6 +26,10 @@ use std::sync::Arc;
 
 pub const REACH: f64 = 4.4;
 pub const WINDOW: i32 = 7;
+/// (unit limit-2) the window for a crew of CREW_WINDOW_MIN bots or more: more ready work per tour area, so larger claims do not run
+/// their areas dry (main storage, 12 bots: +34 % with the seed change); with 4 bots it cost up to 25 % in the regions, so small crews keep WINDOW
+pub const WINDOW_CREW: i32 = 10;
+pub const CREW_WINDOW_MIN: usize = 8;
 pub const MAX_FAILS: f64 = 8.0;
 pub const BATCH: usize = 64;
 pub const ROUNDS: u32 = 3;
@@ -628,6 +632,26 @@ pub struct PStat {
     pub no_way: f64,
 }
 
+/// Limiter 2's diagnostic (unit limit-2, `CLAIM_DIAG=1`): why the doable cells in reach of a claim's chosen stance are not in its batch.
+#[derive(Clone, Debug, Default)]
+pub struct L2Stat {
+    pub at: f64,
+    pub n: f64,
+    pub reach: f64,
+    pub batch: f64,
+    /// clickable once the batch stands, yet left out by `widen` (height cap, order with the batch, BATCH, its 11x10x11 box)
+    pub chain: f64,
+    /// no block on any of the six sides, batch included
+    pub noface: f64,
+    /// a recipe with a room the stance or a body blocks, or no recipe
+    pub room: f64,
+    /// a side to click against, no click from the stance: eye within 3.5 of the cell / beyond
+    pub noclick_near: f64,
+    pub noclick_far: f64,
+    /// not a place task
+    pub other: f64,
+}
+
 /// One build (job.js `BuildJob`).
 pub struct BuildJob {
     pub t: Arc<Target>,
@@ -654,6 +678,8 @@ pub struct BuildJob {
     pub result: Option<BuildResult>,
     /// the items the supply holds (None: not read yet)
     pub available: Option<OrdMap<String, ()>>,
+    /// the operator's sealing block (`opts.sealItem`); empty = none. Used only while no temporary block is chosen and only when the
+    /// stock index holds it: a build never asks for an item outside the blueprint, the chests and the chosen temporary block (unit-099).
     pub seal_item: String,
     pub untemps: RefSet,
     pub sector: OrdMap<String, usize>,
@@ -717,6 +743,7 @@ pub struct BuildJob {
     pub nothing_why: Option<String>,
     pub last_claim_info: Option<String>,
     pub pstat: Option<PStat>,
+    pub l2: L2Stat,
     probe_log: OrdMap<String, Vec<f64>>,
     pub probes: OrdMap<String, Vec<Cell>>,
     pub pocketed: OrdMap<String, ()>,
@@ -731,6 +758,8 @@ pub struct BuildJob {
     pub strict_travel: HashSet<String>,
     /// ... and while it walks on after a strict walk failed (counted: `lineFreeDug`, `lineFreePlaced`)
     pub free_travel: HashSet<String>,
+    /// the line executor's bots on a kit trip: the fetch takes exactly the kit's counts (supply::FetchOpts::exact), not whole stacks
+    pub exact_take: HashSet<String>,
     ign: Option<(u64, Vec<TaskRef>)>,
     offer_at: f64,
     revive_at: f64,
@@ -832,7 +861,7 @@ impl BuildJob {
             done: false,
             result: None,
             available: None,
-            seal_item: "smooth_stone".into(),
+            seal_item: String::new(),
             untemps: RefSet::default(),
             sector: OrdMap::new(),
             tour: tour::Tours::default(),
@@ -887,6 +916,7 @@ impl BuildJob {
             nothing_why: None,
             last_claim_info: None,
             pstat: None,
+            l2: L2Stat::default(),
             probe_log: OrdMap::new(),
             probes: OrdMap::new(),
             pocketed: OrdMap::new(),
@@ -896,6 +926,7 @@ impl BuildJob {
             own_block: false,
             mover_rules: HashSet::new(),
             strict_travel: HashSet::new(),
+            exact_take: HashSet::new(),
             free_travel: HashSet::new(),
             ign: None,
             offer_at: 0.0,
@@ -930,16 +961,40 @@ impl BuildJob {
 
     // ---- the maps and their mirror in `f` -----------------------------------------------------------------------------------------------
 
+    /// (BUILD_SWEEP) the sweep builder keeps this task's cell for its strokes now.
+    pub(crate) fn held(&self, k: &str, kind: Kind) -> bool {
+        self.f
+            .hold
+            .as_ref()
+            .is_some_and(|h| cell_of_key(k).is_some_and(|c| h.refuses(kind, c)))
+    }
     /// `this.tasks.set(k, tk)`.
     pub fn set_task(&mut self, tr: &TaskRef) {
         let (k, kind) = {
             let t = tr.get();
             (t.k.clone(), t.kind)
         };
+        if self.held(&k, kind) {
+            return;
+        }
         if let Some(c) = cell_of_key(&k) {
             self.f.tasks.insert(c, kind.name().to_string());
         }
+        if kind == Kind::Place {
+            self.late_observer(&mut tr.get());
+        }
         self.tasks.set(k, tr.clone());
+    }
+    /// An observer that watches a piston head goes in the late stage, once the head stands (machine::watches_head, TASK-20261214-098).
+    pub fn late_observer(&self, t: &mut Task) {
+        if t.kind == Kind::Place
+            && t.stage_as.is_none()
+            && t.want.is_none()
+            && t.i >= 0
+            && machine::watches_head(&self.t, t.i as usize).is_some()
+        {
+            t.stage_as = Some(Stage::Late);
+        }
     }
     /// `this.tasks.delete(k)`.
     pub fn del_task(&mut self, k: &str) -> Option<TaskRef> {
@@ -1004,12 +1059,25 @@ impl BuildJob {
             }
         }
         self.bots.set(name.to_string(), r);
+        self.crew_window();
     }
     pub fn bot_del(&mut self, name: &str) {
         self.f.bots.remove(name);
         self.bots.delete(&name.to_string());
+        self.crew_window();
+    }
+    /// (unit limit-2) the place window follows the crew size: WINDOW_CREW from CREW_WINDOW_MIN bots on, else WINDOW.
+    fn crew_window(&mut self) {
+        self.o.window = if self.bots.len() >= CREW_WINDOW_MIN {
+            WINDOW_CREW
+        } else {
+            WINDOW
+        };
     }
     fn push_bucket(&mut self, tr: &TaskRef) {
+        if self.f.hold.is_some() && !self.live(tr) {
+            return; // kept by the sweep's strokes (`set_task`)
+        }
         let bk = {
             let t = tr.get();
             bucket_of(t.x, t.y, t.z)
@@ -1030,11 +1098,16 @@ impl BuildJob {
     /// `_itemOf(tk)`.
     pub fn item_of(&self, tk: &Task) -> Option<String> {
         match tk.kind {
-            Kind::Fill | Kind::Seal | Kind::Scaffold => Some(
-                self.temp_item
-                    .clone()
-                    .unwrap_or_else(|| self.seal_item.clone()),
-            ),
+            // the chosen temporary block; none chosen (before the supply read, or no temporary block in any chest): the operator's
+            // seal item only when the stock index holds it, else nothing (was: 'smooth_stone' asked for whatever the chests held, unit-099)
+            Kind::Fill | Kind::Seal | Kind::Scaffold => self.temp_item.clone().or_else(|| {
+                (!self.seal_item.is_empty()
+                    && self
+                        .available
+                        .as_ref()
+                        .is_some_and(|a| a.has(&self.seal_item)))
+                .then(|| self.seal_item.clone())
+            }),
             Kind::Ignite => Some("flint_and_steel".into()),
             Kind::Contents => tk
                 .goal
@@ -1065,10 +1138,20 @@ impl BuildJob {
         let g = &self.t.contents[gi];
         let mut t = Task::new(g.k.clone(), Kind::Contents, g.i as i64, [g.x, g.y, g.z]);
         t.goal = Some(gi);
-        if g.closed {
+        if self.early_goal(gi) {
             t.stage_as = Some(Stage::Place);
         }
         t
+    }
+    /// A goal set in the Place stage: a closed container's, or (rule 1) the lower hopper's of a closed sorter filter, which must be set
+    /// before that filter and so cannot wait for the Late stage the filter's sealing neighbour never lets come.
+    pub fn early_goal(&self, gi: usize) -> bool {
+        self.t.contents[gi].closed
+            || self
+                .t
+                .contents_first
+                .iter()
+                .any(|(up, first)| self.t.contents[*up].closed && first.contains(&gi))
     }
     /// `_contentsAfter(tk)`.
     pub fn contents_after(&mut self, tk: &Task) {
@@ -1077,7 +1160,7 @@ impl BuildJob {
         };
         for gi in gs {
             let g = &self.t.contents[gi];
-            if !g.closed
+            if !self.early_goal(gi)
                 || self.contents_done.contains(&g.k)
                 || self.has_task(&g.k)
                 || self.parked.has(&g.k)
@@ -1131,6 +1214,23 @@ impl BuildJob {
             1.0
         }
     }
+    /// Rule 1 (CIRCUIT-CLASSES-v1 section 4): the goals that must be done before goal `gi` (a sorter's lower hopper before its filter)
+    /// and are not yet: not in `contents_done` and not `done_now` (set in this batch, not yet reported).
+    pub fn contents_first_open(&self, gi: usize, done_now: &dyn Fn(&str) -> bool) -> Vec<usize> {
+        self.t
+            .contents_first
+            .get(&gi)
+            .map(|v| {
+                v.iter()
+                    .copied()
+                    .filter(|&p| {
+                        let k = &self.t.contents[p].k;
+                        !self.contents_done.contains(k) && !done_now(k)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     /// `_closedGoals(tk)`: indexes into `t.contents`.
     pub fn closed_goals(&self, tk: &Task) -> Vec<usize> {
         if tk.kind != Kind::Place {
@@ -1181,8 +1281,85 @@ impl BuildJob {
             return true;
         }
         match self.item_of(tk) {
-            None => true,
+            // a temporary cell with no temporary block cannot be placed yet
+            None => !matches!(tk.kind, Kind::Fill | Kind::Seal | Kind::Scaffold),
             Some(it) => self.available.as_ref().is_some_and(|a| a.has(&it)),
         }
+    }
+}
+
+#[cfg(test)]
+mod unit099_tests {
+    use super::*;
+    use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
+
+    /// A one-cell stone blueprint at (0,64,0), its job with the stock index `held`.
+    fn job(held: &[&str]) -> BuildJob {
+        let bp = Blueprint {
+            size: [1, 1, 1],
+            palette: vec![
+                PState {
+                    name: "minecraft:air".into(),
+                    props: Default::default(),
+                },
+                PState {
+                    name: "minecraft:stone".into(),
+                    props: Default::default(),
+                },
+            ],
+            blocks: vec![BpBlock {
+                x: 0,
+                y: 0,
+                z: 0,
+                s: 1,
+                nbt: None,
+            }],
+            entities: Vec::new(),
+            data_version: 0,
+            offset: None,
+        };
+        let t = Arc::new(Target::new(&bp, [0, 64, 0]).expect("target"));
+        let mut job = BuildJob::new(t, Arc::new(|| 0.0), Arc::new(|_: &str| {}));
+        let mut av = OrdMap::new();
+        for h in held {
+            av.set((*h).to_string(), ());
+        }
+        job.available = Some(av);
+        job
+    }
+
+    /// unit-099 (1): a temporary cell never asks for an item outside the blueprint, the chests and the chosen temporary block (the owner's
+    /// bot asked for smooth_stone, the old default, while no temporary block was chosen).
+    #[test]
+    fn unit099_temp_cells_ask_only_for_stock() {
+        let held = ["stone", "oak_log"];
+        let mut j = job(&held);
+        let allowed = |it: &str, j: &BuildJob| {
+            held.contains(&it) || it == "stone" || j.temp_item.as_deref() == Some(it)
+        };
+        for kind in [Kind::Fill, Kind::Seal, Kind::Scaffold] {
+            let tk = Task::new(key(5, 64, 5), kind, -1, [5, 64, 5]);
+            // no temporary block chosen: nothing is asked for, the cell is not placeable yet
+            assert_eq!(j.item_of(&tk), None, "{kind:?}");
+            assert!(j.needs(&tk).is_empty());
+            assert!(!j.item_ok(&tk));
+            // the chosen temporary block
+            j.temp_item = Some("oak_log".into());
+            assert_eq!(j.item_of(&tk).as_deref(), Some("oak_log"));
+            assert!(j.needs(&tk).iter().all(|(it, _)| allowed(it, &j)));
+            j.temp_item = None;
+            // an operator's seal item counts only when a chest holds it
+            j.seal_item = "smooth_stone".into();
+            assert_eq!(j.item_of(&tk), None);
+            j.available
+                .as_mut()
+                .expect("av")
+                .set("smooth_stone".into(), ());
+            assert_eq!(j.item_of(&tk).as_deref(), Some("smooth_stone"));
+            j = job(&held);
+        }
+        // a blueprint cell still asks for its own block
+        let p = Task::new(key(0, 64, 0), Kind::Place, 0, [0, 64, 0]);
+        assert_eq!(j.item_of(&p).as_deref(), Some("stone"));
     }
 }

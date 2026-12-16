@@ -266,6 +266,8 @@ pub struct Mover<H: MoverHooks> {
     between_at: f64,
     walk_depth: u32,
     flood_memo: Option<FloodMemo>,
+    /// the movement metric (TASK-099, super::track)
+    pub track: std::sync::Mutex<super::track::Track>,
 }
 
 /// What one search (`Mover::plan`) holds across its slices: the pack as it was at its start and the hooks' copy of the job's facts, so that no
@@ -383,6 +385,7 @@ impl<H: MoverHooks> Mover<H> {
             between_at: 0.0,
             walk_depth: 0,
             flood_memo: None,
+            track: std::sync::Mutex::default(),
         }
     }
 
@@ -398,6 +401,14 @@ impl<H: MoverHooks> Mover<H> {
     }
     async fn sleep(&self, ms: f64) {
         crate::nav::env::sleep_wall(self.io.clone(), ms).await;
+        if self.walk_depth > 0 {
+            let (p, f) = { (self.pos(), self.feet()) };
+            let mut t = self.track.lock().unwrap_or_else(|e| e.into_inner());
+            t.sample(p, f, (ms / 50.0).round().max(1.0) as u64);
+        }
+    }
+    fn track(&self) -> MutexGuard<'_, super::track::Track> {
+        self.track.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn feet(&self) -> [i32; 3] {
         feet(&self.bot())
@@ -446,7 +457,8 @@ impl<H: MoverHooks> Mover<H> {
     fn build_block(&self, c: Cell) -> Option<String> {
         self.hooks.build_block(&self.bot(), c)
     }
-    fn temps(&self) -> f64 {
+    /// The temporary blocks carried.
+    pub fn temps(&self) -> f64 {
         match self.temp() {
             Some(t) => count_of(&self.bot(), &t),
             None => 0.0,
@@ -1142,6 +1154,7 @@ impl<H: MoverHooks> Mover<H> {
                 let og = b.act.body.entity.on_ground;
                 b.set_control(Key::Jump, jump && og && p[1] < f64::from(c[1]) - 0.5);
             }
+            self.hooks.walk_tick(&mut self.io.bot(), &mut self.seq);
             self.sleep(50.0).await;
         };
         {
@@ -1197,6 +1210,7 @@ impl<H: MoverHooks> Mover<H> {
                 b.set_control(Key::Jump, up);
                 b.set_control(Key::Sneak, down);
             }
+            self.hooks.walk_tick(&mut self.io.bot(), &mut self.seq);
             self.sleep(50.0).await;
         };
         {
@@ -1724,6 +1738,30 @@ impl<H: MoverHooks> Mover<H> {
                         why: Some(format!("lava at {},{},{}", c.x, c.y, c.z)),
                     });
                 }
+                // (TASK-099) the farthest flat walk cell ahead in a straight line the body fits along: aimed at instead of each cell's middle
+                // (a route that turns cell by cell was walked as a staircase); cells of the route passed on the way count as reached
+                let ti = if smooth_walk() && og && !wet && !last {
+                    let cells = &cells;
+                    self.with_view(&mut memo, |v| {
+                        aim_ahead(route, i, i1, p, |x, y, z| {
+                            cells.contains(&[x, y, z])
+                                || (v.fits(x, y, z)
+                                    && v.stands(x, y - 1, z)
+                                    && !v.deadly(x, y - 1, z))
+                        })
+                    })
+                } else {
+                    i
+                };
+                if ti > i {
+                    if let Some(m) = (i..ti).rev().find(|&m| route[m].cell() == f) {
+                        i = m + 1;
+                        t0 = self.now();
+                        stuck = 0;
+                        last_d = f64::INFINITY;
+                        continue;
+                    }
+                }
                 if d < if last { 0.15 } else { 0.35 }
                     && ((p[1] - f64::from(c.y)).abs() < 0.6
                         || (wet && c.mv == Move::Swim && (p[1] - f64::from(c.y)).abs() < 1.0))
@@ -1754,15 +1792,24 @@ impl<H: MoverHooks> Mover<H> {
                         )),
                     });
                 }
-                if d > last_d - 0.005 {
+                let (ax, az, da) = if ti > i {
+                    let (ax, az) = (
+                        f64::from(route[ti].x) + 0.5 - p[0],
+                        f64::from(route[ti].z) + 0.5 - p[2],
+                    );
+                    (ax, az, hypot2(ax, az))
+                } else {
+                    (dx, dz, d)
+                };
+                if da > last_d - 0.005 {
                     stuck += 1;
                 } else {
                     stuck = 0;
                 }
-                last_d = d;
+                last_d = da;
                 {
                     let mut b = self.bot();
-                    b.look(atan2(-dx, -dz), 0.0, true);
+                    b.look(atan2(-ax, -az), 0.0, true);
                     b.set_control(Key::Forward, true);
                     b.set_control(Key::Sprint, false);
                 }
@@ -2309,11 +2356,21 @@ impl<H: MoverHooks> Mover<H> {
     /// keep off (rules.onRouteDone).
     pub async fn goto(&mut self, to: [i32; 3], o: GotoOpts<'_>) -> GotoResult {
         self.walk_depth += 1;
+        if self.walk_depth == 1 {
+            let f = self.feet();
+            self.track().begin(f, to);
+        }
         let r = self.goto_in(to, o).await;
         self.walk_depth -= 1;
         if self.walk_depth == 0 {
+            let flushed = {
+                let mut t = self.track();
+                t.end(r.ok);
+                t.flush()
+            };
             let b = self.io.bot();
             self.hooks.on_route_done(&b);
+            self.hooks.on_moves(&b, &flushed);
         }
         r
     }
@@ -2398,10 +2455,14 @@ impl<H: MoverHooks> Mover<H> {
                 budget_ms,
                 ..PlanOpts::default()
             };
+            self.track().planned(try_no == 0);
+            let tk0 = self.io.sig().ticks;
             let planned = match flood_route {
                 Some(r) => Ok(r),
                 None => self.plan(start, g, to, &popts, 0, None).await,
             };
+            let tk1 = self.io.sig().ticks;
+            self.track().plan_ticks += tk1.saturating_sub(tk0) as f64;
             let route = match planned {
                 Ok(r) => r,
                 Err(_) if !undone && self.own_floor(Some(start)) => {
@@ -2412,6 +2473,7 @@ impl<H: MoverHooks> Mover<H> {
                     continue;
                 }
                 Err(l) => {
+                    self.track().no_plan += 1.0;
                     match self
                         .no_plan(
                             l, start, to, g, &popts, temps, try_no, tries, steps, &mut memo,
@@ -2531,6 +2593,9 @@ impl<H: MoverHooks> Mover<H> {
                     let prev = route.get(i - 2).cloned();
                     self.behind(prev.as_ref(), &route, i).await;
                 }
+            }
+            if broke {
+                self.track().broke(last.as_deref().unwrap_or(""));
             }
             if !broke && !cancel.is_set() {
                 let f = self.feet();
@@ -2665,6 +2730,67 @@ impl<H: MoverHooks> Mover<H> {
     }
 }
 
+/// (TASK-099) The walk follower's look-ahead: on (BUILD_SMOOTH unset or not 0; read once).
+pub fn smooth_walk() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BUILD_SMOOTH").map_or(true, |v| v != "0"))
+}
+
+/// (TASK-099) The cell of `route[i..=i1]` to walk straight at from `pos`: the farthest of the next [`AIM_AHEAD`] cells that are plain walks
+/// on `route[i]`'s level (no dig, no placement, on the ground) such that every cell the body (0.6 wide) crosses on the straight line, at that
+/// level, is `clear` (a route cell, or a cell the body fits in with a floor under it). `i` when `route[i]` is not such a walk or no cell
+/// beyond it is in a straight line: the follower then walks to each cell's middle as before (a route turning cell by cell = a staircase).
+pub fn aim_ahead(
+    route: &[PathNode],
+    i: usize,
+    i1: usize,
+    pos: [f64; 3],
+    mut clear: impl FnMut(i32, i32, i32) -> bool,
+) -> usize {
+    let plain = |n: &PathNode, y: i32| {
+        n.mv == Move::Walk
+            && n.y == y
+            && !n.digs()
+            && n.place.is_none()
+            && !n.off
+            && n.sink.is_none()
+    };
+    let Some(c) = route.get(i) else {
+        return i;
+    };
+    if !plain(c, c.y) {
+        return i;
+    }
+    let mut best = i;
+    let last = i1.min(i + AIM_AHEAD);
+    for (k, n) in route.iter().enumerate().take(last + 1).skip(i + 1) {
+        if !plain(n, c.y) {
+            break;
+        }
+        let (tx, tz) = (f64::from(n.x) + 0.5, f64::from(n.z) + 0.5);
+        let len = hypot2(tx - pos[0], tz - pos[2]);
+        let steps = (len / 0.2).ceil().max(1.0) as i32;
+        let mut ok = true;
+        'line: for s in 0..=steps {
+            let t = f64::from(s) / f64::from(steps);
+            let (x, z) = (pos[0] + (tx - pos[0]) * t, pos[2] + (tz - pos[2]) * t);
+            for (ox, oz) in [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.3), (0.3, 0.3)] {
+                if !clear((x + ox).floor() as i32, c.y, (z + oz).floor() as i32) {
+                    ok = false;
+                    break 'line;
+                }
+            }
+        }
+        if !ok {
+            break;
+        }
+        best = k;
+    }
+    best
+}
+/// How many route cells ahead [`aim_ahead`] looks.
+pub const AIM_AHEAD: usize = 6;
+
 fn lava_at(v: &mut MView<'_>, x: i32, y: i32, z: i32) -> bool {
     v.name(x, y, z).is_some_and(|n| n == "lava")
 }
@@ -2714,7 +2840,68 @@ pub fn kind_name(k: Kind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::to_fixed;
+    use super::{aim_ahead, to_fixed, PathNode};
+    use aipcore::crew::Move;
+
+    fn walk(x: i32, z: i32) -> PathNode {
+        PathNode {
+            x,
+            y: 64,
+            z,
+            mv: Move::Walk,
+            dig: None,
+            place: None,
+            off: false,
+            temp_only: false,
+            sink: None,
+        }
+    }
+
+    /// (TASK-099) A diagonal way on open natural ground comes out of the search as a staircase (x+1, z+1, x+1, z+1 ...): the follower walked
+    /// to every corner's middle and turned 90 degrees at each, path/straight 1.41 and a left-right swing on every cell. With the look-ahead it
+    /// walks straight at the farthest cell in sight; a tree (solid cell) by the line cuts the look-ahead short, a drop (no floor) too.
+    #[test]
+    fn mover_aim_ahead_walks_a_staircase_straight() {
+        let mut route = vec![walk(0, 0)];
+        route[0].mv = Move::Start;
+        for k in 1..=8 {
+            let (x, z) = ((k + 1) / 2, k / 2);
+            route.push(walk(x, z));
+        }
+        let pos = [0.5, 64.0, 0.5];
+        let open = |_: i32, _: i32, _: i32| true;
+        // from the start: the farthest of the next six cells, not the first corner
+        assert_eq!(aim_ahead(&route, 1, 8, pos, open), 7);
+        // the old follower's aim (each cell in turn) zigzags: every second step turns the other way
+        let turns = (1..8)
+            .filter(|&k| {
+                let (a, b) = (&route[k], &route[k + 1]);
+                let (p, q) = (&route[k - 1], a);
+                (b.x - a.x, b.z - a.z) != (q.x - p.x, q.z - p.z)
+            })
+            .count();
+        assert_eq!(turns, 7);
+        // a solid cell beside the line (a tree at 0,1, inside the first corner): no diagonal past it, only the first cell
+        let tree = |x: i32, _: i32, z: i32| (x, z) != (0, 1);
+        assert_eq!(aim_ahead(&route, 1, 8, pos, tree), 1);
+        // the same tree seen from the second corner: the look-ahead goes on from there
+        assert!(aim_ahead(&route, 3, 8, [1.5, 64.0, 1.5], tree) >= 6);
+        // nothing clear but the route's own cells: the body (0.6 wide) does not fit the diagonal past a corner
+        let own = |x: i32, _: i32, z: i32| route.iter().any(|n| (n.x, n.z) == (x, z));
+        assert!(aim_ahead(&route, 1, 8, pos, own) <= 2);
+        // a step up, a dig, or the end: no look-ahead past it
+        let mut up = route.clone();
+        up[3].y = 65;
+        up[3].mv = Move::Up;
+        assert!(aim_ahead(&up, 1, 8, pos, open) <= 2);
+        let mut dug = route.clone();
+        dug[2].dig = Some(vec![[1, 64, 1]]);
+        assert_eq!(aim_ahead(&dug, 1, 8, pos, open), 1);
+        assert_eq!(aim_ahead(&route, 8, 8, [4.5, 64.0, 4.5], open), 8);
+        // a straight line of cells: straight ahead as far as it looks
+        let line: Vec<PathNode> = (0..10).map(|x| walk(x, 0)).collect();
+        assert_eq!(aim_ahead(&line, 1, 9, [0.5, 64.0, 0.5], open), 7);
+    }
 
     #[test]
     fn to_fixed_as_js() {

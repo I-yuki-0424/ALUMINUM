@@ -34,6 +34,20 @@ When cleaning worktrees, never remove one that a running jobd job uses (land job
   consoles with their bot hosts run from a release of main (not from a developer checkout), updated by the deploy timer; a world with a running
   job is updated when the job ends (at most 6 h later).
 
+## Measurement validity (owner 2026-12-15, binding)
+
+Owner: "Too many measurement results are overestimated or underestimated because of unrelated problems." A measurement counts only when its preconditions hold from start to end
+(`scripts/t26/validity.js`; the one check is `tests/test_t26_validity_pure.js`, whose sweep, msbench and compare cases need python3 and are skipped with a message without it):
+
+- **Before:** a test whose subject is not survival (build_t, mine_a, mine_b, pit_f, place_a, place_b) sets AND reads back peaceful, no mob spawning, no hostile mob left, fixed day, no weather,
+  keep inventory; then every bot online, alive, at its start, with its kit, and every tagged chest with its contents. One that did not take = exit 2. (The Rust server has no weather predicate: there the
+  command's own answer counts.) move_a, move_b, move_n have subject `survival`: Normal, a death IS the result.
+- **During:** a mob's kill, a lost tool, a disconnect, material the stock never had, a world edit by the harness, a host crash or a stall over 10 s, the wall cap or out of memory =
+  `[validity] INVALID <reason> bot=<name> at=<game min>` and **no rate**. A death by the thing under test (own pit, own lava; `OWN_CAUSES`, one table per test) is a FAIL and stays in the rate.
+- **Numbers come from the server:** msbench's `rate` and `steady` are cells the server's judge confirms; `placed` and every rate taken with `JUDGE=0` are the "builder's own count": say so when quoting one.
+- **Never compare** an invalid run, a run without a verdict, or `BENCH_MODE=place` with `supply` (`msbench-set.sh --compare` refuses). Sweeps leave invalid lines out and end `SWEEP-INCOMPLETE`: rerun
+  them (`RESUME=1`). A run by hand on a real server follows the same rule; a report names an INVALID result as such, with the reason.
+
 ## Where the work stands and what is open
 
 `docs/proposed/REMAINING-WORK-20261206.md` is the ordered list of everything still to do (overview, scope, priority, failures caused, dependencies per item).
@@ -46,8 +60,9 @@ Read it before picking work; update it when an item closes.
 and a change is merged only when all three hold:
 
 ```bash
-# Rust builds and tests go through scripts/pc/rust.sh: on THIS VPS by default since 2026-12-07 (owner: the PC is for the owner's own work; nice 10,
-# RUST_JOBS=6), RUST_ON=pc only with the owner's permission (docs/guides/briefs/BRIEF-COMMON.md):
+# Rust builds and tests go through scripts/pc/rust.sh: heavy jobs are spread over the VPS and the owner's PC by free capacity (owner 2026-12-14, binding: "the server alone doesn't have enough resources,
+# so use the PCs too ... Distribute the load"): scripts/pc/host.sh keeps a slot table per machine, a job goes to the machine with the larger free share and waits only when both are full; prints
+# `[host] pc|vps (free: pc a/b, vps c/d)`; nice 10, RUST_JOBS 4 on the PC, 6 on the VPS; the PC has ONE shared budget (owner 2026-12-15, until told otherwise: all our job kinds together use at most 50 % of its threads and memory, `scripts/pc/share.sh`, PC_SHARE; a larger request is cut with a message), exit 75 = busy; RUST_ON=vps|pc pins a host (only for same-host speed comparisons; the same for MSBENCH_ON); `scripts/pc/host.sh --selftest`:
 scripts/pc/gate.sh FILTER MIN                 # the working tree: tools/sim builds without warnings, every test passes, >= MIN test names contain FILTER
 DIRTY=1 scripts/pc/rust.sh run 'cd tools/sim && cargo +1.99.1 test --release -q NAME'    # one test; `scripts/pc/rust.sh test` = the full suite (about 1 h)
 # 1. differential test (docs/proposed/fabric-engine/dt.md): the same scenario on a throwaway real server (docker, tools/dt-mod) and on the Rust server
@@ -64,6 +79,11 @@ The simulated CI (`scripts/sim/ci.sh`) is repeatable since 2026-12-06: the same 
 `REF`, `TESTS`, `LABEL`, `JOBS`, `CI_ENV` as ENVIRONMENT variables and tests a commit fetched from GitHub: push work to a staging ref
 (`git push origin HEAD:refs/heads/stage-<topic>`, `REF=origin/stage-<topic> scripts/sim/ci.sh`; NOT `main-stage`: that branch is the gate's input and goes to `main` when it passes) and run it before anything the bots can feel goes to `main`.
 Exit 75 = another run holds the lock.
+
+T26 tests stop early by default (2026-12-13, `docs/proposed/sim-real/unit-earlystop.md`): a death that the test grades as a failure ends that trial at once, and a trial
+whose own progress measure has not moved for `STALL_MIN` game minutes ends with state `stalled`, graded like a timeout (commands 30, mine_b 45; `EARLY=0` turns both off).
+Seed sweeps: `NEED="mine_b=24" scripts/sim/sweep.sh ...` stops the sweep once that count is reached or can no longer be reached (last line `SWEEP-EARLY ...`), and
+`RESUME=1 scripts/sim/sweep.sh LABEL PLAN` continues a cut sweep on the same commit and plan, rerunning only the lines that have no result.
 
 Work is done as units: one `jobd_agent` per unit in its own worktree with a test command, briefs in `docs/guides/briefs/` (COMMON, DT, WG, EFF), a unit page per
 unit. A blocking `jobd_exec` / `jobd_wait` call is killed after about a minute at the MCP layer: start with `wait: false` and block on
@@ -95,7 +115,7 @@ The real-world copy's volumes (`forgeaip-real_pristine`, `forgeaip-real_data`) w
 
 ## Boot Protocol
 
-1. Search the knowledge-DB (`search_knowledge` with `path_prefix` `repos/forge1201-MODED-AIPlayer/` and again `LLM-records/`) and run
+1. Search the knowledge-DB (`search_knowledge` with `path_prefix` `repos/ALUMINUM/` and again `LLM-records/`) and run
    `schedule_check`. **Runtime state (tasks, hazards, `smoke_status`, change history) lives there, not in the repo.** Quote values, never
    invent them, report missing ones as missing. The schedule holds the AIPlayer task entries (006-014); a task's memory record is found by
    searching its id.
@@ -173,7 +193,7 @@ scripts/moe/train-all.sh [--par 3]           # train + evaluate the 12 experts o
 scripts/moe/router.sh ; scripts/moe/chain.sh chain-placed xgb net 60   # XGBoost/LightGBM router; router + experts as one policy
 ```
 
-MoE v2 on the owner's PC (only with the owner's permission, schedule hold; WSL2, no docker, runs at nice 10; docs/proposed/MOE-v2.md):
+MoE v2 on the owner's PC (GPU training stays there; no permission or hold needed since owner 2026-12-14; WSL2, no docker, runs at nice 10; docs/proposed/MOE-v2.md):
 
 ```bash
 scripts/moe/pc.sh probe | install | status | peek TAG | report TAG | pull TAG | stop [NAME]   # install = simulator binary + moe package + scenarios -> ~/moe in WSL
@@ -242,6 +262,7 @@ rl3/                RL-MOVE-v3 and pit expert trainer (JAX): simulator, PPO, exp
 moe/                experts (one small PPO policy per item), rule planner, XGBoost/LightGBM router, chain; tools/sim is its environment (docs/proposed/MOE-v1.md)
 rust/aipbot/        the bot host in Rust (proto, net, data, world, client, act, skills, stack, nav, build, experts, work, rl, host, rec): many bots per process, one world
                     store per world, the work service over a unix socket (host/service), the simulated CI (host/sim); design and parity levels: docs/implemented/BOT-RUST-v1.md
+                    src/build: the builder (drive = default; sweep = strokes along lanes, BUILD_SWEEP=1, docs/proposed/build-order/unit-sweep.md)
 rust/aipcore/       planners and physics shared by aipbot (native) and the JS bots (src/core/aipcore.wasm, CORE-RUST-v1)
 src/work/           pure bots, ~13 role folders (jobs, bot, service, web, operator, world, display): map and "where do I change X" in src/work/README.md; calls execute() only
 src/skills/         the action layer: 14 commands built only from player inputs (body, planner, runner, commands/*), intents.js + llm_prompt.js for the LLM
@@ -344,6 +365,6 @@ Initialises Mineflayer with pathfinder, collectblock, DynamicRegistryInjector an
 - Docs are indexed into the knowledge-DB after each push: keep them accurate, give each doc a specific first heading and a one-sentence opening (`docs/README.md`).
 - Commit format `TASK:<task-id> <type>: <description>`. Commit in coherent units; they reach `main` only through `main-stage` and the gate (OPS-GATE-DEPLOY-v1); local `main` equals `origin/main` when finished.
 - Docs-only tasks do not modify `src/` or `tests/`.
-- Before changing a symbol run scip-neo4j `analyze_change_impact` / `get_symbol_dependencies` / `check_symbol_constraints` with `repo=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer`; use `get_index_status` to confirm the index is active, else read the code.
+- Before changing a symbol run scip-neo4j `analyze_change_impact` / `get_symbol_dependencies` / `check_symbol_constraints` with `repo=https://github.com/I-yuki-0424/ALUMINUM`; use `get_index_status` to confirm the index is active, else read the code.
 - Do not track `node_modules`, build output, logs, runtime `data/*.json`, JDKs. Git LFS: archives only (`docs/LESSONS.md` L1).
 - Security: WebUI/debug WS are unauthenticated and must stay on loopback (L3). Dependency advisories: `TASK-20261030-004`.

@@ -32,7 +32,7 @@ function fakeHost(sock) {
                 if (q.m === 'hello') ok({ v: 1, runtime: 'rust', settings: { teleport: 'off', tempBlock: '' }, sites: [{ name: 'home', x: 1, y: 2, z: 3, purpose: 'tools', tags: ['tools'] }], notPorted: ['create_pit'] });
                 else if (q.m === 'add_bot') { ok(view(a.name, { state: 'connecting', pos: null })); setTimeout(() => push('views', { t: Date.now(), bots: [{ view: view(a.name), raw: raw(a.name) }] }), 30); }
                 else if (q.m === 'run_command') {
-                    if (a.command === 'journey') { no('not_ported', 'journey is not ported', 501); continue; }
+                    if (a.command === 'trades') { no('invalid', 'command trades was removed from the console on BOT_RUNTIME=rust', 400); continue; }
                     const cmd = { id: 7, name: a.command, status: 'running', since: Date.now(), result: null, progress: null };
                     ok({ started: a.bots, refused: [], cmds: Object.fromEntries(a.bots.map((n) => [n, cmd])) });
                     setTimeout(() => push('cmd', { name: a.bots[0], cmd: { ...cmd, status: 'ok', result: { ok: true, reason: null, detail: '{}', ms: 120 } }, ticks: 3 }), 80);
@@ -45,6 +45,7 @@ function fakeHost(sock) {
                 else if (q.m === 'temps') ok({ size: 1, converted: 0, list: [{ dim: 'overworld', x: 1, y: 2, z: 3, item: 'pumpkin', kind: 'pillar', by: 'Rem_1', at: 1 }] });
                 else if (q.m === 'temps_sample') ok({ seconds: 0, samples: 1, by: {}, how: {}, cellBound: 0 });
                 else if (q.m === 'block_at') ok(a.y < 0 ? null : 'stone');
+                else if (q.m === 'catalog') ok([{ name: 'go', group: 'Movement', meta: true, doc: 'Go to a block or a player.', args: [] }, { name: 'mine', group: 'Blocks', doc: 'Dig.', args: [], oneOf: null, allOrNone: null }]);
                 else if (q.m === 'bot_detail') ok({ ...view(a.name), held: { id: 'diamond_pickaxe', count: 1 } });
                 else if (q.m === 'run_script') {
                     H.script = a; const id = 41;
@@ -117,7 +118,8 @@ function fakeHost(sock) {
     assert.strictEqual(rec.cmd.status, 'running'); assert.deepStrictEqual(rec.cmd.args, { x: 1, y: 2, z: 3 });
     await until(() => rec.cmd.status === 'ok');
     assert.deepStrictEqual(rec.cmd.result, { ok: true, reason: null, detail: '{}', ms: 120 });
-    await assert.rejects(svc.runCommand({ bots: ['Rem_1'], command: 'journey', args: { x: 1, z: 2 } }), (e) => e.status === 501 && e.code === 'not_ported');
+    // a removed command (unit console-commands): the host's refusal, with the reason, reaches the caller
+    await assert.rejects(svc.runCommand({ bots: ['Rem_1'], command: 'trades', args: {} }), (e) => e.status === 400 && /removed/.test(e.message));
     // cancel as the harness does it
     await svc.runCommand({ bots: ['Rem_1'], command: 'move_to', args: { x: 1, y: 2, z: 3 } });
     rec.cmd.cancel.cancelled = true; rec.cmd.cancel.cancelled = true;
@@ -169,7 +171,7 @@ function fakeHost(sock) {
     assert.throws(() => env.exec('mine', {}), (e) => e.status === 501);
     assert.throws(() => svc.envFactory({ username: 'Nobody' }), (e) => e.status === 404);
 
-    for (const m of ['inventory', 'mapIndex', 'players', 'checkRange']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
+    for (const m of ['_envFor', '_command', '_actView']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
     assert.strictEqual(svc.jobs.size, 0);
     // the pit job through the host (rust/aipbot/src/host/service/pit.rs): the spec's closed keys go over, the view comes back and is pushed again with the views
     await assert.rejects(svc.createPit({ box: { x0: 0, z0: 0, x1: 15, z1: 15, top: 70, bottom: 63 }, range: { from: 1, to: 2 } }), (e) => e.status === 400 && /range/.test(e.message));
@@ -223,7 +225,9 @@ function fakeHost(sock) {
     await until(() => svc.jobs.get('j4').state === 'finished');
     svc.jobs.clear();
     assert.strictEqual(svc.status().runtime, 'rust');
-    assert.ok(svc.catalog().some((c) => c.name === 'mine'));
+    // the command list is the host's (catalog.rs), not the JS service's
+    const cat = await svc.catalog(); assert.ok(cat.some((c) => c.name === 'go') && !cat.some((c) => c.name === 'come'));
+    assert.ok(H.seen.some((q) => q.m === 'catalog'));
 
     // the harness wraps _moved and stop (scripts/t26/lib.js): both exist
     assert.strictEqual(typeof svc._moved, 'function');

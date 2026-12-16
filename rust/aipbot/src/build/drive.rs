@@ -35,8 +35,10 @@ pub mod feed;
 pub mod ground;
 pub mod hooks;
 pub mod jobbot;
+pub mod onway;
 pub mod out;
 pub mod pure;
+pub mod refill;
 pub mod run;
 pub mod spawn;
 pub mod temps;
@@ -97,7 +99,13 @@ pub fn pit_stall_ms() -> f64 {
 }
 /// `SUPPLY_PAR = Math.max(1, Number(process.env.BUILD_SUPPLY_PAR || 2))` (NaN stays NaN, as Math.max)
 pub fn supply_par() -> f64 {
-    aipcore::jsmath::max(1.0, js::number_or(env("BUILD_SUPPLY_PAR").as_deref(), 2.0))
+    // (TASK-099) with the parallel supply a chest takes as many bots as stand round it without blocking each other (6 of its 8 cells)
+    let dflt = if crate::build::supply::spread_on() {
+        6.0
+    } else {
+        2.0
+    };
+    aipcore::jsmath::max(1.0, js::number_or(env("BUILD_SUPPLY_PAR").as_deref(), dflt))
 }
 /// `PEER = process.env.BUILD_PEER !== '0'`
 pub fn peer() -> bool {
@@ -149,6 +157,15 @@ impl Gate {
     pub fn delete(&mut self, n: &str) {
         self.inside.retain(|x| x != n);
         self.at.remove(n);
+    }
+    /// Bot `name`, `order` the bots waiting for chest `c` best first, gets a turn: fewer than `par` bots ahead of it and inside at `c`
+    /// (the turn is per chest: bots at other chests never count).
+    pub fn admits(&self, order: &[String], name: &str, c: Cell, par: f64) -> bool {
+        let idx = order
+            .iter()
+            .position(|n| n == name)
+            .map_or(-1.0, |i| i as f64);
+        idx < par - self.inside_at(c).len() as f64
     }
     /// The bots inside at chest `c`.
     pub fn inside_at(&self, c: Cell) -> Vec<String> {
@@ -256,6 +273,8 @@ pub struct DriveShared {
     pub columns: Option<Vec<column::Column>>,
     pub column_by: Option<String>,
     pub column_fail: OrdMap<String, f64>,
+    /// (TASK-099, BUILD_SUPPLY_SPREAD) the stock index's reservations: one per bot on a supply leg, in the order they were made
+    pub reserved: Vec<pure::Reserve>,
 }
 
 /// The bot made progress now (drive.js `job.progressAt[name] = Date.now()`).
@@ -287,6 +306,8 @@ pub struct Crew {
     /// `TB.only()`: the operator's only temporary blocks (test worlds), else empty
     pub temp_only: Vec<String>,
     pub log: Log,
+    /// the sweep builder of this build (BUILD_SWEEP=1, build/sweep/drive.rs); empty: the crew is this drive's alone
+    pub sweep: std::sync::OnceLock<Arc<crate::build::sweep::drive::Sweep>>,
 }
 
 pub(crate) fn lk<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -328,6 +349,7 @@ impl Crew {
             items,
             temp_only,
             log,
+            sweep: std::sync::OnceLock::new(),
         })
     }
     pub fn job(&self) -> MutexGuard<'_, BuildJob> {
@@ -449,6 +471,12 @@ impl Dx {
     /// `Date.now()`: the bot's wall clock.
     pub fn now(&self) -> f64 {
         self.io.bot().act.at.wall
+    }
+    /// (diagnostics, unit loadcurve) the game ms since `t0` into the job's time table under `k`: names the bot time
+    /// the table missed (supply read, survey waits, settling, hand-overs ...). Read by nothing but the status line.
+    pub fn time_since(&self, k: &str, t0: f64) {
+        let t = self.now();
+        time_add(&mut self.crew.job(), k, t - t0);
     }
     pub fn say(&self, m: &str) {
         self.crew.say(m)

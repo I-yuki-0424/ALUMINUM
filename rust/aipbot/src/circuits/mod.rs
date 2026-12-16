@@ -4,6 +4,7 @@
 
 pub mod cells;
 pub mod matcher;
+pub mod rules;
 pub mod sample;
 pub mod wild;
 
@@ -49,6 +50,13 @@ pub fn main(args: &[String]) -> i32 {
                 1
             }
         },
+        Some("rules") if args.len() >= 2 => match rules::run(&args[1]) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("circuits rules: {e}");
+                1
+            }
+        },
         Some("match") if args.len() >= 3 => match run_match(&args[1], &args[2]) {
             Ok(j) => {
                 println!("{j}");
@@ -60,7 +68,7 @@ pub fn main(args: &[String]) -> i32 {
             }
         },
         _ => {
-            eprintln!("usage: aipbot circuits extract <world dir> [--label L] > samples.jsonl | aipbot circuits cells <samples.jsonl|blueprint.litematic> | aipbot circuits match <samples.jsonl> <blueprint.litematic>");
+            eprintln!("usage: aipbot circuits extract <world dir> [--label L] > samples.jsonl | aipbot circuits cells <samples.jsonl|blueprint.litematic> | aipbot circuits match <samples.jsonl> <blueprint.litematic> | aipbot circuits rules <blueprint.litematic>");
             2
         }
     }

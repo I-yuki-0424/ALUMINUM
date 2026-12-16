@@ -343,7 +343,38 @@ pub fn stocked(dx: &Dx) -> Option<std::collections::HashSet<String>> {
 pub fn materials(dx: &Dx) -> Vec<MatRow> {
     with_stock(dx, pure::materials)
 }
+/// What the crew's packs hold together (this bot's as it is now, the others' as last seen).
+pub fn carried(dx: &Dx) -> Counts {
+    let mut out: Counts = dx.hands.carried();
+    let ds = dx.crew.ds();
+    for (n, p) in ds.packs.iter() {
+        if *n != dx.name {
+            for (it, k) in p {
+                match out.iter_mut().find(|e| e.0 == *it) {
+                    Some(e) => e.1 += k,
+                    None => out.push((it.clone(), *k)),
+                }
+            }
+        }
+    }
+    out
+}
 /// `outOfStock(job)`
 pub fn out_of_stock(dx: &Dx) -> Vec<String> {
-    with_stock(dx, pure::out_of_stock)
+    let mut out = with_stock(dx, pure::out_of_stock);
+    // (TASK-099) water is refilled at a water source (drive/refill.rs): an empty bucket in a chest or a pack keeps the water cells
+    // going, unless the last refill found no source
+    if out.iter().any(|i| i == "water_bucket") && dx.crew.job().refill_ok() {
+        let empties = stocked(dx).is_some_and(|h| h.contains("bucket"))
+            || dx
+                .crew
+                .ds()
+                .packs
+                .values()
+                .any(|p| get_count(p, "bucket") > 0.0);
+        if empties {
+            out.retain(|i| i != "water_bucket");
+        }
+    }
+    out
 }

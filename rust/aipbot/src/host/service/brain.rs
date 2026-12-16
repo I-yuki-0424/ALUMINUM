@@ -110,7 +110,7 @@ impl WorkCtx {
 }
 
 /// The service's site registry as the work env reads it.
-fn op_sites(env: &BotEnv) -> crate::work::sites::Sites {
+pub(super) fn op_sites(env: &BotEnv) -> crate::work::sites::Sites {
     match &env.work.ws {
         Some(ws) => {
             let g = read(&ws.sites);
@@ -193,46 +193,7 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
                     &env.execute("move_to", args, env.cancel.clone(), None).await,
                 );
             };
-            let h = env.feet();
-            if aipcore::jsmath::hypot2(f64::from(h[0] - t[0]), f64::from(h[2] - t[2])) > TRAVEL_FAR
-            {
-                let r = env
-                    .travel(
-                        crate::nav::go::Target::cell(t),
-                        crate::nav::go::GoOpts::default(),
-                    )
-                    .await;
-                if r.get("ok").bool() == Some(true) {
-                    return j::o(vec![
-                        ("ok", j::b(true)),
-                        (
-                            "detail",
-                            j::o(vec![
-                                ("how", j::s("legs")),
-                                ("legs", r.get("legs").clone()),
-                                ("walked", r.get("walked").clone()),
-                            ]),
-                        ),
-                    ]);
-                }
-                if r.get("detail").get("stage").str() != Some("last step") {
-                    return r;
-                }
-            }
-            let r = crate::work::bot::climb::climb_to(env, t).await;
-            if r.get("ok").bool() == Some(true) {
-                return j::o(vec![
-                    ("ok", j::b(true)),
-                    (
-                        "detail",
-                        j::o(vec![
-                            ("how", r.get("how").clone()),
-                            ("levels", r.get("levels").clone()),
-                        ]),
-                    ),
-                ]);
-            }
-            r
+            walk_to(env, t).await
         }
         "deposit" | "withdraw" => {
             let o = env.exec_o(name, args.clone(), false, None, None).await;
@@ -274,6 +235,7 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
             ]);
             crate::work::bot::env::out_json(&env.run_o("bridge", a).await)
         }
+        "go" => super::go::go(env, args).await,
         "surface" => {
             env.travel(
                 crate::nav::go::Target::surface(),
@@ -293,11 +255,56 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
     }
 }
 
+/// The operator's walk to a cell in this dimension (commands.js move_to): legs past [`TRAVEL_FAR`] (env.travel), then the last step
+/// by climb.js `climbTo`. move_to's cell arm and `go` both walk this way.
+pub async fn walk_to(env: &mut BotEnv, t: [i32; 3]) -> Json {
+    let h = env.feet();
+    if aipcore::jsmath::hypot2(f64::from(h[0] - t[0]), f64::from(h[2] - t[2])) > TRAVEL_FAR {
+        let r = env
+            .travel(
+                crate::nav::go::Target::cell(t),
+                crate::nav::go::GoOpts::default(),
+            )
+            .await;
+        if r.get("ok").bool() == Some(true) {
+            return j::o(vec![
+                ("ok", j::b(true)),
+                (
+                    "detail",
+                    j::o(vec![
+                        ("how", j::s("legs")),
+                        ("legs", r.get("legs").clone()),
+                        ("walked", r.get("walked").clone()),
+                    ]),
+                ),
+            ]);
+        }
+        if r.get("detail").get("stage").str() != Some("last step") {
+            return r;
+        }
+    }
+    let r = crate::work::bot::climb::climb_to(env, t).await;
+    if r.get("ok").bool() == Some(true) {
+        return j::o(vec![
+            ("ok", j::b(true)),
+            (
+                "detail",
+                j::o(vec![
+                    ("how", r.get("how").clone()),
+                    ("levels", r.get("levels").clone()),
+                ]),
+            ),
+        ]);
+    }
+    r
+}
+
 /// travel.js FAR: farther than this the operator's move_to walks in legs (env.travel) before the last step.
 pub const TRAVEL_FAR: f64 = 56.0;
 
 /// The operator commands [`run_op`] carries out (the rest of the work layer's commands are not ported yet).
-pub const OPS: [&str; 9] = [
+pub const OPS: [&str; 10] = [
+    "go",
     "move_to",
     "deposit",
     "withdraw",
@@ -358,7 +365,12 @@ pub struct Ctl {
     notes: Mutex<Vec<(&'static str, String)>>,
     /// server moves made (env.js `moved(m)`), for the service's `moved` event
     moves: Mutex<Vec<Json>>,
+    /// reads that run on the bot's own thread beside its task (reads.rs: the entity list, containers, survey)
+    probes: Mutex<Vec<Probe>>,
 }
+
+/// A read of the bot's own state, run once at the bot's next pass with its world rules; it never touches the running task.
+pub type Probe = Box<dyn FnOnce(&mut Bot, &Arc<Rules>) + Send>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -376,7 +388,12 @@ impl Ctl {
             world: Mutex::new(None),
             notes: Mutex::new(Vec::new()),
             moves: Mutex::new(Vec::new()),
+            probes: Mutex::new(Vec::new()),
         })
+    }
+    /// Queues a read for the bot's next pass (reads.rs).
+    pub fn probe(&self, p: Probe) {
+        lock(&self.probes).push(p);
     }
     /// A server move made (env.js `moved(m)`).
     pub fn moved(&self, m: Json) {
@@ -889,12 +906,21 @@ impl Brain for SvcBrain {
         for o in orders {
             self.start(bot, o);
         }
+        let probes = std::mem::take(&mut *lock(&self.ctl.probes));
+        if !probes.is_empty() {
+            let rules = lock(&self.rules).clone();
+            for p in probes {
+                p(bot, &rules);
+            }
+        }
         // the JS resumes a command after the tick's position update and after each batch of packets: one resume per pass, with the
         // event-loop turns it asks for
         if let Some((_, t)) = self.task.as_mut() {
+            let _p = aipcore::prof::span(aipcore::prof::RUN_TURNS);
             t.run_turns(bot, 64);
         }
         self.finish_if_done();
+        let _p = aipcore::prof::span(aipcore::prof::SNAPSHOT);
         self.snapshot(bot, at);
     }
 }

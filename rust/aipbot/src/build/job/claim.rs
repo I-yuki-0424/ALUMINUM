@@ -32,10 +32,26 @@ struct Best<W, C> {
     no_way: i64,
     /// the batch weighed against the stance's pillar (TASK-092): batch length - tall / 4
     worth: f64,
+    /// `CLAIM_DIAG=1` (unit limit-2): the reach cells left out of the batch by reason: chain, noface, room, noclick near/far, other
+    diag: [f64; 6],
+}
+
+/// `CLAIM_DIAG=1`: count why the chosen stance's reach cells are not in its batch (unit limit-2; a log line a minute, no behaviour change).
+fn claim_diag() -> bool {
+    static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *D.get_or_init(|| std::env::var("CLAIM_DIAG").is_ok_and(|v| v == "1"))
 }
 
 /// Stances whose batches are built and compared per seed (the first with a way to the seed was taken before).
 const EVAL: usize = 4;
+
+/// (unit limit-2) a place claim of this many cells or fewer waits for the later seeds' stances: a larger batch among them is taken first
+/// (crews of `CREW_WINDOW_MIN` bots or more only).
+const SMALL_BATCH: usize = 2;
+
+/// (unit scale) seed score bonus per doable place cell in the seed's 3x3x3 block of 4-cell grid cells, and its cap
+const DENSE_W: f64 = 0.5;
+const DENSE_CAP: f64 = 24.0;
 
 /// `w.replace(/ \d.*$/, '')`.
 /// BUILD_CLIMB (default on): scaffolding is climbed (mover/plan.rs PlanOpts.climb reads the same switch).
@@ -199,6 +215,7 @@ impl BuildJob {
         f: Stance,
         no_under: bool,
     ) -> Option<Way<B::Way, B::Click>> {
+        let _p = aipcore::prof::span(aipcore::prof::WAY);
         match tk.kind {
             Kind::Clear | Kind::Untemp => bot.clickable(over, tk_c(tk), f, false).map(Way::Dig),
             Kind::Fix => bot.clickable(over, tk_c(tk), f, false).map(Way::Fix),
@@ -279,6 +296,61 @@ impl BuildJob {
         }
     }
 
+    /// `CLAIM_DIAG=1` (unit limit-2): why each of `reach` (a stance's doable cells in reach) is not in `batch`; `over` is the world as
+    /// `widen` left it (the batch's full blocks in).
+    fn diag_reach<B: JobBot>(
+        &self,
+        bot: &mut B,
+        over: &Over,
+        f: Cell,
+        reach: &[TaskRef],
+        batch: &[Claimed<B::Way, B::Click>],
+    ) -> [f64; 6] {
+        let mut d = [0.0; 6];
+        let inb: HashSet<&str> = batch.iter().map(|t| t.tk.k.as_str()).collect();
+        let eye = eye_of([f.0 as f64 + 0.5, f.1 as f64, f.2 as f64 + 0.5], false);
+        for tr in reach {
+            let tk = tr.snap();
+            if inb.contains(tk.k.as_str()) {
+                continue;
+            }
+            if tk.kind != Kind::Place {
+                d[5] += 1.0;
+                continue;
+            }
+            if self.way(bot, over, &tk, Stance::at(f), false).is_some() {
+                d[0] += 1.0;
+                continue;
+            }
+            let face = [
+                [0, 1, 0],
+                [0, -1, 0],
+                [1, 0, 0],
+                [-1, 0, 0],
+                [0, 0, 1],
+                [0, 0, -1],
+            ]
+            .iter()
+            .any(|[dx, dy, dz]| {
+                bot.block(over, tk.x + dx, tk.y + dy, tk.z + dz)
+                    .is_some_and(|b| {
+                        let n = S::bare(&b.name);
+                        !(S::is_air(n) || n == "water" || n == "lava")
+                    })
+            });
+            if !face {
+                d[1] += 1.0;
+            } else if self.recipe(&tk).is_none_or(|r| r.room.is_some()) {
+                d[2] += 1.0;
+            } else if box_dist(eye, tk_c(&tk)) <= 3.5 {
+                d[3] += 1.0;
+            } else {
+                d[4] += 1.0;
+            }
+        }
+        d
+    }
+
     /// `_widen(bot, world, f, batch, has, now)`: every block in reach whose supports stand or are in the claim before it.
     pub fn widen<B: JobBot>(
         &mut self,
@@ -289,6 +361,7 @@ impl BuildJob {
         has: &dyn Fn(&str) -> f64,
         now: f64,
     ) -> usize {
+        let _p = aipcore::prof::span(aipcore::prof::WIDEN);
         let mut in_b: HashSet<String> = batch.iter().map(|t| t.tk.k.clone()).collect();
         let eye = eye_of([f.0 as f64 + 0.5, f.1 as f64, f.2 as f64 + 0.5], false);
         let cube = |job: &BuildJob, over: &mut Over, tk: &Task| {
@@ -336,7 +409,9 @@ impl BuildJob {
         }
         let fx = f;
         cand.sort_by(|a, b| {
-            let (a, b) = (a.get().clone(), b.get().clone());
+            // one task lock at a time: the sort compares the pivot with itself (the same TaskRef), and two guards of one
+            // mutex in one statement deadlocked the host (unit loadcurve: 12 bots froze at 19.7 game minutes on the main storage)
+            let (a, b) = (a.snap(), b.snap());
             let d = (a.y - b.y) as f64;
             if d != 0.0 {
                 return js_cmp(d);
@@ -427,6 +502,8 @@ impl BuildJob {
         has: &dyn Fn(&str) -> f64,
         skip: &dyn Fn(&str) -> bool,
     ) -> Option<Claim<B::Way, B::Click>> {
+        let _p = aipcore::prof::span(aipcore::prof::CLAIM);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_PRE);
         let me = bot.feet();
         let others: Vec<Cell> = self
             .bots
@@ -470,6 +547,8 @@ impl BuildJob {
                 counts_json(&why)
             ));
         }
+        drop(ph);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_KEYS);
         let mut keys: Vec<(String, f64)> = self
             .buckets
             .keys()
@@ -495,6 +574,8 @@ impl BuildJob {
             })
             .collect();
         keys.sort_by(|a, b| js_cmp(a.1 - b.1));
+        drop(ph);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_UNTEMP);
         for tr in self.untemps.list() {
             if !self.live(&tr) {
                 self.untemps.delete(&tr);
@@ -550,6 +631,8 @@ impl BuildJob {
         } else {
             (f64::NEG_INFINITY, f64::INFINITY)
         };
+        drop(ph);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_SCAN);
         let t_scan = self.ms();
         for (k, _) in &keys {
             if self.wrapping {
@@ -622,6 +705,8 @@ impl BuildJob {
                 break;
             }
         }
+        drop(ph);
+        let ph = aipcore::prof::span(aipcore::prof::CLAIM_DOABLE);
         if ready.len() < self.bots.len() && !self.relaxed && self.win_boost < now {
             self.win_boost = now + 20000.0;
         }
@@ -684,7 +769,15 @@ impl BuildJob {
             {
                 continue;
             }
-            if matches!(tk.kind, Kind::Clear | Kind::Fix | Kind::Untemp) || self.carries(&tk, has) {
+            // (TASK-099) water is poured from a bucket filled on the way: an empty bucket is enough (drive/refill.rs)
+            let refill = tk.kind == Kind::Pour
+                && has("bucket") >= 1.0
+                && self.refill_ok()
+                && self.item_of(&tk).as_deref() == Some("water_bucket");
+            if matches!(tk.kind, Kind::Clear | Kind::Fix | Kind::Untemp)
+                || refill
+                || self.carries(&tk, has)
+            {
                 doable.push(tr.clone());
             }
         }
@@ -805,6 +898,38 @@ impl BuildJob {
                 })
                 .sum()
         };
+        // (unit scale, TASK-098) a placing seed in a dense cluster of doable place cells is preferred: its stance reaches more of them,
+        // so the bot walks less per block (walking + climbing were 45 % of steady bot time at 12 bots); counted on a 4-cell grid
+        let dens: HashMap<(i32, i32, i32), f64> = {
+            let mut m: HashMap<(i32, i32, i32), f64> = HashMap::new();
+            for tr in &doable {
+                let tk = tr.get();
+                if tk.kind == Kind::Place {
+                    *m.entry((tk.x.div_euclid(4), tk.y.div_euclid(4), tk.z.div_euclid(4)))
+                        .or_insert(0.0) += 1.0;
+                }
+            }
+            m
+        };
+        let dense_on = self.bots.len() >= super::CREW_WINDOW_MIN;
+        let dense = |tk: &Task| -> f64 {
+            if !dense_on {
+                return 0.0;
+            }
+            let (gx, gy, gz) = (tk.x.div_euclid(4), tk.y.div_euclid(4), tk.z.div_euclid(4));
+            let mut n = 0.0;
+            for ax in -1..=1 {
+                for ay in -1..=1 {
+                    for az in -1..=1 {
+                        n += dens
+                            .get(&(gx + ax, gy + ay, gz + az))
+                            .copied()
+                            .unwrap_or(0.0);
+                    }
+                }
+            }
+            n.min(DENSE_CAP) * DENSE_W
+        };
         let mut scored: Vec<(TaskRef, f64)> = doable
             .iter()
             .map(|tr| {
@@ -830,7 +955,13 @@ impl BuildJob {
                         (tk.z - me.2) as f64,
                     );
                     let base = if tk.kind.placing() {
-                        2000.0 + tk.y as f64 + dv * 2.0 - d * 0.6
+                        2000.0 + tk.y as f64 + dv * 2.0
+                            - d * 0.6
+                            - if tk.kind == Kind::Place {
+                                dense(&tk)
+                            } else {
+                                0.0
+                            }
                     } else {
                         (if down { -tk.y } else { tk.y }) as f64 * 2.0
                     };
@@ -964,9 +1095,38 @@ impl BuildJob {
         } else {
             doable.iter().take(12).cloned().collect()
         };
-        for seed_r in seeds {
-            if self.ms() - t0 > 250.0 {
+        // (unit limit-2) a place seed whose best stance clicks SMALL_BATCH cells or fewer is set aside while a later seed (same tour
+        // side) gives a larger batch: most cells in reach of such a stance hang in the air (no side to click against), so the bot
+        // walked for 2-3 blocks; the largest small one is taken when no later seed does better
+        let tour0 = seeds.first().map(in_tour);
+        let mut oi = 0usize;
+        let mut small: Option<(usize, TaskRef)> = None;
+        let mut forced = false;
+        // (only for a crew: with 4 bots it cost 11 % in the water region R6, with 12 it is what lets the crew window pay)
+        let crew = self.bots.len() >= super::CREW_WINDOW_MIN;
+        drop(ph);
+        let _ph = aipcore::prof::span(aipcore::prof::CLAIM_SEEDS);
+        // (the bot's name as a map key, made once: the station loop looked it up per station)
+        let name_s = name.to_string();
+        loop {
+            let seed_r = if oi < seeds.len() {
+                oi += 1;
+                seeds[oi - 1].clone()
+            } else if let Some((_, s)) = small.take() {
+                forced = true;
+                s
+            } else {
                 break;
+            };
+            if !forced && self.ms() - t0 > 250.0 {
+                if small.is_none() {
+                    break;
+                }
+                oi = seeds.len();
+                continue;
+            }
+            if small.is_some() && !forced && Some(in_tour(&seed_r)) != tour0 {
+                continue;
             }
             let seed = seed_r.snap();
             let mut best: Option<Best<B::Way, B::Click>> = None;
@@ -1039,6 +1199,7 @@ impl BuildJob {
                             reach: 0,
                             no_way: 0,
                             worth: 1.0,
+                            diag: [0.0; 6],
                         });
                     }
                 }
@@ -1083,7 +1244,13 @@ impl BuildJob {
                 };
                 for f in stations {
                     judge(prev.take(), &rej, cands.len(), &mut col_rej);
-                    prev = Some((col_cells.contains(&f), rej.clone(), cands.len()));
+                    // (the counts are copied only for an access column's cell: `judge` reads the copy only then)
+                    let is_col = col_cells.contains(&f);
+                    prev = Some((
+                        is_col,
+                        if is_col { rej.clone() } else { Counts::new() },
+                        cands.len(),
+                    ));
                     if cands.len() >= 40 || self.ms() - t0 > 400.0 {
                         break;
                     }
@@ -1093,16 +1260,12 @@ impl BuildJob {
                         || body_covers(f, tk_c(&seed))
                         || {
                             // (the fields only: the view borrows the facts)
-                            match self
-                                .bad
-                                .get(&name.to_string())
-                                .and_then(|s| s.get(&f).copied())
-                            {
+                            match self.bad.get(&name_s).and_then(|s| s.get(&f).copied()) {
                                 None => false,
                                 Some(t) => {
                                     let now2 = (self.now)();
                                     if t < now2 {
-                                        if let Some(s) = self.bad.get_mut(&name.to_string()) {
+                                        if let Some(s) = self.bad.get_mut(&name_s) {
                                             s.delete(&f);
                                         }
                                         false
@@ -1177,7 +1340,7 @@ impl BuildJob {
                         let mut j = 1;
                         while j <= 12
                             && view.free(f.0, f.1 - j, f.2)
-                            && facts::own_block_item(&self.t, f.0, f.1 - j, f.2).is_some()
+                            && facts::own_block_item_ref(&self.t, f.0, f.1 - j, f.2).is_some()
                         {
                             j += 1;
                         }
@@ -1185,7 +1348,7 @@ impl BuildJob {
                     }
                     if !standing
                         && !own_col
-                        && self.temps_of.get(&name.to_string()).copied().unwrap_or(0.0) <= 0.0
+                        && self.temps_of.get(&name_s).copied().unwrap_or(0.0) <= 0.0
                     {
                         bump(&mut rej, "unsupported", 1.0);
                         continue;
@@ -1357,12 +1520,18 @@ impl BuildJob {
                     // (TASK-092: weighing the pillar here, batch - tall / 4, made build_ci worse in both arms: 1202 / 1043 vs 910 / 961)
                     let worth = batch.len() as f64;
                     if best.as_ref().is_none_or(|b| worth > b.worth) {
+                        let diag = if claim_diag() {
+                            self.diag_reach(bot, &over, c.f, &c.reach, &batch)
+                        } else {
+                            [0.0; 6]
+                        };
                         best = Some(Best {
                             f: c.f,
                             batch,
                             reach: c.reach.len(),
                             no_way: nw,
                             worth,
+                            diag,
                         });
                     }
                     if c.reach.len() < 2 {
@@ -1391,10 +1560,14 @@ impl BuildJob {
                         reach: 0,
                         no_way: 0,
                         worth: 1.0,
+                        diag: [0.0; 6],
                     });
                 }
             }
             let Some(best) = best else {
+                if small.is_some() && !forced {
+                    continue;
+                }
                 let pl: Vec<f64> = self
                     .probe_log
                     .get(&name.to_string())
@@ -1496,6 +1669,17 @@ impl BuildJob {
                 }
                 continue;
             };
+            if !forced
+                && crew
+                && seed.kind == Kind::Place
+                && best.batch.len() <= SMALL_BATCH
+                && oi < seeds.len()
+            {
+                if small.as_ref().is_none_or(|(n, _)| best.batch.len() > *n) {
+                    small = Some((best.batch.len(), seed_r.clone()));
+                }
+                continue;
+            }
             let si = doable
                 .iter()
                 .position(|t| t.ptr_eq(&seed_r))
@@ -1515,6 +1699,35 @@ impl BuildJob {
                 q.batch += best.batch.len() as f64;
                 q.reach += best.reach as f64;
                 q.no_way += best.no_way.max(0) as f64;
+                if claim_diag() {
+                    let l = &mut self.l2;
+                    l.n += 1.0;
+                    l.reach += best.reach as f64;
+                    l.batch += best.batch.len() as f64;
+                    l.chain += best.diag[0];
+                    l.noface += best.diag[1];
+                    l.room += best.diag[2];
+                    l.noclick_near += best.diag[3];
+                    l.noclick_far += best.diag[4];
+                    l.other += best.diag[5];
+                    if now - l.at >= 60000.0 {
+                        let l = std::mem::take(&mut self.l2);
+                        let a = |v: f64| crate::build::mover::to_fixed(v / l.n, 1);
+                        self.say(&format!(
+                            "[l2] place claims {}: reach {}, batch {}; left out: chain {}, noface {}, room {}, noclick near {}, far {}, other {}",
+                            js::num_str(l.n),
+                            a(l.reach),
+                            a(l.batch),
+                            a(l.chain),
+                            a(l.noface),
+                            a(l.room),
+                            a(l.noclick_near),
+                            a(l.noclick_far),
+                            a(l.other)
+                        ));
+                        self.l2.at = now;
+                    }
+                }
             }
             let bf = best.f;
             let mut tasks: Vec<Claimed<B::Way, B::Click>> = best
@@ -1675,7 +1888,10 @@ impl BuildJob {
                     })
                     .cloned()
                     .collect();
-                low.sort_by(|a, b| js_cmp((a.get().y - b.get().y) as f64));
+                low.sort_by(|a, b| {
+                    let ay = a.get().y; // one task lock at a time (see `widen`)
+                    js_cmp((ay - b.get().y) as f64)
+                });
                 low.truncate(5);
                 let parts: Vec<String> = low
                     .iter()
@@ -1739,6 +1955,7 @@ impl BuildJob {
         has: &dyn Fn(&str) -> f64,
         now: f64,
     ) -> Option<Claim<B::Way, B::Click>> {
+        let _p = aipcore::prof::span(aipcore::prof::CLAIM_NEXT);
         if self.wrapping
             || self.relaxed
             || matches!(self.stage, Stage::Survey | Stage::Settle)
@@ -1832,7 +2049,10 @@ impl BuildJob {
         let (bf, mut cand, _, bd) = best?;
         let mut over = self.world_over(None, None);
         let mut batch: Vec<Claimed<B::Way, B::Click>> = Vec::new();
-        cand.sort_by(|a, b| js_cmp((a.get().y - b.get().y) as f64));
+        cand.sort_by(|a, b| {
+            let ay = a.get().y; // one task lock at a time (see `widen`)
+            js_cmp((ay - b.get().y) as f64)
+        });
         for tr in &cand {
             if batch.len() >= BATCH {
                 break;

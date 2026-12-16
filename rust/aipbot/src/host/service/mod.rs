@@ -13,17 +13,24 @@
 pub mod brain;
 mod build_admin;
 pub mod builder;
+mod catalog;
 pub mod clock;
 pub mod construct;
+mod go;
+mod inventory;
+pub mod kit_given;
 pub mod litematica;
 pub mod operator;
 pub mod pit;
+mod players;
 pub mod proto;
 pub mod rcon_link;
+mod reads;
 pub mod resume;
 pub mod scripts;
 pub mod socket;
 pub mod state;
+mod world_view;
 
 use crate::bot::{Kit, Link, Options};
 use crate::client::Shared;
@@ -82,6 +89,8 @@ pub struct Config {
     pub view_ms: u64,
     /// the game server's RCON, host:port (`--rcon`; the password from AIPBOT_RCON_PASSWORD): the work env's server moves and clears
     pub rcon: Option<(String, u16)>,
+    /// the game server's world folder (`--world`, absolute): the map methods read region files there; absent = they answer 503
+    pub world: Option<PathBuf>,
 }
 
 fn host_ok(h: &str) -> bool {
@@ -92,7 +101,7 @@ fn host_ok(h: &str) -> bool {
 }
 
 impl Config {
-    /// `--socket P --data D --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N] [--rcon host:port]`
+    /// `--socket P --data D --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N] [--rcon host:port] [--world DIR]`
     pub fn from_args(a: &[String]) -> Result<Config, String> {
         let mut c = Config {
             socket: PathBuf::new(),
@@ -103,6 +112,7 @@ impl Config {
             workers: 1,
             view_ms: 100,
             rcon: None,
+            world: None,
         };
         let mut i = 0;
         while i < a.len() {
@@ -135,6 +145,13 @@ impl Config {
                         Ok(p) if host_ok(h) && p > 0 => c.rcon = Some((h.to_string(), p)),
                         _ => return Err("--rcon host:port".into()),
                     }
+                }
+                "--world" => {
+                    let w = PathBuf::from(v);
+                    if !w.is_absolute() {
+                        return Err("--world: an absolute path".into());
+                    }
+                    c.world = Some(w);
                 }
                 o => return Err(format!("unknown option {o}")),
             }
@@ -217,6 +234,8 @@ pub struct Service {
     started: f64,
     /// the RCON link (`--rcon` with AIPBOT_RCON_PASSWORD set)
     rcon: Option<Arc<rcon_link::RconLink>>,
+    /// the game server is the in-process simulator (`aipbot sim serve`)
+    simulated: bool,
     /// the construct jobs (construct.rs)
     constructs: Mutex<construct::Registry>,
     /// the station builder's build jobs (builder.rs)
@@ -227,6 +246,8 @@ pub struct Service {
     syncs: litematica::Syncs,
     /// the running routines (scripts.rs)
     routines: scripts::Book,
+    /// the region maps of the world folder (`--world`; world_view.rs): maps.js's cache
+    maps: crate::work::world::maps::MapStore,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -315,6 +336,7 @@ impl Service {
                     .ok()
                     .filter(|p| !p.is_empty())
             });
+        let simulated = direct.is_some();
         let rcon = match (&cfg.rcon, pw, direct) {
             (Some(_), Some(_), Some(d)) => Some(Arc::new(d)),
             (Some((h, p)), Some(pw), None) => {
@@ -322,6 +344,7 @@ impl Service {
             }
             _ => None,
         };
+        let maps = crate::work::world::maps::MapStore::new(cfg.world.clone(), 48);
         let reg = Arc::new(Registry::try_vanilla()?);
         let kit = Arc::new(Kit::new(reg.clone())?);
         let shared = Arc::new(Shared::with_vanilla(reg));
@@ -427,11 +450,13 @@ impl Service {
             gate: clock::Gate::default(),
             started: t0,
             rcon,
+            simulated,
             constructs: Mutex::new(construct::Registry::default()),
             builds: Mutex::new(builder::Registry::default()),
             pits: Mutex::new(pit::Registry::default()),
             syncs: litematica::Syncs::default(),
             routines: scripts::Book::default(),
+            maps,
         }))
     }
 
@@ -929,7 +954,15 @@ impl Service {
     }
 
     fn run_command(&self, bots: Bots, command: &str, args: Json) -> Result<Json, Error> {
-        // the meta commands are the work layer's (journey, gather, bridge ...): not ported
+        if let Some(m) = catalog::removed(command) {
+            return Err(Error::invalid(m));
+        }
+        // the hidden aliases (catalog.rs): checked under the old name, run as the new command (come -> go, expert_walk -> go,
+        // expert_escape -> surface); the mirror keeps the name that was sent
+        operator::check_args(command, &args).map_err(Error::invalid)?;
+        let sent = command;
+        let (canon, args) = catalog::canonical(command, &args);
+        let command = canon.as_str();
         let ported = crate::skills::COMMANDS.contains(&command)
             || command == "stop"
             || OPS.contains(&command)
@@ -937,7 +970,7 @@ impl Service {
         if !ported {
             return Err(Error::new(
                 "not_ported",
-                operator::not_ported(command).unwrap_or_else(|| format!("command {command} is not ported to BOT_RUNTIME=rust (the work layer: src/work/service/commands.js)")),
+                format!("command {command} is not ported to BOT_RUNTIME=rust (the work layer: src/work/service/commands.js)"),
             ));
         }
         operator::check_args(command, &args).map_err(Error::invalid)?;
@@ -1021,7 +1054,8 @@ impl Service {
                 "deposit" | "withdraw" => ["x", "y", "z"]
                     .iter()
                     .all(|k| args.get(k).num().is_some_and(|v| v.fract() == 0.0)),
-                "build_bridge" | "surface" | "journey" | "gather" | "obtain" | "set_spawn" => true,
+                "go" | "build_bridge" | "surface" | "journey" | "gather" | "obtain"
+                | "set_spawn" => true,
                 _ => operator::OPS.contains(&command),
             };
             let skills_cmd = crate::skills::COMMANDS.contains(&command);
@@ -1050,7 +1084,7 @@ impl Service {
             let cancel = Cancel::default();
             r.cmd = Some(Cmd {
                 id: seq,
-                name: command.to_string(),
+                name: sent.to_string(),
                 args: args.clone(),
                 via: via.clone(),
                 status: "running",
@@ -1536,7 +1570,17 @@ impl Service {
     /// index.js `restore()`: settings, registries and jobs from state.json (construct, build and pit jobs rebuilt: construct.rs, resume.rs),
     /// then the bots, who go back to their jobs when they come online.
     pub fn restore(self: &Arc<Self>) -> Result<Json, Error> {
-        let st = state::load(&self.cfg.data);
+        self.restore_with(true, false)
+    }
+
+    /// `restore()` for a bench that continues from a checkpoint (`aipbot sim serve` with AIPBOT_RESTORE=1, scripts/sim/msbench.sh RESUME,
+    /// docs/proposed/sim-real/unit-msbench.md): settings, sites, temporary blocks and jobs as `restore()`, but every unfinished job comes back
+    /// `paused` (the harness starts it once its bots are online) and with `with_bots` false the saved roster is not added (the harness adds the bots).
+    pub fn restore_with(self: &Arc<Self>, with_bots: bool, paused: bool) -> Result<Json, Error> {
+        let mut st = state::load(&self.cfg.data);
+        if !with_bots {
+            st.bots.clear();
+        }
         {
             let mut g = lock(&self.inner);
             if g.restored || !g.bots.is_empty() {
@@ -1551,7 +1595,7 @@ impl Service {
         }
         // construct jobs are rebuilt from their .litematic and placement (construct.rs), build and pit jobs with their progress (resume.rs);
         // other kinds are kept as they were
-        let resume = st.settings.get("resumeJobs").bool() != Some(false);
+        let resume = !paused && st.settings.get("resumeJobs").bool() != Some(false);
         let kept = self.construct_restore(&st.jobs, resume);
         let kept = self.jobs_restore(kept, resume);
         lock(&self.inner).jobs = kept;
@@ -1630,6 +1674,32 @@ impl Service {
             // where the host reads job files (`jobs/<file>`: a construct's .litematic, a build's .nbt): the proxy on the same machine writes them there
             ("dataDir", j::s(&self.cfg.data.display().to_string())),
         ])
+    }
+
+    /// The console-port methods: one function per method in its module.
+    fn console(self: &Arc<Self>, method: &str, a: &Json) -> Result<Json, Error> {
+        match method {
+            "players" => players::players(self, a),
+            "surface" => world_view::surface(self, a),
+            "map_index" => world_view::map_index(self, a),
+            "map_region" => world_view::map_region(self, a),
+            "map_refresh" => world_view::map_refresh(self, a),
+            "catalog" => catalog::catalog(self, a),
+            "inventory" => inventory::inventory(self, a),
+            "move_stack" => inventory::move_stack(self, a),
+            "move_all_stacks" => inventory::move_all_stacks(self, a),
+            "ender_storage" => inventory::ender_storage(self, a),
+            "kit_bot" => inventory::kit_bot(self, a),
+            "nearby_entities" => reads::nearby_entities(self, a),
+            "containers_near" => reads::containers_near(self, a),
+            "survey" => reads::survey(self, a),
+            "dimensions_list" => reads::dimensions_list(self, a),
+            "check_range" => reads::check_range(self, a),
+            "bots_in_range" => reads::bots_in_range(self, a),
+            "leave_pit" => reads::leave_pit(self, a),
+            "tick_query" => reads::tick_query(self, a),
+            _ => Err(Error::new("not_ported", format!("{method}: unknown"))),
+        }
     }
 
     /// One request; the answer line.
@@ -1789,6 +1859,7 @@ impl Service {
             Method::Assign { id, bots } => self.assign(&id, &bots),
             Method::Unassign { id, bots } => self.unassign(&id, &bots),
             Method::ResumeBot { name } => self.resume_bot(&name),
+            Method::Console { method, args, .. } => self.console(method, &args),
             Method::NotPorted { method, port } => Err(Error::new(
                 "not_ported",
                 format!("{method} is not ported to BOT_RUNTIME=rust yet ({port})"),
@@ -2034,8 +2105,9 @@ fn kept_job_view(jb: &Json) -> Json {
     ])
 }
 
-/// The opt-in worker count of a real-server host: AIPBOT_WORKERS (1..=16), used only when `--workers` is not on the command line. Only `serve`
-/// reads it: the simulated host (`aipbot sim serve`) stays one thread in lockstep, so its runs repeat.
+/// The opt-in worker count of a real-server host: AIPBOT_WORKERS (1..=16), used only when `--workers` is not on the command line. The
+/// simulated host (`aipbot sim serve`) reads the same variable for its lockstep rounds (host/sim.rs `workers_from_env`, unit 099-workers):
+/// unset it stays one thread and its runs repeat; set above 1 they do not.
 fn workers_env(a: &[String]) -> Option<usize> {
     if a.iter().any(|x| x == "--workers") {
         return None;

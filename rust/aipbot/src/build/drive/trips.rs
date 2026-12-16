@@ -175,7 +175,12 @@ async fn supply_leg(
 ) -> (bool, Option<Cell>) {
     let name = dx.name.clone();
     let wants0 = needs_for(dx, need);
-    let Some(mut sc) = pick_site(dx, &wants0, skip) else {
+    // (TASK-099) a pack that cannot take anything does not walk to a chest and queue there (the loops of full packs, unit-scale)
+    if supply::spread_on() && pure::trip_futile(dx.hands.free_slots()) {
+        stat_add(&mut dx.crew.job(), "tripsFull", 1.0);
+        return (false, None);
+    }
+    let Some(sc) = pick_site(dx, &wants0, skip) else {
         return (false, None);
     };
     if wants0.is_empty() {
@@ -218,6 +223,21 @@ async fn supply_leg(
         }
         return (false, None);
     }
+    reserve(dx, sc, &wants0);
+    let r = supply_leg_at(dx, mv, need, cancel, skip, sc).await;
+    unreserve(dx);
+    r
+}
+
+async fn supply_leg_at(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    need: &Counts,
+    cancel: &Tok,
+    skip: &[Cell],
+    mut sc: Cell,
+) -> (bool, Option<Cell>) {
+    let name = dx.name.clone();
     for turns in 1.. {
         if !enter_supply(dx, mv, sc, cancel).await {
             let inside = dx.crew.ds().gate.inside_at(sc).join(", ");
@@ -236,6 +256,7 @@ async fn supply_leg(
             Some(c2) if c2 != sc => {
                 dx.crew.ds().gate.delete(&name);
                 sc = c2;
+                reserve(dx, sc, &w);
             }
             _ => break,
         }
@@ -262,10 +283,76 @@ fn pick_site(dx: &Dx, wants: &Counts, skip: &[Cell]) -> Option<Cell> {
         .filter(|s| !skip.contains(&s.0))
         .map(|s| (s.0, s.1.as_ref()))
         .collect();
-    pure::pick_site(&open, from, wants, temp.as_deref()).map(|i| open[i].0)
+    if !supply::spread_on() {
+        return pure::pick_site(&open, from, wants, temp.as_deref()).map(|i| open[i].0);
+    }
+    // (TASK-099) the home chest by the bot's place in the crew, the crowd at each chest (in it and waiting for it)
+    let idx = {
+        let job = dx.crew.job();
+        let i = job.bots.keys().position(|n| *n == dx.name).unwrap_or(0);
+        drop(job);
+        i
+    };
+    let crowd: Vec<f64> = {
+        let ds = dx.crew.ds();
+        open.iter()
+            .map(|s| {
+                ds.gate
+                    .at
+                    .iter()
+                    .filter(|(n, c)| **c == s.0 && **n != dx.name)
+                    .count() as f64
+            })
+            .collect()
+    };
+    pure::pick_site_home(&open, from, wants, temp.as_deref(), idx, &crowd).map(|i| open[i].0)
+}
+/// (TASK-099) This bot's reservation at chest `c` for what of `wants` the chest holds after the others' reservations (replaces its last).
+fn reserve(dx: &Dx, c: Cell, wants: &Counts) {
+    if !supply::spread_on() {
+        return;
+    }
+    let raw = index_of_raw(dx)
+        .into_iter()
+        .find(|s| s.0 == c)
+        .and_then(|s| s.1);
+    let mut ds = dx.crew.ds();
+    ds.reserved.retain(|r| r.by != dx.name);
+    let Some(raw) = raw else {
+        return;
+    };
+    let net = pure::net_holds(&raw, c, &ds.reserved, &dx.name);
+    let items = pure::reserve_of(wants, &net);
+    if !items.is_empty() {
+        ds.reserved.push(pure::Reserve {
+            by: dx.name.clone(),
+            at: c,
+            items,
+        });
+    }
+}
+/// (TASK-099) The bot's reservation dropped (its leg ended: the chest's read is the index's word again).
+fn unreserve(dx: &Dx) {
+    if supply::spread_on() {
+        dx.crew.ds().reserved.retain(|r| r.by != dx.name);
+    }
 }
 /// The stock index: every chest with what it holds, the depot boxes beside it counted in (None: not read yet).
 fn index_of(dx: &Dx) -> Vec<(Cell, Option<Counts>)> {
+    let raw = index_of_raw(dx);
+    if !supply::spread_on() {
+        return raw;
+    }
+    // (TASK-099) what the other bots reserved is not there for this one
+    let ds = dx.crew.ds();
+    raw.into_iter()
+        .map(|(c, h)| {
+            let h = h.map(|h| pure::net_holds(&h, c, &ds.reserved, &dx.name));
+            (c, h)
+        })
+        .collect()
+}
+fn index_of_raw(dx: &Dx) -> Vec<(Cell, Option<Counts>)> {
     let depot: Vec<(Cell, Counts)> = lk(&dx.crew.depot)
         .iter()
         .filter_map(|b| {
@@ -420,6 +507,34 @@ async fn supply_trip_in(
         let mut kr = keep_rubble(dx);
         supply::drop_rubble(&dx.hands, &mut |n, c| kr.keep(n, c), 12.0).await;
     }
+    // a pack full of what the strokes left over holds nothing more: that goes into the chest, or every trip comes back empty
+    if dx.hands.free_slots() <= FETCH_SLACK && dx.crew.job().f.hold.is_some() {
+        let temp = dx.crew.job().temp_item.clone();
+        let mut names: Vec<String> = dx
+            .hands
+            .pack()
+            .iter()
+            .filter(|i| {
+                !supply::is_shulker(&i.name)
+                    && !crate::build::sweep::kit::own(&i.name, temp.as_deref())
+                    && !need.iter().any(|(n, _)| *n == i.name)
+            })
+            .map(|i| i.name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        let mut s = site_of(dx, sc);
+        let r = supply::deposit(&dx.hands, &mut s, &names).await;
+        site_back(dx, &s);
+        let r = r?;
+        dx.say(&format!(
+            "{name}: the pack is full: puts {} back at {},{},{}",
+            super::work::head(&pure::counts_str(&r), 160),
+            sc.0,
+            sc.1,
+            sc.2
+        ));
+    }
     let wants = needs_for(dx, &trip_bill(dx, need));
     {
         let found: Vec<DepotBox> = {
@@ -481,6 +596,8 @@ async fn supply_trip_in(
         me: name.clone(),
         cancel: cf,
         build: Some(&build),
+        exact: dx.crew.job().exact_take.contains(&name),
+        shared: supply::spread_on(),
     };
     let mut s = site_of(dx, sc);
     // (boxSpot's walks: a second mover of this bot with the same rules: the fetch holds the bot's own mover)
@@ -591,7 +708,7 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
         if dx.is(cancel) {
             break false;
         }
-        let (order, inside) = {
+        let order = {
             let mut job = dx.crew.job();
             let ds = dx.crew.ds();
             // the turn is per chest: only the bots waiting for this chest queue behind each other
@@ -614,14 +731,14 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
                     a.1 - b.1
                 })
             });
-            let inside = dx.crew.ds().gate.inside_at(site).len();
-            (ws.into_iter().map(|w| w.0).collect::<Vec<_>>(), inside)
+            ws.into_iter().map(|w| w.0).collect::<Vec<_>>()
         };
-        let idx = order
-            .iter()
-            .position(|n| *n == name)
-            .map_or(-1.0, |i| i as f64);
-        if idx < super::supply_par() - inside as f64 {
+        if dx
+            .crew
+            .ds()
+            .gate
+            .admits(&order, &name, site, super::supply_par())
+        {
             dx.crew.ds().gate.add(&name);
             break true;
         }
@@ -986,34 +1103,50 @@ pub fn pick_box_spot(dx: &Dx, c: Cell, digging: bool, only: Option<Cell>, far: b
     Picked::One(None)
 }
 
-/// `quarry(job, name, bot, mv, cancel)`: natural ground near the chest dug for temporary blocks (up to 96, 150 s).
+/// How far around the blueprint's box the quarry may dig (cells beyond the box's edge): the ring from `QUARRY_KEEP + 1` to `QUARRY_RING`.
+pub const QUARRY_RING: i32 = 8;
+/// The cells next to the box the quarry leaves alone (the crew's stances and walkways).
+pub const QUARRY_KEEP: i32 = 3;
+
+/// The cells the quarry may dig: a ring around the blueprint's box (`bx`, `sz`), outside its `QUARRY_KEEP` margin and inside `QUARRY_RING`,
+/// from 4 below to 4 above the box's floor. Never anything far from the site: the chest may stand anywhere (unit-099: the owner's chest was
+/// 75 blocks from the site and the quarry dug next to it).
+pub fn quarry_cells(bx: [i32; 3], sz: [i32; 3]) -> Vec<Cell> {
+    let (k, r) = (QUARRY_KEEP, QUARRY_RING);
+    let mut out = Vec::new();
+    for x in bx[0] - r..bx[0] + sz[0] + r {
+        for z in bx[2] - r..bx[2] + sz[2] + r {
+            let inner =
+                x >= bx[0] - k && x < bx[0] + sz[0] + k && z >= bx[2] - k && z < bx[2] + sz[2] + k;
+            if inner {
+                continue;
+            }
+            for y in bx[1] - 4..=bx[1] + 4 {
+                out.push((x, y, z));
+            }
+        }
+    }
+    out
+}
+
+/// `quarry(job, name, bot, mv, cancel)`: natural ground next to the blueprint's site dug for temporary blocks (up to 96, 150 s).
+/// (JS and the port before unit-099 dug around the chest, which may stand far from the site.)
 pub async fn quarry(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -> usize {
-    let (b, c) = {
+    let (bx, sz) = {
         let job = dx.crew.job();
-        let c = dx.crew.ds().sites.first().map(|s| (s.x, s.y, s.z));
-        ((job.t.bx, job.t.size), c)
+        (job.t.bx, job.t.size)
     };
-    let c = c.unwrap_or_else(|| B::feet(&dx.io.bot()));
-    let ((bx, sz), _) = (b, ());
-    let off = move |x: i32, z: i32| {
-        x < bx[0] - 3 || x > bx[0] + sz[0] + 2 || z < bx[2] - 3 || z > bx[2] + sz[2] + 2
-    };
+    let p = B::feet(&dx.io.bot());
+    let ring = quarry_cells(bx, sz);
     let cand: Vec<(Cell, f64)> = view_of(mv, |v| {
         let mut out = Vec::new();
-        for ddx in -14..=14 {
-            for ddz in -14..=14 {
-                for ddy in -3..=1 {
-                    let (x, y, z) = (c.0 + ddx, c.1 + ddy, c.2 + ddz);
-                    if !off(x, z) || ddx.abs() + ddz.abs() < 4 {
-                        continue;
-                    }
-                    let q = v.name(x, y, z);
-                    if !q.as_deref().is_some_and(pure::quarry_block) || !v.free(x, y + 1, z) {
-                        continue;
-                    }
-                    out.push(((x, y, z), js::hypot2(f64::from(ddx), f64::from(ddz))));
-                }
+        for (x, y, z) in ring {
+            let q = v.name(x, y, z);
+            if !q.as_deref().is_some_and(pure::quarry_block) || !v.free(x, y + 1, z) {
+                continue;
             }
+            let d = js::hypot2(f64::from(x - p.0), f64::from(z - p.2)) + f64::from((y - p.1).abs());
+            out.push(((x, y, z), d));
         }
         out
     });
@@ -1073,7 +1206,7 @@ pub async fn quarry(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -> usize 
     }
     dx.sleep(800.0, "other: drive sleep").await;
     dx.say(&format!(
-        "{}: dug {got} blocks of natural ground near the chest for temporary blocks (the chest has none)",
+        "{}: dug {got} blocks of natural ground next to the site for temporary blocks (the chests have none)",
         dx.name
     ));
     got
@@ -1141,4 +1274,28 @@ pub async fn bench(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -> bool {
 /// `job.sectorNeeds` etc. read through the job (for run.rs).
 pub fn job_of(dx: &Dx) -> std::sync::MutexGuard<'_, BuildJob> {
     dx.crew.job()
+}
+
+#[cfg(test)]
+mod unit099_tests {
+    use super::{quarry_cells, QUARRY_KEEP, QUARRY_RING};
+
+    /// unit-099 (2): the quarry digs only next to the blueprint's box (the owner's box at (312,68,235) size 45x23x46, chest 75 blocks
+    /// away at (302,73,354)), never inside the box's keep margin and never further than the ring.
+    #[test]
+    fn unit099_quarry_stays_next_to_the_site() {
+        let (bx, sz) = ([312, 68, 235], [45, 23, 46]);
+        let cells = quarry_cells(bx, sz);
+        assert!(!cells.is_empty());
+        let chest = (302, 73, 354);
+        for &(x, y, z) in &cells {
+            let dx = (bx[0] - x).max(x - (bx[0] + sz[0] - 1)).max(0);
+            let dz = (bx[2] - z).max(z - (bx[2] + sz[2] - 1)).max(0);
+            let d = dx.max(dz);
+            assert!(d > QUARRY_KEEP && d <= QUARRY_RING, "{x},{y},{z}: {d}");
+            assert!((y - bx[1]).abs() <= 4);
+        }
+        // nothing near the chest (it is 73 blocks past the box's far side)
+        assert!(cells.iter().all(|c| (c.2 - chest.2).abs() > 60));
+    }
 }

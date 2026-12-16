@@ -672,6 +672,8 @@ impl Sim {
                 }
                     else if name == "cocoa" { !(0..4).any(|i| { let d = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]][i]; self.name(p[0] + d[0], p[1], p[2] + d[2]) == "jungle_log" }) }
                     else if name == "ladder" || name.ends_with("_wall_torch") || name == "wall_torch" || name.ends_with("_wall_sign") || name.ends_with("_wall_banner") { !side }
+                    // DiodeBlock.canSurvive asks for a rigid top only (a composter's rim), not for a solid block
+                    else if matches!(name.as_str(), "repeater" | "comparator") { !self.blk(p[0], p[1] - 1, p[2]).is_some_and(|b| self.d.sturdy_rigid(b, 1)) }
                     else if needs_floor(&name) { !solid(self, [p[0], p[1] - 1, p[2]]) && !(name.ends_with("_door") && self.name(p[0], p[1] - 1, p[2]) == name) }
                     else { false };
                 if pops { self.set(p[0], p[1], p[2], self.d.air); q.push_back(p); }

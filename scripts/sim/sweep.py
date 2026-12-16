@@ -1,7 +1,9 @@
 """scripts/sim/sweep.py: the plan and the table of scripts/sim/sweep.sh (docs/proposed/sim-real/unit-sweep.md). Standard library only, run with python3 -I.
 
   expand TREE PLAN SWEEP_SEED X,Z CAP [force]   the plan -> one line per run: `name script seed x,z cap pin [NAME=value ...]` (pin any|vps|pc); `force` = CAP was given explicitly: it beats the CI plan's per-test cap
-  report OUT                            OUT/lines/*/{status,host,log,out/sweep/*.json} -> the summary (stdout), last line SWEEP-OK|SWEEP-INCOMPLETE
+  report OUT                            OUT/lines/*/{status,host,log,out/sweep/*.json} -> the summary (stdout), last line SWEEP-OK|SWEEP-INCOMPLETE (a line did not run or is INVALID: such lines are in no rate)
+  need OUT test=k[,test=k]              NEED of sweep.sh: `reached ...`, `unreachable ...` or nothing (undecided)
+  done OUT                              the names of the lines that have a status with rc= and a result JSON (RESUME=1 skips them)
 """
 import glob, hashlib, json, math, os, re, statistics, sys
 
@@ -128,13 +130,15 @@ def classes(det, deaths_of):
         out.append(f"{said.get('reason') or 'failed'}" + (f': {re.sub(r"[0-9]+", "N", str(why))[:60]}' if why else ''))
     for st in det.get('steps') or []:
         if isinstance(st, dict) and st.get('ok') is False:
-            out.append(f"step {st.get('item', '?')}: {st.get('reason') or ('timeout' if st.get('timeout') else 'failed')}")
+            out.append(f"step {st.get('item', '?')}: {st.get('reason') or ('timeout' if st.get('timeout') else 'stalled' if st.get('early') == 'stalled' else 'failed')}")
             break
     state = det.get('state')
     if state and state not in ('finished', 'done', 'ok'):
         out.append(f'state {state}')
     if det.get('timeout') is True:
         out.append('timeout')
+    if det.get('early') in ('stalled', 'death'):   # early stop (unit earlystop): the trial was ended before its limit
+        out.append(f"early: {det['early']}")
     if (det.get('tempScanLeft') or 0) > 0 or (det.get('registeredTempsLeft') or 0) > 0:
         out.append('dirty: temp blocks left')
     if (det.get('dirtyLayers') or 0) > 0:
@@ -156,6 +160,20 @@ def classes(det, deaths_of):
     return out or ['failed (no known field)']
 
 
+def invalid_of(r, st):
+    """why a line is no measurement (CLAUDE.md "Measurement validity"; scripts/t26/validity.js), or None. A result without `valid` (a test or a commit without the watch) counts as before."""
+    if r is None:
+        rc = st.get('rc', '?')
+        if not st:
+            return 'did not run'
+        if rc in ('124', '137') and int(st.get('wall_s', 0)) >= int(st.get('cap_s', 1 << 30)):
+            return 'wall cap'
+        return f'exit {rc} (killed: out of memory?)' if rc == '137' else f'no result: exit {rc}'
+    if r.get('valid') is False:
+        return re.sub(r' at=\S+$', '', re.sub(r'\bbot=\S+ ?', '', str(r.get('invalid_why') or 'no reason given'))).strip()
+    return None
+
+
 DEATH = re.compile(r'\[sim\] death t\d+ day \d+ (\S+) (.+?) at -?\d+,-?\d+,-?\d+;')
 DET = re.compile(r'\[det\] ([0-9a-f]{16}) \(ticks (\d+)')
 
@@ -165,7 +183,7 @@ def report(out):
     sha = open(os.path.join(out, 'sha')).read().strip() if os.path.exists(os.path.join(out, 'sha')) else '?'
     pc_state = open(os.path.join(out, 'pc.state')).read().strip() if os.path.exists(os.path.join(out, 'pc.state')) else '?'
     wall = int(open(os.path.join(out, 'wall_s')).read()) if os.path.exists(os.path.join(out, 'wall_s')) else 0
-    tests, rows, missing, hosts = {}, [], 0, {'vps': 0, 'pc': 0}
+    tests, rows, missing, invalid, hosts = {}, [], 0, 0, {'vps': 0, 'pc': 0}
     for f in lines:
         name, script, seed, xz, cap, pin, args = f[0], f[1], f[2], f[3], f[4], f[5], f[6:]
         d = os.path.join(out, 'lines', name)
@@ -193,7 +211,7 @@ def report(out):
             except ValueError:
                 r = None
         test = (r or {}).get('test') or script.split('/')[-1].removesuffix('.js')
-        T = tests.setdefault(test, {'k': 0, 'n': 0, 'lines': 0, 'nores': 0, 'cls': {}, 'tags': {}, 'game': [], 'wall': [], 'hosts': {}, 'who': {}})
+        T = tests.setdefault(test, {'k': 0, 'n': 0, 'lines': 0, 'nores': 0, 'inv': {}, 'noval': 0, 'cls': {}, 'tags': {}, 'game': [], 'wall': [], 'hosts': {}, 'who': {}})
         T['lines'] += 1
         wall_s = int(st.get('wall_s', 0))
         hk = 'pc' if host == 'pc' else 'vps'
@@ -203,15 +221,16 @@ def report(out):
             T['game'].append(game)
         if wall_s:
             T['wall'].append(wall_s)
-        if r is None:
-            T['nores'] += 1; T['n'] += 1
-            rc = st.get('rc', '?')
-            capped = rc in ('124', '137') and int(st.get('wall_s', 0)) >= int(st.get('cap_s', 1 << 30))
-            c = 'NO_RESULT: ' + ('wall cap' if capped else f'exit {rc} (killed: out of memory?)' if rc == '137' else f'exit {rc}' if st else 'did not run')
-            T['cls'][c] = T['cls'].get(c, 0) + 1; T['who'].setdefault(c, []).append(name)
-            passed = '-'
-        else:
+        why = invalid_of(r, st)
+        if r is not None:
             hosts[hk] += 1
+            T['noval'] += 'valid' not in r
+        if why:
+            invalid += 1
+            T['nores'] += r is None
+            T['inv'].setdefault(why, []).append(name)
+            passed = 'INV'
+        else:
             trials = r.get('trials') or []
             k = sum(1 for t in trials if t.get('ok'))
             T['k'] += k; T['n'] += len(trials)
@@ -236,10 +255,15 @@ def report(out):
         T = tests[test]
         lo, hi = wilson(T['k'], T['n'])
         g, w = T['game'], T['wall']
-        P(f"\n== {test}: {T['k']}/{T['n']} trials passed ({100 * T['k'] / T['n'] if T['n'] else 0:.0f} %, Wilson 95 % {100 * lo:.0f}-{100 * hi:.0f} %), "
-          f"{T['lines']} lines ({T['nores']} without result), hosts {' '.join(f'{h} {c}' for h, c in sorted(T['hosts'].items()))}")
+        ninv = sum(len(v) for v in T['inv'].values())
+        rate = f"{T['k']}/{T['n']} trials passed ({100 * T['k'] / T['n']:.0f} %, Wilson 95 % {100 * lo:.0f}-{100 * hi:.0f} %)" if T['n'] else 'no rate (no valid line)'
+        P(f"\n== {test}: {rate}, {T['lines']} lines, {T['lines'] - ninv} valid, {ninv} INVALID ({T['nores']} without result), hosts {' '.join(f'{h} {c}' for h, c in sorted(T['hosts'].items()))}")
         if g:
             P(f'   game s median {statistics.median(g):.0f} max {max(g):.0f}' + (f' | wall s median {statistics.median(w):.0f} max {max(w)} | game/wall {sum(g) / sum(w):.1f}x' if w else ''))
+        for c, w2 in sorted(T['inv'].items(), key=lambda x: (-len(x[1]), x[0])):
+            P(f'   INVALID {len(w2):3d}  {c}   [{", ".join(w2[:4])}{", ..." if len(w2) > 4 else ""}]   (not in the rate)')
+        if T['noval']:
+            P(f"   NOTE: {T['noval']} results without a validity verdict (a test or commit without scripts/t26/validity.js)")
         for c, k in sorted(T['cls'].items(), key=lambda x: (-x[1], x[0])):
             who = T['who'][c]
             P(f'   FAIL {k:3d}  {c}   [{", ".join(who[:4])}{", ..." if len(who) > 4 else ""}]')
@@ -260,12 +284,67 @@ def report(out):
             hs = {r[11] for r in g}
             P(f"{'SAME' if len(hs) == 1 else 'DIFF'} {g[0][0]} seed {g[0][3]}: " + ', '.join(f'{r[1]}@{r[2]} {r[11]}' for r in g))
     res = hosts['vps'] + hosts['pc']
-    P(f"{'SWEEP-INCOMPLETE' if missing else 'SWEEP-OK'} results={res} vps={hosts['vps']} pc={hosts['pc']} wall_s={wall}" + (f' missing={missing}' if missing else ''))
+    P(f"{'SWEEP-INCOMPLETE' if missing or invalid else 'SWEEP-OK'} results={res} valid={len(lines) - invalid} invalid={invalid} vps={hosts['vps']} pc={hosts['pc']} wall_s={wall}" + (f' missing={missing}' if missing else ''))
+
+
+def line_done(d):
+    """a line counts as run: a status with rc= and a valid result JSON (what RESUME=1 skips; an invalid line is run again)"""
+    try:
+        st = open(os.path.join(d, 'status')).read()
+    except OSError:
+        return False
+    try:
+        return 'rc=' in st and json.load(open(sorted(glob.glob(os.path.join(d, 'out', 'sweep', '*.json')))[0])).get('valid') is not False
+    except (IndexError, ValueError):
+        return False
+
+
+def need(out, spec):
+    """NEED=test=k[,test=k]: prints `reached ...` when every test has k passing trials, `unreachable ...` when one cannot get there any more (its lines
+    still to run counted with the most trials a finished line of that test had; never before one line of it has a result), else nothing. Lines whose name is in OUT/claimed and that
+    have no status yet are running; a line with a status and no result, or an invalid one, passed nothing."""
+    want = {}
+    for part in spec.split(','):
+        t, _, k = part.partition('=')
+        if not re.fullmatch(r'[A-Za-z0-9_./-]{1,60}', t) or not k.isdigit():
+            raise SystemExit(f'sweep: bad NEED part {part!r} (test=count)')
+        want[t] = int(k)
+    lines = [l.split() for l in open(os.path.join(out, 'lines.txt')) if l.strip()]
+    st = {t: {'k': 0, 'n': 0, 'left': 0, 'per': 1} for t in want}
+    for f in lines:
+        test = f[1].split('/')[-1].removesuffix('.js')
+        if test not in st:
+            continue
+        d = os.path.join(out, 'lines', f[0])
+        S = st[test]
+        if os.path.exists(os.path.join(d, 'status')):
+            res = sorted(glob.glob(os.path.join(d, 'out', 'sweep', '*.json')))
+            try:
+                r = json.load(open(res[0])) if res else {}
+            except ValueError:
+                r = {}
+            if not r or r.get('valid') is False:   # no measurement: it passes nothing and says nothing about the trials per line
+                continue
+            trials = r.get('trials') or []
+            S['k'] += sum(1 for t in trials if t.get('ok')); S['n'] += len(trials); S['per'] = max(S['per'], len(trials)); S['res'] = S.get('res', 0) + bool(res)
+        else:
+            S['left'] += 1
+    for t, k in want.items():
+        S = st[t]
+        if S.get('res') and S['k'] + S['left'] * S['per'] < k:   # undecided until one line of the test has a result (its trials per line are known then)
+            print(f"unreachable {t}={k}: {S['k']} passed of {S['n']} trials, at most {S['left'] * S['per']} more from {S['left']} lines")
+            return
+    if all(st[t]['k'] >= k for t, k in want.items()):
+        print('reached ' + ' '.join(f"{t}={k}: {st[t]['k']} passed of {st[t]['n']} trials, {st[t]['left']} lines not run" for t, k in want.items()))
 
 
 if __name__ == '__main__':
     if len(sys.argv) in (7, 8) and sys.argv[1] == 'expand' and sys.argv[7:] in ([], ['force']):
         expand(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]), sys.argv[7:] == ['force'])
+    elif len(sys.argv) == 4 and sys.argv[1] == 'need':
+        need(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[1] == 'done':
+        print('\n'.join(l.split()[0] for l in open(os.path.join(sys.argv[2], 'lines.txt')) if l.strip() and line_done(os.path.join(sys.argv[2], 'lines', l.split()[0]))))
     elif len(sys.argv) == 3 and sys.argv[1] == 'report':
         report(sys.argv[2])
     else:

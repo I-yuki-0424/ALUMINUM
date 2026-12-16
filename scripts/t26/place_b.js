@@ -24,7 +24,7 @@ function cottage() {
 
 (async () => {
     const rep = T.reporter('place_b');
-    const { S, svc, seed } = await T.open([name]);
+    const { S, svc, seed, watch: V } = await T.open([name], {}, 'peaceful', { subject: 'work', test: 'place_b' });
     const deaths = T.countDeaths(svc, [name], S), moves = T.countMoves(svc);
     const p0 = await T.posOf(S, name);
     await T.onSurface(S, name, Math.floor(p0.x), Math.floor(p0.z));
@@ -52,12 +52,23 @@ function cottage() {
     for (const [b, n] of Object.entries(need)) for (let k = n; k > 0; k -= 64) await S.must(`give ${name} minecraft:${b} ${Math.min(64, k)}`);
     await T.clock.sleep(2500);
     await T.say(S, `place_b: ${name} builds a 7x7 cottage at ${o.x} ${o.y} ${o.z} (${cells.length} blocks)`);
+    await V.start({ bots: { [name]: { at: { x: o.x - 1.5, y: o.y, z: o.z + 3.5 }, kit: T.validity.kitList([...T.kitOf().map(([k, n]) => `${k} ${n}`), ...Object.entries(need).map(([k, n]) => `${k} ${n}`)]) } } });
     const t0 = Date.now(); let state = 'control';
     if (!T.CONTROL) {
         const job = await svc._buildFrom(bp.fromCells(cells), o, { name: 'cottage', bots: [name], start: true }, null, { dim: 'overworld' });
-        for (const limit = T.budget(() => (svc.bots.get(name) || {}).bot, LIMIT_MIN); !limit.over();) { const j = svc.jobs.get(job.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; } await T.clock.sleep(2000); }
+        // early stop (T.EARLY): a death fails the trial and ends it; the stall rule (STALL_MIN, 30 game minutes) watches the job's progress and the bot's position
+        const watch = T.stallWatch(T.stallMin(30));
+        for (const limit = T.budget(() => (svc.bots.get(name) || {}).bot, LIMIT_MIN); !limit.over();) {
+            const j = svc.jobs.get(job.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; }
+            if (T.EARLY && deaths[name] > 0) { state = 'died'; break; }
+            const b = (svc.bots.get(name) || {}).bot; watch.moved('pos', b && b.entity && b.entity.position); watch.same('job', (svc._jobView(j) || {}).progress || null);
+            if (watch.stalled()) { state = 'stalled'; break; }
+            await T.clock.sleep(2000);
+        }
         if (state === 'control') state = 'timeout';
+        if (state === 'died' || state === 'stalled') { console.log(`[early] place_b ${name}: ${state}: the job is paused`); if (svc.pauseJob) try { await svc.pauseJob(job.id); } catch (_) { /* best effort */ } }
     }
+    await V.end();
     await T.clock.sleep(2000);
     const ok = await match();
     let wrong = [];

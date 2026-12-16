@@ -20,6 +20,23 @@ pub fn placement_wall(name: &str, clicked: &str, replacing: bool, yaw: f64, head
         if !replacing && behind_ladder { return Some(None); }
         return Some(looking.iter().find(|d| horiz(d) && sturdy(d, false)).map(|d| (name.to_string(), p(&[("facing", opp(d))]))));
     }
+    // coral fans (BaseCoralFanBlock / BaseCoralWallFanBlock: isFaceSturdy below, or behind the wall fan) and skulls and heads (SkullBlock
+    // survives anywhere, ROTATION = RotationSegment.convertToSegment(yRot); WallSkullBlock: the first horizontal looking direction whose block
+    // is not replaceable, here `solid`), all StandingAndWallBlockItem with attachment DOWN (bp-survey: both were always the floor block here)
+    let fan = name.ends_with("_coral_fan");
+    let skull = (name.ends_with("_skull") || name.ends_with("_head")) && !name.ends_with("_wall_skull") && !name.ends_with("_wall_head") && name != "piston_head";
+    if fan || skull {
+        let wall_name = if fan { name.replacen("_fan", "_wall_fan", 1) } else if let Some(p) = name.strip_suffix("_skull") { format!("{p}_wall_skull") } else { format!("{}_wall_head", name.trim_end_matches("_head")) };
+        let wall = looking.iter().find(|d| horiz(d) && if fan { sturdy(d, false) } else { solid(d) }).map(|d| (wall_name.clone(), p(&[("facing", opp(d))])));
+        for d in looking {
+            if d == "up" { continue; }
+            if d == "down" {
+                if skull { return Some(Some((name.to_string(), vec![("rotation".to_string(), ((yaw as f32 / 22.5 + 0.5).floor() as i64 & 15).to_string())]))); }
+                if sturdy("down", false) { return Some(Some((name.to_string(), vec![]))); }
+            } else if wall.is_some() { return Some(wall); }
+        }
+        return Some(None);
+    }
     let torch = matches!(name, "torch" | "soul_torch" | "redstone_torch");
     let sign = (name.ends_with("_sign") && !name.ends_with("hanging_sign")) || (name.ends_with("_banner") && !name.ends_with("wall_banner"));
     if !torch && !sign { return None; }

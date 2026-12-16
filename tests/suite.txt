@@ -124,3 +124,9 @@ tests/test_t26_clock_pure.js
 tests/test_t26_build_reads_pure.js
 tests/test_b4_compare_pure.js
 tests/test_t26_replay_settle_pure.js
+tests/test_work_remote_where_pure.js
+tests/test_work_remote_inventory_pure.js
+tests/test_work_remote_reads_pure.js
+tests/test_work_remote_commands_pure.js
+tests/test_work_operator_pick_pure.js
+tests/test_t26_validity_pure.js

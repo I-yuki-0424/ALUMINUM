@@ -30,6 +30,7 @@ pub mod sequence;
 pub mod state;
 pub mod supply;
 pub mod survey;
+pub mod sweep;
 pub mod target;
 pub mod task;
 pub mod vanilla;

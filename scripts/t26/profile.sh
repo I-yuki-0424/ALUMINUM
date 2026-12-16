@@ -46,6 +46,6 @@ tw_speed() { local t; for t in $TW_SPEEDS; do [ "${t%%=*}" = "${1:-}" ] && { ech
 # container (named by $1) is removed, so a JS console and a host never both run the roster of one state.json. Exports BOT_RUNTIME (the console gets it) and COMPOSE_PROFILES.
 tw_bot_runtime() {
   BOT_RUNTIME=$("$TW_REPO/scripts/bot/runtime.sh" fabric "$TW_BOT"); export BOT_RUNTIME
-  if [ "$BOT_RUNTIME" = rust ]; then "${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}/scripts/bot/ensure.sh" >&2; export COMPOSE_PROFILES=rust          # the checkout the compose files mount
+  if [ "$BOT_RUNTIME" = rust ]; then "${AIP_REPO:-/home/coder/projects/ALUMINUM}/scripts/bot/ensure.sh" >&2; export COMPOSE_PROFILES=rust          # the checkout the compose files mount
   else export COMPOSE_PROFILES=; [ -z "${1:-}" ] || docker rm -f "$1" >/dev/null 2>&1 || true; fi
 }

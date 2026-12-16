@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# MoE training on the owner's PC (WSL2 Ubuntu-22.04), driven from the VPS over ssh (same host and key as scripts/train/pc.sh). Owner permission 2026-11-09: PC resources until
-# 2026-11-10 11:30 JST (schedule hold sch_ujHWOWoNZEO8i2-n). Nothing here touches the Windows side beyond C:\forgeaip\dl (transfer folder) and the WSL home.
+# MoE training on the owner's PC (WSL2 Ubuntu-22.04), driven from the VPS over ssh (same host and key as scripts/train/pc.sh). Owner 2026-12-14 (binding): heavy jobs are spread over the VPS and the PC by free capacity (GPU training runs only here), no permission or
+# schedule hold needed; keep it polite (nice 10, a thread cap, never kill processes there by pattern). Nothing here touches the Windows side beyond C:\forgeaip\dl (transfer folder) and the WSL home.
 #   scripts/moe/pc.sh probe                  what the PC has (python, jax, cores, load)
 #   scripts/moe/pc.sh install                simulator binary, moe package, scenarios, python deps -> ~/moe in WSL
 #   scripts/moe/pc.sh run NAME CMD...        CMD (arguments of scripts/moe/pc/jobs.py) detached in WSL, log ~/moe/logs/NAME.log
@@ -66,9 +66,30 @@ run)
   name=${1:?name}; shift
   [[ $name =~ ^[a-z0-9_-]{1,40}$ ]] || { echo "bad name" >&2; exit 2; }
   for a in "$@"; do [[ $a =~ ^[A-Za-z0-9_.,:=/+-]+$ ]] || { echo "bad argument $a" >&2; exit 2; }; done
+  # the job takes its threads and memory from the PC's ONE shared budget (scripts/pc/share.sh, owner 2026-12-15: about half of the PC stays free; all our job kinds together): `train` takes 3 threads per --par pipeline
+  # (default 2: a trainer and its two simulator shards, jobs.py shards_up), cut to the budget with a message; other subcommands take 2. The wrapper logs/NAME.sh holds the locks until the python process (exec) ends.
   f=$(tmp); cat > "$f" <<EOS
-cd ~/moe
-nohup env PYTHONPATH=\$HOME/moe/code JAX_PLATFORMS=cpu OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 XLA_FLAGS="--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1" setsid \$HOME/gpuvenv/bin/python jobs.py $* > logs/$name.log 2>&1 < /dev/null &
+cd ~/moe; mkdir -p logs
+cat > share.sh <<'LIB'
+$(cat "$REPO/scripts/pc/share.sh")
+LIB
+cat > logs/$name.sh <<'W'
+. ~/moe/share.sh
+sub=\$1; shift
+if [ "\$sub" = train ]; then
+  par=2; rest=(); while [ \$# -gt 0 ]; do if [ "\$1" = --par ]; then par=\$2; shift 2; else rest+=("\$1"); shift; fi; done
+  read -r bt bm <<<"\$(share_budget)"
+  [ \$((par * 3)) -le "\$bt" ] || { echo "[share] moe: --par \$par needs \$((par * 3)) threads, the PC's budget is \$bt: cut" >&2; par=\$((bt / 3)); }
+  [ "\$par" -ge 1 ] || par=1
+  share_take \$((par * 3)) \$((par * 3 * 1024)) moe-$name || exit 75
+  set -- train "\${rest[@]}" --par "\$par"
+else
+  share_take 2 4096 moe-$name || exit 75
+  set -- "\$sub" "\$@"
+fi
+exec nice -n 10 env PYTHONPATH=\$HOME/moe/code JAX_PLATFORMS=cpu OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 XLA_FLAGS="--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1" \$HOME/gpuvenv/bin/python jobs.py "\$@"
+W
+nohup setsid bash logs/$name.sh $* > logs/$name.log 2>&1 < /dev/null &
 echo \$! > logs/$name.pid
 echo "started $name pid \$(cat logs/$name.pid)"
 EOS

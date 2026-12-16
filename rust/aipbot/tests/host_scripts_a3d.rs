@@ -1,6 +1,6 @@
 //! Unit a3d over the host's real unix socket: the stored scripts (list / put / delete as files of the data dir), routines refused for an
 //! unknown bot or script, and the operator commands ported from commands.js (say, teleport, come, expert_*, bridge) checked and sent,
-//! trades / trade / break_bedrock still 501. No game server: the bot's connection is refused, so it stays offline.
+//! trades / trade / break_bedrock removed (unit console-commands). No game server: the bot's connection is refused, so it stays offline.
 
 use aipbot::host::service::{socket, Config, Service};
 use aipbot::proto::json::Json;
@@ -187,10 +187,80 @@ fn a3d_scripts_and_operator_commands_over_the_socket() {
         let e = c.err(
             "run_command",
             &format!(r#"{{"bots":["Svc_1"],"command":"{m}","args":{{}}}}"#),
-            "not_ported",
+            "invalid",
         );
         assert!(
-            e.get("msg").str().is_some_and(|s| s.contains("unit-a3d")),
+            e.get("msg").str().is_some_and(|s| s.contains("removed")),
+            "{e}"
+        );
+    }
+    c.ok("stop", "{}");
+    svc.shutdown();
+}
+
+/// Unit console-commands over the socket: the host's catalog (22 commands), `go` taken and checked, the hidden aliases taken under
+/// their old names (and their old checks), the removed names refused with the reason.
+#[test]
+fn console_cmds_catalog_aliases_over_the_socket() {
+    let (svc, sock, _data) = start("cmds");
+    let mut c = Client::new(&sock);
+    c.ok("hello", r#"{"v":1,"client":"test"}"#);
+    let cat = c.ok("catalog", "{}");
+    let names: Vec<&str> = cat
+        .items()
+        .iter()
+        .filter_map(|x| x.get("name").str())
+        .collect();
+    assert_eq!(names.len(), 22, "{cat}");
+    for n in [
+        "go",
+        "surface",
+        "stop",
+        "set_spawn",
+        "teleport",
+        "say",
+        "attack",
+    ] {
+        assert!(names.contains(&n), "{n}");
+    }
+    for n in ["come", "move_to", "journey", "expert_walk", "trades"] {
+        assert!(!names.contains(&n), "{n} is not listed");
+    }
+    c.ok("add_bot", r#"{"name":"Svc_1"}"#);
+    // taken (the offline bot refuses them), under the new and the old names
+    for a in [
+        r#"{"bots":["Svc_1"],"command":"go","args":{}}"#,
+        r#"{"bots":["Svc_1"],"command":"go","args":{"player":"Seia_Y"}}"#,
+        r#"{"bots":["Svc_1"],"command":"go","args":{"x":1,"y":64,"z":3,"dim":"nether"}}"#,
+        r#"{"bots":["Svc_1"],"command":"come","args":{}}"#,
+        r#"{"bots":["Svc_1"],"command":"expert_walk","args":{"x":1,"y":2,"z":3}}"#,
+        r#"{"bots":["Svc_1"],"command":"expert_escape","args":{}}"#,
+        r#"{"bots":["Svc_1"],"command":"move_to","args":{"x":1,"y":2,"z":3}}"#,
+        r#"{"bots":["Svc_1"],"command":"journey","args":{"x":1,"z":3}}"#,
+        r#"{"bots":["Svc_1"],"command":"tunnel","args":{"dir":"north","dy":0}}"#,
+    ] {
+        let r = c.ok("run_command", a);
+        assert_eq!(r.get("refused").items().len(), 1, "{a}: {r}");
+    }
+    for a in [
+        r#"{"bots":["Svc_1"],"command":"go","args":{"x":1,"y":2}}"#,
+        r#"{"bots":["Svc_1"],"command":"go","args":{"player":"Seia_Y","dim":"nether"}}"#,
+        r#"{"bots":["Svc_1"],"command":"go","args":{"player":"a b"}}"#,
+        r#"{"bots":["Svc_1"],"command":"expert_walk","args":{}}"#,
+        r#"{"bots":["Svc_1"],"command":"come","args":{"player":"a b"}}"#,
+    ] {
+        c.err("run_command", a, "invalid");
+    }
+    for m in ["trades", "trade", "break_bedrock"] {
+        let e = c.err(
+            "run_command",
+            &format!(r#"{{"bots":["Svc_1"],"command":"{m}","args":{{}}}}"#),
+            "invalid",
+        );
+        assert!(
+            e.get("msg")
+                .str()
+                .is_some_and(|s| s.contains("removed") && s.contains(m)),
             "{e}"
         );
     }

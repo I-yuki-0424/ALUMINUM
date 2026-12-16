@@ -79,13 +79,13 @@ pub const COMMANDS: [&str; 17] = [
 ];
 
 /// A command's argument schema: the fields (name, type, optional), the `oneOf` groups, the `allOrNone` group.
-type Schema = (
+pub(crate) type Schema = (
     Vec<(&'static str, &'static str, bool)>,
     Vec<Vec<&'static str>>,
     Vec<&'static str>,
 );
 
-fn schema(name: &str) -> Option<Schema> {
+pub(crate) fn schema(name: &str) -> Option<Schema> {
     let xyz = vec![
         ("x", "int", false),
         ("y", "int", false),
@@ -469,6 +469,17 @@ pub async fn execute(
 ) -> Outcome {
     if let Err(f) = validate_args(name, args) {
         return Outcome::failed(f.reason, f.detail);
+    }
+    if let Some(w) = crate::world::store::watch() {
+        // PIT_WATCH (diagnostics, unit mineb-24): every command the bot starts within 8 blocks of the watched box
+        let p = io.bot().act.body.entity.pos;
+        let near = |v: f64, lo: i32, hi: i32| v >= f64::from(lo) - 8.0 && v <= f64::from(hi) + 9.0;
+        if near(p[0], w[0], w[3]) && near(p[1], w[1], w[4]) && near(p[2], w[2], w[5]) {
+            eprintln!(
+                "[watch-exec] {name} {args} at {:.1},{:.1},{:.1}",
+                p[0], p[1], p[2]
+            );
+        }
     }
     let max_ticks = {
         let mut b = io.bot();

@@ -8,7 +8,7 @@
 //          deserializer and emitted as the client would); then one strategy (transfer, putAway, moveSlotItem, withdraw, deposit, equip, unequip,
 //          toss, tossStack, setQuickBarSlot, clickWindow) runs and the packets it wrote (bytes), its error and the state after it are recorded
 //
-//   docker run --rm --network none -v "$PWD":/w -v /home/coder/projects/forge1201-MODED-AIPlayer/node_modules:/w/node_modules:ro -w /w node:20-slim \
+//   docker run --rm --network none -v "$PWD":/w -v /home/coder/projects/ALUMINUM/node_modules:/w/node_modules:ro -w /w node:20-slim \
 //       node scripts/bot/inv_fixtures.js [out.jsonl.gz] [seed]
 'use strict';
 const zlib = require('zlib');

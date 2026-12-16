@@ -55,6 +55,13 @@ pub struct Stats {
     /// blocks given back to the chests after a trip (more than the rest of the area uses)
     pub returned: AtomicU64,
     pub retry_failed: AtomicU64,
+    /// stances checked with the mover's own search (strict travel) before a walk; the ones it found no route to; steps where a later
+    /// candidate than the best-scored one was taken because the better ones are unreachable (re-picks); steps skipped because no
+    /// candidate with a face in sight is reachable (no walk made)
+    pub reach_checks: AtomicU64,
+    pub unreachable: AtomicU64,
+    pub repicks: AtomicU64,
+    pub no_reach: AtomicU64,
 }
 
 /// One build's plan and its shared progress.

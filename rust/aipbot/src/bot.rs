@@ -207,7 +207,7 @@ impl Act {
 
     /// A server update of `cell` on this bot's connection: its prediction there is gone; mineflayer's `blockUpdate:<pos>` reaches the dig.
     fn server_cell(&mut self, cell: [i32; 3], state: u32) {
-        self.overlay.server_cell(cell);
+        self.overlay.answer(cell, state);
         if let Some(d) = self.digger.block_update(cell, state, self.at.wall) {
             self.notes.push(Note::Dig(d, cell));
         }
@@ -365,7 +365,13 @@ pub struct Bot {
     /// offline (replay): what was flushed, in order
     pub sent: Vec<play_s::Packet>,
     pub stats: Stats,
+    /// what runs in every tick between the physics step and the position update, under any driver ([`Motor`]; None: nothing)
+    pub motor: Option<Motor>,
 }
+
+/// A per-tick piece that must run before the tick's position update (act::rush: a use sent after it would be judged by a head yaw the server
+/// does not have yet), while the task that started it waits: called by [`Bot::update`]; false = done, it is dropped.
+pub type Motor = Box<dyn FnMut(&mut Bot) -> bool + Send>;
 
 impl Bot {
     /// A bot over a recorded or scripted stream (feed it with [`Bot::feed`]; flushed packets collect in [`Bot::sent`]).
@@ -389,6 +395,7 @@ impl Bot {
             out: Vec::new(),
             sent: Vec::new(),
             stats: Stats::default(),
+            motor: None,
         }
     }
 
@@ -426,6 +433,7 @@ impl Bot {
             out: Vec::new(),
             sent: Vec::new(),
             stats: Stats::default(),
+            motor: None,
         }
     }
 
@@ -529,6 +537,11 @@ impl Bot {
     /// The position update of the tick whose step ran (physics.js `updatePosition`, after the `physicsTick` listeners: [`Bot::step`]).
     pub fn update(&mut self, at: At) {
         self.act.at = at;
+        if let Some(mut m) = self.motor.take() {
+            if m(self) && self.motor.is_none() {
+                self.motor = Some(m);
+            }
+        }
         self.act.body.tick_update(&at.clock(), &mut self.out);
     }
 
@@ -621,6 +634,43 @@ impl Bot {
     /// `swingArm`, `attack`, `useOn`, `activateItem`, `deactivateItem` called by the logic directly (not through a frame).
     pub fn swing_arm(&mut self) {
         self.out.push(inputs::swing_arm());
+    }
+    /// One precomputed use of act::rush: its look when it differs from the last one sent, its hotbar slot when it differs, the use packet on
+    /// the target cell itself, and the bot's prediction of the block there. No swing (one per tick, the caller's).
+    pub fn use_cell(&mut self, u: &crate::act::rush::Use, seq: &mut i32) {
+        self.act.body.look_now(u.yaw, u.pitch, &mut self.out);
+        self.select(i64::from(u.slot));
+        *seq += 1;
+        self.out
+            .push(play_s::Packet::BlockPlace(play_s::BlockPlace {
+                hand: 0,
+                location: types::Position {
+                    x: u.cell[0],
+                    y: u.cell[1],
+                    z: u.cell[2],
+                },
+                direction: i32::from(u.face),
+                cursor_x: u.cursor[0],
+                cursor_y: u.cursor[1],
+                cursor_z: u.cursor[2],
+                inside_block: false,
+                sequence: *seq,
+            }));
+        self.act.predict(u.cell, u.state);
+        self.act.overlay.predict_held(u.cell, u.state);
+    }
+    /// The cells of a lane run the server has answered for are read from the shared store again as soon as it shows the same (`all`: the run
+    /// is over, all of them).
+    pub fn settle_held(&mut self, all: bool) {
+        for (c, s) in self.act.overlay.answered() {
+            let now = self
+                .session
+                .world()
+                .and_then(|w| w.snapshot_for(self.session.bot).state(c[0], c[1], c[2]));
+            if all || now == Some(s) {
+                self.act.overlay.server_cell(c);
+            }
+        }
     }
     pub fn attack(&mut self, entity: i32) {
         self.out.push(inputs::use_entity(&self.act.body, entity, 1));
@@ -761,6 +811,17 @@ impl Bot {
     }
     /// `bot.dig` with a dig time the caller already knows (a replay checks it against the recorded one first).
     pub fn dig_for(&mut self, cell: [i32; 3], wait_ms: f64, force: bool) {
+        if let Some(w) = crate::world::store::watch() {
+            if (w[0]..=w[3]).contains(&cell[0])
+                && (w[1]..=w[4]).contains(&cell[1])
+                && (w[2]..=w[5]).contains(&cell[2])
+            {
+                eprintln!(
+                    "[watch-dig] {cell:?} force {force} from {:?}",
+                    self.act.body.entity.pos
+                );
+            }
+        }
         let wall = self.act.at.wall;
         if let Some(d) = self.act.digger.start(
             &mut self.act.body,

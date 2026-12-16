@@ -3,5 +3,5 @@ Description=forgeaip RL training: pause in the owner's quiet hours (12:00-18:00 
 
 [Service]
 Type=oneshot
-ExecStart=%h/projects/forge1201-MODED-AIPlayer/scripts/train/window.sh check
+ExecStart=%h/projects/ALUMINUM/scripts/train/window.sh check
 TimeoutStartSec=600

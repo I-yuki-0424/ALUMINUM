@@ -33,6 +33,8 @@ use std::sync::{Arc, Mutex};
 const REACH: f64 = 4.4;
 /// The next steps a stance is scored on.
 const AHEAD: usize = 8;
+/// The candidate stances checked for a route (the mover's search) before a step is skipped as unreachable.
+const REACH_TRIES: usize = 4;
 /// A seam wait longer than this goes on (logged): another area's bot may be gone.
 const SEAM_MS: f64 = 90_000.0;
 /// The steps the kit list is made of (first-use order).
@@ -335,6 +337,10 @@ fn flush(dx: &Dx, line: &Line, tm: &mut Tm) {
         ("lineRetryFailed", &s.retry_failed),
         ("lineFreeWalks", &s.free_walks),
         ("lineJumps", &s.jumps),
+        ("lineReachChecks", &s.reach_checks),
+        ("lineUnreachable", &s.unreachable),
+        ("lineRepicks", &s.repicks),
+        ("lineNoReach", &s.no_reach),
         ("trips", &s.trips),
     ] {
         stat_set(&mut job, k, Json::Num(a.load(Ordering::Relaxed) as f64));
@@ -679,6 +685,54 @@ async fn walk(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, to: [i32; 3], tm
     r.ok
 }
 
+/// Does the mover find a route to stance `st` from where the bot stands, with the walk's own rules (strict travel unless
+/// BUILD_LINE_FREE=1: no digs, no placements on the way) and the walk's node limit? The first leg of `walk`'s goto, without moving.
+async fn reachable(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, st: [i32; 3]) -> bool {
+    if feet(dx) == st {
+        return true;
+    }
+    line.stats.reach_checks.fetch_add(1, Ordering::Relaxed);
+    let free = std::env::var("BUILD_LINE_FREE").ok().as_deref() == Some("1");
+    if !free {
+        dx.crew.job().strict_travel.insert(dx.name.clone());
+    }
+    let r = mv.can_reach(st, 20000.0, 4000.0).await;
+    if !free {
+        dx.crew.job().strict_travel.remove(&dx.name);
+    }
+    if r.is_none() {
+        line.stats.unreachable.fetch_add(1, Ordering::Relaxed);
+    }
+    r.is_some()
+}
+
+/// A re-pick: the better candidates `before` are unreachable, `st` is taken (the first 40 of the crew logged).
+fn repick(dx: &Dx, line: &Line, s: &Step, i: usize, before: &[[i32; 3]], st: [i32; 3]) {
+    let n = line.stats.repicks.fetch_add(1, Ordering::Relaxed);
+    if n < 40 {
+        let f = feet(dx);
+        dx.say(&format!(
+            "line: {} re-picks the stance of step {i} {} {},{},{}: {} better unreachable (first {},{},{}{}), takes {},{},{}; feet {},{},{}",
+            dx.name,
+            s.kind as char,
+            s.c[0],
+            s.c[1],
+            s.c[2],
+            before.len(),
+            before[0][0],
+            before[0][1],
+            before[0][2],
+            if s.stance.is_some() { ", the plan's" } else { "" },
+            st[0],
+            st[1],
+            st[2],
+            f[0],
+            f[1],
+            f[2]
+        ));
+    }
+}
+
 fn eye(f: [i32; 3]) -> [f64; 3] {
     [
         f64::from(f[0]) + 0.5,
@@ -749,6 +803,7 @@ fn stances(
         .collect();
     let mut cand: Vec<(f64, [i32; 3])> = Vec::new();
     let mut memo = ViewMemo::default();
+    let free = std::env::var("BUILD_LINE_FREE").ok().as_deref() == Some("1");
     mv.with_view(&mut memo, |v| {
         for dy in -4..=1 {
             for dz in -3..=3 {
@@ -767,11 +822,16 @@ fn stances(
                     if !v.fits(s[0], s[1], s[2]) {
                         continue;
                     }
-                    // a cell with no floor: the mover pillars or bridges to it (its own temporary blocks), at a cost
+                    // a cell with no floor: only the free walk (BUILD_LINE_FREE=1) pillars or bridges to it, at a cost; a strict walk
+                    // never gets there (the plan's own T pillars are reached by `jump_place` from below)
                     let air = if v.stands(s[0], s[1] - 1, s[2]) {
                         0.0
-                    } else {
+                    } else if free && !own_cell {
                         6.0
+                    } else if own_cell {
+                        0.0
+                    } else {
+                        continue;
                     };
                     let walk = (f64::from(s[0] - me[0]).powi(2)
                         + f64::from(s[1] - me[1]).powi(2) * 4.0
@@ -959,19 +1019,57 @@ async fn put(
             }
         };
         let me = feet(dx);
-        let found = list
+        // candidates that click it with a face in sight, best first
+        let clicks: Vec<[i32; 3]> = list
             .iter()
             .filter(|&&st| st != me)
             // every candidate: the nearest ones are often on the wrong side of the face the click needs
-            .find(|&&st| {
+            .filter(|&&st| {
                 (s.kind == b'T' && st == c) || way_from(dx, c, &want, &item, st, s.face).is_some()
             })
-            .copied();
-        // none checks out from here: a far bot's view of the place may be stale or partial, so it goes to the best stance and looks
-        // again from there (once)
+            .copied()
+            .collect();
+        // (a) only a stance the mover reaches: the same search and rules as the walk (strict travel), on the first few candidates; a
+        // later one taken over an unreachable better one is a re-pick (logged)
+        let mut found = None;
+        for (k, &st) in clicks.iter().take(REACH_TRIES).enumerate() {
+            if reachable(dx, mv, line, st).await {
+                if k > 0 {
+                    repick(dx, line, s, i, &clicks[..k], st);
+                }
+                found = Some(st);
+                break;
+            }
+        }
+        // none checks out from here: a far bot's view of the place may be stale or partial, so it goes to the nearest reachable stance
+        // of the list (no face checked) and looks again from there (once)
         let far = dist(eye(me), c) > 2.0 * REACH;
-        let Some(st) = found.or_else(|| list.first().copied().filter(|_| far && tried == 0)) else {
+        if found.is_none() && far && tried == 0 {
+            for &st in list.iter().filter(|&&st| st != me).take(REACH_TRIES) {
+                if reachable(dx, mv, line, st).await {
+                    found = Some(st);
+                    break;
+                }
+            }
+        }
+        let Some(st) = found else {
             line.stats.no_way.fetch_add(1, Ordering::Relaxed);
+            if !clicks.is_empty() {
+                // stances with a face in sight exist, but the mover reaches none: no walk is made
+                line.stats.no_reach.fetch_add(1, Ordering::Relaxed);
+                line.why(
+                    &dx.name,
+                    &format!("{}: no reachable stance", s.kind as char),
+                );
+                tm.failed_now = true;
+                let why = format!(
+                    "{} stances click it, none of the first {} is reachable",
+                    clicks.len(),
+                    clicks.len().min(REACH_TRIES)
+                );
+                skipped(dx, line, &why, s, &item);
+                return;
+            }
             let n = solid_around(dx, c);
             if n == 0 {
                 line.why(
@@ -1131,17 +1229,11 @@ async fn kit_trip(
     let have = |it: &str| supply::get(&pack, it);
     // a few slots stay free: the pickaxe, the temporary blocks supply adds for the mover's pillars, what a box unpacking drops
     let free = (dx.hands.free_slots() as usize).saturating_sub(6);
-    let (fetch, covered) = kit::horizon(names.iter().map(Option::as_deref), &have, &stack, free);
-    // never more of an item than the rest of the area uses: a whole stack of each kind in every pack empties the shared stock (a crew of 4
-    // took 61 of the 58 note blocks the first trip) and the next bot's steps find no stock
-    let all = kit::first_use(names.iter().map(Option::as_deref));
-    let fetch: kit::List = fetch
-        .into_iter()
-        .map(|(it, n)| {
-            let cap = all.iter().find(|e| e.0 == it).map_or(n, |e| e.1);
-            (it, n.min(cap))
-        })
-        .collect();
+    // (b) the window's exact counts: the items of the next steps that fit the free slots, each as many as those steps use, in
+    // first-use order; no whole stacks, nothing of kinds outside the window (a crew of 4 took 61 of the 58 note blocks the first trip
+    // when trips took whole stacks, and the next bot's steps found no stock)
+    let items: Vec<Option<&str>> = names.iter().map(Option::as_deref).collect();
+    let (fetch, covered) = kit::window(&items, &have, &stack, free);
     // the rest (unsecured): fetched by a later trip, in first-use order
     let rest = kit::first_use(
         names[covered.min(names.len())..]
@@ -1186,6 +1278,11 @@ async fn kit_trip(
         dx.sleep(500.0, "wait: a turn at the materials").await;
     }
     // one trip visits at most three chests and brings what those hold: go on while it brings something and the kit is not complete
+    // the fetch takes exactly the kit's counts (supply::FetchOpts::exact), not whole stacks (BUILD_LINE_STACKS=1: the old whole stacks)
+    let exact = std::env::var("BUILD_LINE_STACKS").ok().as_deref() != Some("1");
+    if exact {
+        dx.crew.job().exact_take.insert(dx.name.clone());
+    }
     for _ in 0..8 {
         let got = supply_trip(dx, mv, &need, &dx.cancel).await;
         if !got
@@ -1196,8 +1293,8 @@ async fn kit_trip(
             break;
         }
     }
-    // a trip takes whole stacks (supply.rs `take`: a withdraw only while under a quarter of the stack is wanted): a kind the stock holds in one
-    // stack goes to the first bot that asks, and the others find "no stock". What the rest of the area does not use goes back.
+    dx.crew.job().exact_take.remove(&dx.name);
+    // what the rest of the area does not use goes back (with exact takes only what a box unpacking or an earlier trip left)
     if std::env::var("BUILD_LINE_KEEP").ok().as_deref() != Some("1") {
         return_surplus(dx, mv, line, &names).await;
     }

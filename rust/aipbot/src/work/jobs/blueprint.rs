@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub const MAX_BLOCKS: usize = 2_000_000;
-pub const MAX_SIDE: i32 = 512;
+/// 1024 since bp-survey (the 530w world eater's trench is 536 long); a region is still at most `litematic::MAX_VOLUME` cells
+pub const MAX_SIDE: i32 = 1024;
 pub const DATA_VERSION: i32 = 3465;
 
 /// A block state of a palette: the name as the file has it (`minecraft:stone`), properties as strings in their order.
@@ -702,7 +703,7 @@ pub fn empty(w: f64, h: f64, d: f64) -> Result<Blueprint, String> {
         .iter()
         .all(|v| v.fract() == 0.0 && *v >= 1.0 && *v <= MAX_SIDE as f64)
     {
-        return Err("size must be 1..512 per side".into());
+        return Err(format!("size must be 1..{MAX_SIDE} per side"));
     }
     Ok(Blueprint {
         size: [w as i32, h as i32, d as i32],

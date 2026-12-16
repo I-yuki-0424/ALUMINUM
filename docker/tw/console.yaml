@@ -23,7 +23,7 @@ services:
       WORK_STUCK_DIR: /stuck
       WORK_CI_DIR: /ci
     volumes:
-      - ${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}:/app:ro
+      - ${AIP_REPO:-/home/coder/projects/ALUMINUM}:/app:ro
       - /mnt/data/forgeaip-play/worlds:/worlds:ro
       - /mnt/data/forgeaip-play/t26/out/stuck:/stuck:ro
       - /mnt/data/forgeaip-play/t26/out/ci:/ci:ro

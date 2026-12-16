@@ -8,9 +8,10 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
 H=/mnt/data/forgeaip-play/survival121; S=fabric121-survival-hard; V=fabric121-worlds_survival_hard_data; mkdir -p "$H/console-data/survival"
-NM=${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}/node_modules   # prismarine-nbt for the level.dat edit (worktrees may have none)
+NM=${AIP_REPO:-/home/coder/projects/ALUMINUM}/node_modules   # prismarine-nbt for the level.dat edit (worktrees may have none)
 [ -f "$H/.env" ] || { umask 077; echo "RCON_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 24)" > "$H/.env"; }
 . "$H/.env"; export RCON_PASSWORD
+eval "$("$TW_REPO/scripts/t26/limits.sh" "${WORLD_BOTS:-60}" --export)"   # server, host and console limits follow the crew (WORLD_BOTS, default 60)
 C=(docker compose -f "$TW_REPO/docker/tw/survival.yaml" --project-directory "$H")
 healthy() { for _ in $(seq 1 150); do [ "$(docker inspect -f '{{.State.Health.Status}}' $S 2>/dev/null)" = healthy ] && return; sleep 4; done; echo "$S not healthy" >&2; exit 1; }
 locked() { docker run --rm -v $V:/data:ro -v "$TW_REPO:/app:ro" -v "$NM:/nm:ro" -e NODE_PATH=/nm -w /app "$NODE_IMG" node scripts/t26/lock-difficulty.js /data/world/level.dat "$@"; }

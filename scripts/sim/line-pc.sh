@@ -44,5 +44,29 @@ run)
     "$dk $NODE_IMG bash scripts/bot/sim_run.sh scripts/t26/build_t.js > \$d/log 2>&1; echo \"rc=\$? wall_s=\$((\$(date +%s)-t0))\" > \$d/status; docker kill $c >/dev/null 2>&1; cat \$d/status" | pcsh
   printf '%s\n' "gzip -c $R/runs/$name/log | base64 -w0" | pcsh | base64 -d | gunzip > "$OUT/$name.log" 2>/dev/null
   echo "log: $OUT/$name.log ($(wc -l < "$OUT/$name.log") lines)" ;;
+seed)
+  # line-pc.sh seed NAME CAP SCRIPT SEED X,Z [A=b ...]: one scripts/t26/SCRIPT run on a NATURAL world of SEED (a generated level.dat, as sweep_line.sh makes it),
+  # the world spawn at X,Z, from the shipped tree (unit 099-pit: pit_f.js on the owner's creative seed)
+  name=$2 cap=$3 script=$4 seed=$5 xz=$6; shift 6
+  [[ $name =~ ^[A-Za-z0-9_-]{1,30}$ && $cap =~ ^[0-9]{1,3}$ && $script =~ ^[A-Za-z0-9_]{1,30}\.js$ && $seed =~ ^-?[0-9]{1,20}$ && $xz =~ ^-?[0-9]{1,8},-?[0-9]{1,8}$ ]] || { echo "bad arguments" >&2; exit 2; }
+  for a in "$@"; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{0,200}$ ]] || { echo "bad argument $a" >&2; exit 2; }; done
+  . "$HERE/scripts/t26/profile.sh"; NODE_IMG=2cf067cfed83
+  envs=""; for a in "$@"; do envs="$envs -e $a"; done
+  c=line-$name; x=${xz%,*} z=${xz#*,}
+  dk="timeout --kill-after=30 $((cap * 60)) nice -n 10 docker run --rm --name $c --network none --cpus ${LINE_CPUS:-2} --memory 8g --add-host sim:127.0.0.1 -v $R/tree-$TAG:/app:ro -v /root/aip/sweep/nm-4eaec2348776ed07/node_modules:/app/node_modules:ro -v \$d/world:/world:ro -v \$d/out:/out -w /app"
+  dk="$dk -e MC_PLATFORM=fabric -e MC_VERSION=$TW_BOT -e BOT_REGISTRY=vanilla -e TEMP_BLOCK=pumpkin -e T26_WORLD=0 -e TW_PROFILE=$TW_PROFILE -e RCON_PASSWORD=sim -e REGIONS=/world/region -e SIM_SPAWN=$x,nan,$z -e SIM_SEED=$seed -e SIM_SPEED=20 -e SIM_R=16"
+  dk="$dk -e SIM_BIN_UNUSED=1 -e CAPTURE=/out/simrec/capture-1.21.1.jsonl -e RUN=line-$name -e REPLAY=0 -e RUN_SHA=line -e SIM_VIEW=10 -e SIM_TICKETS=1 -e SIM_SIM_DIST=8 -e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575 -e SIM_PACE=follow -e SIM_GAME_PORT=127.0.0.1:25565$envs"
+  mk="import gzip, struct, sys
+w, seed = sys.argv[1], int(sys.argv[2])
+def tag(t, name, payload): return bytes([t]) + struct.pack('>H', len(name)) + name.encode() + payload
+comp = lambda *kids: b''.join(kids) + b'\\\\0'
+settings = comp(tag(4, 'seed', struct.pack('>q', seed)), tag(1, 'generate_features', b'\\\\x01'))
+open(f'{w}/level.dat', 'wb').write(gzip.compress(tag(10, '', comp(tag(10, 'Data', comp(tag(10, 'WorldGenSettings', settings))))), mtime=0))"
+  printf '%s\n' "set -u; d=$R/runs/$name; rm -rf \$d; mkdir -p \$d/out/simrec \$d/world/region; cp /root/aip/sweep/cap/capture-1.21.1.jsonl \$d/out/simrec/" \
+    "python3 -I -c \"$mk\" \$d/world $seed || exit 1" \
+    "docker rm -f $c >/dev/null 2>&1; t0=\$(date +%s)" \
+    "$dk $NODE_IMG bash scripts/bot/sim_run.sh scripts/t26/$script > \$d/log 2>&1; echo \"rc=\$? wall_s=\$((\$(date +%s)-t0))\" > \$d/status; docker kill $c >/dev/null 2>&1; cat \$d/status" | pcsh
+  printf '%s\n' "gzip -c $R/runs/$name/log | base64 -w0" | pcsh | base64 -d | gunzip > "$OUT/$name.log" 2>/dev/null
+  echo "log: $OUT/$name.log ($(wc -l < "$OUT/$name.log") lines)" ;;
 *) sed -n 2,9p "$0"; exit 2 ;;
 esac

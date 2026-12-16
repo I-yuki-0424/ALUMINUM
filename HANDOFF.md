@@ -1,4 +1,43 @@
-# HANDOFF: current session state (TASK-20261212-097, updated 2026-12-13 14:15 JST)
+# HANDOFF: current session state (TASK-20261215-100, updated 2026-12-16)
+
+## 2026-12-16: START HERE (TASK-20261215-100, jobd plan p1215-1343, PRs 116-128, main c6ae27b1: sweep builder on the whole main storage; `docs/proposed/build-order/unit-sweep.md`)
+- **Speed, whole blueprint, items from the chests, 30 game min, `valid=yes`, server-judged new right cells per crew game minute:** old builder 12 bots **138**; sweep builder 12 bots **522** (3.8x), 24 bots
+  **643**. 1,002 (5 hours) is **not reached**; projected 9.0 h (12 bots) and 6.5 h (24 bots), without the 45,725 cells outside the strokes, whose speed is not measured.
+- **Real server (one run, 4 bots, part of A1, valid):** 383.8 new right cells per crew game minute against 404.8 on the Rust server (-5.2 %); two strokes looped on the real server only (`unit-sweep.md` "Real server").
+- **Default: off** (`BUILD_SWEEP=1` = on). `build_ci` gets worse with it: 919 to 1,078 wrong cells in 5 runs, main 921.
+- **Where the time goes (12 bots):** trips to the chests 62 %, way between strokes 20 %, the rest 12 %, running strokes 4 %.
+- **Tried once each, not decided:** boxes at the site's edge (8,303 new right against 15,665) and one shelf in the middle of the site (10,242, disturbed by about 1,000 failed walks); both taken out.
+- **Next:** the way to the lanes (45 of 121 stroke runs at 12 bots ended `NoWay`, mostly to lanes high up; no access column per arm yet); fewer and shorter trips; a rule that sends small mixed blueprints to the old builder (measure sizes between 2,000 and 55,000 cells first), then the default; strokes that stop half way for want
+  of an item (A1); natural terrain (the strokes ran on flat clear sites only). `scripts/bot/test.sh` and `validate.sh` were not run on this branch.
+- **Not gated:** the PRs were merged on GitHub, not through `main-stage`, and the gate's last verdict is for `0a264f9c` (12-13). So `scripts/bot/test.sh` and `validate.sh` have not judged any of PRs 116-128, while
+  `aip-deploy` follows main (hub and creative on `4b305c9f`, survival on `91ea4e94` at 08:00). Two changes reach the old builder and the Rust server: `state.rs` `decided`, `tools/sim/src/sim.rs` `pop_unsupported`.
+- **GitHub CI `node` is red since 2026-12-14, before this plan:** only `tests/test_blueprint_pure.js:93`; it expects the size limit to refuse a side of 1,004, and `a493c7c9` raised `MAX_SIDE` from 512 to 1024. Fix the test.
+
+## 2026-12-15: earlier (TASK-20261214-099, jobd plan p1214-1746, PRs 101-114, main 97730dad)
+Owner instruction 2026-12-14: fix the survival Litematica build (unlisted Smooth_stone request, digging far from the site), build the rest when materials are short (buckets on demand),
+the Pit keep column, the Tag page's My position, Pit that "keeps moving around the same spot"; speed up building (place while walking, path quality, chest waits, host load, memory).
+Result page: `docs/proposed/sim-real/unit-099-result.md` (before `c195a931` vs main `85b41534`, one real run on test world 6).
+- **Validity (owner 2026-12-15, CLAUDE.md "Measurement validity", TASK-20261215-100):** the real pit run below is **INVALID** (Normal at night, two of four bots shot by skeletons, kit lost, host stall 4.5 min)
+  and so is the real build run as a measurement (`/fill` during the run); every builder rate below is the **builder's own count** (`JUDGE=0`). Measure again before building on them.
+- **Holds (real run):** one job after a restart (`create_construct` refuses a duplicate, `construct_resume`); the Tag page picks the operator in the page's dimension (`public/work/operator_pick.js`).
+- **Pit:** canopy is no station or unit cell, a rise with no block parks the unit: forest repro 16,337 -> 27,271 dug (+67 %), no cobblestone wait (`unit-099-pit.md`); real run INVALID:
+  two bots dug 8-9 blocks below ground in 18 min, two lost their kit to skeletons at night and never worked. Keep rank (`keepMin`, 0/10/40/60) is shown and saved for every pit; its effect was not observed.
+- **Build:** `item_of` asks only for listed or stocked items, the quarry is next to the box, skip-missing parks out-of-stock kinds, buckets capped at 3 (`unit-099-survival.md`, `unit-099-skip-missing.md`).
+  NOT decided in the real run: the placing stage was never reached (36 game min of site clearing on natural terrain).
+- **Old builder's switches** (their speeds are replaced by the section above):
+  Defaults: placement on the way ON (`BUILD_ONWAY=0` off; +29 % on its own branch, +4 % on main, see result page 2.1), look-ahead ON (`BUILD_SMOOTH=0` off), parallel supply OFF
+  (`BUILD_SUPPLY_SPREAD`, lost at 24 bots), worker rounds OFF (`AIPBOT_WORKERS=1`; not deterministic across worker counts, no wall gain), host caches on (identical `[det]`, unit-099-host-cache.md).
+- **Ops:** limits follow the crew (`scripts/t26/limits.sh BOTS`, standing worlds sized for 60 bots); heavy jobs spread over the VPS and the PC by free capacity (`scripts/pc/host.sh`, `--selftest`).
+- **Next (result page section 7 and 5.5):** find the 26 % lost at 12 bots between unit-scale's variant C (5,955) and `c195a931` (4,379); why the onway gain vanishes with PRs 108/109 (a second seed);
+  site clearing on natural terrain; the host's game-loop thread spinning 4.5 min when a 4-bot pit starts beside a 2-bot build; a tagged chest the bots cannot reach is dropped from the supply
+  read without a message (`supply::read_supply` `failed`, `drive/run.rs`); a dead pit bot's tools are never recovered.
+
+## 2026-12-14 13:10 JST: START HERE (plan "survey every owner blueprint, sorter rule, builder speed toward 1,002/min"; main 90e4afa9)
+- **Blueprints:** after the fix units (rerun on fixed main, sections "After the fixes" of `docs/proposed/build-order/unit-bp-survey.md` and `unit-bp-sizes.md`) 8 of the owner's 52 non-main-storage blueprints build exactly (was 7; new: CommandLeo box loader; the largest is still 57 blocks); nothing of 100+ blocks and no main-storage crop is built correctly (best: Original-ver1 16 wide, 101 of 15,360 cells wrong, all 8 containers wrong). Container contents are nearly all wrong in every large blueprint. `water-base` whole at 12 bots placed 0 blocks in 15 game min (speed 0.21); the Original-ver1 whole-12 rerun never got a PC slot. Largest classes: stall, unreachable (no stance), timeout.
+- **Sorter rule:** `rust/aipbot/src/circuits/rules.rs` + builder and planner fill order (`build-order/unit-rule-sorter.md`).
+- **Where the time goes:** path search is 10 % of the host loop at 32 bots; driver 35 %, claim stance search 25 %, server tick 19 % (`sim-real/unit-host-cpu.md`). Bot time at 12 bots: walking + climbing 44.6 %, placing 27.6 %. Both waits of `unit-waits.md` lost and were reverted.
+- **Speed:** N* = 12, default old builder; dense-seed claim kept: 270 per game minute steady (290 late), 3.5-3.7x short of 1,002 (`sim-real/unit-scale.md`). The 300-minute run on 90e4afa9 stopped `state=below` at 15.5 game min, 1,583 placed, projected minute 1,434 (`sim-real/unit-loadcurve.md`, last section; resume id `1214-124757-b12` on the PC). **5-hour goal not met.**
+- Next: `docs/proposed/PLAN-20261212.md` section 9 and REMAINING-WORK A5.
 
 ## 2026-12-13 14:15 JST: START HERE (project renamed ALUMINUM; repo github.com/I-yuki-0424/ALUMINUM)
 Goal (owner 2026-12-12): main storage blueprint (369x57x369, 300,650 blocks) in 4 h with 50 bots = 25 blocks per bot-minute (crew size may be lowered to where
@@ -25,10 +64,16 @@ mineb-last: s010 corner, r6 fill blocks) for the one line still needed.
 Console (work console, all on main): Helper page (debug cheats per world; materials chests, mining/travel kits, "Clear the blueprint's site" = UNTESTED), fast litematic preview,
 job delete for every kind, crew default, job mirror refreshed after a host reconnect, Snapshots page for Rust-server runs (stuck snapshots incl. unreachable/step_failed).
 Open (fix queue): site clearing on natural terrain fails (creative world build never reaches placement; use the helper's clear or fix the pit units); helper site-name fix not
-exercised; `scripts/dev.sh sim` is not the simulated CI; README numbers predate keep-access. The owner's PC may be used unless told otherwise (nice 10, a few threads).
+exercised; `scripts/dev.sh sim` is not the simulated CI; README numbers predate keep-access. Heavy jobs are spread over the VPS and the owner's PC by free capacity (owner 2026-12-14, binding: "Distribute the load. Allocate it according to each machine's resource strength"; `scripts/pc/host.sh`, slot table per machine, wait only when both are full; pin a host only for same-host speed comparisons).
 Never `pkill -f` by pattern (it killed two agents on 12-12); brief agents with file:line, where/what/how.
 
 ## Earlier sessions
+
+## 2026-12-14: jobd plan p1213-1637 (PRs 71-83, all on main): START HERE
+Instruction (owner 2026-12-13): main storage within 5 hours with a suitable crew; early stop as the standard for test runs, resumable; win B2 mine_b.
+- **mine_b: done on the Rust server.** 24/30 = 80 % (sweep `m24-full1`, r6 won, none lost; `docs/proposed/sim-real/unit-mineb-water.md`). Left: B2's one real run; a move_a regression sweep of that branch was not run.
+- **Early stop and resume: done.** `EARLY=0` turns it off; `STALL_MIN`, sweep `NEED=` and `RESUME=1` (`unit-earlystop.md`; two of 23 passing lines end with another `[det]` hash); msbench `GOAL_MIN`, `state=stalled|below`, `RESUME=<run id>` (`unit-msbench.md`).
+- **5 hours: NOT met.** Needed 1,002 blocks per game minute. N* = 12 bots (real-time speed); steady 184 -> 246 after limit-2 (`docs/proposed/build-order/unit-limit-2.md`); limit-1 lost and was removed (`unit-limit-1.md`). The one 300-minute run stopped early at 15.5 game minutes, projected finish minute 1,425 (`unit-loadcurve.md`). Next: walking and climbing (31 % of bot time), host speed above 12 bots (output peaks at 32 bots, 369 per minute).
 
 Goal (owner 2026-12-08): make the Rust server the place where bot behaviour is debugged at realistic conditions, so real-server testing drops to
 at most one run per large task; then resume B2 (docs/proposed/REMAINING-WORK-20261206.md). Schedule task `sch_pMx1I1BGT9ovpIPd`, VPS hold `sch_helof5h2leXMzDew`.

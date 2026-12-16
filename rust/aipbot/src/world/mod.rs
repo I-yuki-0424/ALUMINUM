@@ -15,7 +15,7 @@
 mod container;
 pub mod decode;
 mod read;
-mod store;
+pub(crate) mod store;
 
 pub use container::{Bits, Container};
 pub use decode::{BlockEntity, ColumnData, Widths};

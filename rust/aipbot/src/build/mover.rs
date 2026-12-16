@@ -15,6 +15,7 @@
 pub mod moves;
 pub mod plan;
 pub mod sight;
+pub mod track;
 
 pub use moves::{
     kind_name, to_fixed, ClickOpts, DigTool, FloodResult, GotoOpts, GotoResult, Mover, StepResult,
@@ -181,6 +182,8 @@ pub trait MoverHooks: Send + Sync {
     fn on_route(&mut self, bot: &Bot, route: &[PathNode]);
     /// `rules.onRouteDone()`.
     fn on_route_done(&mut self, bot: &Bot);
+    /// The movement metric of a finished top-level walk (TASK-099, [`track::Track::flush`]): (stats key, amount) to add.
+    fn on_moves(&mut self, _bot: &Bot, _add: &[(&'static str, f64)]) {}
     /// `rules.onPillar(step)`.
     fn on_pillar(&mut self, bot: &Bot, s: &PathNode);
     /// `bot.__onPhase({phase: 'walk', cells})`: the planned way for the in-game display.
@@ -211,6 +214,9 @@ pub trait MoverHooks: Send + Sync {
     }
     /// The mover's `log` (the drive's job log).
     fn log(&mut self, _line: &str) {}
+    /// One tick of `walk_to` / `climb_to`, its keys set, before the tick runs (the bot locked; `seq` the mover's block_place sequence): the
+    /// drive's placement on the way (drive/onway.rs). Nothing by default.
+    fn walk_tick(&mut self, _bot: &mut Bot, _seq: &mut i32) {}
     /// `Date.now()` as the mover reads it, for the plan's slices and budget, the 5 s lava regions, the bad pillar / bridge times: by default
     /// the bot's wall clock (constant inside one pass, as the JS game clock on the simulator).
     fn now(&self, bot: &Bot) -> f64 {

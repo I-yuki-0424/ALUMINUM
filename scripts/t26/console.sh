@@ -9,12 +9,12 @@
 #   hub         only the hub part of deploy: re-register the standing worlds and recreate the hub (scripts/ops/deploy.sh calls it with AIP_REPO=<release>; the worlds are left alone)
 #   test N      a console for test world N (1..9; its server must be up: scripts/t26/up.sh N starts this itself): container fabric121-console-test-N (1 GB, 1 CPU; state in a tmpfs with the JS bots,
 #               with the Rust bots (BOT_RUNTIME rust, the default) in /mnt/data/forgeaip-play/aipbot/testN (mode 700, emptied at every start and at test-down) shared with the host container
-#               fabric121-aipbot-test-N (1 GB, 1 CPU, no port, the socket aipbot.sock there): both go with the world),
+#               fabric121-aipbot-test-N (limits.sh: 2 GB, 1 CPU at 12 bots, no port, the socket aipbot.sock there): both go with the world),
 #               the game speed and the pumpkin temporary block of the test worlds; registers world "testN" and lets the hub join the world's network
 #   test-down [N]   stop that console and its bot host (all test consoles without N), unregister the world, let the hub leave the network (else it cannot be removed); the world stays
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
-SELF=${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}     # the checkout the compose files mount (a release of scripts/ops/deploy.sh: AIP_REPO=<release>)
+SELF=${AIP_REPO:-/home/coder/projects/ALUMINUM}     # the checkout the compose files mount (a release of scripts/ops/deploy.sh: AIP_REPO=<release>)
 C=(docker compose -f "$TW_REPO/docker/tw/console.yaml" --project-directory "$TW_REPO/docker/tw")
 HUBENV=/mnt/data/forgeaip-play/console/hub.env
 check() { for _ in $(seq 1 30); do [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://100.77.246.23:3034/api/worlds)" = 200 ] && { curl -s --max-time 8 http://100.77.246.23:3034/api/worlds | python3 -c "import json,sys; d=json.load(sys.stdin); print(' '.join(f\"{w['id']}={'up' if w['up'] else 'down'}\" for w in d['worlds']))"; return 0; }; sleep 2; done; echo "the hub does not answer on 3034" >&2; return 1; }
@@ -41,6 +41,8 @@ test)
   [ "$(docker inspect -f '{{.State.Health.Status}}' "$TW_SERVER" 2>/dev/null)" = healthy ] || { echo "test world $N is not up: scripts/t26/up.sh $N" >&2; exit 1; }
   . "$TW_HOME/.env"
   NM=(); [ "$TW_REPO" = "$SELF" ] || NM=(-v "$SELF/node_modules":/app/node_modules:ro)            # a clone of the commit under test has no modules of its own (as scripts/t26/run.sh)
+  # the host's limits follow the crew (scripts/t26/limits.sh; WORLD_BOTS default 12; 24 bots is the host's --max-bots here)
+  while IFS== read -r k v; do [ -n "${!k:-}" ] || export "$k=$v"; done < <("$TW_REPO/scripts/t26/limits.sh" "${WORLD_BOTS:-12}")
   docker rm -f "$CN" "fabric121-aipbot-test-$N" >/dev/null 2>&1 || true
   HD="$TW_HOME/out/brain/w$N"; mkdir -p "$HD"             # the harness's bots on this world (src/debug/harness_feed.js: scripts/t26/run.sh writes /out/brain/wN), read-only here
   # the bot runtime (scripts/bot/runtime.sh): rust = a host container next to the console, both on one fresh data dir (state.json, jobs/, the socket); js = the tmpfs as before
@@ -49,10 +51,10 @@ test)
   if [ "$RT" = rust ]; then
     "$TW_REPO/scripts/bot/ensure.sh" >&2
     rm -rf "$BD"; mkdir -p "$BD"; chmod 700 "$BD"
-    docker run -d --name "fabric121-aipbot-test-$N" --restart no --network "$TW_NET" --memory 1g --cpus 1 -w /work -v "$TW_REPO":/app:ro -v "$BD":/work \
+    docker run -d --name "fabric121-aipbot-test-$N" --restart no --network "$TW_NET" --memory "$HOST_MEM" --cpus "$HOST_CPUS" -w /work -v "$TW_REPO":/app:ro -v "$BD":/work -v "$TW_VOL":/world:ro \
       --label ai.forgeaip.world="test$N" --label ai.forgeaip.role=bothost --label ai.forgeaip.kind=test --label ai.forgeaip.slot="$N" \
       -e "AIPBOT_RCON_PASSWORD=$RCON_PASSWORD" -e AIPBOT_MODELS=/app/models/experts --entrypoint /app/rust/aipbot/bin/aipbot "$NODE_IMG" \
-      serve --socket /work/aipbot.sock --data /work --server mc:25565 --rcon mc:25575 --max-bots 24 >/dev/null
+      serve --socket /work/aipbot.sock --data /work --server mc:25565 --rcon mc:25575 --max-bots 24 --world /world/world >/dev/null
     WORKV=(-v "$BD":/work); RTE=(-e BOT_RUNTIME=rust -e AIPBOT_SOCKET=/work/aipbot.sock -e AIPBOT_SHARED=1)
   fi
   docker run -d --name "$CN" --restart no --network "$TW_NET" --memory 1g --cpus 1 --entrypoint node -w /app "${WORKV[@]}" "${RTE[@]}" \

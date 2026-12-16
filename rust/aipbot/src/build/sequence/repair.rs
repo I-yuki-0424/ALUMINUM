@@ -111,7 +111,7 @@ impl Repair {
 
 fn holds(actual: &str, want: &dry::Want) -> bool {
     let (n, p) = dry::parse_spec(actual);
-    n == want.name && dry::decided_of(&n, &p) == want.decided
+    n == want.name && dry::holds_decided(&want.decided, &dry::decided_of(&n, &p))
 }
 
 /// Power first: a source broken before the machine it drives (an observer, a torch, a lever, a redstone block, a wire).
