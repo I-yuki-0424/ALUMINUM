@@ -713,8 +713,8 @@ struct State {
     shorts: HashMap<String, u32>,
     /// trips after which a stroke not begun still lacked an item
     short_all: HashMap<(usize, String), u32>,
-    /// strokes whose last run stopped where it began for want of an item (a cell behind the body asks for it)
-    behind: HashSet<usize>,
+    /// the cells a run of a stroke left open: its next run needs the items of these, not of the whole stroke again
+    left: HashMap<usize, HashSet<[i32; 3]>>,
     /// strokes without a way: tries, when the first one was, until when it is parked
     noway: HashMap<usize, (u32, f64, f64)>,
     /// the board's placed cells already in the job's stats
@@ -759,7 +759,7 @@ impl Default for Sweep {
                 open_since: None,
                 shorts: HashMap::new(),
                 short_all: HashMap::new(),
-                behind: HashSet::new(),
+                left: HashMap::new(),
                 noway: HashMap::new(),
                 flushed: 0,
                 fetch: 0.0,
@@ -1361,14 +1361,10 @@ impl Sweep {
                         r.at
                     ));
                 }
-                {
-                    // it stopped where it began for want of an item: a cell behind the body asks for it, so those count from now on
-                    let mut st = lk(&self.st);
-                    if matches!(r.stop, Stop::Missing(_)) && r.at == from {
-                        st.behind.insert(i);
-                    } else {
-                        st.behind.remove(&i);
-                    }
+                if !r.left.is_empty() {
+                    let cells = r.left.iter().filter(|c| c.1 != "wrong block");
+                    let cells = cells.map(|c| c.0).collect();
+                    lk(&self.st).left.insert(i, cells);
                 }
                 progress_now(dx);
                 self.rev.fetch_add(1, Relaxed);
@@ -1538,9 +1534,14 @@ impl Sweep {
         // what is left of it
         let mut all_s = board.plan.strokes[i].clone();
         all_s.from = from;
-        if lk(&self.st).behind.contains(&i) {
+        let left = lk(&self.st).left.get(&i).cloned();
+        if left.is_some() {
             step_back(&mut all_s, &board.plan.strokes[i]);
         }
+        let open = |s: Stroke| match &left {
+            Some(l) => only(&s, l),
+            None => s,
+        };
         let temp = dx.crew.job().temp_item.clone();
         let room = {
             // a slot for the box on the ground or a rest, two for food and tools
@@ -1548,7 +1549,7 @@ impl Sweep {
         };
         let now_s = {
             let b = dx.io.bot();
-            part(&all_s, room, &|k| supply::stack_of_bot(&b, k))
+            open(part(&all_s, room, &|k| supply::stack_of_bot(&b, k)))
         };
         let unfinished = board.unfinished();
         let later: Vec<&Stroke> = unfinished
@@ -1557,7 +1558,7 @@ impl Sweep {
             .filter(|k| setup.kit.is_some() || **k != i)
             .map(|&k| &board.plan.strokes[k])
             .collect();
-        let next = part(&all_s, 0.0, &|_| 64.0);
+        let next = open(part(&all_s, 0.0, &|_| 64.0));
         // with the supply the whole stroke is carried, part of it in boxes: the way back into a lane once begun is often closed
         let whole = setup.kit.is_none();
         let few = {
@@ -1568,8 +1569,9 @@ impl Sweep {
             if (s.to - s.from).abs() >= n {
                 s.to = s.from + i32::from(s.dir.signum()) * (n - 1);
             }
-            s
+            open(s)
         };
+        let all_s = open(all_s);
         let begun = from != board.plan.strokes[i].from;
         let ready = |dx: &Dx| {
             let all = kit::carried_all(&dx.hands.pack());
@@ -1899,7 +1901,9 @@ impl Sweep {
             .collect();
         open.sort_unstable();
         for (_, k) in open.into_iter().take(16) {
-            out.push(board.plan.strokes[k].clone());
+            let s = &board.plan.strokes[k];
+            let left = lk(&self.st).left.get(&k).map(|l| only(s, l));
+            out.push(left.unwrap_or_else(|| s.clone()));
             let all: Vec<&Stroke> = out.iter().collect();
             let slots: f64 = {
                 let b = dx.io.bot();
@@ -2184,6 +2188,27 @@ fn part(s: &Stroke, slots: f64, size: &dyn Fn(&str) -> f64) -> Stroke {
     }
     o
 }
+/// `s` with the clicks of the cells `left` only: one period as long as the stroke.
+fn only(s: &Stroke, left: &HashSet<[i32; 3]>) -> Stroke {
+    let n = (s.to - s.from).abs() + 1;
+    let per = u16::try_from(n).unwrap_or(u16::MAX);
+    let mut o = s.clone();
+    o.clicks = cells_of(s)
+        .filter(|(c, _)| left.contains(c))
+        .map(|(c, k)| {
+            let p = match s.axis {
+                Axis::X => c[0],
+                Axis::Z => c[2],
+            };
+            Click {
+                phase: p.rem_euclid(i32::from(per)) as u16,
+                ..k.clone()
+            }
+        })
+        .collect();
+    o.period = per;
+    o
+}
 /// What is left of `s` begins [`BEHIND`] cells earlier, but not before the stroke `all` does.
 fn step_back(s: &mut Stroke, all: &Stroke) {
     let d = i32::from(s.dir.signum());
@@ -2311,6 +2336,13 @@ state sticky_piston facing=up\nstate observer facing=south\nclick 0 1 0 0 0 0 1 
         let mut c = s.clone();
         c.from = 5;
         assert_eq!(part(&c, 20.0, &|_| 64.0).to, 0);
+        // a second run asks for the items of the cells the first one left, not for the whole stroke again
+        let all: Vec<[i32; 3]> = cells_of(s).map(|c| c.0).collect();
+        let two: HashSet<[i32; 3]> = [all[7], all[900]].into();
+        let o = only(s, &two);
+        assert_eq!(cells_of(&o).map(|c| c.0).collect::<HashSet<_>>(), two);
+        assert_eq!(exact(&o), vec![("stone".to_string(), 2.0)]);
+        assert_eq!(kit::need(&[&o]), vec![("stone".to_string(), 3)]);
         // the cells behind the body count, as far as a click reaches and the stroke goes
         step_back(&mut c, s);
         assert_eq!(c.from, 5 + BEHIND);
