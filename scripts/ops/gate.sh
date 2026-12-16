@@ -120,7 +120,7 @@ one_error() {
   [ "${n:-0}" -ge 2 ] && cannot error "error $n times in a row: $1"
   return 0
 }
-gitc() { git -C "$REPO" -c credential.helper= -c "credential.helper=!gh auth git-credential" "$@"; }
+gitc() { git -C "$REPO" -c credential.helper= -c "credential.helper=!gh auth git-credential" "$@" 9>&-; }       # (a gc git leaves in the background must not hold the lock)
 
 # node_modules for a commit's package-lock.json: $ROOT/nm/<hash>/node_modules (npm ci in docker, once per lock); prints the dir holding node_modules
 ensure_nm() {

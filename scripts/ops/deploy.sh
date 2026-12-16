@@ -377,8 +377,9 @@ main() {
   st_init; find "$OPS/runs" -type f -mtime +30 -delete 2>/dev/null
   # status.json: written however this run ends
   [ "$DRY" = 1 ] || { rm -f "$OPS/progress.json"; trap at_end EXIT; }
-  [ -d "$REPO/.git" ] || git clone -q --no-checkout "$URL" "$REPO" || die "clone failed"
-  git -C "$REPO" fetch -q --prune origin '+refs/heads/main:refs/remotes/origin/main' || { say "fetch failed: next time"; outcome refused "GitHub did not answer (git fetch failed)"; exit 0; }
+  [ -d "$REPO/.git" ] || git clone -q --no-checkout "$URL" "$REPO" 9>&- || die "clone failed"
+  # (without the lock's descriptor: git may leave a gc in the background, which would go on holding the lock)
+  git -C "$REPO" fetch -q --prune origin '+refs/heads/main:refs/remotes/origin/main' 9>&- || { say "fetch failed: next time"; outcome refused "GitHub did not answer (git fetch failed)"; exit 0; }
   local cur gated; cur=$(readlink -f "$DROOT/current" 2>/dev/null || true)
   gated=$(mktemp "$OPS/.gated.XXXXXX") || die "mktemp"
   gated_target "$REPO" "$(current_sha)" "$gated" || die "no origin/main"
