@@ -2446,15 +2446,6 @@ impl crate::build::job::PitHandle for Handle {
     }
 }
 
-/// The width of the cells a bot digs from one place in a build job's pit (BUILD_PIT_TILE=1..7, default the pit's own).
-fn build_tile() -> i32 {
-    std::env::var("BUILD_PIT_TILE")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|t| (1..=7).contains(t))
-        .unwrap_or(crate::work::jobs::pit::TILE)
-}
-
 /// job.js `planPit`'s `pit.createPitJob(box, PIT_LEDGER, {lanes, method, road: false, plants: true})`, kept in `slot` for the crew's workers.
 pub fn pit_factory(
     slot: PitSlot,
@@ -2477,7 +2468,7 @@ pub fn pit_factory(
                 &PitOpts {
                     lanes,
                     method: m,
-                    tile: build_tile(),
+                    tile: crate::work::jobs::pit::TILE,
                     road: false,
                     plants: true,
                 },
