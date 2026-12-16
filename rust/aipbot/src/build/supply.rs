@@ -201,6 +201,8 @@ pub type CancelFn = Arc<dyn Fn() -> bool + Send + Sync>;
 #[derive(Clone, Default)]
 pub struct GotoOpts {
     pub goal: Option<Goal>,
+    /// the goal counts only where this container is in sight
+    pub see: Option<[i32; 3]>,
     pub cancel: Option<CancelFn>,
     pub max_nodes: Option<u32>,
     pub tries: Option<u32>,
@@ -552,6 +554,11 @@ impl Hands {
 
 // ---- the trips -------------------------------------------------------------------------------------------------------------------------
 
+/// [`open`]'s reason when no window came.
+pub const NOT_OPEN: &str = "the container did not open";
+/// A [`Failed`]'s reason for a container nobody has come to yet.
+pub const NOT_READ: &str = "not read";
+
 /// Open the container at c (the mover has brought the bot within reach): mineflayer's `openContainer` (activateBlock, then `windowOpen`)
 /// raced with a 5 s sleep under 'server: container opens'. Kept from the JS race: the sleep's own label ('server: container') stays on the
 /// bot's label stack until its 5 s are up, also when the window opened at once (the race does not cancel the timer).
@@ -589,7 +596,7 @@ pub async fn open(h: &Hands, c: [i32; 3]) -> Result<(), String> {
     if !opened {
         h.within_end(inner);
         h.within_end(outer);
-        return Err("the container did not open".into());
+        return Err(NOT_OPEN.into());
     }
     h.within_end(outer);
     // the race's sleep runs on to its 5 s: its label ends then

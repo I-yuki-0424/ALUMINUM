@@ -662,6 +662,13 @@ pub struct L2Stat {
     pub other: f64,
 }
 
+/// What the chests left out hold (drive/chests.rs): the items last seen in them; `unread`: one was never read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Behind {
+    pub items: HashSet<String>,
+    pub unread: bool,
+}
+
 /// One build (job.js `BuildJob`).
 pub struct BuildJob {
     pub t: Arc<Target>,
@@ -720,6 +727,8 @@ pub struct BuildJob {
     pub lost: OrdMap<String, f64>,
     pub supply: Option<SupplyTotals>,
     pub out_of_stock: Option<OrdMap<String, ()>>,
+    /// what the chests left out hold (drive/chests.rs); None: every chest is in use
+    pub behind: Option<Behind>,
     pub parts: Option<(Vec<Part>, bool)>,
     /// (TASK-092, A1) the crew's tour areas (`job/tour.rs`), recomputed after a load
     pub tour: tour::Tours,
@@ -898,6 +907,7 @@ impl BuildJob {
             lost: OrdMap::new(),
             supply: None,
             out_of_stock: None,
+            behind: None,
             parts: None,
             tile_sec: None,
             local: None,

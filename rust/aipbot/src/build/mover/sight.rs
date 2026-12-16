@@ -169,6 +169,39 @@ pub fn ray_first(w: &mut dyn PWorld, a: [f64; 3], b: [f64; 3]) -> Option<RayHit>
     None
 }
 
+/// The whole blocks of a world only: what hides a chest from a player's eyes. `but`: the chest's own cell.
+struct Whole<'a, W: World + ?Sized> {
+    w: BotWorld<'a, W>,
+    but: [i32; 3],
+}
+impl<W: World + ?Sized> PWorld for Whole<'_, W> {
+    fn block(&mut self, x: i32, y: i32, z: i32) -> Option<PBlock> {
+        let b = self.w.block(x, y, z)?;
+        Some(if [x, y, z] != self.but && full(Some(&b)) {
+            b
+        } else {
+            PBlock {
+                name: "air".into(),
+                shapes: Vec::new(),
+            }
+        })
+    }
+}
+/// Does a player whose feet are in `feet` see the container at `c`: no whole block on the line from the eyes to its middle or its lid (a
+/// cell that is not loaded hides nothing).
+pub fn sees<W: World + ?Sized>(w: &mut W, reg: &Registry, feet: [i32; 3], c: [i32; 3]) -> bool {
+    let mut w = Whole {
+        w: BotWorld { w, reg },
+        but: c,
+    };
+    let mid = |v: i32| f64::from(v) + 0.5;
+    let eye = [mid(feet[0]), f64::from(feet[1]) + EYE, mid(feet[2])];
+    [0.45, 0.85].iter().any(|h| {
+        ray_first(&mut w, eye, [mid(c[0]), f64::from(c[1]) + h, mid(c[2])])
+            .is_none_or(|r| r.unknown)
+    })
+}
+
 /// place.js `faceOf(b, dir)`: the face of the block's boxes that points along `dir`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Face {
