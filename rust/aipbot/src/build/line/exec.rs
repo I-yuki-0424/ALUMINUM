@@ -229,6 +229,7 @@ async fn read_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, line: &Line, sites: &[
             };
             supply::read_supply(&dx.hands, &cells, &mut rm, &*log).await
         };
+        crate::build::drive::chests::note(dx, &s);
         if !s.read.is_empty() {
             let now = dx.now();
             {

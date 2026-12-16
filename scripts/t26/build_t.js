@@ -23,6 +23,7 @@ const lit = require('../../src/work/jobs/litematic');
 const S = require('../../src/build/state');
 const { Target } = require('../../src/build/target');
 const V8 = require('./validity');
+const RC = require('./reach');
 const { judge: judge0, judgeContainers, containerCells } = require('./judge');
 const PZ = require('../../src/build/pauses');
 
@@ -183,23 +184,6 @@ async function main() {
         FINAL = V8.result({ valid: false, why: 'judge_only', state: J.counts.wrong ? 'control' : 'finished', cells: V8.breakdown(J.bad, has), cellsShare: J.sampled, hasContainers: containerCells(placedBp).length > 0 });
         await svc.stop(); console.log(FINAL.line); process.exit(FINAL.code);
     }
-    // ---- the chest: on solid ground beside the box, its own cell and two cells over it free (a bot stands on it: a two-high gap wedged the crew's heads in the rock, live 2026-11-22 sF2 w5) ----
-    let C = RES ? RES.chest : null;          // (a resumed run: its checkpoint's chest, the stock stands)
-    const noLava = async (x, y, z) => { for (let dx = -2; dx <= 3; dx++) for (let dy = -2; dy <= 3; dy++) for (let dz = -2; dz <= 2; dz++) if (/lava/.test((await at(x + dx, y + dy, z + dz)) || '')) return false; return true; };
-    const spot = async (x, y, z) => { const n = await at(x, y, z), n2 = await at(x + 1, y, z); if (!(n && n2 && !GROUNDLESS.test(n) && !GROUNDLESS.test(n2))) return false; for (const q of [[0, 1, 0], [0, 2, 0], [0, 3, 0], [1, 1, 0], [1, 2, 0], [1, 3, 0]]) if (!/^(cave_)?air$|^chest$/.test((await at(x + q[0], y + q[1], z + q[2])) || '')) return false; return noLava(x, y, z); };      // the chest not beside lava (bots stand there)
-    for (let wait = 0; wait < 4 && !C; wait++) {
-        if (wait) await sleep(5000);
-        rd.fresh();
-        for (let r = 3; r <= 24 && !C; r++) {
-            const ring = []; for (let x = M.x - r; x <= M.x + sx - 1 + r; x++) { ring.push([x, M.z - r]); ring.push([x, M.z + sz - 1 + r]); } for (let z = M.z - r; z <= M.z + sz - 1 + r; z++) { ring.push([M.x - r, z]); ring.push([M.x + sx - 1 + r, z]); }
-            for (const [x, z] of ring) {
-                if (x + 1 >= M.x && x <= M.x + sx - 1 && z >= M.z && z <= M.z + sz - 1) continue;
-                for (let y = M.y + sy; y >= M.y - 8 && !C; y--) if (await spot(x, y, z)) C = { x, y: y + 1, z };
-                if (C) break;
-            }
-        }
-    }
-    if (!C) throw new Error('no place for the chest');
     // materials: the blueprint's items plus the lighter and the buckets, in shulker boxes of 27 stacks, the boxes in a double chest (54 slots, a second double chest if needed)
     const items = new Map([...target.items].map(([k, n]) => [k, Math.ceil(n * 1.05)]));
     // container stacks whose only components are a zero damage (Litematica's unused tools, `tag: {Damage: 0}`): the Rust target makes them goals
@@ -230,9 +214,39 @@ async function main() {
     const BPC = Math.max(1, Math.min(54, Number(process.env.BOXES_PER_CHEST || 45)));
     const PRIO = [TEMP_NAME, 'diamond_pickaxe', 'diamond_shovel', 'diamond_axe', 'red_bed', 'respawn_anchor', 'flint_and_steel'];
     const { kinds, chestSlots, boxes, stacks, cap0 } = SK.pack(items, { prio: PRIO, perChest: BPC });
+    // ---- the chest: on solid ground beside the box, its own cell and two cells over it free (a bot stands on it: a two-high gap wedged the crew's heads in the rock, live 2026-11-22 sF2 w5) ----
+    let C = RES ? RES.chest : null;          // (a resumed run: its checkpoint's chest, the stock stands)
+    const noLava = async (x, y, z) => { for (let dx = -2; dx <= 3; dx++) for (let dy = -2; dy <= 3; dy++) for (let dz = -2; dz <= 2; dz++) if (/lava/.test((await at(x + dx, y + dy, z + dz)) || '')) return false; return true; };
+    const spot = async (x, y, z) => { const n = await at(x, y, z), n2 = await at(x + 1, y, z); if (!(n && n2 && !GROUNDLESS.test(n) && !GROUNDLESS.test(n2))) return false; for (const q of [[0, 1, 0], [0, 2, 0], [0, 3, 0], [1, 1, 0], [1, 2, 0], [1, 3, 0]]) if (!/^(cave_)?air$|^chest$/.test((await at(x + q[0], y + q[1], z + q[2])) || '')) return false; return noLava(x, y, z); };      // the chest not beside lava (bots stand there)
+    // the place is judged before anything is set: with the stock standing there, the crew walks from chest 0 to every chest and from each to the site (reach.js), else another place
+    const nCh = chestSlots.length, siteBox = { x: M.x, z: M.z, sx, sz }, refused = [];
+    const ways = async (c, planned) => {
+        const { chests, rect } = SK.layout(nCh, c, SK.sideOf(c, M, sx, sz)), bounds = RC.boundsOf({ rect, y: c.y, box: siteBox }), reg = await T.region(svc, bounds, { bot: names[0] });
+        const real = (x, y, z) => RC.solidBlock(reg.at(x, y, z));
+        return RC.check(planned ? RC.withStock(real, { rect, y: c.y, chests }) : real, { start: { x: c.x, y: c.y + 1, z: c.z }, chests: chests.map((q) => ({ ...q, double: true })), box: siteBox, bounds });
+    };
+    const walkable = async (c) => {
+        if (refused.length >= 40 || refused.some((q) => Math.abs(q.x - c.x) + Math.abs(q.z - c.z) <= 3)) return false;
+        const r = await ways(c, true); if (!r.bad.length) return true;
+        if (r.unknown) { console.log(`[build_t] chest place ${c.x} ${c.y} ${c.z}: the ways lead through cells not loaded; judged again before the start`); return true; }
+        refused.push(c); console.log(`[build_t] chest place ${c.x} ${c.y} ${c.z} refused: chest ${r.bad[0].x},${r.bad[0].y},${r.bad[0].z}: ${r.bad[0].why} (${r.bad.length} of ${nCh})`); return false;
+    };
+    for (let wait = 0; wait < 4 && !C; wait++) {
+        if (wait) await sleep(5000);
+        rd.fresh();
+        for (let r = 3; r <= 24 && !C; r++) {
+            const ring = []; for (let x = M.x - r; x <= M.x + sx - 1 + r; x++) { ring.push([x, M.z - r]); ring.push([x, M.z + sz - 1 + r]); } for (let z = M.z - r; z <= M.z + sz - 1 + r; z++) { ring.push([M.x - r, z]); ring.push([M.x + sx - 1 + r, z]); }
+            for (const [x, z] of ring) {
+                if (x + 1 >= M.x && x <= M.x + sx - 1 && z >= M.z && z <= M.z + sz - 1) continue;
+                for (let y = M.y + sy; y >= M.y - 8 && !C; y--) if ((await spot(x, y, z)) && (await walkable({ x, y: y + 1, z }))) C = { x, y: y + 1, z };
+                if (C) break;
+            }
+        }
+    }
+    if (!C) { if (refused.length) throw new V8.PreconditionError(`bad_placement: chest ${refused[0].x},${refused[0].y},${refused[0].z} (and ${refused.length - 1} other places)`); throw new Error('no place for the chest'); }
     // the block: `cols` chests across (3 cells apart: two for the chest, one aisle), rows of at most 50 along the site's side (2 apart: one aisle cell), chest 0 at C and the
     // columns going away from the site, so that the block never reaches into the box
-    const nCh = chestSlots.length, side = SK.sideOf(C, M, sx, sz);
+    const side = SK.sideOf(C, M, sx, sz);
     const { cols, alongX, chests, rect } = SK.layout(nCh, C, side);
     // (a box over 256 chunks with its margin is refused by the server: the caller force-loads it in parts first, e.g. /mnt/data/forgeaip-play/msbuild/start.sh)
     { const o = strip(await srv.cmd(`forceload add ${M.x - 16} ${M.z - 16} ${M.x + sx + 16} ${M.z + sz + 16}`)); if (/too many/i.test(o)) console.log(`[build_t] forceload: ${o.slice(0, 120)}`); }
@@ -303,7 +317,9 @@ async function main() {
     scan0.reg = null;
     // the run counts from here (validity.js): every bot online, alive, beside the chest, every chest with what was put in; a resumed run goes on as its checkpoint left it
     const perChest = (c) => { const m = {}; for (const sl of c) for (const st of sl.loose ? [sl.loose] : sl.box) m[st.it] = (m[st.it] || 0) + st.n; return m; };
-    await V.start(RES ? {} : { bots: Object.fromEntries(names.map((n) => [n, { at: process.env.START_SEED && FLAT ? startAt[n] : { x: C.x + 0.5, y: C.y + 1, z: C.z + 0.5 } }])), chests: chests.map((c, i) => ({ ...c, double: true, pre: NETHER ? 'execute in minecraft:the_nether run ' : '', items: perChest(chestSlots[i]) })) });
+    await V.start(RES ? {} : { bots: Object.fromEntries(names.map((n) => [n, { at: process.env.START_SEED && FLAT ? startAt[n] : { x: C.x + 0.5, y: C.y + 1, z: C.z + 0.5 } }])), chests: chests.map((c, i) => ({ ...c, double: true, pre: NETHER ? 'execute in minecraft:the_nether run ' : '', items: perChest(chestSlots[i]) })),
+        // the real world now: what cannot be read is said, not judged
+        walk: async () => { let r; for (let i = 0; i < 4; i++) { r = await ways(C, false); if (!r.unknown) return r.bad; await T.clock.sleep(3000); } console.log(`[build_t] the ways to the chests could not be judged: cells not loaded (chest ${r.bad[0].x},${r.bad[0].y},${r.bad[0].z})`); return []; } });
     let bench = null;
     const t0 = Date.now(); let state = 'control', job = null, err = null;
     // the job is read through the work service (jobDetail, BOT-RUST-v1 section 8), never through the in-process object: the same reads on both runtimes. `B(o)` is the build's detail

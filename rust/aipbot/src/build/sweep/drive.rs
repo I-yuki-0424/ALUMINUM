@@ -810,7 +810,7 @@ impl Sweep {
         self.setup.get().is_some_and(|s| s.kit.is_none())
     }
     /// The crew's stock index, made once.
-    fn stock(&self, dx: &Dx) -> SharedStock {
+    pub fn stock(&self, dx: &Dx) -> SharedStock {
         let sites: Vec<[i32; 3]> = {
             let ds = dx.crew.ds();
             ds.sites.iter().map(|s| [s.x, s.y, s.z]).collect()
