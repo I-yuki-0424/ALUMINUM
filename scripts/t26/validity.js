@@ -110,7 +110,7 @@ function neverStocked(byWhy, stocked, wanted) {
 // ---- the result line ----------------------------------------------------------------------------------------------------------------
 // Three things that were mixed (TASK-20261216-101): was the measurement valid, how far did the build get, is what stands there correct. One line, and an exit code that agrees with it:
 //   RESULT validity=VALID|INVALID:<reason> progress=complete|incomplete|timeout|stalled|below|crashed correct=yes|no|unjudged wrong=<n> unbuilt=<n> misplaced=<n> extra=<n>
-//          containers_wrong=<a>/<b> judged=cells+contents|cells|none      (`-`: not judged; appended only when they apply: judged_share= containers_share= unread= own_deaths=)
+//          containers_wrong=<a>/<b> judged=cells+contents|cells|none      (`-`: not judged; appended only when they apply: judged_share= containers=not_placed:<n>,wrong_block:<n>,empty:<n>,wrong_items:<n>,named:<n> containers_share= unread= own_deaths=)
 // 0 = VALID, complete and correct | 3 = VALID, the build is not complete or not (known to be) correct | 5 = INVALID. (1, 2, 75: a failed, broken or busy run, as before.)
 /** A job state or a run's end (build_t.js, msbench.sh) -> progress. A state that is not in the table is no completion. */
 const PROGRESS = { finished: 'complete', incomplete: 'incomplete', cancelled: 'incomplete', control: 'incomplete', timeout: 'timeout', stalled: 'stalled', below: 'below', error: 'crashed', crashed: 'crashed' };
@@ -137,7 +137,7 @@ function breakdown(bad, has, before = () => null) {
 }
 /**
  * The line and the exit code. o: { valid, why, bot, at (the verdict's), state, cells: breakdown() | null (not judged), cellsShare (of the columns judged),
- * containers: {wrong, checked, total} | null (contents not judged), hasContainers (the blueprint fills a container), ownDeaths }.
+ * containers: {wrong, checked, total, kinds} | null (contents not judged), hasContainers (the blueprint fills a container), ownDeaths }.
  * correct=yes only when every cell and every container was judged and none is wrong: a sample, or containers that were not asked, say `unjudged` (a wrong one says `no`).
  */
 function result({ valid, why = null, bot = null, at = null, state, cells = null, cellsShare = 1, containers = null, hasContainers = false, ownDeaths = 0 }) {
@@ -146,6 +146,7 @@ function result({ valid, why = null, bot = null, at = null, state, cells = null,
     const correct = (cells && cells.wrong > 0) || (containers && containers.wrong > 0) ? 'no' : !cells || cellsShare < 1 || some || (!containers && hasContainers) ? 'unjudged' : 'yes';
     const n = (k) => (cells ? cells[k] : '-'), extra = [];
     if (cells && cellsShare < 1) extra.push(`judged_share=${cellsShare.toFixed(3)}`);
+    if (containers && containers.wrong && containers.kinds) extra.push(`containers=${Object.entries(containers.kinds).map(([k, n]) => `${k}:${n}`).join(',')}`);
     if (some) extra.push(`containers_share=${(containers.checked / containers.total).toFixed(3)}`);
     if (cells && cells.unread) extra.push(`unread=${cells.unread}`);
     if (ownDeaths) extra.push(`own_deaths=${ownDeaths}`);
