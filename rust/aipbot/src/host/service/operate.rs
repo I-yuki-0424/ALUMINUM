@@ -39,11 +39,18 @@ impl CmdLog {
     }
 }
 
-/// A command's arguments for the log: short, on one line.
+/// A command's arguments for the log: short, on one line. Free text (a chat line may be `/login ...`) is given by its length only.
 pub(super) fn args_text(a: &Json) -> String {
     if a.obj().is_empty() {
         return String::new();
     }
+    let shown = |(k, v): &(String, Json)| match v.str() {
+        Some(t) if matches!(k.as_str(), "text" | "message" | "password" | "token") => {
+            (k.clone(), j::s(&format!("({} characters)", t.chars().count())))
+        }
+        _ => (k.clone(), v.clone()),
+    };
+    let a = Json::Obj(a.obj().iter().map(shown).collect());
     let t: String = a.to_string().chars().filter(|c| !c.is_control()).collect();
     format!(" {}", super::cut(&t, 120))
 }
@@ -166,5 +173,7 @@ mod tests {
         assert_eq!(left(&a, [0.5, 64.0, 0.5]), Some(5.0));
         assert_eq!(left(&j::o(vec![]), [0.0; 3]), None);
         assert!(args_text(&j::o(vec![("a", j::s(&"y".repeat(900)))])).len() < 130);
+        let t = args_text(&j::o(vec![("text", j::s("/login hunter2"))]));
+        assert_eq!(t, r#" {"text":"(14 characters)"}"#);
     }
 }

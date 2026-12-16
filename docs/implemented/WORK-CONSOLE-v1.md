@@ -789,3 +789,54 @@ Owner: chests to capture build and mining footage. **Helper** page (`public/work
 - **Where:** next to the named bot, else x z (y optional), else beside the placement, else the first bot online; Overworld only. Ring search (4-block steps, 32 blocks, 60 spots) for ground flat under the whole block (from the bot's level or the given y by a scan down, so a pit's floor counts; without a level the world's heightmap through a marker), solid non-tree floor, two free non-fluid cells over each chest half, clear of the blueprint's box with a 4-block margin. Nothing is cleared except the plant or leaf the chest itself replaces; a blueprint in another dimension is refused. Unloaded chunks are force-loaded for the time of the work and released (those that were not loaded or force-loaded before). At most 150 double chests.
 - **Label and tag:** the chest's custom name (both halves; "Materials: <name> (1/3)", "Mining kit", "Travel kit", name cut to `[A-Za-z0-9 _.-]`, 40 characters) and a site with the same label: purpose `materials` for blueprint chests, `free` for kits (existing purposes; the Tag Tool, the Tags page, the supply logic and the display's tag columns see them). Names `hm1..`, `hk1..`, `ht1..`.
 - **Run and audit:** the call returns at once (`started`, chest count); the work runs in the background (one at a time, 409 otherwise); every switch change, refusal, start and end is a Log line (`note`), the last result is in `GET /api/helper`. Not tested against a server (owner: no tests); the unit tests of the console and the remote service pass.
+
+## v29 (2026-12-17, `TASK:20261216-101`): the operator's command always wins, every command leaves a line, the smoke test of a release
+
+### Commands
+
+- **A direct command always wins.** It replaces a command that is still running, stops a one-off script or routine, and takes the bot off its job. The answer and the page say what it
+  replaced (`notes`: "taken off job j1 for this command, it goes back to it afterwards"). Before, a second command was refused ("busy with go (send Stop first)") and a bot taken off a build stood idle for ever.
+- **Afterwards the bot goes back to its job** by itself.
+- **Stop always stops**: the command, the script, and the work on a job. After Stop the job goes on without that bot until Resume (the bot or the job), Start or an assignment.
+  Work that does not end by itself within 2 s is dropped.
+- **A bot added by its name** is claimed by a running construct job whose crew names it; the answer to "add" says so (`claimed {id, name}`) and the page shows it. Finished, paused and cancelled jobs claim nobody.
+- **Night.** `go` and `move_to` walk by night: they no longer dig in and wait for the morning (up to 12 minutes with the command shown as "running", which looked like a bot that does not obey).
+  Job work keeps the shelter, and a bot in creative mode never takes one.
+- **The reflex may defend, the walk goes on after it.** Two fights in a row against the same foe without a blow landed or taken: that foe is left alone for 10 s, unless it hits the bot.
+- **A bot that leaves a build in the middle** (removed, lost connection, taken by a command) leaves no mark in the crew. Before, its mark "reading the supply chests" stayed and the whole job waited for it
+  ("wait: the supply read"), the same bot after its return included. The `[stall] ... no action for N s` count now starts when the bot joins.
+
+The host's log has one line when a command starts and one when it ends, at most 40 lines per 10 s (then the number left out); arguments are cut short, and free text (a chat line) is given by its length only:
+
+```
+[host] info cmd Work1 go {"x":10,"y":64,"z":0}: started (off job j1)
+[host] info cmd Work1 go: ok after 3.1 s, 0.8 blocks left
+```
+
+Code: `rust/aipbot/src/host/service/operate.rs` (rules and lines), `mod.rs` (`run_command`, Stop), `brain.rs` (`evict`, `walk_to`), `build/drive/run.rs` (`Gone`), `work/bot/watch.rs` (`vain`).
+
+### Smoke test
+
+`scripts/ops/smoke.sh RELEASE_DIR` answers "does this release obey the console?" in under a minute (43 s on the VPS). It starts the release's bot host and console against a throwaway Rust server, all in one
+container without network, and works through the console's HTTP API. The position counts as the **server** gives it.
+
+| Exit | Last line | Meaning |
+| :-- | :-- | :-- |
+| 0 | `SMOKE OK <sha> <seconds>` | every step passed |
+| 1 | `SMOKE FAIL <step>: <why>` | a step failed (the logs' last lines are above it) |
+| 2 | `SMOKE CANNOT RUN <why>` in most cases | it could not run; says nothing about the release |
+
+Steps, once with an empty roster (`empty/...`) and once with a saved running construct job that names the bot (`job/...`): console, job-listed (job), add, walk (10 blocks), walk-back, command-in-walk, stop, resume (job),
+log, map, players, remove. The steps come from this checkout, so an old release is judged by today's test. It needs the release's `node_modules` and `rust/aipbot/bin/aipbot`, and the cached world and login capture in `$AIP_DATA`.
+
+Environment: `SMOKE_SETUPS=empty,job`, `SMOKE_KEEP_GOING=1` (all steps, the first failure is reported), `SMOKE_BREAK=1` (negative control: the bot is walled in with bedrock),
+`SMOKE_TIMEOUT` (420 s), `SMOKE_CPUS` (3), `SMOKE_SEED` / `SMOKE_WORLD` (another cached world), `SMOKE_EXTRA=file.js` (own steps in place of the standard ones, for a reproduction by hand).
+
+| Release | Result (2026-12-17) |
+| :-- | :-- |
+| main `badd8314` (before) | exit 1, `SMOKE FAIL empty/command-in-walk: a second go during the walk refused ... busy with go (send Stop first)` |
+| this change | exit 0, both set-ups |
+| this change, `SMOKE_BREAK=1` | exit 1, `SMOKE FAIL empty/walk: go: 10.0 blocks to walk, arrived not within 25 s` |
+
+By hand on a copy of natural terrain at night, Hard, mobs on: before, 60-block walks did not arrive within 60 s (the bot had dug in 3 blocks); now they take 14-19 s unless the bot is killed. A bot without armour
+still dies to mobs on some of these walks (4 of 6 legs arrived in the last run); the smoke test itself runs by day without mobs and does not cover this.

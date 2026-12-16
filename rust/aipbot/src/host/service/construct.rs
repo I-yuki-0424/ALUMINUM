@@ -1410,13 +1410,18 @@ mod unit099_tests {
         std::fs::write(d.join("state.json"), st).expect("state");
         s.restore().expect("restore");
         online(&s, "Work1");
-        let at = |s: &Service| lock(&s.inner).bots["Work1"].job.str().map(String::from);
+        // works: the job gave it a drive
+        let works = |s: &Service| {
+            let c = lock(&s.constructs);
+            let mut bots = c.jobs[0].bots.iter();
+            bots.any(|b| b.name == "Work1" && b.ended.is_none())
+        };
         lock(&s.inner).bots.get_mut("Work1").expect("bot").hold = Some("j2".into());
         s.construct_resume(&["Work1".to_string()]);
-        assert_eq!(at(&s), None, "held");
+        assert!(!works(&s), "held");
         s.unhold(|r| r.name == "Work1");
         s.construct_resume(&["Work1".to_string()]);
-        assert_eq!(at(&s).as_deref(), Some("j2"));
+        assert!(works(&s), "let go");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
