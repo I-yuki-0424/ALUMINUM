@@ -25,7 +25,7 @@ one() {   # one DIR: take a host (waiting for one), then the bench itself; DIR g
   }
   eval "base_$(declare -f vps_state)"
   vps_state() { if vps_busy; then echo "0 0 0"; else base_vps_state "$@"; fi; }
-  HEAVY_CLASS=bench; HEAVY_THREADS=${CI_CPUS:-2}; HEAVY_MEM_GB=$(( 4 + bots / 4 + 1 ))
+  HEAVY_CLASS=bench; HEAVY_THREADS=${CI_CPUS:-2}; HEAVY_MEM_GB=$(( 4 + bots / 4 + 1 )); [[ ${CI_MEM:-} =~ ^([0-9]+)g$ ]] && HEAVY_MEM_GB=${BASH_REMATCH[1]}
   mkdir -p "$VPS_LOCKS"
   while :; do
     exec {el}>>"$VPS_LOCKS/eval-pick.lock"; flock "$el"   # one pick at a time, so the cap holds between runners

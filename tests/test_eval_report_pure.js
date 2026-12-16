@@ -102,9 +102,10 @@ test('real worlds: 3 are enough, 2 are not', () => {
 });
 
 test('fields other tasks add are read, unknown ones do not fail, missing ones are n/a', () => {
-    const r = report([A], (ev) => { A.seeds.forEach((s, i) => run(ev, A, s, { out: MS(10, ` longest_stall_s=${40 + i} sweepGivenUp=${i} brand_new=1 containers_empty=2`) })); run(ev, A, '1', { role: 'repro', out: MS(10) }); });
+    const r = report([A], (ev) => { A.seeds.forEach((s, i) => run(ev, A, s, { out: MS(10, ` longest_stall_s=${40 + i} sweepGivenUp=${i} brand_new=1 containers_empty=2`).replace('judged=', `containers=not_placed:${i},empty:0 judged=`) })); run(ev, A, '1', { role: 'repro', out: MS(10) }); });
     assert.ok(r.text.includes('| 3 (3..3) | 44 | 2 (0..4) |'), r.text);
     assert.ok(r.text.includes('3/4 containers_empty=2'), r.text);
+    assert.ok(r.text.includes('| condition | empty | not_placed |') && r.text.includes('| a/old | 0 (0..0) | 2 (0..4) |'), r.text);
 });
 
 test('the plan: arms need the same seeds, real runs need world seeds, variables must be set', () => {

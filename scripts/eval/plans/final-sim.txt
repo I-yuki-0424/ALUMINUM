@@ -4,9 +4,9 @@
 # (a) region of the main storage, 4 bots
 a/old   | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 GAME_MIN=30 CAP=60 EARLY=0              | start:1-5 | 5
 a/sweep | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 GAME_MIN=30 CAP=60 EARLY=0 BUILD_SWEEP=1 | start:1-5 | 5
-# (b) the whole main storage, 12 bots
-b/old   | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=30 CAP=90 EARLY=0                                           | start:1-5 | 5
-b/sweep | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=30 CAP=90 EARLY=0 BUILD_SWEEP=1                             | start:1-5 | 5
+# (b) the whole main storage, 12 bots (the heap, the memory and every cell judged as in the runs of docs/proposed/build-order/unit-sweep.md)
+b/old   | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=30 CAP=90 EARLY=0 NODE_HEAP=6000 CI_MEM=14g BENCH_ENV=JUDGE_ALL=1                                           | start:1-5 | 5
+b/sweep | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=30 CAP=90 EARLY=0 NODE_HEAP=6000 CI_MEM=14g BENCH_ENV=JUDGE_ALL=1 BUILD_SWEEP=1                             | start:1-5 | 5
 # (c) five natural worlds, 4 bots, 60 game minutes
 c/old   | msbench | MS_LITEMATIC=${EVAL_IRONFARM} BOTS=4 GAME_MIN=60 CAP=120 EARLY=0 MS_TOOL_VOL=2000                              | world:file:${EVAL_NATURAL_SEEDS} | 5
 c/sweep | msbench | MS_LITEMATIC=${EVAL_IRONFARM} BOTS=4 GAME_MIN=60 CAP=120 EARLY=0 MS_TOOL_VOL=2000 BUILD_SWEEP=1                | world:file:${EVAL_NATURAL_SEEDS} | 5

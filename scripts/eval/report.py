@@ -158,6 +158,11 @@ def read_text(path):
         return ''
 
 
+def classes(v):
+    """`containers=not_placed:3,empty:0,...` of the RESULT line -> {class: n}; {} when the line has none."""
+    return {k: n for k, _, x in (w.partition(':') for w in (v or '').split(',')) if k and (n := number(x)) is not None}
+
+
 def classify(run_dir, meta):
     """meta + the run's outputs -> meta with valid, why, rate (crew cells per game minute) and the numbers of the report (None = the line has none)."""
     f, bench, why, rc = {}, {}, None, meta.get('rc')
@@ -199,7 +204,7 @@ def classify(run_dir, meta):
     wrong_of = f.get('containers_wrong', '').split('/')[0]
     return {**meta, 'valid': why is None, 'why': why, 'rate': per_bot * bots if why is None else None,
             'wrong': number(f.get('wrong')), 'unbuilt': number(f.get('unbuilt')), 'misplaced': number(f.get('misplaced')), 'extra': number(f.get('extra')),
-            'containers_wrong': number(wrong_of), 'containers': f.get('containers_wrong'), 'longest_stall_s': number(extra.get('longest_stall_s')),
+            'containers_wrong': number(wrong_of), 'containers': f.get('containers_wrong'), 'classes': classes(f.get('containers')), 'longest_stall_s': number(extra.get('longest_stall_s')),
             'sweepGivenUp': number(extra.get('sweepGivenUp')), 'state': f.get('state') or f.get('progress'), 'mode': f.get('mode') or meta.get('mode') or 'supply',
             'container_fields': {k: v for k, v in f.items() if k.startswith('containers_') and k not in ('containers_wrong', 'containers_share')}}
 
@@ -306,7 +311,8 @@ def shown(values, fmt='{:.0f}'):
 def build(plan, runs):
     """-> (the report's text, the conclusions as [(name, status, line)])."""
     res = {c['name']: condition(c, runs) for c in plan}
-    out, done = ['# Evaluation report', '', f'Metric: {METRIC} (the server judge\'s count, valid runs only). Intervals: 95 % bootstrap of the median, {RESAMPLES} resamples.', ''], []
+    out, done = ['# Evaluation report', '', f'Metric: {METRIC} (the server judge\'s count, valid runs only). Intervals: 95 % bootstrap of the median, {RESAMPLES} resamples.',
+                 'With 5 runs or fewer such an interval is close to the smallest and the largest value: with 3, "higher" means no more than that all 3 pairs had the same sign.', ''], []
     out += ['## Conditions', '', '| condition | tool | valid / started | commit | hosts | min | median | max | 95 % interval |', '|---|---|---|---|---|---|---|---|---|']
     for c in plan:
         r = res[c['name']]
@@ -320,6 +326,10 @@ def build(plan, runs):
         stall = [r['longest_stall_s'] for r in g if r['longest_stall_s'] is not None]
         out.append(f'| {c["name"]} | ' + ' | '.join(shown([r[k] for r in g]) for k in ('wrong', 'unbuilt', 'misplaced', 'extra', 'containers_wrong'))
                    + f' | {f"{max(stall):.0f}" if stall else "n/a"} | {shown([r["sweepGivenUp"] for r in g])} |')
+    kinds = sorted({k for r in res.values() for x in r['good'] for k in x['classes']})
+    if kinds:
+        out += ['', '## Wrong containers by class (median (min..max))', '', '| condition | ' + ' | '.join(kinds) + ' |', '|---' * (len(kinds) + 1) + '|']
+        out += [f'| {c["name"]} | ' + ' | '.join(shown([r['classes'].get(k) for r in res[c['name']]['good']]) for k in kinds) + ' |' for c in plan]
     out += ['', '## Runs', '', '| condition | seed | role | attempt | valid | value | state | containers | [det] |', '|---|---|---|---|---|---|---|---|---|']
     for r in runs:
         more = ''.join(f' {k}={v}' for k, v in sorted(r['container_fields'].items()))

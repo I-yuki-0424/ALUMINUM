@@ -41,6 +41,8 @@ Per condition: valid / started, commit, hosts, min, median, max and a 95 % boots
 bots); wrong, unbuilt, misplaced, extra, containers wrong, longest stall (`longest_stall_s`), strokes given up (`sweepGivenUp`), each `n/a` when no run's result line has it; every run; every INVALID
 run with its reason. A comparison is the paired difference per seed with its interval.
 
+Container classes (`containers=not_placed:..,empty:..` of the RESULT line) get a table of their own when a run has them.
+
 Conclusions, the first rule that applies (`CONCLUSION` lines, the last one overall; exit 3 when any has no number):
 
 | Case | Line |
