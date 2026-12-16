@@ -244,28 +244,34 @@ Found when the branch was merged with the container contents (t10) and the chest
 8. **A bot asked for an item it had in the hand**: the second run's hotbar kept the only stack in the place of an item no longer carried, and the run ended `Missing` at the same cell 15 times (`kit.rs` `to_hand`).
 9. **Several bots filled containers while strokes were free**, one of them with 12 searches in a row that found no way. One bot fills while strokes are free, and after a container without a way it runs strokes first.
 10. **Two bots with 7 of a chest's 9 items each**: a bot's share of a bill holds one container's goal whole (`job/claim.rs` `share`; both builders).
+11. **An item the index had in no chest was given up without looking again**, also when somebody had filled a chest since. The chests are read once more per item before the stroke goes to the rest.
+
+Merged with the ways to the high lanes (t8): one rule in `crew.rs` `ready` for what stands behind another stroke. A stroke that was held up there before, or whose neighbour nobody runs or has not moved yet, is handed
+out only when eight more columns are free than the gap asks for; otherwise the gap is enough.
 
 Leftovers and the other two units: what a bot carries for containers it still has to fill is no leftover (`Source::spare`, at most six slots), and a chest the chest list has as left out takes none (`Stock::shut`). Such a
 chest counts as read again only when somebody has seen its window since.
 
 Region 202,30,172,281,53,196, 4 bots, 30 game min, supply, `valid=yes`, Rust server, one run each:
 
-| | before (5d1ccdc0) | the branch alone (cd63d2c1) | merged with main-stage (8a62d8a6) |
-|---|---|---|---|
-| state | stalled at 18.9 min | time up at 30 min | time up at 30 min |
-| cells placed (of 26,919) | 5,514 | 24,502 | 24,504 |
-| cells per game minute | 72 | 201 | 201 |
-| longest time without a new cell | 304 s | 85 s | 75 s |
-| stretches over 60 s | | 4 | 3 |
-| containers wrong (of 69) | 69 | 69 | 41 |
-| of the crew's time running strokes | | 12.7 % | 13.4 % |
+| | before (5d1ccdc0) | the branch alone (cd63d2c1) | merged with t10, t11 (8a62d8a6) | and with t8, final code (d73e14f9) |
+|---|---|---|---|---|
+| state | stalled at 18.9 min | time up at 30 min | time up at 30 min | time up at 30 min |
+| cells placed (of 26,919) | 5,514 | 24,502 | 24,504 | 24,497 |
+| cells per game minute | 72 | 201 | 201 | 200 |
+| longest time without a new cell | 304 s | 85 s | 75 s | 68 s |
+| stretches over 60 s | | 4 | 3 | 2 |
+| containers wrong (of 69) | 69 | 69 | 41 | 45 |
+| of the crew's time running strokes | | 12.7 % | 13.4 % | 13.4 % |
 
-**The aim of 60 s is not met.** Three stretches are left in the merged run, 75 s (game 278), 75 s (796) and 74 s (1466), each ending by itself. `stall_report.py` names no single cause: trips for a stroke that then
-ran 35 %, the way to the lane 17 %, the rest finds no way to its cells 17 %, waiting 15 %, running strokes 9 %. Four bots run a stroke in 8 to 15 s and then fetch and climb for 50 to 100 s, so now and then all four
-are on the way at once. Shorter by: fewer and shorter trips, the way into a lane left half way, the first run's return pass over cells that have nothing beside them (30 s, `exec.rs` `pass_over`), and a rest that takes
-only cells it can reach.
+**The aim of 60 s is not met.** Two stretches are left in the final run, 68 s (game 278) and 61 s (1470), each ending by itself. `stall_report.py` names no single cause for them together: trips of the rest 23 %,
+waiting or the rest 14 %, no way to a cell of the rest 13 %, trips for a stroke that then ran 12 %, trips that came back short 12 %, a kit whose walk or box failed 10 %, running strokes 9 %, closed in 5 %.
+In the first all four bots fetch or climb at once; the second, near the end, is mostly the ordinary builder's work on the rest, one bot of it closed in and searching for a way over and over. Shorter by: fewer and
+shorter trips, the first run's return pass over cells that have nothing beside them (30 s, `exec.rs` `pass_over`), and a rest that takes only cells it can reach. The bench of `69979aef`, without cause 11's fix, has the
+same `[det]` hash: that fix was not needed in this region; `sweep_drive_sim` shows it.
 
-**These are single runs on one region with one crew size.** The spread between start seeds is not known, so 75 s against 85 s says nothing; the evaluation (docs/implemented/EVALUATION-v1.md) measures it.
+**These are single runs on one region with one crew size.** The spread between start seeds is not known, so 68 s against 75 s or 85 s, and 45 wrong containers against 41, say nothing; the evaluation
+(docs/implemented/EVALUATION-v1.md) measures it.
 
 ## Equal runs are equal (TASK-20261216-101, 2026-12-16)
 
