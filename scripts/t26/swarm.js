@@ -74,7 +74,7 @@ let seed = 12345; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 21474
         const pEnd = Date.now() + PIT_MIN * 60000, pitLim = T.clock.limit(PIT_MIN * 60000);
         while (job && !pitLim.over()) {
             const j = svc.jobs.get(job.id) || job;
-            if (j.state === 'finished' || (j.progress && j.progress.finished)) break;
+            if (T.isTerminal(j.state) || (j.progress && j.progress.finished)) break;
             await T.clock.sleep(5000);
         }
         let dug = 0; const cells = (box.x1 - box.x0 + 1) * (box.z1 - box.z0 + 1) * (box.top - box.bottom + 1);

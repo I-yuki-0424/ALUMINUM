@@ -91,13 +91,19 @@ crowd weight, the descend depth 4 -> 3, the no-stance window age 15 s -> 14 s, t
 - **The verdict does not change with BOT_RUNTIME=js**: plan seed 1910909542698516191, sorter cell, 2 bots. Simulator: before 9/9 PASS
   (1.4-3.5 game min), after 9/9 PASS (1.9-3.3 game min). Real test world 6 (fabric 1.21.1, x1, a new world of the seed per run): before 2/2
   PASS (185 / 191 s), after 2/2 PASS (206 / 173 s). Failure modes: none in 22 runs.
-- **States as in JS**: a construct job is `finished` when the build is done and no drive is left (workers.js `_maybeFinish`); drives that end
-  otherwise leave it `running` (JS: running with nobody working); `paused` by `pause_job`; `cancelled`.
+- **States** (TASK-20261216-101; the JS service knows no `incomplete`): when the build is done and no drive is left, a construct job is `finished`
+  only if the last survey found no parked and no wrong cell and no container with wrong contents; else it is `incomplete`. Both keep `result`:
+  `{right, wrong, parked, contents_wrong, reasons: [[reason, n], ...]}` (`right` counts every cell of the box, air too; `contents_wrong` includes
+  containers with renamed or filled stacks, which the builder never sets). A job whose bots all left for good (`wrong_mode`, `wrong_dimension`,
+  `too_far`, `no_plan`) is `incomplete` too; drives that end otherwise (a disconnect) leave it `running`; `paused` by `pause_job`; `cancelled`.
+  `start_job` and `repair_job` start an incomplete job again: a new crew and a survey, the standing temporary blocks taken over. The station
+  builder's job (`build`, builder.rs `maybe_finish`) is `incomplete` when units stay stuck after its repair passes. A pit job stays `finished`
+  with its stuck units counted (pit.rs repairs them by itself). JS readers: `isTerminal` in src/work/service/common.js.
 - **A bot that comes online** (a reconnect, or the first time after a restart) gets its drive again when its job is running and it has no live
   drive there (workers.js `_resume` on `spawn`): `construct_resume`, from the service's pass. Not done: `wrong_dimension` (JS: back after 2 s through
   a tagged gate, `_enterDim`: the journey is the work layer's) and the JS's cool-downs of `unhealthy` worker ends (a drive does not end that way).
 - **After a host restart** construct jobs are rebuilt from `jobs/<file>` and the placement (construct.js `_rebuildConstruct`; the world is the
-  truth: a survey first): running comes back running (paused with `resumeJobs` off), finished and cancelled stay; a missing file is noted and
+  truth: a survey first): running comes back running (paused with `resumeJobs` off), finished, incomplete and cancelled stay; a missing file is noted and
   the job left out (tests/build_crews_host.rs).
 
 ## 7. The crew claims' L4 (FORMAT 8)

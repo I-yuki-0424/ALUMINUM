@@ -1,0 +1,23 @@
+%% root: tools/sim/src
+%% root: rust/aipbot/src
+flowchart TB
+  I["host/sim.rs serve_inner()<br/>the simulation thread's loop"] --> RC["RCON and host commands answered<br/>host/sim_front.rs rcon()"]
+  RC --> GR{"SIM_PACE=follow:<br/>did the harness grant time?"}
+  GR -->|no| WA["the game stands still<br/>clock event to the harness: host/service/clock.rs event_ext()"] --> RC
+  GR -->|yes, or pace speed| ST["host/sim.rs Lockstep step()<br/>one tick = 50 ms of virtual time"]
+  ST --> S0["1 host/sim_front.rs release_due()<br/>packets the latency held"]
+  S0 --> S1["2 host/sim.rs passes(): turn(), pass()<br/>every bot: read, timers, physics, brain, flush"]
+  S1 -.->|AIPBOT_WORKERS over 1| PA["host/sim.rs passes_par()"]:::off
+  TH["host/sim_lat.rs after_pass(), think_ticks()<br/>a long search keeps the bot busy for ticks"] --> S1
+  S1 --> S2["3 host/sim_front.rs exchange()<br/>serve handles each client's packets in order"]
+  S2 --> S3["4 host/sim_front.rs pump()"]
+  S3 --> RO{"packets came and<br/>rounds under the limit?"}
+  RO -->|yes| S1
+  RO -->|no| S4["5 host/sim_front.rs tick(), tick_answer()<br/>serve/mod.rs handle() op tick"]
+  S4 --> S5["6 host/sim_front.rs deliver(), end_tick()<br/>changes, packets, chunk batches"]
+  S5 --> S6["7 clock + 50 ms"]
+  S6 --> DT["host/sim_front.rs det()<br/>hash of every packet: the det line"]
+  DT --> SP["service pass every view period of game time"]
+  SP --> PC["host/sim.rs serve_pacing()<br/>waits only for the wanted speed"] --> RC
+  RN["host/sim.rs run_scenario()<br/>scripted run without the service"] --> ST
+classDef off stroke-dasharray:5 4,fill:#fff

@@ -1,4 +1,4 @@
-# The standing services follow main (docs/implemented/OPS-GATE-DEPLOY-v1.md): a release per main commit, worlds moved when no job runs (at most 6 h late), then the hub.
+# The standing services follow main (docs/implemented/OPS-GATE-DEPLOY-v1.md): a release per gated main commit, worlds moved when no job is working (at most 1 h late), then the hub.
 # Runs the deploy script of the deployed release. User unit, no root. Install: see the doc's cut-over steps.
 [Unit]
 Description=forgeaip deploy: creative/survival consoles + bot hosts and the hub on the newest main (scripts/ops/deploy.sh)

@@ -417,13 +417,23 @@ pub struct Hist {
     pub parked: usize,
 }
 
+/// The reasons a [`BuildResult`] keeps.
+pub const REASONS: usize = 10;
+
 /// `job.result` when the build ends by itself.
 #[derive(Clone, Debug)]
 pub struct BuildResult {
+    /// nothing parked, nothing wrong, every container as the blueprint has it
     pub ok: bool,
     pub right: usize,
     pub dynamic: usize,
     pub parked: Vec<(String, String)>,
+    /// cells of the box the last survey still had work for
+    pub wrong: usize,
+    /// containers that lack stacks of the blueprint
+    pub contents_wrong: usize,
+    /// why, by count (digits hashed), the largest first, at most [`REASONS`]
+    pub reasons: Vec<(String, usize)>,
     pub minutes: f64,
     pub stats: OrdMap<String, Json>,
 }

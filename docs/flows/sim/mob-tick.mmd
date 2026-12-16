@@ -1,0 +1,29 @@
+%% root: tools/sim/src
+flowchart TB
+  T["serve/mob/mod.rs tick_mobs()"] --> FI["serve/mob/boss/fight.rs<br/>fight_tick()"]
+  FI --> O["every entity in list order"]
+  O --> SK{"hidden or no ticket?<br/>serve/wgen_w11.rs w11_skip()<br/>tickets.rs tickets_skip()"}
+  SK -->|yes| O
+  SK -->|arrow, TNT, vehicle, thrown| OT["serve/mob/arrow.rs arrow_tick()<br/>serve/mob/boom.rs tnt_tick()<br/>serve/mob/ride/mod.rs<br/>vehicle_tick_root()<br/>serve/mob/thrown.rs<br/>thrown_tick()"]
+  SK -->|mob| DE["serve/mob/mod.rs check_despawn()"]
+  DE --> AC{"far and idle, SIM_FAST?<br/>serve/mob/fastact.rs<br/>act_inactive()"}
+  AC -->|yes| AT["serve/mob/fastact.rs act_tick()"]:::off
+  AC -->|no| MT["serve/mob/mod.rs mob_tick()<br/>family hooks before and after<br/>each part"]
+  MT --> BT["serve/mob/mod.rs base_tick()<br/>effects, portal, fluids, fire,<br/>air, suffocation, leash"]
+  BT --> AI["serve/mob/mod.rs ai_step()"]
+  AI --> SA["serve/mob/mod.rs<br/>server_ai_step()"]
+  SA --> G1["serve/mob/goals.rs select(),<br/>tick_running()<br/>targets first, then goals"]
+  G1 --> G2["serve/mob/goals.rs nav_tick()"]
+  G2 --> G3["serve/mob/brain/mod.rs<br/>custom_server_ai_step()<br/>mobs with a brain"]
+  G3 --> G4["serve/mob/goals.rs<br/>move_control(), look_control()"]
+  AI --> JU["serve/mob/mod.rs<br/>jump_from_ground(),<br/>jump_in_liquid()"]
+  AI --> TR["serve/mob/mod.rs travel()"]
+  TR --> DM["serve/mob/mod.rs do_move(),<br/>mob_collide()"]
+  DM --> FO["serve/mob/mod.rs fall_on(),<br/>step_on(), inside_blocks()"]
+  AI --> PE["serve/mob/mod.rs push_entities()"]
+  MT --> BR["serve/mob/mod.rs body_rotation()"]
+  MT --> RF["serve/mob/mod.rs refile()<br/>entity section"]
+  MT --> PA["serve/mob/ride/mod.rs<br/>tick_passengers()"]
+  O -->|after the list| AL["serve/mob/fireball.rs<br/>tick_balls()<br/>serve/mob/lightning.rs<br/>tick_bolts()<br/>serve/mob/leash.rs tick_knots()<br/>serve/hanging.rs tick_hangs()"]
+  AL --> SW["serve/mob/mod.rs sweep_ents()<br/>serve/mob/boss/vibration.rs<br/>tick_vibrations()"]
+classDef off stroke-dasharray:5 4,fill:#fff

@@ -1,0 +1,19 @@
+%% root: rust/aipserver/src
+flowchart TB
+  M["main.rs main()<br/>only the word run is accepted"] --> P["main.rs parse()"]
+  P --> C{"jar and dir given?<br/>tps 20 to 10000, with a control mod?"}
+  C -->|no| X["usage, exit 2"]
+  C -->|yes| R["main.rs prepare()"]
+  R --> R1["1 the EULA file, accepted"]
+  R1 --> R2["2 main.rs properties()<br/>old values, defaults, --prop on top"]
+  EN["RCON_PASSWORD from the environment"] --> R2
+  R2 --> PW{"RCON on without a password?"}
+  PW -->|yes| X
+  PW -->|no| R3["3 mods folder: old links removed,<br/>each mod linked, a regular file is never replaced"]
+  R3 --> R4["4 main.rs copy_tree()<br/>the world copied in when there is none"]
+  R4 --> R5["java command: heap, JVM arguments, aipserver.tps"]
+  R5 --> D{"--dry-run?"}
+  D -->|yes| PR["printed only"]
+  D -->|no| EX["exec java: this process becomes the JVM,<br/>SIGTERM reaches it directly"]
+  EX --> J["the real Fabric 1.21.1 server, normal mode"]
+  MOD["tools/aipserver-mod<br/>sets the tick rate once at start"] --> J

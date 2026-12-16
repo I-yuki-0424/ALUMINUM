@@ -1,0 +1,22 @@
+%% root: tools/sim/src
+flowchart TB
+  H["serve/mod.rs hurt()<br/>fall, fire, void, hunger, cactus"] --> TD["serve/players.rs take_damage()<br/>creative, 10-tick cooldown"]
+  MH["serve/mob/mod.rs player_hurt()<br/>a mob, arrow or explosion"] --> TD
+  TD -->|from hurt| AB["serve/effect.rs<br/>after_resistance()<br/>serve/mob/enchant.rs<br/>after_magic_absorb()<br/>serve/effect.rs absorb()"]
+  TD -->|from player_hurt| AR["armour: serve/mob/mod.rs<br/>damage_after_absorb()<br/>serve/mob/enchant.rs<br/>after_magic_absorb()<br/>no resistance or absorption<br/>effect"]
+  AB & AR --> HP["health down<br/>serve/food.rs exhaust()"]
+  AR --> KB["serve/mob/mod.rs<br/>player_knockback()"]
+  HP -->|0| DI["serve/mod.rs die()"]
+  DI --> LG["serve/mob/deaths.rs log_death()<br/>the death line the harness reads"]
+  DI --> CM["serve/containers.rs close_menu()"]
+  DI --> DR["serve/entities.rs drop_all()<br/>unless keepInventory"]
+  DI --> NE["serve/mob/golem.rs<br/>neutral_player_died()"]
+  DI --> RS["op respawn: see join-respawn"]
+  PA["serve/mob/mod.rs player_attack()"] --> HM["serve/mob/goals.rs<br/>do_hurt_target(), hurt_mob_id()"]
+  HM --> MB["serve/mob/mod.rs mob_hurt()<br/>family hooks, 10-tick cooldown"]
+  EX["serve/mob/boom.rs explode(),<br/>explode_with()"] --> MH & HM
+  MB --> AH["serve/mob/mod.rs actually_hurt()"] -->|0| MD["serve/mob/mod.rs mob_die()"]
+  MB --> ZR["serve/mob/mod.rs<br/>zombie_reinforcements()"]
+  MD --> DL["serve/mob/loot.rs<br/>drop_from_table()<br/>serve/mob/mod.rs<br/>drop_equipment()"]
+  MD --> XP["serve/mob/xp.rs<br/>drop_experience(), award_xp()"]
+  MD --> SC["serve/mob/sculk.rs<br/>sculk_catalyst_death()"]

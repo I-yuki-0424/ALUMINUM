@@ -474,6 +474,9 @@ impl BuildJob {
                         )
                     })
                     .collect(),
+                wrong: numd(r.get("wrong"), 0.0) as usize,
+                contents_wrong: numd(r.get("contents_wrong"), 0.0) as usize,
+                reasons: Vec::new(),
                 minutes: numd(r.get("minutes"), 0.0),
                 stats: match plain(r.get("stats")) {
                     Json::Obj(o) => {

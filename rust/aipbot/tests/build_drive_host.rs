@@ -64,3 +64,25 @@ fn litematic_names_are_closed() {
         assert!(!litematic_name_ok(bad), "{bad}");
     }
 }
+
+/// TASK-20261216-101: the containers whose stacks the builder has no item for are known, so that a build with them cannot end `finished`.
+#[test]
+fn unset_containers_of_the_fixtures() {
+    let dir = format!("{}/../../tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+    let n = |f: &str| {
+        let d = std::env::temp_dir().join(format!("aipbot-unset-{}-{f}", std::process::id()));
+        std::fs::create_dir_all(d.join("jobs")).unwrap();
+        std::fs::copy(format!("{dir}/{f}"), d.join("jobs").join(f)).unwrap();
+        let t = target_of(&d, &spec(f)).expect("target");
+        std::fs::remove_dir_all(&d).ok();
+        println!(
+            "UNSET {f} {} of {} goals",
+            t.contents_unset.len(),
+            t.contents.len()
+        );
+        t.contents_unset.len()
+    };
+    assert_eq!(n("iron-farm-34.litematic"), 0);
+    assert_eq!(n("sorter-cell.litematic"), 0);
+    n("CI-build.litematic");
+}

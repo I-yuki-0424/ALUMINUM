@@ -33,7 +33,7 @@ function reasonOf(d = {}) {
     const step = Array.isArray(d.steps) ? d.steps.find((s) => s && s.ok === false) : null;
     if (step) return step.timeout ? 'timeout' : step.reason || 'step_failed';
     if (d.run && d.run.ok === false) return d.run.ended || 'run_failed';
-    if (d.state && d.state !== 'finished') return d.state;
+    if (d.state && d.state !== 'finished' && d.state !== 'incomplete') return d.state;          // incomplete: the judge's numbers below say what is wrong
     if (d.timeout === true) return 'timeout';
     const n = trialNumbers(d);
     if (n.deaths) return 'died';
@@ -41,6 +41,7 @@ function reasonOf(d = {}) {
     if (n.wrong) return 'wrong_cells';
     if (n.contentsWrong) return 'wrong_contents';
     if (n.tempsLeft) return 'temps_left';
+    if (d.state === 'incomplete') return 'incomplete';
     if (d.said && d.said.ok === true) return 'said_ok_but_failed';
     return 'other';
 }

@@ -1,0 +1,8 @@
+%% root: tools/sim/src
+flowchart LR
+  P["yaw and pitch of a direction:<br/>serve/dispense.rs shoot()<br/>serve/mob/arrow.rs rot_of(), perform_ranged_attack()<br/>serve/dt8.rs lerp_rot()<br/>serve/mob/phantom.rs move_control()"] --> AT
+  AT["serve/mob/mod.rs atan2()<br/>Minecraft's table version"] --> TB["serve/mth_tab.rs<br/>arcsine and cosine values as the JVM computes them"]
+  P --> D["deg.rs to_deg()<br/>one multiplication, as in the class file"]
+  B["fluid.rs use_bucket(), look()"] --> V["deg.rs view_vector()"]
+  M["movement and goals"] --> S["jrand.rs mth_sin(), mth_cos()<br/>sine table"]
+  W["deg.rs wrap_degrees()"]

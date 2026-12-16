@@ -15,7 +15,7 @@ class ViewsPart {
     _jobView(job, full = false) {
         const L = job.impl.ledger, p = L.progress();
         const v = {
-            id: job.id, kind: job.kind, name: job.name, state: job.state, spec: { ...job.spec, file: undefined }, progress: p, bots: [...job.bots],
+            id: job.id, kind: job.kind, name: job.name, state: job.state, result: job.result || null, spec: { ...job.spec, file: undefined }, progress: p, bots: [...job.bots],
             stuck: L.stuck.length, repairs: job.repairs, auto: job.auto ? { n: job.auto.n, of: 6, inS: Math.max(0, Math.round((job.auto.next - Date.now()) / 1000)), gaveUp: !!job.auto.gaveUp } : null, workers: [...job.bots].filter((n) => this.bots.get(n)?.worker?.job === job.id).length, created: job.created, started: job.started, ended: job.ended, diff: job.diff,
             summary: job.summary, box: this._jobBox(job), lanes: job.kind === 'pit' ? job.impl.plan.regions.length : null,
         };
