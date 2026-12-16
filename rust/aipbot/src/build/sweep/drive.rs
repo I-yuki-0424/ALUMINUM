@@ -1811,6 +1811,7 @@ impl Sweep {
             }
         }
         job.orphan_of(OWNER, "has run its strokes");
+        job.far_temps = true;
         job.ok_at = job.ms();
         job.stage = Stage::Survey;
     }

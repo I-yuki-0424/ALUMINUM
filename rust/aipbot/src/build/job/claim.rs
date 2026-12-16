@@ -576,35 +576,43 @@ impl BuildJob {
         keys.sort_by(|a, b| js_cmp(a.1 - b.1));
         drop(ph);
         let ph = aipcore::prof::span(aipcore::prof::CLAIM_UNTEMP);
-        for tr in self.untemps.list() {
-            if !self.live(&tr) {
-                self.untemps.delete(&tr);
-                continue;
+        for wide in [false, true] {
+            // the strokes of a sweep leave columns along their whole length: with nothing to do near by a bot goes to the far ones, too
+            if wide && !(self.far_temps && ready.is_empty()) {
+                break;
             }
-            let tk = tr.snap();
-            let far =
-                if self.wrapping || self.f.ledger.get(tk_c(&tk)).is_some_and(|e| &*e.by == name) {
+            for tr in self.untemps.list() {
+                if !self.live(&tr) {
+                    self.untemps.delete(&tr);
+                    continue;
+                }
+                let tk = tr.snap();
+                let far = if wide
+                    || self.wrapping
+                    || self.f.ledger.get(tk_c(&tk)).is_some_and(|e| &*e.by == name)
+                {
                     200.0
                 } else {
                     24.0
                 };
-            if self.claims.has(&tk.k)
-                || js::hypot3(
-                    (tk.x - me.0) as f64,
-                    (tk.y - me.1) as f64,
-                    (tk.z - me.2) as f64,
-                ) > far
-            {
-                continue;
-            }
-            if self.already(&tk, bot) {
-                self.del_task(&tk.k);
-                self.untemps.delete(&tr);
-                self.f.ledger.check(tk_c(&tk), "air");
-                continue;
-            }
-            if self.ready(&tr, bot, now, None, false) {
-                ready.push(tr);
+                if self.claims.has(&tk.k)
+                    || js::hypot3(
+                        (tk.x - me.0) as f64,
+                        (tk.y - me.1) as f64,
+                        (tk.z - me.2) as f64,
+                    ) > far
+                {
+                    continue;
+                }
+                if self.already(&tk, bot) {
+                    self.del_task(&tk.k);
+                    self.untemps.delete(&tr);
+                    self.f.ledger.check(tk_c(&tk), "air");
+                    continue;
+                }
+                if self.ready(&tr, bot, now, None, false) {
+                    ready.push(tr);
+                }
             }
         }
         if self.stage == Stage::Place && !self.wrapping {
