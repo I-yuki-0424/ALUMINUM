@@ -539,6 +539,13 @@ impl Board {
     pub fn park(&self, i: usize, on: bool) {
         self.lock().parked[i] = on;
     }
+    /// Has `name` a stroke (one it goes on with after a trip)?
+    pub fn holds(&self, name: &str) -> bool {
+        let h = self.lock();
+        h.hold
+            .iter()
+            .any(|x| matches!(x, Hold::Taken(n) if n == name))
+    }
     /// Is stroke `i` handed out to a bot? No lock.
     pub fn is_taken(&self, i: usize) -> bool {
         self.taken[i].load(SeqCst)

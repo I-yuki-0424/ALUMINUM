@@ -298,7 +298,7 @@ fn every_method_over_the_socket() {
     assert!(o.get("samples").num().is_some(), "{o}");
     let n = c.ok("notes", r#"{"n":5}"#);
     assert!(!n.items().is_empty() && n.items().len() <= 5);
-    assert_eq!(c.ok("problems", "{}").get("list").items().len(), 0);
+    assert_eq!(c.ok("problems", "{}").get("recent").items().len(), 0);
     assert!(c.ok("block_at", r#"{"x":0,"y":64,"z":0}"#).is_null());
     assert!(c
         .ok("block_at", r#"{"x":0,"y":64,"z":0,"dim":"nether"}"#)

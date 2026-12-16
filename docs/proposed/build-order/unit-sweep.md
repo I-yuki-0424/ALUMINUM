@@ -51,6 +51,34 @@ a lane. The job is cancelled with one stroke finished and one begun, and a new c
 
     SWEEP-DRIVE cells=770 right=770 rest=10 state=finished
 
+## Container contents (TASK-20261216-101, 2026-12-16)
+
+A container is filled as soon as its items stay in it, also while strokes run (before, only after the last stroke).
+
+- **What a container waits for** (`BuildJob::contents_wait`, read from the world): a hopper the blueprint shows locked waits until it is locked, one that is open until the container it points at stands filled, any
+  container over a hopper until that hopper is locked or filled. When nothing is left to build it is filled as it stands.
+- **In the strokes:** between two strokes a bot fills what is ready (`drive.rs` `Sweep::fillable`, `fill`); the items are in its need list like a stroke's. Stat `contentsInSweep`.
+- **Ordinary builder:** such a task is offered at any height, not only in the window above the lowest open layer, and it is not parked while something is still being built.
+- **Closed in by its neighbours:** `set_contents` with `blind` opens it by a click without a sight line; the server checks the distance only.
+- **Log:** `containers to fill: <goal> (<why>)` every 30 s. The judge counts `containers=not_placed:,wrong_block:,empty:,wrong_items:,named:` in the RESULT line; `JUDGE_ALL=1` lists all of them, and the cells that
+  differ only in what the world decides (`[judge] other state`).
+
+Check: `rust/aipbot/tests/contents_sim.rs`, 51 containers (hoppers over hoppers, droppers, a chest) with both builders, each read back from the server: 51 right. Without the fix (the test then had no chest): 38 of 50
+with the ordinary builder, 41 of 50 with strokes.
+
+Main storage, 4 bots, Rust server, `JUDGE=1`, `EARLY=0`, all runs VALID:
+
+| Region | Builder | Game min | Containers right | Not placed | Empty |
+|---|---|---|---|---|---|
+| `202,30,172,281,53,196`, before the fix | sweep | 19 (stalled) | 0 of 69 | 47 | 22 |
+| same, with it | sweep | 30 | 0 of 69 | 47 | 22 |
+| `202,30,172,209,53,196` (8 wide) | sweep | 30 / 60 / 90 | 3 / 8 / 13 of 15 | 9 / 3 / 1 | 3 / 4 / 1 |
+| same | ordinary | 60 | 7 of 15 | 5 | 3 |
+
+**30 minutes are too short for the 80 wide region.** Of its 69 containers 47 do not stand by then, and the 22 that do are hoppers whose lock, a torch under the block beside them, comes with stroke 59 or 60 of 66. The
+planner puts a power source behind what it feeds, so the torch cannot come earlier. A longer run of that region was not made. Left in the 8 wide one after 90 minutes: one dispenser that stands facing the wrong way
+(its clearing was parked: no stance reaches it) and one hopper not placed.
+
 ## Limits
 
 - The planning starts with the crew's supply read: without a readable chest it never begins, with `BUILD_KIT=given` either.
