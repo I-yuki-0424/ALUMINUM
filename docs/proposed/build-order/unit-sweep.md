@@ -96,8 +96,8 @@ idle 610, reading the chests 381 (`task_gross` 12,734 holds several of these, so
 
 **Trips per bot and empty trips are not shown:** a build job does not print the kit's counters (`kit.rs` `Stats`), and the `trips` of the job's stats are the ordinary builder's only.
 
-**Reaching the lanes is still open.** Of the stroke runs that ended, `NoWay` ended 45 of 121 at 12 bots (`Done` 50) and 115 of 318 at 24 (`Done` 44): most are searches from the chests that run out at 40,001 cells
-on the way to a lane high up, or back into one half done. The access column per arm the plan asked for was not built.
+**Reaching the lanes:** of the stroke runs that ended, `NoWay` ended 45 of 121 at 12 bots (`Done` 50) and 115 of 318 at 24 (`Done` 44). These runs are older than the fix in the next section; the whole
+blueprint was not measured again.
 
 **Changed for this** (`kit.rs`, `drive.rs`, `order.rs`, `verify.rs`, `build/drive/run.rs`):
 
@@ -118,6 +118,45 @@ needs more kinds than fit (chests, hoppers, droppers, observers) stops half way,
 | One shelf on free ground in the middle of the site (`098cadfc`, `simci-1216-0612`) | 10,242 | about 1,000 walks of the supply failed, some bots were closed in: a fault of this attempt, so it says little about the idea. A longer run was not made |
 
 **The largest kinds outside the strokes** (planner's reasons): nothing to stand on 20,580; no click or lead 7,911, of it powered rails 6,281; groups that wait for each other 5,563.
+
+## The way into and out of a high lane (TASK-20261216-101, 2026-12-16)
+
+**The fault was the return to a lane left half way**, not the first climb. On region A1 12 of the 13 runs that ended `NoWay` were such returns (strokes 9 from 41, 14 from 121, 11 from 127). Two causes:
+
+1. Everything round the stop is closed: the lane behind the body is filled by the stroke itself, the walls stand, and the one open side is the lane's own unbuilt cells, where `Hold` refused every climbing block.
+   Now the bot that goes on with a stroke half done may use that stroke's cells and lane (`Hold::runs`). It takes its blocks out again before it goes on (`clear_own`).
+2. The crew's search lets a bot step off a deep column of its own only to the one cell beside its top, and ends there (`LEAN_DEPTH`, 4 blocks). A lane 20 blocks up is never reached so. The climb to a lane now
+   passes its own limit (`GotoOpts::lean_depth`) and comes in at the open end, up to 8 steps ahead of the stop. The default, and so the old builder, is unchanged. No node limit was raised.
+
+**Leaving:** `down()` may use the unbuilt cells of the bot's own stroke in the same way.
+
+**Held up behind another body:** a stroke that stopped because the body in front stood still went straight back to the same bot, which waited `STILL` (20 s) again. The board now keeps it back until the one in front
+has moved (`Inner::behind`).
+
+**The columns left at the close:** the strokes put the lane's floor over the column the bot came up on, so nobody could stand on it or reach its top, and the job never ended. A bot with nothing to do now goes up
+beside such a column and takes both away from the top down (`drive/temps.rs` `fell`, only after the strokes).
+
+**A stroke given up is named:** `sweep: stroke N given up (class), n cells in [lo]..[hi] go to the rest: reason`, and counted by class in the job's stat `sweepGivenUp` (`noWay`, `noItem`, `blocked`, `fell`, `plan`, `closed`).
+
+**No access column per arm was added to the plan.** First climbs to free lanes worked, and the returns fail at the lane, where a column at the arm's foot does not help.
+
+**Strokes 21 and 64 of the real run** (from its log's positions; the plan's order rules were not printed, so this is the likely reading): 21 stood 6 cells, the smallest gap, behind stroke 17, which had stopped at 60
+for want of `soul_soil`; it ended when that item was given up. 64 stood 6 behind stroke 24 in the same lane, and 24 could not go on because 64 held the lane. Both are the third point above.
+
+**Region A1**, `REGION=202,30,172,366,53,196 BOTS=12 GAME_MIN=20`, supply, one run each, both `valid=yes`:
+
+| | before `5d1ccdc0` (`simci-1216-1844`) | after `33454622` (`simci-1216-2019`) |
+|---|---|---|
+| runs that ended `NoWay` | 13 of 99 | 2 of 45 |
+| strokes given up for `NoWay` | 0 | 0 |
+| strokes given up for want of an item | 8 | 2 |
+| right cells (server) | 12,120 | 12,587 |
+| new right cells per bot-minute | 46.6 | 48.6 |
+
+The two left are one bot at the start of stroke 10, whose climbing block was refused under its head (`pillar (in air, under grass_block, over the head air)`); its third try got in and ran to 31. A `NoWay` line always
+says `0 cells left`: the cells are not counted there. One run each, so the rate is no proven gain. The run does not reach the close, so it does not test `fell`.
+
+**Tests** (`sweep_drive_sim.rs`): `sweep_high_lane_left_half_way_is_reached_from_the_chest` and `sweep_high_lane_lets_a_bot_out_that_is_walled_in`, a lane 20 blocks up, half done, walls on both sides.
 
 ## The default: off
 
