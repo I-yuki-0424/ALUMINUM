@@ -221,7 +221,9 @@ scripts/bot/work_simci.sh	pending
 scripts/bot/world_fixtures.js	pending
 scripts/build_mod_knowledge_index.js	pending
 scripts/ci/b4.js	pending
+scripts/ci/baseline.json	pending
 scripts/ci/history.js	pending
+scripts/ci/judge.py	pending
 scripts/ci/plan-supply.txt	pending
 scripts/ci/plan.txt	pending
 scripts/ci/regress.sh	pending
@@ -287,6 +289,7 @@ scripts/native/probe_click_wire.js	pending
 scripts/native/replay_report.js	pending
 scripts/ops/deploy.sh	pending
 scripts/ops/gate.sh	pending
+scripts/ops/status.sh	pending
 scripts/pc/compress-x.sh	pending
 scripts/pc/gate.sh	pending
 scripts/pc/host.sh	pending
@@ -337,6 +340,7 @@ scripts/sim/human.sh	sim/start-modes.mmd
 scripts/sim/human_check.py	pending
 scripts/sim/human_probe.js	pending
 scripts/sim/line-pc.sh	pending
+scripts/sim/mkworld.py	pending
 scripts/sim/msb_crop.js	pending
 scripts/sim/msb_regions.py	pending
 scripts/sim/msbench-pc.sh	pending

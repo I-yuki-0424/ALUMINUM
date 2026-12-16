@@ -238,7 +238,7 @@ BOT_RUNTIME=js scripts/t26/creative.sh restart-console   # a standing console ba
 
 Nothing is pushed to `main` by hand, Claude included: push to `main-stage` (based on the current `main`). `scripts/ops/gate.sh` (user timer `aip-gate`, every 5 min)
 judges the newest `main-stage` commit: npm test, npm audit (high/critical), `scripts/bot/test.sh`, `NAME=gate scripts/pc/validate.sh fast 14`, the simulated CI
-(no test that passes on main may stop passing); PASS = GitHub status `aip-gate` success + fast-forward of `main`. Why a commit was refused:
+(5 seeds per test against the limits in `scripts/ci/baseline.json`); PASS = GitHub status `aip-gate` success + fast-forward of `main`. Why a commit was refused:
 `/mnt/data/forgeaip-play/ops/gate/last.json` and `runs/`. `scripts/ops/deploy.sh` (timer `aip-deploy`) builds a release per `main` commit in
 `/mnt/data/forgeaip-play/deploy/releases/<sha>` and moves the creative and survival consoles + bot hosts (only when no job is `running` in their state.json, at most
 6 h late) and the hub onto it, checks the hub, the proxy-header refusal and the listeners, and rolls back on a failed check; state in `/mnt/data/forgeaip-play/ops/deploy/`.

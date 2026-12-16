@@ -1,10 +1,10 @@
-# Unit layer of the CI (TASK-20261125-080, docs/proposed/OWNER-LIST-5.md): every push to main and every pull request runs
+# Unit layer of the CI (TASK-20261125-080, docs/proposed/OWNER-LIST-5.md): every push to main or main-stage and every pull request runs
 # `npm test` (tests/suite.txt) and the Rust simulator's tests. The live regression suite runs on the VPS, not here:
 # the repository is public, so no self-hosted runner and no secrets are used by any workflow.
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, main-stage]
   pull_request:
 permissions:
   contents: read

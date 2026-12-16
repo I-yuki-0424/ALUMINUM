@@ -1,0 +1,171 @@
+{
+ "about": [
+  "What the gate demands of the simulated CI (scripts/ci/judge.py; rules: docs/implemented/OPS-GATE-DEPLOY-v1.md section 2, \"How (e) judges\").",
+  "seeds: the fixed seed of plan.txt, then four drawn ones (sweep.py drawn_seed(1, \"ci_<test>\", 0..3)), not chosen by their result.",
+  "measured: 2026-12-16 on main-stage 1bc71210 plus the harness for several seeds (no bot or server code changed), sweep builder off.",
+  "Limits: max_wrong = the worst seed and 4 to 8 % on top, max_median_wrong = the median and 2 to 10 % on top. max_containers_wrong 24 is all of them: it only guards against a larger count."
+ ],
+ "tests": {
+  "move_a": {
+   "seeds": ["-3948922381433624433", "-2364144130474731333", "-7541923265107575908", "2530486476685028691", "4585114866169567707"],
+   "require": {"pass": 4, "of": 5},
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 5,
+    "verdicts": {"fixed": "pass", "s1": "pass", "s2": "pass", "s3": "pass", "s4": "pass"},
+    "trials_passed": {"n": 5, "min": 1.0, "median": 1.0, "max": 1.0},
+    "game_sec": {"n": 5, "min": 224, "median": 255, "max": 306}
+   }
+  },
+  "move_n": {
+   "seeds": ["-3948922381433624433", "-6755380547435708906", "3725966814283631089", "-3037290350686101137", "-8394960181233367959"],
+   "require": {"pass": 4, "of": 5},
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 5,
+    "verdicts": {"fixed": "pass", "s1": "pass", "s2": "pass", "s3": "pass", "s4": "pass"},
+    "trials_passed": {"n": 5, "min": 1.0, "median": 1.0, "max": 1.0},
+    "game_sec": {"n": 5, "min": 674, "median": 702, "max": 741}
+   }
+  },
+  "move_b": {
+   "seeds": ["7909747904445256419", "3541568726879563418", "-7889295705174306900", "-1937284459598751650", "6538562663695422975"],
+   "require": {"pass": 4, "of": 5},
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 4,
+    "verdicts": {"fixed": "pass", "s1": "pass", "s2": "pass", "s3": "pass", "s4": "fail"},
+    "trials_passed": {"n": 5, "min": 0.0, "median": 1.0, "max": 1.0},
+    "game_sec": {"n": 5, "min": 53, "median": 118, "max": 266}
+   }
+  },
+  "mine_b": {
+   "seeds": ["8573729881198107154", "5915062618006831862", "3377475679577206352", "-1051560897352620425", "-8193089165383960113"],
+   "require": {"pass": 4, "of": 5},
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 5,
+    "verdicts": {"fixed": "pass", "s1": "pass", "s2": "pass", "s3": "pass", "s4": "pass"},
+    "trials_passed": {"n": 5, "min": 1.0, "median": 1.0, "max": 1.0},
+    "game_sec": {"n": 5, "min": 126, "median": 273, "max": 603}
+   }
+  },
+  "tags": {
+   "seeds": ["1082013240725284109", "2726290821294573635", "5866686888281459929", "556293709580032897", "-1585587246009161924"],
+   "require": {"pass": 4, "of": 5},
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 5,
+    "verdicts": {"fixed": "pass", "s1": "pass", "s2": "pass", "s3": "pass", "s4": "pass"},
+    "trials_passed": {"n": 5, "min": 1.0, "median": 1.0, "max": 1.0},
+    "game_sec": {"n": 5, "min": 31, "median": 32, "max": 32}
+   }
+  },
+  "place_a": {
+   "seeds": ["-4868116279633443435", "-1421099890430549261", "-4074889777178030781", "-2808235010358825909", "9022075586991561562"],
+   "require": {"pass": 4, "of": 5},
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 5,
+    "verdicts": {"fixed": "pass", "s1": "pass", "s2": "pass", "s3": "pass", "s4": "pass"},
+    "trials_passed": {"n": 5, "min": 1.0, "median": 1.0, "max": 1.0},
+    "game_sec": {"n": 5, "min": 44, "median": 45, "max": 45}
+   }
+  },
+  "place_b": {
+   "seeds": ["-1779212649668294440", "-9222079859576522793", "6187852267010204922", "5274852089573710236", "-1077937103988821758"],
+   "require": {"pass": 4, "of": 5},
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 5,
+    "verdicts": {"fixed": "pass", "s1": "pass", "s2": "pass", "s3": "pass", "s4": "pass"},
+    "trials_passed": {"n": 5, "min": 1.0, "median": 1.0, "max": 1.0},
+    "game_sec": {"n": 5, "min": 69, "median": 70, "max": 70}
+   }
+  },
+  "place_c": {
+   "seeds": ["8905895637385764084", "5644599139964975683", "466896665971954081", "-7343710607022240399", "-193436180109226819"],
+   "require": {"pass": 4, "of": 5},
+   "known_failure": {
+    "reason": "3 bots do not finish the iron golem trap in 15 game minutes: 1,156 of its 1,514 blocks are still missing",
+    "issue": "docs/proposed/REMAINING-WORK-20261206.md A1",
+    "max_wrong": 1200,
+    "max_median_wrong": 1180
+   },
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 0,
+    "verdicts": {"fixed": "fail", "s1": "fail", "s2": "fail", "s3": "fail", "s4": "fail"},
+    "trials_passed": {"n": 5, "min": 0.0, "median": 0.0, "max": 0.0},
+    "game_sec": {"n": 5, "min": 960, "median": 960, "max": 960},
+    "wrong": {"n": 5, "min": 1156, "median": 1156, "max": 1157}
+   }
+  },
+  "build_t": {
+   "seeds": ["1910909542698516191", "1949174511485760707", "-8322134641318586577", "2383159881762150882", "2044085018412504659"],
+   "require": {"pass": 4, "of": 5},
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 4,
+    "verdicts": {"fixed": "pass", "s1": "fail", "s2": "pass", "s3": "pass", "s4": "pass"},
+    "trials_passed": {"n": 5, "min": 0.0, "median": 1.0, "max": 1.0},
+    "game_sec": {"n": 5, "min": 192, "median": 240, "max": 1561},
+    "wrong": {"n": 5, "min": 0, "median": 0, "max": 24},
+    "containers_wrong": {"n": 5, "min": 0, "median": 0, "max": 2}
+   }
+  },
+  "container_b": {
+   "seeds": ["5477162645604014481", "-5198939604692897704", "-8061396714734484733", "-4285443058864059732", "8114964527577239254"],
+   "require": {"pass": 4, "of": 5},
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 5,
+    "verdicts": {"fixed": "pass", "s1": "pass", "s2": "pass", "s3": "pass", "s4": "pass"},
+    "trials_passed": {"n": 5, "min": 1.0, "median": 1.0, "max": 1.0},
+    "game_sec": {"n": 5, "min": 226, "median": 227, "max": 227}
+   }
+  },
+  "build_ci": {
+   "seeds": ["88088", "-8685877897121995954", "-1309039010098966797", "-5385712561042704600", "3547474861259853484"],
+   "require": {"pass": 4, "of": 5},
+   "known_failure": {
+    "reason": "8 bots do not finish CI-build in 15 game minutes: high machinery is never placed, and no container gets its contents",
+    "issue": "docs/proposed/REMAINING-WORK-20261206.md A1",
+    "max_wrong": 1350,
+    "max_median_wrong": 1120,
+    "max_containers_wrong": 24
+   },
+   "measured": {
+    "commit": "1bc712100924c4b098835095a4cbd0fbec00276e",
+    "run": "1216-1544-5142b8f4-gate",
+    "n": 5,
+    "pass": 0,
+    "verdicts": {"fixed": "fail", "s1": "fail", "s2": "fail", "s3": "fail", "s4": "fail"},
+    "trials_passed": {"n": 5, "min": 0.0, "median": 0.0, "max": 0.0},
+    "game_sec": {"n": 5, "min": 1099, "median": 1113, "max": 1113},
+    "wrong": {"n": 5, "min": 921, "median": 1018, "max": 1245},
+    "containers_wrong": {"n": 5, "min": 24, "median": 24, "max": 24}
+   }
+  }
+ }
+}
