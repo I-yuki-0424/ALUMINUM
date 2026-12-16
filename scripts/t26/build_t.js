@@ -259,7 +259,19 @@ async function main() {
     if (gates) console.log(`[build_t] portal pair: nether ${gates.n.x} ${gates.n.y} ${gates.n.z}, overworld ${gates.o.x} ${gates.o.y} ${gates.o.z}`);
     else if (NETHER) console.log('[build_t] portal pair: no place for the Nether gate beside the chest (a bot that respawns in the Overworld stays there)');
     // ---- the crew: beside the chest, survival; the materials chest tagged for the console ----
-    if (!RES) for (const [i, n] of names.entries()) await srv.must(`tp ${n} ${C.x + 0.3 + (i % 2) * 0.9} ${C.y + 1} ${C.z + 0.5}`);
+    let crew = names; const startAt = Object.fromEntries(names.map((n, i) => [n, { x: C.x + 0.3 + (i % 2) * 0.9, y: C.y + 1, z: C.z + 0.5 }]));
+    // START_SEED=n (msbench.sh MS_START_SEED, flat site): another sample of the same build. The server's Level.random is moved on (n mod 500 + 1 dropped items draw from it),
+    // and the crew starts on other free cells of the stock's block, in another order. Unset: nothing of this runs
+    if (!RES && FLAT && /^\d+$/.test(process.env.START_SEED || '')) {
+        const seeded = T.rng(Number(process.env.START_SEED)), shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(seeded() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+        for (let i = 0; i <= Number(process.env.START_SEED) % 500; i++) { await srv.must(`setblock ${C.x} ${C.y + 4} ${C.z} minecraft:dirt`); await srv.must(`setblock ${C.x} ${C.y + 4} ${C.z} minecraft:air destroy`); }
+        const dropped = strip(await srv.cmd('kill @e[type=item]')), cells = [];
+        for (let x = rect.x0 - 1; x <= rect.x1 + 1; x++) for (let z = rect.z0 - 1; z <= rect.z1 + 1; z++) if (!chests.some((c) => c.z === z && (x === c.x || x === c.x + 1)) && !(x >= M.x && x < M.x + sx && z >= M.z && z < M.z + sz)) cells.push({ x: x + 0.5, y: C.y, z: z + 0.5 });
+        shuffle(cells); crew = shuffle([...names]);
+        for (const [i, n] of crew.entries()) startAt[n] = cells[i % cells.length];
+        console.log(`[build_t] start seed ${process.env.START_SEED}: ${dropped.slice(0, 60)}; crew ${crew.join(',')} at ${crew.map((n) => `${startAt[n].x},${startAt[n].z}`).join(' ')}`);
+    }
+    if (!RES) for (const n of crew) await srv.must(`tp ${n} ${startAt[n].x} ${startAt[n].y} ${startAt[n].z}`);
     await S0.must(`gamemode survival ${names[0]}`);          // on top of the chest (two cells of air were checked there); players do not collide
     await T.clock.sleep(5000);
     if (!RES) for (const [i, ch] of chests.entries()) svc.addSite({ name: `mats${i}`, x: ch.x, y: ch.y, z: ch.z, purpose: 'materials', ...(NETHER ? { dim: 'nether' } : {}) });
@@ -291,7 +303,7 @@ async function main() {
     scan0.reg = null;
     // the run counts from here (validity.js): every bot online, alive, beside the chest, every chest with what was put in; a resumed run goes on as its checkpoint left it
     const perChest = (c) => { const m = {}; for (const sl of c) for (const st of sl.loose ? [sl.loose] : sl.box) m[st.it] = (m[st.it] || 0) + st.n; return m; };
-    await V.start(RES ? {} : { bots: Object.fromEntries(names.map((n) => [n, { at: { x: C.x + 0.5, y: C.y + 1, z: C.z + 0.5 } }])), chests: chests.map((c, i) => ({ ...c, double: true, pre: NETHER ? 'execute in minecraft:the_nether run ' : '', items: perChest(chestSlots[i]) })) });
+    await V.start(RES ? {} : { bots: Object.fromEntries(names.map((n) => [n, { at: process.env.START_SEED && FLAT ? startAt[n] : { x: C.x + 0.5, y: C.y + 1, z: C.z + 0.5 } }])), chests: chests.map((c, i) => ({ ...c, double: true, pre: NETHER ? 'execute in minecraft:the_nether run ' : '', items: perChest(chestSlots[i]) })) });
     let bench = null;
     const t0 = Date.now(); let state = 'control', job = null, err = null;
     // the job is read through the work service (jobDetail, BOT-RUST-v1 section 8), never through the in-process object: the same reads on both runtimes. `B(o)` is the build's detail
@@ -301,7 +313,7 @@ async function main() {
     if (!T.CONTROL) {
         try {
             if (RES) { job = { id: RES.job }; await svc.startJob(RES.job); console.log(`[resume] job ${RES.job} started again from ${process.env.RESUME_FROM}: at the stop game min ${(RES.gameMs / 60000).toFixed(1)} placed ${RES.placed} right ${RES.right}/${RES.total}; game_ms=${RES.gameMs} first_ms=${RES.first ? RES.first.gameMs : -1} first_placed=${RES.first ? RES.first.placed : 0}`); }
-            else job = await svc.createConstruct({ file, placement: { pos, rotation: 'NONE', mirror: 'NONE' }, name: parsed.meta.name, bots: names, start: true, dim: NETHER ? 'nether' : 'overworld' });
+            else job = await svc.createConstruct({ file, placement: { pos, rotation: 'NONE', mirror: 'NONE' }, name: parsed.meta.name, bots: crew, start: true, dim: NETHER ? 'nether' : 'overworld' });
             let last = 0, lastCk = Date.now(); const limit = T.budget(bot0, LIMIT_MIN);                  // game minutes (lib.js budget: the same game time at every tick rate)
             // game ms of the whole build (a resumed run goes on from its checkpoint's), the build's first placement, this run's last change of `placed`
             const G0 = RES ? RES.gameMs : 0; let first = RES ? RES.first || null : null, smp = null, seen = null;
