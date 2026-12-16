@@ -44,10 +44,11 @@ pub fn names_of(v: &Json) -> Vec<String> {
     out
 }
 
-/// jobs.js: `finished` and `cancelled` stay, `running` comes back running when resuming, everything else paused.
+/// jobs.js: `finished`, `incomplete` and `cancelled` stay, `running` comes back running when resuming, everything else paused.
 pub fn state_after(was: &str, resume: bool) -> &'static str {
     match was {
         "finished" => "finished",
+        "incomplete" => "incomplete",
         "cancelled" => "cancelled",
         "running" if resume => "running",
         _ => "paused",
@@ -127,6 +128,7 @@ pub fn build_saved(jb: &BJob) -> Json {
         ("name", j::s(&jb.name)),
         ("spec", jb.spec.clone()),
         ("state", j::s(&jb.state)),
+        ("result", jb.result.clone()),
         ("created", j::n(jb.created)),
         (
             "bots",
@@ -314,6 +316,11 @@ impl Service {
             repair_at: None,
             diff: None,
             dim,
+            result: if state == "incomplete" {
+                super::construct::saved_result(jj.get("result"))
+            } else {
+                Json::Null
+            },
             recent: Arc::new(Mutex::new(VecDeque::new())),
             pushed: state.into(),
         };
@@ -719,11 +726,14 @@ impl Service {
             .iter_mut()
             .find(|j| j.id == id)
             .ok_or_else(|| Error::new("not_found", format!("no job {id}")))?;
-        if !["ready", "paused"].contains(&jb.state.as_str()) {
+        if !["ready", "paused", "incomplete"].contains(&jb.state.as_str()) {
             return Err(Error::new("conflict", format!("job is {}", jb.state)));
         }
         if jb.bots.is_empty() {
             return Err(Error::new("conflict", "no bots assigned"));
+        }
+        if jb.state == "incomplete" {
+            jb.again(self.clocks.wall());
         }
         jb.state = "running".into();
         for bi in 0..jb.bots.len() {
@@ -763,8 +773,14 @@ impl Service {
         Ok(build_view(jb, false))
     }
 
-    /// jobs.js `startJob(id)` of a paused construct job: its crew gets drives again (the build resumes with a survey: the world is the truth).
+    /// jobs.js `startJob(id)` of a paused (or incomplete: `construct_again`) construct job: its crew gets drives again (the build resumes with a survey: the world is the truth).
     pub(super) fn construct_start(&self, id: &str) -> Result<Json, Error> {
+        let again = lock(&self.constructs)
+            .get(id)
+            .is_some_and(|j| j.state == "incomplete");
+        if again {
+            self.construct_again(id)?;
+        }
         let members = {
             let mut g = lock(&self.inner);
             let mut c = lock(&self.constructs);
@@ -979,6 +995,7 @@ mod tests {
         assert_eq!(state_after("running", false), "paused");
         assert_eq!(state_after("ready", true), "paused");
         assert_eq!(state_after("finished", true), "finished");
+        assert_eq!(state_after("incomplete", true), "incomplete");
         assert_eq!(state_after("cancelled", false), "cancelled");
         assert_eq!(state_after("", true), "paused");
         let v = Json::parse(r#"["Bd1","Bd1","x","../etc",7,"Bd_2"]"#).expect("json");

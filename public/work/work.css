@@ -67,8 +67,8 @@ input.num { width:78px; } input.wide, .sel.wide { min-width:260px; } .search { w
 
 /* status */
 .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--muted); vertical-align:middle; }
-.dot.online, .dot.running, .dot.ok { background:var(--ok); } .dot.paused, .dot.connecting, .dot.ready { background:var(--warn); } .dot.offline, .dot.cancelled, .dot.failed { background:var(--bad); } .dot.finished { background:var(--accent); }
-.pill { border-radius:10px; padding:1px 9px; font-size:11px; background:var(--chip); } .pill.running { background:var(--ok); color:#fff; } .pill.paused, .pill.ready { background:var(--warn); color:#fff; } .pill.cancelled { background:var(--bad); color:#fff; } .pill.finished { background:var(--accent); color:#fff; }
+.dot.online, .dot.running, .dot.ok { background:var(--ok); } .dot.paused, .dot.incomplete, .dot.connecting, .dot.ready { background:var(--warn); } .dot.offline, .dot.cancelled, .dot.failed { background:var(--bad); } .dot.finished { background:var(--accent); }
+.pill { border-radius:10px; padding:1px 9px; font-size:11px; background:var(--chip); } .pill.running { background:var(--ok); color:#fff; } .pill.paused, .pill.incomplete, .pill.ready { background:var(--warn); color:#fff; } .pill.cancelled { background:var(--bad); color:#fff; } .pill.finished { background:var(--accent); color:#fff; }
 .bar { height:6px; background:var(--chip); border-radius:3px; overflow:hidden; margin:6px 0; } .bar > i { display:block; height:100%; background:var(--ok); } .bar.stuck > i { background:var(--warn); }
 .jobrow { padding:6px 0; border-bottom:1px solid var(--line); } .jobrow:last-child { border-bottom:0; }
 .feed { max-height:230px; overflow:auto; } .feed-line { padding:2px 0; font-size:12px; border-bottom:1px solid var(--line); } .feed-line.warn { color:var(--warn); }

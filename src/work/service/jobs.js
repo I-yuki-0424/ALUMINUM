@@ -273,10 +273,10 @@ class JobsPart {
 
     startJob(id) {
         const job = this._job(id);
-        need(['ready', 'paused'].includes(job.state), `job is ${job.state}`, 409);
+        need(['ready', 'paused', 'incomplete'].includes(job.state), `job is ${job.state}`, 409);
         if (!job.bots.size) for (const rec of this.bots.values()) if (!rec.removed && !rec.job && rec.state !== 'offline') { rec.job = job.id; job.bots.add(rec.name); }     // no choice made: every idle bot
         need(job.bots.size, 'no bots assigned and no idle bot online', 409);
-        job.state = 'running'; job.started = job.started || Date.now();
+        job.state = 'running'; job.result = null; job.started = job.started || Date.now();
         for (const n of job.bots) this._startWorker(job, this.bots.get(n));
         this.note('info', `job ${job.id} started with ${job.bots.size} bots`);
         this._dirty();
@@ -321,7 +321,7 @@ class JobsPart {
     repairJob(id) {
         const job = this._job(id), n = job.impl.ledger.requeueStuck(Date.now());
         if (n) job.repairs = 0;
-        if (job.state === 'finished' && n) { job.state = 'paused'; this.startJob(id); }
+        if (job.state === 'incomplete' || (job.state === 'finished' && n)) { job.state = 'paused'; this.startJob(id); }
         this._dirty();
         return { requeued: n, job: this._jobView(job) };
     }

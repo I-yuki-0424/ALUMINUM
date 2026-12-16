@@ -10,7 +10,7 @@ use super::brain::{JobMake, JobRun};
 use super::proto::{ConstructSpec, DetailOpts, Error};
 use crate::build::drive::run::{drive, DriveOpts};
 use crate::build::drive::Crew;
-use crate::build::job::BuildJob;
+use crate::build::job::{BuildJob, REASONS};
 use crate::build::recover::Recover;
 use crate::build::supply::Site;
 use crate::build::sweep::{drive as sweep, kit};
@@ -84,6 +84,10 @@ pub struct CJob {
     pub bots: Vec<CBot>,
     /// orders of drives replaced by a newer one (their ends are only noted)
     pub old: Vec<u64>,
+    /// how the build ended (`end_json`), with the state `finished` or `incomplete`; else null
+    pub result: Json,
+    /// the state last pushed to the clients (event `job`)
+    pub pushed: String,
     /// the pit job of the build's current pit round (pit.rs `pit_factory`; worked by each bot's `HostPitWork`)
     pub slot: super::pit::PitSlot,
 }
@@ -133,6 +137,19 @@ impl super::Service {
             .count();
         if moved > 0 {
             super::Service::dirty(&mut super::lock(&self.inner));
+        }
+        // a job whose state changed goes to the clients (the console's mirror asks for no construct job by itself)
+        let changed: Vec<Json> = super::lock(&self.constructs)
+            .jobs
+            .iter_mut()
+            .filter(|j| j.state != j.pushed)
+            .map(|jb| {
+                jb.pushed = jb.state.clone();
+                view(jb)
+            })
+            .collect();
+        for v in changed {
+            self.broadcast(&super::proto::event("job", v));
         }
     }
 
@@ -377,6 +394,8 @@ impl super::Service {
             members: spec.bots.clone(),
             bots: Vec::new(),
             old: Vec::new(),
+            result: Json::Null,
+            pushed: "running".into(),
             slot,
         };
         {
@@ -474,7 +493,7 @@ impl super::Service {
 
     /// jobs.js `_rebuild(j)` for the construct jobs of state.json (construct.js `_rebuildConstruct`: the same file and placement; the world is
     /// the truth, so the build starts with a survey): a job that was running comes back running when `resumeJobs` is not off, else paused;
-    /// finished and cancelled stay. Its bots get their drives when they come online (`construct_resume`). The others are left to the caller.
+    /// finished, incomplete and cancelled stay. Its bots get their drives when they come online (`construct_resume`). The others are left to the caller.
     pub(super) fn construct_restore(&self, jobs: &[Json], resume: bool) -> Vec<Json> {
         let mut rest = Vec::new();
         for jj in jobs {
@@ -521,7 +540,7 @@ impl super::Service {
                             && o.members.iter().any(|m| members.contains(m))
                     })
                 });
-            let state = if was == "finished" || was == "cancelled" {
+            let state = if matches!(was, "finished" | "incomplete" | "cancelled") {
                 was
             } else if dup {
                 self.note(
@@ -550,6 +569,12 @@ impl super::Service {
                 members,
                 bots: Vec::new(),
                 old: Vec::new(),
+                result: if state == "finished" || state == "incomplete" {
+                    saved_result(jj.get("result"))
+                } else {
+                    Json::Null
+                },
+                pushed: String::new(),
                 slot,
             };
             super::lock(&self.constructs).jobs.push(jb);
@@ -636,6 +661,61 @@ impl super::Service {
             o.push(("stats".into(), stats));
         }
         Ok(v)
+    }
+
+    /// An incomplete job as it is started again: a new crew over the same placement, as after a restart (the world is the truth: a survey
+    /// first), that takes over the temporary blocks still standing and the strokes done. The caller gives its bots their drives.
+    pub(super) fn construct_again(&self, id: &str) -> Result<(), Error> {
+        let spec = {
+            let r = super::lock(&self.constructs);
+            let jb = r
+                .get(id)
+                .ok_or_else(|| Error::new("not_found", format!("no construct job {id}")))?;
+            if jb.state != "incomplete" {
+                return Err(Error::new("conflict", format!("job is {}", jb.state)));
+            }
+            let cs = spec_of(&jb.spec)?;
+            let twin = |o: &&CJob| o.state == "running" && same_placement(&o.spec, &cs);
+            if let Some(o) = r.jobs.iter().find(twin) {
+                let why = format!("construct job {} builds this placement", o.id);
+                return Err(Error::new("conflict", why));
+            }
+            cs
+        };
+        let (crew, slot) = self.crew_for(target_of(&self.cfg.data, &spec)?, id);
+        let mut r = super::lock(&self.constructs);
+        let jb = r
+            .jobs
+            .iter_mut()
+            .find(|j| j.id == id && j.state == "incomplete")
+            .ok_or_else(|| Error::new("conflict", "the job changed meanwhile"))?;
+        {
+            let (mut new, mut was) = (crew.job(), jb.crew.job());
+            std::mem::swap(&mut new.f.ledger, &mut was.f.ledger);
+        }
+        if sweep::selected() {
+            if let Some(p) = jb.crew.sweep.get().and_then(|s| s.saved()) {
+                sweep::restore(&crew, &p);
+            }
+        }
+        (jb.crew, jb.slot) = (crew, slot);
+        jb.old.extend(jb.bots.drain(..).map(|b| b.order));
+        jb.result = Json::Null;
+        jb.state = "paused".into();
+        Ok(())
+    }
+
+    /// jobs.js `repairJob(id)` of a construct job: an incomplete one is started again. `requeued`: the cells and containers that were wrong.
+    pub(super) fn construct_repair(&self, id: &str) -> Result<Json, Error> {
+        let n = {
+            let r = super::lock(&self.constructs);
+            let res = r.get(id).map_or(Json::Null, |jb| jb.result.clone());
+            let of = |k: &str| res.get(k).num().unwrap_or(0.0);
+            of("wrong").max(of("parked")) + of("contents_wrong")
+        };
+        self.construct_again(id)?;
+        let v = self.construct_start(id)?;
+        Ok(j::o(vec![("requeued", j::n(n)), ("job", v)]))
     }
 
     /// `cancelJob(id)`: every bot's drive is cancelled (each releases its own blocks first, as JS `leaving`).
@@ -835,6 +915,62 @@ pub fn status_json(job: &mut BuildJob, crew: &Crew) -> Json {
     ])
 }
 
+/// How a build ended, as the job keeps it (view, state.json): `{right, wrong, parked, contents_wrong, reasons: [[reason, n], ...]}`.
+pub fn end_json(r: &crate::build::job::BuildResult) -> Json {
+    summary_json(
+        [r.right, r.wrong, r.parked.len(), r.contents_wrong],
+        &r.reasons,
+    )
+}
+
+/// `n`: right, wrong, parked, contents_wrong.
+pub fn summary_json(n: [usize; 4], reasons: &[(String, usize)]) -> Json {
+    let why = |(k, n): &(String, usize)| j::a(vec![j::s(k), j::i(*n as i64)]);
+    j::o(vec![
+        ("right", j::i(n[0] as i64)),
+        ("wrong", j::i(n[1] as i64)),
+        ("parked", j::i(n[2] as i64)),
+        ("contents_wrong", j::i(n[3] as i64)),
+        ("reasons", j::a(reasons.iter().map(why).collect())),
+    ])
+}
+
+/// A result read back from state.json: its known fields only, null when there is none.
+pub fn saved_result(v: &Json) -> Json {
+    if !matches!(v, Json::Obj(_)) {
+        return Json::Null;
+    }
+    let n = |k: &str| v.get(k).num().filter(|x| *x >= 0.0).unwrap_or(0.0) as usize;
+    let reasons: Vec<(String, usize)> = v
+        .get("reasons")
+        .items()
+        .iter()
+        .take(REASONS)
+        .filter_map(|r| {
+            let why = r.at(0).str()?.chars().take(120).collect();
+            Some((why, r.at(1).num().filter(|x| *x >= 0.0)? as usize))
+        })
+        .collect();
+    summary_json(
+        [n("right"), n("wrong"), n("parked"), n("contents_wrong")],
+        &reasons,
+    )
+}
+
+/// The end of a drive whose bot left a build that is not done, and no reconnect brings it back: the last survey's counts.
+fn left_json(job: &BuildJob, ended: &str) -> Json {
+    let (right, dynamic) = job.history.last().map_or((0, 0), |h| (h.right, h.dynamic));
+    let wrong = job.t.n.saturating_sub(right + dynamic);
+    let (contents, _) = job.end_reasons(&[]);
+    summary_json(
+        [right, wrong, job.parked.len(), contents],
+        &[(format!("a bot left the build: {ended}"), 1)],
+    )
+}
+
+/// Ends of a drive after which the bot does not come back by itself (the others: a reconnect gives it a new drive, `construct_resume`).
+const LEFT_FOR_GOOD: [&str; 4] = ["wrong_mode", "wrong_dimension", "too_far", "no_plan"];
+
 /// One history entry as its JSON.
 pub fn hist_json(h: &crate::build::job::Hist) -> Json {
     j::o(vec![
@@ -952,8 +1088,10 @@ impl Registry {
         self.jobs.iter().find(|j| j.id == id)
     }
     /// A bot's order ended: Some(the log line) when it was a construct order (its `ended` kept). workers.js `_workerEnded` -> `_maybeFinish`:
-    /// the job is `finished` when the build is done and no drive is left ("finished" is the drive's own word for a done build); a job whose
-    /// drives all ended otherwise stays `running` (its bots start again when they come back online: `construct_resume`), as in JS.
+    /// when the build is done and no drive is left ("finished" is the drive's own word for a done build) the job is `finished`, but only with a
+    /// result that holds nothing wrong, parked or missing in a container; else (no result too) it is `incomplete`, with the result. A job whose
+    /// bots all left for good ([`LEFT_FOR_GOOD`]) is `incomplete` as well; one whose drives ended otherwise stays `running` (its bots start
+    /// again when they come back online: `construct_resume`), as in JS.
     pub fn ended(&mut self, bot: &str, order: u64, o: &Outcome) -> Option<String> {
         for jb in &mut self.jobs {
             if jb.old.contains(&order) {
@@ -973,14 +1111,32 @@ impl Registry {
                     .unwrap_or_else(|| o.reason.map_or("error", |r| r.as_str()).to_string());
                 b.ended = Some(e.clone());
                 // (the job's lock is not taken here: the service's lock is held)
-                if jb.state == "running"
-                    && jb.bots.iter().all(|b| b.ended.is_some())
-                    && jb
-                        .bots
-                        .iter()
-                        .any(|b| b.ended.as_deref() == Some("finished"))
-                {
-                    jb.state = "finished".into();
+                let ends = || jb.bots.iter().map(|b| b.ended.as_deref());
+                // (a done build's result stands; a bot that left the build only says how far it was)
+                let r = saved_result(o.detail.get("result"));
+                if !r.is_null() && (e == "finished" || !ends().any(|x| x == Some("finished"))) {
+                    jb.result = r;
+                }
+                if jb.state == "running" && ends().all(|x| x.is_some()) {
+                    if ends().any(|x| x == Some("finished")) {
+                        let clean = !jb.result.is_null()
+                            && ["wrong", "parked", "contents_wrong"]
+                                .iter()
+                                .all(|k| jb.result.get(k).num() == Some(0.0));
+                        jb.state = if clean { "finished" } else { "incomplete" }.into();
+                        if jb.result.is_null() {
+                            let why = "the build ended without a last survey".to_string();
+                            jb.result = summary_json([0; 4], &[(why, 1)]);
+                        }
+                    } else if ends().all(|x| x.is_some_and(|x| LEFT_FOR_GOOD.contains(&x))) {
+                        jb.state = "incomplete".into();
+                    }
+                    if jb.state == "incomplete" {
+                        return Some(format!(
+                            "job {}: {bot} ended {e}; the job is incomplete: {}",
+                            jb.id, jb.result
+                        ));
+                    }
                 }
                 return Some(format!("job {}: {bot} ended {e}", jb.id));
             }
@@ -1053,6 +1209,7 @@ pub fn run_of(
         let sites = sites.clone();
         let pit_work = pit_work.clone();
         Box::pin(async move {
+            let of = crew.clone();
             let ended = match crate::build::line::selected() {
                 Some(spec) => {
                     crate::build::line::exec::drive(crew, &name, io, rules, sites, spec, cancel)
@@ -1073,7 +1230,16 @@ pub fn run_of(
                     .await
                 }
             };
-            let detail = j::o(vec![("ended", j::s(&ended))]);
+            // the result goes with the end: `Registry::ended` does not take the job's lock
+            let mut detail = vec![("ended", j::s(&ended))];
+            if ended == "finished" {
+                if let Some(r) = &of.job().result {
+                    detail.push(("result", end_json(r)));
+                }
+            } else if LEFT_FOR_GOOD.contains(&ended.as_str()) {
+                detail.push(("result", left_json(&of.job(), &ended)));
+            }
+            let detail = j::o(detail);
             if ended == "finished" {
                 Outcome {
                     ok: true,
@@ -1097,6 +1263,15 @@ pub fn run_of(
         })
     });
     JobRun { make, pulse }
+}
+
+/// The job's result, once it has ended.
+fn end_of(jb: &CJob) -> Json {
+    if matches!(jb.state.as_str(), "finished" | "incomplete") {
+        jb.result.clone()
+    } else {
+        Json::Null
+    }
 }
 
 /// The job's view (views.js `_jobView` for a construct job: id, kind, name, state, bots, the build's progress).
@@ -1132,6 +1307,18 @@ pub fn view(jb: &CJob) -> Json {
         ),
         ("created", j::n(jb.created)),
         ("progress", progress),
+        ("result", end_of(jb)),
+        ("box", {
+            let ([x, y, z], [sx, sy, sz]) = (job.t.bx, job.t.size);
+            j::o(vec![
+                ("x0", j::i(x.into())),
+                ("x1", j::i((x + sx - 1).into())),
+                ("z0", j::i(z.into())),
+                ("z1", j::i((z + sz - 1).into())),
+                ("y0", j::i(y.into())),
+                ("y1", j::i((y + sy - 1).into())),
+            ])
+        }),
     ])
 }
 
@@ -1152,6 +1339,7 @@ pub fn saved(jb: &CJob) -> Json {
         ),
         ("bots", j::a(jb.members.iter().map(|b| j::s(b)).collect())),
         ("created", j::n(jb.created)),
+        ("result", end_of(jb)),
     ];
     // (BUILD_SWEEP) the sweep builder's progress: read back by `construct_restore`
     if let Some(p) = jb.crew.sweep.get().and_then(|s| s.saved()) {
@@ -1329,6 +1517,52 @@ mod unit099_tests {
             .filter(|j| j.state == "running")
             .map(|j| j.id.clone())
             .collect()
+    }
+
+    /// TASK-20261216-101: an incomplete job stays incomplete over a restart, its result with it; the operator starts it again by the repair
+    /// path or by Start, and only then it runs.
+    #[test]
+    fn incomplete_stays_incomplete_over_a_restart_and_starts_again() {
+        let (s, d) = svc("inc");
+        let res = r#"{"right":7,"wrong":2,"parked":1,"contents_wrong":1,"reasons":[["missing_item oak_planks",1]]}"#;
+        let st = format!(
+            r#"{{"settings":{{}},"seq":2,"sites":[],"placed":[],"temps":[],"bots":[],"jobs":[{}]}}"#,
+            job("j2", 1.0).replace(
+                r#""state":"running""#,
+                &format!(r#""state":"incomplete","result":{res}"#)
+            )
+        );
+        std::fs::write(d.join("state.json"), st).expect("state");
+        s.restore().expect("restore");
+        let view = |s: &Service| super::view(&lock(&s.constructs).jobs[0]);
+        assert_eq!(view(&s).get("state").str(), Some("incomplete"));
+        assert_eq!(view(&s).get("result").to_string(), res);
+        // a save and a second restart
+        s.save().expect("save");
+        let (s2, d2) = svc("inc2");
+        std::fs::copy(d.join("state.json"), d2.join("state.json")).expect("copy");
+        s2.restore().expect("restore");
+        assert_eq!(view(&s2).get("state").str(), Some("incomplete"));
+        assert_eq!(view(&s2).get("result").to_string(), res);
+        // no bot goes back to work by itself
+        online(&s2, "Work1");
+        s2.construct_resume(&["Work1".to_string()]);
+        assert!(lock(&s2.constructs).jobs[0].bots.is_empty());
+        // started again: it runs, with a drive and no old result; a running job is not repaired
+        let v = s2.construct_repair("j2").expect("repair");
+        assert_eq!(v.get("requeued").num(), Some(3.0));
+        assert_eq!(v.get("job").get("state").str(), Some("running"));
+        assert!(v.get("job").get("result").is_null());
+        assert_eq!(lock(&s2.constructs).jobs[0].bots.len(), 1);
+        assert_eq!(
+            s2.construct_repair("j2").err().map(|e| e.code),
+            Some("conflict")
+        );
+        s.construct_start("j2").expect("start");
+        assert_eq!(view(&s).get("state").str(), Some("running"));
+        for d in [d, d2] {
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     /// unit-099 (3): after a restart the one job comes back and its bot goes back to it; a second create for the same bot or placement is

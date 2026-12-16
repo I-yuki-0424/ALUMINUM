@@ -324,7 +324,7 @@ async function main() {
             };          // gameMs (game milliseconds since the job started) is the exact minute count scripts/sim/msbench.sh divides by
             while (!limit.over()) {
                 const js = await jobState();
-                if (js === 'finished' || js === 'cancelled') { state = js; break; }
+                if (T.isTerminal(js)) { state = js; break; }
                 if (Date.now() - last > PROGRESS_MS) {
                     last = Date.now(); await progress();
                     const e = early(); if (e) { state = e.state; console.log(`[early] state=${e.state} game_min=${(smp.gameMs / 60000).toFixed(1)} placed=${smp.placed} right=${smp.right}/${smp.total} rate=${smp.rate.toFixed(2)} projected_min=${smp.projected === null ? 'none' : smp.projected.toFixed(1)}: ${e.why}`); break; }
@@ -333,7 +333,7 @@ async function main() {
                 await T.clock.sleep(2000);
             }
             // the bench: the crew stops before the numbers are read, else it goes on placing while the server's judge reads (the minutes end here)
-            if (BENCH && state !== 'finished' && state !== 'cancelled') { try { await svc.pauseJob(job.id); } catch (e) { console.log(`[build_t] pause: ${e.message}`); } }
+            if (BENCH && !T.isTerminal(state)) { try { await svc.pauseJob(job.id); } catch (e) { console.log(`[build_t] pause: ${e.message}`); } }
             if (BENCH || CKPT) await progress();          // the last [progress] line carries the final numbers (scripts/sim/msbench.sh)
             if (smp) bench = { gameMs: smp.gameMs, placed: smp.placed, first };
             // the last checkpoint at the numbers of that line, then no more saves (the crew works on while the judge reads: the checkpoint stays as it was)
@@ -345,7 +345,7 @@ async function main() {
                 // (until the ledger has stayed empty for 10 s: a bot that pillared toward a last block after the count first touched 0 left that pillar, bt075c w2; then the crew is
                 // paused, so that nobody lays a block while the judge and the scan run)
                 let quiet = 0;
-                while (!wrapLim.over() && (await jobState()) !== 'finished' && quiet < 5) {
+                while (!wrapLim.over() && !T.isTerminal(await jobState()) && quiet < 5) {
                     const say = (Date.now() - tw) % 60000 < 2100, b = await B({ reset: say });
                     quiet = b.open ? 0 : quiet + 1;
                     if (say) console.log(`[wrap ${Math.round((Date.now() - tw) / 60000)} min] temps ${tempsLine(b.temps)} work ${JSON.stringify(b.status.work)}`);

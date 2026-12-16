@@ -1851,10 +1851,13 @@ impl Service {
             Method::StartJob { id } => self.start_job(&id),
             Method::DeleteJob { id } if self.is_build(&id) => self.build_delete(&id),
             Method::RepairJob { id } if self.is_build(&id) => self.build_repair(&id),
+            Method::RepairJob { id } if lock(&self.constructs).get(&id).is_some() => {
+                self.construct_repair(&id)
+            }
             Method::DeleteJob { id } => self.other_delete(&id),
             Method::RepairJob { .. } => Err(Error::new(
                 "not_ported",
-                "repair_job: only build jobs are ported (docs/proposed/bot-rust/unit-a3b.md)",
+                "repair_job: only build and construct jobs are ported (docs/proposed/bot-rust/unit-a3b.md)",
             )),
             Method::Assign { id, bots } => self.assign(&id, &bots),
             Method::Unassign { id, bots } => self.unassign(&id, &bots),
@@ -1907,6 +1910,7 @@ impl Service {
                         continue;
                     }
                     if let Some(line) = lock(&self.constructs).ended(n, id, &o) {
+                        Self::dirty(&mut g);
                         notes.push(("info", line));
                         continue;
                     }

@@ -12,7 +12,7 @@ Classes (first that holds):
   harness_error   no judge line (the run did not start, crashed, or the harness failed)
   timeout         the wall cap killed the run before the judge (msbench state capped, no judge line)
   built           the job finished, every cell right, every container stack right (slot, item, count, custom name)
-  contents_wrong  the job finished, every cell right, some container stacks wrong or missing
+  contents_wrong  the job ended by itself (finished or incomplete), every cell right, some container stacks wrong or missing
   then, from the dominant reason among the job's tasks left (`[left]`):
   out_of_stock    "missing_item" (the supply had none: the stock or the kit lacks it)
   unreachable     "no stance" (no place to stand within reach of the cell)
@@ -21,7 +21,7 @@ Classes (first that holds):
   stall           tasks never tried ("place X: ?"): the job's order waited (state stalled)
   timeout         tasks never tried and the game time ran out (state done / below)
   and with no task left:
-  circuit_fired   the job finished, the wrong cells hold the wanted block in another state or a moving circuit's block (piston head, moving piston, air for a pushed block)
+  circuit_fired   the job ended by itself, the wrong cells hold the wanted block in another state or a moving circuit's block (piston head, moving piston, air for a pushed block)
   wrong_cells     anything else wrong
 """
 import json
@@ -53,6 +53,9 @@ dry = str(meta.get('dry', '-'))
 def first(pat, s, g=1):
     m = re.search(pat, s, re.M)
     return m.group(g) if m else None
+
+
+ENDED = ('finished', 'incomplete')     # the job ended by itself; incomplete = with cells parked or wrong, or containers wrong (never `built`)
 
 
 def bucket(why):
@@ -105,7 +108,7 @@ else:
         c_ok = not sm or sm.group(1) == sm.group(2)
         if state == 'finished' and wrong == '0' and c_ok:
             cls, ev = 'built', f'judge: {judged} cells right, stacks {contents}'
-        elif state == 'finished' and wrong == '0':
+        elif state in ENDED and wrong == '0' and not c_ok:
             cls = 'contents_wrong'
             ev = f'stacks {contents} (renamed {sm.group(3)}/{sm.group(4)}); e.g. ' + (first(r'^  stack (.*)$', log) or '')
         else:
@@ -123,7 +126,7 @@ else:
                 cls = dom
             elif by.get('untried') or by.get('other'):
                 cls = 'timeout' if state in ('done', 'below', 'capped') else 'stall'
-            elif state == 'finished':
+            elif state in ENDED:
                 # moved by the circuit: the wanted block in another state, a piston's moving part, or blocks shifted (a wanted block found in another wrong cell)
                 pairs = [(k.split(' <- ')[0].replace('minecraft:', ''), (k.split(' <- ') + [''])[1].replace('minecraft:', ''), n) for k, n in wh.items()]
                 wants, hass = {w for w, _, _ in pairs}, {h for _, h, _ in pairs}

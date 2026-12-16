@@ -218,7 +218,7 @@ async function trial(k, S0, svc, seed, rep) {
             got.origin = pp.origin; got.job = job.id;
             let lastLog = 0;
             for (const limit = T.budget(() => (svc.bots.get(names[0]) || {}).bot, LIMIT_MIN); !limit.over();) {
-                const j = svc.jobs.get(job.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; }
+                const j = svc.jobs.get(job.id); if (!j || T.isTerminal(j.state)) { state = j ? j.state : 'gone'; break; }
                 if (REMOTE && Date.now() - lastLog > 120000) {          // BOT_RUNTIME=rust: the same progress line from the host's job detail (its world store; never the verdict)
                     lastLog = Date.now();
                     try { const d = await svc.jobDetail(job.id), p = d.progress || {}; console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] ${d.cells ? d.cells.right : '?'}/${d.cells ? d.cells.count : '?'} cells right; units done ${p.done} stuck ${p.stuck} leased ${p.leased} of ${p.total}`); } catch (e) { console.log('[progress] failed:', e.message); }

@@ -111,6 +111,20 @@ fn chest_half(
     Some((t == "right", (b.x + dx, b.y, b.z + dz)))
 }
 
+/// The containers of a blueprint (world cells) with stacks `from_block_entity` skips. The halves of a double chest count apart.
+pub fn unset_containers(bp: &Blueprint, origin: [i32; 3]) -> Vec<(i32, i32, i32)> {
+    bp.blocks
+        .iter()
+        .filter(|b| {
+            bp.palette
+                .get(b.s as usize)
+                .is_some_and(|p| is_container(bare(&p.name)))
+                && b.nbt.as_ref().is_some_and(|n| from_block_entity(n).1 > 0)
+        })
+        .map(|b| (origin[0] + b.x, origin[1] + b.y, origin[2] + b.z))
+        .collect()
+}
+
 /// A container goal of a blueprint, in world cells.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Container {
