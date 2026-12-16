@@ -17,9 +17,37 @@ const NOT_STARTED: i32 = i32::MIN;
 const TRIES: u32 = 3;
 /// Cells a start in the direction the bot ran last counts as farther away (it comes back along the next lane).
 const SAME_DIR: f64 = 12.0;
+/// Cells a stroke must be able to go on by behind one that nobody runs.
+const WORTH: i32 = 8;
 
 pub(crate) fn add(a: &AtomicU64, n: u64) {
     a.fetch_add(n, Relaxed);
+}
+
+/// When the crew last got a new cell right, and the longest time it did not (ms of the bots' clock).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Flow {
+    cells: u64,
+    /// the last new cell (0: none yet)
+    pub at: f64,
+    pub longest: f64,
+    /// the last stretch that ended
+    pub ended: (f64, f64),
+}
+impl Flow {
+    /// `cells` are right at `ms`.
+    fn see(&mut self, cells: u64, ms: f64) {
+        if self.at > 0.0 {
+            self.longest = self.longest.max(ms - self.at);
+        }
+        if cells > self.cells {
+            if self.at > 0.0 {
+                self.ended = (self.at, ms);
+            }
+            self.cells = cells;
+            self.at = ms;
+        }
+    }
 }
 
 /// The job's counters (cells, ticks of all bots together).
@@ -47,6 +75,9 @@ pub struct Stats {
     /// the bots' wall clock (ms) of the first and the last click
     pub first_ms: AtomicU64,
     pub last_ms: AtomicU64,
+    /// cells the ordinary builder placed meanwhile
+    pub other: AtomicU64,
+    flow: Mutex<Flow>,
 }
 
 impl Default for Stats {
@@ -65,6 +96,8 @@ impl Default for Stats {
             between_ticks: z(),
             first_ms: AtomicU64::new(u64::MAX),
             last_ms: z(),
+            other: z(),
+            flow: Mutex::default(),
         }
     }
 }
@@ -73,6 +106,18 @@ impl Stats {
     pub(crate) fn clicked(&self, ms: f64) {
         self.first_ms.fetch_min(ms as u64, Relaxed);
         self.last_ms.fetch_max(ms as u64, Relaxed);
+        self.flow(ms);
+    }
+    /// The longest time without a new cell so far (ms).
+    pub fn longest(&self) -> f64 {
+        self.flow.lock().unwrap_or_else(|e| e.into_inner()).longest
+    }
+    /// The crew's flow of new cells, as of `ms`.
+    pub fn flow(&self, ms: f64) -> Flow {
+        let cells = self.placed.load(Relaxed) + self.other.load(Relaxed);
+        let mut f = self.flow.lock().unwrap_or_else(|e| e.into_inner());
+        f.see(cells, ms);
+        *f
     }
     /// For the job's stats: (name, value).
     pub fn all(&self) -> Vec<(&'static str, u64)> {
@@ -116,6 +161,8 @@ struct Inner {
     gone: Vec<bool>,
     /// not handed out for now (no way to it was found)
     parked: Vec<bool>,
+    /// the strokes a bot's last trip was for
+    kits: HashMap<String, Vec<usize>>,
 }
 
 /// What [`Board::take`] gives.
@@ -213,6 +260,7 @@ impl Board {
                 rest: Vec::new(),
                 gone: vec![false; n],
                 parked: vec![false; n],
+                kits: HashMap::new(),
             }),
             plan,
             off,
@@ -286,7 +334,10 @@ impl Board {
             let other = &self.plan.strokes[o];
             match (gap, self.at(o)) {
                 (Some(g), Some(p)) if other.axis == s.axis => {
-                    (p - h.from[i]) * i32::from(other.dir) >= i32::from(g)
+                    // nobody runs the one in front: it does not come on, and whoever is at the gap behind it stands there until he gives up
+                    let idle = !matches!(h.hold[o], Hold::Taken(_));
+                    (p - h.from[i]) * i32::from(other.dir)
+                        >= i32::from(g) + if idle { WORTH } else { 0 }
                 }
                 _ => false,
             }
@@ -314,7 +365,7 @@ impl Board {
             return Take::Run { i, from: h.from[i] };
         }
         let last = h.last.get(name).copied();
-        type Key = (bool, bool, u16, bool, f64, u32);
+        type Key = (bool, bool, u8, u16, bool, f64, u32);
         let mut best: Option<(Key, usize)> = None;
         let waits = self.gone_below(&h);
         for (i, s) in self.plan.strokes.iter().enumerate() {
@@ -333,10 +384,15 @@ impl Board {
                 } else {
                     0.0
                 };
-            // begun ones first: others wait behind them
+            // begun ones first: others wait behind them; then what its pack is for, and last what another bot carries the items of
             let key = (
                 waits[i],
                 h.from[i] == s.from,
+                match h.kits.iter().find(|k| k.1.contains(&i)) {
+                    _ if h.kits.get(name).is_some_and(|k| k.contains(&i)) => 0,
+                    None => 1,
+                    Some(_) => 2,
+                },
                 s.level,
                 last.is_some_and(|l| l.0 != s.bundle),
                 d,
@@ -475,11 +531,42 @@ impl Board {
             }
         }
         h.last.remove(name);
+        h.kits.remove(name);
         self.count_lanes(&h);
     }
 
     // ---- for the build job (drive.rs)
 
+    /// The last trip of `name` was for these strokes (none: it has put everything away).
+    pub fn fetched(&self, name: &str, strokes: Vec<usize>) {
+        self.lock().kits.insert(name.to_string(), strokes);
+    }
+    /// The free strokes and what keeps them, for the log: ids of the strokes each waits for, `parked`, or `ready`.
+    pub fn waiting(&self) -> String {
+        let h = self.lock();
+        let id = |i: usize| self.plan.strokes[i].id;
+        let mut out: Vec<String> = Vec::new();
+        for i in (0..h.hold.len()).filter(|&i| h.hold[i] == Hold::Open) {
+            let on: Vec<String> = self.after[i]
+                .iter()
+                .filter(|r| h.hold[r.0] != Hold::Done)
+                .map(|r| id(r.0).to_string())
+                .collect();
+            let why = if h.parked[i] {
+                "parked".into()
+            } else if self.ready(&h, i) {
+                "ready".into()
+            } else if on.is_empty() {
+                "its lane is taken".into()
+            } else {
+                format!("after {}", on.join("+"))
+            };
+            out.push(format!("{}: {why}", id(i)));
+        }
+        let n = out.len();
+        out.truncate(12);
+        format!("{n} free strokes ({})", out.join(", "))
+    }
     /// Stroke `i` is not handed out (`on`), or is again.
     pub fn park(&self, i: usize, on: bool) {
         self.lock().parked[i] = on;
@@ -711,6 +798,56 @@ mod tests {
             assert_eq!(t == Take::Done, k == 2, "{t:?}");
         }
         assert_eq!(b.stats.strokes.load(Relaxed), 1);
+    }
+
+    /// The crew's standstill of 2026-12-16: stroke 10 stood 20 s behind stroke 9, which nobody could get back to, gave up and was handed out again,
+    /// for the rest of the run.
+    #[test]
+    fn nobody_waits_behind_a_stroke_that_nobody_runs() {
+        let b = board(&[
+            (9, 0, 0, 1, 0, 63, 1, &[]),
+            (10, 0, 1, 1, 0, 63, 1, &["9 6"]),
+            (11, 1, 2, 1, 0, 63, 5, &[]),
+        ]);
+        assert_eq!(got(b.take("a", AT0)), (0, 0));
+        b.moved(0, 33, 64);
+        b.ended(0, &ran(Stop::Missing("hopper".into()), 33));
+        b.leave("a");
+        b.park(0, true);
+        // 27 cells are free behind it: worth a run
+        assert_eq!(got(b.take("b", AT0)), (1, 0));
+        b.ended(1, &ran(Stop::Cancelled, 27));
+        // at the gap: something else instead
+        assert_eq!(got(b.take("b", AT0)), (2, 0));
+        b.park(0, false);
+        assert_eq!(got(b.take("a", AT0)), (0, 33));
+    }
+
+    #[test]
+    fn a_bot_goes_on_with_what_it_has_fetched() {
+        let b = board(&[
+            (1, 0, 0, 1, 0, 63, 1, &[]),
+            (2, 0, 0, 1, 0, 63, 3, &[]),
+            (3, 0, 0, 1, 0, 63, 5, &[]),
+        ]);
+        b.fetched("a", vec![1]);
+        assert_eq!(got(b.take("b", AT0)).0, 0);
+        assert_eq!(got(b.take("a", AT0)).0, 1);
+    }
+
+    #[test]
+    fn the_longest_time_without_a_new_cell() {
+        let s = Stats::default();
+        s.clicked(1000.0);
+        add(&s.placed, 5);
+        assert_eq!(s.flow(2000.0).longest, 0.0);
+        add(&s.other, 1);
+        s.clicked(50000.0);
+        // clicks that bring nothing are no progress
+        s.clicked(90000.0);
+        assert_eq!(s.flow(120000.0).longest, 70000.0);
+        add(&s.placed, 1);
+        assert_eq!(s.flow(121000.0).ended, (50000.0, 121000.0));
     }
 
     #[test]

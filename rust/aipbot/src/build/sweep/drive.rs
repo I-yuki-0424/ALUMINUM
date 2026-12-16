@@ -41,6 +41,12 @@ const WAY_TRIES: u32 = 20;
 const WAY_MS: f64 = 240000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
+/// A stroke whose items did not come is left alone this long: another one first (ms).
+const SHORT_MS: f64 = 15000.0;
+/// The crew standing without a new cell for this long is said in the log, with what everybody does (ms).
+const STALL_MS: f64 = 60000.0;
+/// Items that go in no box ([`kit::unpackable`]) a stroke may need; with more of them it could never be carried whole.
+const SINGLES: usize = 8;
 /// The temporary blocks carried to climb to a lane.
 const CLIMB: i32 = 64;
 
@@ -496,12 +502,46 @@ fn make(
     }
     p.strokes.retain(|s| !bad.contains_key(&s.id));
     for s in &mut p.strokes {
+        let (n, cells) = without_singles(s, &lanes);
+        if n > 0 {
+            log.push(format!(
+                "stroke {}: {n} cells go to the rest: one item to a pack slot ({})",
+                s.id,
+                cells.join(", ")
+            ));
+        }
+    }
+    p.strokes.retain(|s| !s.clicks.is_empty());
+    for s in &mut p.strokes {
         as_items(s);
     }
     if p.strokes.is_empty() {
         return Err("no stroke to run".into());
     }
     Ok((p, log))
+}
+
+/// A stroke's clicks with items that go in no shulker box taken out of it when it has more than [`SINGLES`] of them: such a stroke waited for 80
+/// boxes in 36 slots, and all that stands on it waited with it. Not those the lanes run on. How many cells, and the items.
+fn without_singles(s: &mut Stroke, lanes: &HashSet<(Axis, i32, i32)>) -> (usize, Vec<String>) {
+    let single = |k: &Click| {
+        s.items
+            .get(usize::from(k.item))
+            .is_some_and(|i| kit::unpackable(i))
+            && !lanes.contains(&(s.axis, k.y, k.c))
+    };
+    let (out, keep): (Vec<Click>, Vec<Click>) = s.clicks.iter().cloned().partition(single);
+    let of = Stroke {
+        clicks: out,
+        ..s.clone()
+    };
+    let n = cells_of(&of).count();
+    if n <= SINGLES {
+        return (0, Vec::new());
+    }
+    let items = exact(&of).into_iter().map(|e| e.0).collect();
+    s.clicks = keep;
+    (n, items)
 }
 
 /// A repeater's delay is set by uses of the standing block: where all the cells of a click want the same one, the stroke sets it as it passes
@@ -642,6 +682,11 @@ struct BotSt {
     waited: f64,
     /// when its last turn ended without a stroke (the time since is the rest's)
     left_at: Option<f64>,
+    /// it has been to the chests for strokes since it last put everything away
+    laden: bool,
+    /// what it does and since when, for the log
+    doing: (String, f64),
+    kit: kit::Stats,
 }
 
 type Made = Result<(Plan, Vec<String>), String>;
@@ -676,6 +721,10 @@ struct State {
     wait: f64,
     rest: f64,
     saved_at: f64,
+    /// when the job asked for its plan: the log's game seconds count from here
+    born: f64,
+    /// the stretch without a new cell already said: its beginning, and up to when
+    said: (f64, f64),
 }
 
 /// One build's sweep, shared by its crew.
@@ -713,6 +762,8 @@ impl Default for Sweep {
                 wait: 0.0,
                 rest: 0.0,
                 saved_at: 0.0,
+                born: 0.0,
+                said: (0.0, 0.0),
             }),
             rev: AtomicU64::new(0),
             saved_rev: AtomicU64::new(0),
@@ -886,6 +937,7 @@ impl Sweep {
         self.stats(dx);
         if !r && matches!(phase, Phase::Strokes | Phase::Closed) {
             let now = dx.now();
+            self.does(dx, "the rest");
             if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
                 b.left_at = Some(now);
             }
@@ -913,6 +965,7 @@ impl Sweep {
                 return;
             }
             st.phase = Phase::Planning;
+            st.born = dx.now();
             if setup.paced {
                 st.due = dx.now() + (cells as f64 * PLAN_MS).ceil();
             }
@@ -1171,10 +1224,21 @@ impl Sweep {
                 true
             }
             Take::Wait => {
-                let waited = lk(&self.st).bots.get(&dx.name).map_or(0.0, |b| b.waited);
+                let (waited, laden) = {
+                    let st = lk(&self.st);
+                    let b = st.bots.get(&dx.name);
+                    b.map_or((0.0, false), |b| (b.waited, b.laden))
+                };
                 if waited >= WAIT_MS || board.open().is_empty() {
+                    // what it carries is no use to the rest, and the others' strokes may want it
+                    if laden {
+                        board.fetched(&dx.name, Vec::new());
+                        self.stow(dx, mv, &kit::Short::new()).await;
+                        return true;
+                    }
                     return false;
                 }
+                self.does(dx, "waits for a stroke");
                 dx.sleep(250.0, "wait: a stroke").await;
                 let d = dx.now() - now;
                 let mut st = lk(&self.st);
@@ -1204,6 +1268,8 @@ impl Sweep {
                     return true;
                 }
                 let t1 = dx.now();
+                let id = board.plan.strokes[i].id;
+                self.does(dx, &format!("runs stroke {id}, or is on its way to it"));
                 let hold = lk(&self.st).hold.clone();
                 let cleared = self.clear_start(dx, mv, i, from).await;
                 if cleared > 0 {
@@ -1277,7 +1343,6 @@ impl Sweep {
                 }
                 progress_now(dx);
                 self.rev.fetch_add(1, Relaxed);
-                let id = board.plan.strokes[i].id;
                 dx.say(&format!(
                     "sweep: {} stroke {id} from {from}: {:?} at {}, {} cells left; t {:.0} s: items {:.1}, way {way:.1}, all {all:.1}{}",
                     dx.name,
@@ -1436,37 +1501,18 @@ impl Sweep {
         i: usize,
         from: i32,
     ) -> bool {
-        let src = lk(&self.st)
-            .bots
-            .get_mut(&dx.name)
-            .and_then(|b| b.src.take());
-        let mut src = src.unwrap_or_else(|| match &setup.kit {
-            Some(f) => f(),
-            None => {
-                let stock = self.stock(dx);
-                let mut b = Boxes::new(stock, &dx.name);
-                let job = dx.crew.job();
-                let t = &job.f.t;
-                b.shelf = Some(kit::Shelf {
-                    depot: dx.crew.depot.clone(),
-                    lo: t.bx,
-                    hi: [0, 1, 2].map(|k| t.bx[k] + t.size[k] - 1),
-                });
-                Box::new(b)
-            }
-        });
+        let mut src = self.source(dx, setup);
+        self.does(
+            dx,
+            &format!("gets the items of stroke {}", board.plan.strokes[i].id),
+        );
         // what is left of it
         let mut all_s = board.plan.strokes[i].clone();
         all_s.from = from;
         let temp = dx.crew.job().temp_item.clone();
         let room = {
-            let own = dx.hands.pack();
-            let own = own
-                .iter()
-                .filter(|s| kit::own(&s.name, temp.as_deref()))
-                .count();
             // a slot for the box on the ground or a rest, two for food and tools
-            33.0 - own as f64
+            33.0 - kit::own_slots(&dx.hands.pack(), temp.as_deref()) as f64
         };
         let now_s = {
             let b = dx.io.bot();
@@ -1485,8 +1531,9 @@ impl Sweep {
         let few = {
             let mut s = all_s.clone();
             let per = i32::from(s.period.max(1));
-            if (s.to - s.from).abs() >= 8 * per {
-                s.to = s.from + i32::from(s.dir.signum()) * (8 * per - 1);
+            // (the rest of a kind may be in a closed box: it is opened on the lane)
+            if (s.to - s.from).abs() >= 2 * per {
+                s.to = s.from + i32::from(s.dir.signum()) * (2 * per - 1);
             }
             s
         };
@@ -1533,6 +1580,15 @@ impl Sweep {
             let group = self.group(dx, board, if whole { &all_s } else { &now_s }, room);
             let list: Vec<&Stroke> = group.iter().collect();
             if whole {
+                let ids: HashSet<u32> = group.iter().map(|s| s.id).collect();
+                let of = |k: &usize| ids.contains(&board.plan.strokes[*k].id);
+                board.fetched(
+                    &dx.name,
+                    board.unfinished().into_iter().filter(of).collect(),
+                );
+                if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
+                    b.laden = true;
+                }
                 self.down(dx, mv).await;
             }
             let r = {
@@ -1545,6 +1601,7 @@ impl Sweep {
                 };
                 src.fetch(&mut body, &list).await
             };
+            self.share(dx);
             let t2 = dx.now();
             lk(&self.st).fetch += t2 - t1;
             progress_now(dx);
@@ -1580,8 +1637,12 @@ impl Sweep {
         ok = ok
             || (!whole || begun || tried == 0 || tried >= SHORTS)
                 && enough(&next, &dx.hands.carried());
-        // an item that is somewhere in the stock is only slow to come
+        // an item that is somewhere in the stock, or in another bot's pack, is only slow to come
+        let crew = crate::build::drive::ground::carried(dx);
         let there = |it: &str| {
+            if get(&crew, it) > 0.0 {
+                return true;
+            }
             let d = dx.crew.depot.lock().unwrap_or_else(|e| e.into_inner());
             let on = |b: &crate::build::supply::BoxRef| {
                 let b = b.lock().unwrap_or_else(|e| e.into_inner());
@@ -1611,10 +1672,13 @@ impl Sweep {
                 }
             }
             if let Some(b) = st.bots.get_mut(&dx.name) {
+                b.kit = src.stats();
                 b.src = Some(src);
-                if !ok && give.is_none() {
-                    b.away = now + AWAY_MS;
-                }
+            }
+            if !ok && give.is_none() && !dx.is(&dx.cancel) {
+                // another stroke first: this one kept the whole crew walking for it, one bot after the other
+                st.noway.entry(i).or_insert((0, now, 0.0)).2 = now + SHORT_MS;
+                board.park(i, true);
             }
         }
         if let Some(it) = give {
@@ -1626,6 +1690,90 @@ impl Sweep {
             self.rev.fetch_add(1, Relaxed);
         }
         ok
+    }
+
+    /// This bot's source of items, the one it has or a new one.
+    fn source(&self, dx: &Dx, setup: &Setup) -> Box<dyn Source> {
+        let src = lk(&self.st)
+            .bots
+            .get_mut(&dx.name)
+            .and_then(|b| b.src.take());
+        src.unwrap_or_else(|| match &setup.kit {
+            Some(f) => f(),
+            None => {
+                let stock = self.stock(dx);
+                let mut b = Boxes::new(stock, &dx.name);
+                let job = dx.crew.job();
+                let t = &job.f.t;
+                b.shelf = Some(kit::Shelf {
+                    depot: dx.crew.depot.clone(),
+                    lo: t.bx,
+                    hi: [0, 1, 2].map(|k| t.bx[k] + t.size[k] - 1),
+                });
+                Box::new(b)
+            }
+        })
+    }
+    fn does(&self, dx: &Dx, what: &str) {
+        let now = dx.now();
+        if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
+            if b.doing.0 != what {
+                b.doing = (what.to_string(), now);
+            }
+        }
+    }
+    /// What strokes left over in this bot's pack, all but `want`, back into the stock: wherever there is room.
+    pub async fn stow(&self, dx: &Dx, mv: &mut Mover<DriveHooks>, want: &kit::Short) {
+        let Some(setup) = self.setup.get() else {
+            return;
+        };
+        self.does(dx, "puts leftovers away");
+        let t0 = dx.now();
+        let mut src = self.source(dx, setup);
+        self.down(dx, mv).await;
+        {
+            let mut body = Body {
+                hands: &dx.hands,
+                mover: &mut *mv,
+                cancel: dx.cancel_fn(&dx.cancel),
+                log: &*dx.crew.log,
+                temp: dx.crew.job().temp_item.clone(),
+            };
+            src.stow(&mut body, want).await;
+        }
+        self.share(dx);
+        let t1 = dx.now();
+        let mut st = lk(&self.st);
+        st.fetch += t1 - t0;
+        if let Some(b) = st.bots.get_mut(&dx.name) {
+            b.laden = false;
+            b.kit = src.stats();
+            b.src = Some(src);
+        }
+    }
+    /// The ordinary builder has changed the chest at `c`: the strokes' index of it is old.
+    pub fn touched(&self, c: Cell) {
+        if let Some(s) = &lk(&self.st).stock {
+            let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
+            s.touched([c.0, c.1, c.2]);
+        }
+    }
+    /// What the strokes' trips saw in the chests into the ordinary builder's index: two indexes that do not know of each other each call
+    /// missing what the other has put away.
+    fn share(&self, dx: &Dx) {
+        let Some(stock) = lk(&self.st).stock.clone() else {
+            return;
+        };
+        let holds = stock.lock().unwrap_or_else(|e| e.into_inner()).holds();
+        let mut ds = dx.crew.ds();
+        for (at, h, seen) in holds {
+            if let Some(x) = ds.sites.iter_mut().find(|x| x.cell() == at) {
+                if seen > x.holds_at {
+                    x.holds_all = Some(h);
+                    x.holds_at = seen;
+                }
+            }
+        }
     }
 
     /// From a lane high up down to open ground first: the search of the whole way to the chests runs out of cells up there.
@@ -1780,6 +1928,40 @@ impl Sweep {
         job.stage = Stage::Survey;
     }
 
+    /// Says a stretch without a new cell: once a minute while it lasts, and its end.
+    fn flow(&self, dx: &Dx, st: &mut State, b: &Board) {
+        let now = dx.now();
+        let f = b.stats.flow(now);
+        if f.at <= 0.0 {
+            return;
+        }
+        let game = |t: f64| (t - st.born) / 1000.0;
+        let line = |from: f64, to: f64, what: &str| {
+            dx.say(&format!(
+                "[no new cell] {:.0} s, game {:.0} to {:.0} s: {what}",
+                (to - from) / 1000.0,
+                game(from),
+                game(to)
+            ));
+        };
+        let (from, to) = f.ended;
+        if to - from > STALL_MS && (st.said.0 < from || st.said.0 == from && st.said.1 < to) {
+            line(from, to, "over");
+            st.said = (from, to);
+        }
+        let since = if st.said.0 == f.at { st.said.1 } else { f.at };
+        if now - since > STALL_MS {
+            let mut who: Vec<(&String, &BotSt)> = st.bots.iter().collect();
+            who.sort_by_key(|e| e.0);
+            let who: Vec<String> = who
+                .iter()
+                .map(|(n, s)| format!("{n} {} ({:.0} s)", s.doing.0, (now - s.doing.1) / 1000.0))
+                .collect();
+            line(f.at, now, &format!("{}; {}", who.join(", "), b.waiting()));
+            st.said = (f.at, now);
+        }
+    }
+
     /// The job's stats and time table.
     fn stats(&self, dx: &Dx) {
         let mut st = lk(&self.st);
@@ -1788,6 +1970,18 @@ impl Sweep {
         let placed = v(&b.stats.placed);
         let new = placed - st.flushed;
         st.flushed = placed;
+        if st.phase == Phase::Strokes {
+            let other = (dx.crew.job().stat("placed") + new as f64 - placed as f64).max(0.0);
+            b.stats.other.store(other as u64, Relaxed);
+            self.flow(dx, &mut st, &b);
+        }
+        let longest = b.stats.longest();
+        let mut kits = kit::Stats::default().all();
+        for k in st.bots.values() {
+            for (sum, one) in kits.iter_mut().zip(k.kit.all()) {
+                sum.1 += one.1;
+            }
+        }
         let gaps = v(&b.stats.wait_ticks) as f64 * 50.0;
         let times = [
             ("sweepRun", v(&b.stats.run_ticks) as f64 * 50.0 - gaps),
@@ -1812,6 +2006,21 @@ impl Sweep {
             "sweepStrokes",
             Json::Str(format!("{done}/{total}")),
         );
+        stat_set(
+            &mut job,
+            "longestStallS",
+            Json::Num((longest / 1000.0).round()),
+        );
+        for (k, n) in b.stats.all() {
+            // (these two are there already, the builder's and as done/total)
+            if k != "placed" && k != "strokes" {
+                let k = format!("sweep{}{}", k[..1].to_uppercase(), &k[1..]);
+                stat_set(&mut job, &k, Json::Num(n as f64));
+            }
+        }
+        for (k, n) in kits {
+            stat_set(&mut job, k, Json::Num(f64::from(n)));
+        }
         for (k, ms) in times {
             job.time.set(k.to_string(), ms.max(0.0));
         }

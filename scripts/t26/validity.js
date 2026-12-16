@@ -107,6 +107,12 @@ function neverStocked(byWhy, stocked, wanted) {
     return [...out].map((what) => ({ kind: 'no_stock', what }));
 }
 
+/** What the stock lacks for the blueprint at the start: [[item, has, need]]. `need`, `has`: Map or object item -> count (has: over all chests, boxes' contents included). */
+function stockLacks(need, has) {
+    const of = (m, k) => (m instanceof Map ? m.get(k) : m[k]) || 0;
+    return (need instanceof Map ? [...need] : Object.entries(need)).filter(([k, n]) => of(has, k) < n).map(([k, n]) => [k, of(has, k), n]);
+}
+
 // ---- the result line ----------------------------------------------------------------------------------------------------------------
 // Three things that were mixed (TASK-20261216-101): was the measurement valid, how far did the build get, is what stands there correct. One line, and an exit code that agrees with it:
 //   RESULT validity=VALID|INVALID:<reason> progress=complete|incomplete|timeout|stalled|below|crashed correct=yes|no|unjudged wrong=<n> unbuilt=<n> misplaced=<n> extra=<n>
@@ -375,4 +381,4 @@ function benchRate({ start, end, bots, gameMs, first = null, mode = 'supply', ve
     return out;
 }
 
-module.exports = { HOSTILE, DAYTIME, OWN_CAUSES, deathCause, deathsInLog, verdict, line, fields, rateOf, neverStocked, PreconditionError, holds, countItems, chestItems, preconditions, checkStart, kitList, isEdit, Watch, benchRate, PROGRESS, reasonWord, breakdown, result };
+module.exports = { HOSTILE, DAYTIME, OWN_CAUSES, deathCause, deathsInLog, verdict, line, fields, rateOf, neverStocked, stockLacks, PreconditionError, holds, countItems, chestItems, preconditions, checkStart, kitList, isEdit, Watch, benchRate, PROGRESS, reasonWord, breakdown, result };

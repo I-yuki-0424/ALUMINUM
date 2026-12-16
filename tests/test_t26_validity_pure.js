@@ -103,6 +103,7 @@ test('other disturbances; what is no disturbance', async () => {
     for (const kind of ['wall_cap', 'out_of_memory', 'host_stall', 'no_stock', 'precondition']) assert.strictEqual(V.verdict([{ kind, at: 1 }], { test: 'build_t' }).valid, false, kind);
     assert.strictEqual(V.verdict([{ kind: 'death', at: 1, msg: 'M was slain by Zombie' }], { test: 'move_a', subject: 'survival' }).valid, true);
     assert.deepStrictEqual(V.neverStocked({ 'parked: missing_item rail': 3, 'parked: missing_item stone': 1 }, new Set(['stone']), new Set(['rail', 'stone'])), [{ kind: 'no_stock', what: 'rail' }]);
+    assert.deepStrictEqual(V.stockLacks(new Map([['stone', 5], ['rail', 2], ['lever', 1]]), new Map([['stone', 6], ['rail', 1]])), [['rail', 1, 2], ['lever', 0, 1]]);
 });
 test('preconditions are set and read back; one that did not take stops the test', async () => {
     const sleep = async () => {}, w = world({ mobs: ['skeleton'] }), got = await V.preconditions({ cmd: w.cmd }, [], { sleep });
