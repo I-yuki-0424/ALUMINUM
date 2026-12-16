@@ -21,7 +21,8 @@ failures 1,142. 2,514 of 2,530 units were dug and nothing was placed: the last u
 Blueprint `easy-ironfarm-lowcost` (private): 1,501 cells that are not air, of which about 226 are right before the first block and 1,275 are to be placed. Rust server, 4 bots, 60 game minutes, `MS_TOOL_VOL=2000`,
 every run `valid=yes`. **Each row is a single run.** Placed = the builder's own count; right = counted by the server's judge at the end, of 1,501. First block and half (638 placed) in game minutes, to the
 30 s between two samples. Before = `5d1ccdc0`; after = `6f65b5e3` (this branch with main-stage `b9d5b144` merged) plus the change of `af988c66` in
-`sweep/kit.rs`, which only the sweep builder uses; the ordinary builder's hill run was made without it.
+`sweep/kit.rs`, which only the sweep builder uses; the ordinary builder's hill run was made without it. The sweep
+rows of hill and shore were run again on the final code (`089be65c`): the same numbers.
 Before and after therefore also differ by what main-stage brought (container contents, the chests' ways).
 
 | Builder | Seed (cells to dig) | Placed | Right | First block | Half | End |
