@@ -41,6 +41,8 @@ const WAY_TRIES: u32 = 20;
 const WAY_MS: f64 = 240000.0;
 /// Fetches in a row without an item before the strokes that need it go to the rest.
 const SHORTS: u32 = 3;
+/// Cells behind the body of a run that a click still reaches.
+const BEHIND: i32 = 6;
 /// A stroke whose items did not come is left alone this long: another one first (ms).
 const SHORT_MS: f64 = 15000.0;
 /// The crew standing without a new cell for this long is said in the log, with what everybody does (ms).
@@ -711,6 +713,8 @@ struct State {
     shorts: HashMap<String, u32>,
     /// trips after which a stroke not begun still lacked an item
     short_all: HashMap<(usize, String), u32>,
+    /// strokes whose last run stopped where it began for want of an item (a cell behind the body asks for it)
+    behind: HashSet<usize>,
     /// strokes without a way: tries, when the first one was, until when it is parked
     noway: HashMap<usize, (u32, f64, f64)>,
     /// the board's placed cells already in the job's stats
@@ -755,6 +759,7 @@ impl Default for Sweep {
                 open_since: None,
                 shorts: HashMap::new(),
                 short_all: HashMap::new(),
+                behind: HashSet::new(),
                 noway: HashMap::new(),
                 flushed: 0,
                 fetch: 0.0,
@@ -1341,6 +1346,30 @@ impl Sweep {
                         job.offer_temps(now, true);
                     }
                 }
+                if let Stop::Missing(it) = &r.stop {
+                    let pack = dx.hands.pack();
+                    let (l, a) = (
+                        get(&kit::loose(&pack), it),
+                        get(&kit::carried_all(&pack), it),
+                    );
+                    let mut left = board.plan.strokes[i].clone();
+                    left.from = r.at;
+                    dx.say(&format!(
+                        "sweep: {} wants {it}: {l} loose, {a} with boxes, {} needed from {}",
+                        dx.name,
+                        get(&exact(&left), it),
+                        r.at
+                    ));
+                }
+                {
+                    // it stopped where it began for want of an item: a cell behind the body asks for it, so those count from now on
+                    let mut st = lk(&self.st);
+                    if matches!(r.stop, Stop::Missing(_)) && r.at == from {
+                        st.behind.insert(i);
+                    } else {
+                        st.behind.remove(&i);
+                    }
+                }
                 progress_now(dx);
                 self.rev.fetch_add(1, Relaxed);
                 dx.say(&format!(
@@ -1509,6 +1538,9 @@ impl Sweep {
         // what is left of it
         let mut all_s = board.plan.strokes[i].clone();
         all_s.from = from;
+        if lk(&self.st).behind.contains(&i) {
+            step_back(&mut all_s, &board.plan.strokes[i]);
+        }
         let temp = dx.crew.job().temp_item.clone();
         let room = {
             // a slot for the box on the ground or a rest, two for food and tools
@@ -1532,8 +1564,9 @@ impl Sweep {
             let mut s = all_s.clone();
             let per = i32::from(s.period.max(1));
             // (the rest of a kind may be in a closed box: it is opened on the lane)
-            if (s.to - s.from).abs() >= 2 * per {
-                s.to = s.from + i32::from(s.dir.signum()) * (2 * per - 1);
+            let n = (2 * per).max(2 * BEHIND);
+            if (s.to - s.from).abs() >= n {
+                s.to = s.from + i32::from(s.dir.signum()) * (n - 1);
             }
             s
         };
@@ -1577,7 +1610,12 @@ impl Sweep {
             if ok || round == 1 || dx.is(&dx.cancel) {
                 break;
             }
-            let group = self.group(dx, board, if whole { &all_s } else { &now_s }, room);
+            let group = if whole && lk(&self.st).short_all.keys().any(|k| k.0 == i) {
+                // it came back short once: nothing else takes its slots this time
+                vec![all_s.clone()]
+            } else {
+                self.group(dx, board, if whole { &all_s } else { &now_s }, room)
+            };
             let list: Vec<&Stroke> = group.iter().collect();
             if whole {
                 let ids: HashSet<u32> = group.iter().map(|s| s.id).collect();
@@ -1635,8 +1673,9 @@ impl Sweep {
             t
         };
         ok = ok
-            || (!whole || begun || tried == 0 || tried >= SHORTS)
+            || (!whole || begun || tried == 0 || tried >= 2 * SHORTS)
                 && enough(&next, &dx.hands.carried());
+        let begins_short = ok && tried >= SHORTS;
         // an item that is somewhere in the stock, or in another bot's pack, is only slow to come
         let crew = crate::build::drive::ground::carried(dx);
         let there = |it: &str| {
@@ -1680,6 +1719,12 @@ impl Sweep {
                 st.noway.entry(i).or_insert((0, now, 0.0)).2 = now + SHORT_MS;
                 board.park(i, true);
             }
+        }
+        if begins_short {
+            dx.say(&format!(
+                "sweep: {} stroke {} begins without all of its items",
+                dx.name, now_s.id
+            ));
         }
         if let Some(it) = give {
             dx.say(&format!(
@@ -2139,6 +2184,11 @@ fn part(s: &Stroke, slots: f64, size: &dyn Fn(&str) -> f64) -> Stroke {
     }
     o
 }
+/// What is left of `s` begins [`BEHIND`] cells earlier, but not before the stroke `all` does.
+fn step_back(s: &mut Stroke, all: &Stroke) {
+    let d = i32::from(s.dir.signum());
+    s.from -= d * ((s.from - all.from) * d).clamp(0, BEHIND);
+}
 /// Does the pack hold a stroke's items (loose)?
 fn enough(s: &Stroke, have: &kit::Short) -> bool {
     exact(s).iter().all(|(it, n)| get(have, it) >= *n)
@@ -2261,5 +2311,11 @@ state sticky_piston facing=up\nstate observer facing=south\nclick 0 1 0 0 0 0 1 
         let mut c = s.clone();
         c.from = 5;
         assert_eq!(part(&c, 20.0, &|_| 64.0).to, 0);
+        // the cells behind the body count, as far as a click reaches and the stroke goes
+        step_back(&mut c, s);
+        assert_eq!(c.from, 5 + BEHIND);
+        c.from = 397;
+        step_back(&mut c, s);
+        assert_eq!(c.from, 399);
     }
 }

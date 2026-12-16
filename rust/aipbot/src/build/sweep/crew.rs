@@ -335,7 +335,8 @@ impl Board {
             match (gap, self.at(o)) {
                 (Some(g), Some(p)) if other.axis == s.axis => {
                     // nobody runs the one in front: it does not come on, and whoever is at the gap behind it stands there until he gives up
-                    let idle = !matches!(h.hold[o], Hold::Taken(_));
+                    // (nor does it while the bot that has it is still on its way to the place where the last one stopped)
+                    let idle = !matches!(h.hold[o], Hold::Taken(_)) || p == h.from[o];
                     (p - h.from[i]) * i32::from(other.dir)
                         >= i32::from(g) + if idle { WORTH } else { 0 }
                 }
@@ -819,8 +820,13 @@ mod tests {
         b.ended(1, &ran(Stop::Cancelled, 27));
         // at the gap: something else instead
         assert_eq!(got(b.take("b", AT0)), (2, 0));
+        b.ended(2, &ran(Stop::Done, 63));
         b.park(0, false);
         assert_eq!(got(b.take("a", AT0)), (0, 33));
+        // "a" has it but is still on its way to cell 33: the one at the gap would only stand there
+        assert_eq!(b.take("b", AT0), Take::Wait);
+        b.moved(0, 34, 64);
+        assert_eq!(got(b.take("b", AT0)), (1, 27));
     }
 
     #[test]
