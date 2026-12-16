@@ -59,22 +59,29 @@ To judge the same commit again after an ERROR, do nothing. After a FAIL whose ca
 
 ## 3. The deploy (`scripts/ops/deploy.sh`)
 
-Releases are blue/green: `/mnt/data/forgeaip-play/deploy/releases/<sha>` is a detached worktree of the deploy clone (`deploy/repo`) at `origin/main`. Each release gets:
+**Which commit.** The newest commit of `main` that has the status `aip-gate` = success and descends from the current release. GitHub's status decides; when GitHub does not answer, the verdicts in the gate's `state.json` do. When there is none (a commit reached `main` without the gate), the current release stays: nothing is rolled back, the run log says `main tip <sha> has no aip-gate success`, and `status.json` has `tip_gated: false`. A release that went out before this rule stays until a newer gated commit exists, and `status.sh` marks its containers `UNGATED`.
+
+Releases are blue/green: `/mnt/data/forgeaip-play/deploy/releases/<sha>` is a detached worktree of the deploy clone (`deploy/repo`) at the commit chosen above. Each release gets:
 
 - `node_modules`: hard links of the previous release's when `package-lock.json` is unchanged, else `npm ci` in docker;
 - `rust/aipbot/bin/aipbot` from `scripts/bot/ensure.sh`;
 - a passing `tests/test_modules_load_pure.js`.
 
-Then `.ready` is written and `deploy/current` points to the release. A release that fails to build three times is marked `bad` and skipped until the next `main`.
+Then `.ready` is written and `deploy/current` points to the release. A release that fails to build three times is marked `bad` and skipped until another commit is the target.
 
-`current` means "the newest release that built"; the timers run the ops scripts from it. Which release a service runs is its containers' `/app` mount, recorded in `state.json` (`services.<w>.path`). A rollback therefore moves the service, not `current`.
+`current` means "the newest gated release that built"; the timers run the ops scripts from it. Which release a service runs is its containers' `/app` mount, recorded in `state.json` (`services.<w>.path`). A rollback therefore moves the service, not `current`.
 
 The containers mount the release's real path, never `current`. `AIP_REPO=<release> <release>/scripts/t26/<world>.sh restart-console` recreates the world's bot host and its console, and `console.sh hub` recreates the hub. All compose files take `AIP_REPO`.
 
 Per standing world (creative, survival):
 
-- **Running job**: the world's `console-data/<world>/state.json` has an entry in `.jobs` with `.state == "running"` (written by the Rust host, `rust/aipbot/src/host/service/state.rs`, and by the JS service). The hub's `/api/worlds` `running` count must also be 0. An unreadable `state.json` counts as busy.
-- **When it moves**: at once when idle. When busy, it waits until 6 h (`DEPLOY_MAX_WAIT`) after the world first fell behind, then it is deployed anyway (`deploy-forced`). Newer releases do not restart that 6 h clock.
+- **Which jobs hold a deploy**: a job is running when the world's `console-data/<world>/state.json` or the console's view (`/w/<world>/api/state` on the hub) says `running`. Each run classifies it:
+  - **offline**: none of its bots is online (also a bot that is no longer in the roster). It holds nothing.
+  - **stuck**: its progress counters (`progress`, `pit.done`, `pit.round` of `/api/jobs/<id>`) have not changed for 30 min (`DEPLOY_STUCK`). It holds nothing.
+  - **working**: anything else with a bot online. It holds the deploy.
+  - **unknown**: the console does not answer, or `state.json` is unreadable. It counts as working.
+  A job that holds nothing is not cancelled or edited. A construct job resumes after the restart (`construct_resume`).
+- **When it moves**: at once when no job holds it. Else it waits until 1 h (`DEPLOY_MAX_WAIT`) after the world first fell behind, then it is deployed anyway (`deploy-forced`). Newer releases do not restart that clock.
 - **Stopped worlds**: a world whose console is not running is left alone.
 - **The hub**: it has no jobs and moves on the first tick, after the worlds.
 
@@ -89,13 +96,23 @@ On a failed check the service is restarted on the `/app` source it had before: t
 
 Pruning keeps the newest 3 releases (`DEPLOY_KEEP`), plus every release that a container mounts or that a rollback needs.
 
+### Test worlds and the other containers
+
+- **Test worlds** (the containers of slot 1-9: `forgeaip-w*-N`, `forgeaip-w*-dev-N`, `fabric121-console-test-N`, `fabric121-aipbot-test-N`) are not updated. One that nobody uses for 2 h (`DEPLOY_TEST_IDLE`) is stopped: `docker stop` by name, the hub leaves its network and drops it from the world list. Used means: a player or bot is online (`rcon-cli list`; no answer counts as used), or another container (a harness run) is on the world's network. The world volume and the bot data are kept; `scripts/t26/up.sh N` starts the world again.
+- **`aipsim-human`** (the owner's play server, `scripts/sim/human.sh`) is never touched. Its world is not saved: the region files are mounted read-only and everything built lives in the container's memory, so `human.sh down` / `up` would lose it.
+- **Game servers** of creative and survival run a server image, not the repository.
+
+### What runs where (`scripts/ops/status.sh`)
+
+`scripts/ops/status.sh` prints one line for every running `fabric121-*`, `forgeaip-w*-*` and `aipsim-human` container: name, commit (or source), commits behind the gated main, age since start, and the reason (idle, busy since, not managed). It exits 1 when a managed service (creative, survival, hub) has been behind for over 1 h. Every deploy run writes the same as `ops/deploy/status.json` (`--write`; `--json` prints it).
+
 State and reports live in `/mnt/data/forgeaip-play/ops/deploy/`:
 
-- `state.json`: `services.<creative|survival|hub>` (sha, path, previous, deployed, how, pending_since, failed, rollback) and `releases`;
-- `last.json`;
-- `runs/<time>-<sha8>.log`. A tick with nothing to do writes nothing.
+- `state.json`: `services.<creative|survival|hub>` (sha, path, previous, deployed, how, pending_since, failed, rollback), `releases`, `gate` (tip, tip_gated, target, from), `watch.<world>` (the jobs' classification) and `test.<N>` (idle since);
+- `last.json`, `status.json`;
+- `runs/<time>-<sha8>.log`. A tick with nothing to do writes no log.
 
-The other modes: `--dry-run` prints the plan, `--prepare` makes the release and `current` but restarts nothing, and `--selftest` checks the decision logic offline (busy detection, the 6 h rule, pending clock, pruning, rollback choice, listener diff).
+The other modes: `--dry-run` prints the plan, `--prepare` makes the release and `current` but restarts nothing, and `--selftest` checks the decision logic offline (the gated commit with an ungated tip, offline, stuck and working jobs, the 1 h rule, pending clock, idle test worlds, pruning, rollback choice, listener diff).
 
 ### Rolling back by hand
 
@@ -106,7 +123,7 @@ AIP_REPO=$R $R/scripts/t26/creative.sh restart-console         # same for surviv
 systemctl --user stop aip-deploy.timer                          # else the next tick moves it forward again; start it when main is fixed
 ```
 
-A bad commit on `main` is fixed by a new commit through `main-stage` (a revert), not by resetting `main`.
+A bad commit on `main` is fixed by a new commit through `main-stage` (a revert), not by resetting `main`. The deploy takes the revert only with its `aip-gate` status: a revert merged to `main` without the gate is not deployed.
 
 **A manual `scripts/t26/console.sh deploy` (or `creative.sh restart-console`) from the developer checkout now remounts the developer checkout.** The next deploy tick moves the service back to the release. Stop `aip-deploy.timer` first when you want the checkout to stay.
 
