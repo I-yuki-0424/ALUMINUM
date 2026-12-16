@@ -1,0 +1,8 @@
+[progress 60 min] right 1395/2704 time {"walk":2282,"walk_down":1894,"walk_up":3776,"place":615,"trip":593,"idle":186} stats {"placed": 1166} temps {"placed": 6091} gameMs 3600000 projected 67.2
+[build_t] negative control: the untouched site has 1293 wrong cells
+[judge] 2704 cells checked; WRONG 126 {"minecraft:hopper":15,"minecraft:air":8,"minecraft:observer":18,"minecraft:redstone_wall_torch":10,"minecraft:chest":2,"minecraft:white_shulker_box":5,"minecraft:note_block":3,"minecraft:dropper":3,"minecraft:composter":8,"minecraft:comparator":8,"minecraft:redstone_block":4,"minecraft:powered_rail":38,"minecraft:glowstone":1,"minecraft:sticky_piston":2,"minecraft:smooth_stone_slab":1}; right in what the builder decides but not in what the world decides (power, connections, flows): 27 {"minecraft:piston_head":4,"minecraft:blackstone_wall":8,"minecraft:sticky_piston":4,"minecraft:redstone_wire":1,"minecraft:note_block":3,"minecraft:hopper":4,"minecraft:comparator":1,"minecraft:dropper":1,"minecraft:powered_rail":1}; cells in front of pistons in the other phase: 0
+[judge] wrong cells by what they hold: [["powered_rail <- air",38],["observer <- air",18],["hopper <- air",15],["redstone_wall_torch <- air",10],["air <- observer",8],["comparator <- air",8],["composter <- air",7],["white_shulker_box <- air",5],["redstone_block <- air",4],["note_block <- air",3],["dropper <- air",3],["sticky_piston <- air",2],["chest <- chest",1],["chest <- air",1],["composter <- composter",1],["glowstone <- air",1],["smooth_stone_slab <- air",1]]
+[judge] contents: 8 containers checked; WRONG 4
+  contents 39,-48,0 want 0:white_shulker_boxx1 has -
+  contents 51,-48,0 want 6:white_shulker_boxx1 has -
+[judge] stacks: right 4/8 renamed 0/0 containers 8

@@ -1,0 +1,7 @@
+{
+  "theme": "neutral",
+  "deterministicIds": true,
+  "htmlLabels": false,
+  "fontFamily": "DejaVu Sans, Verdana, Arial, sans-serif",
+  "flowchart": { "htmlLabels": false, "curve": "basis", "nodeSpacing": 30, "rankSpacing": 40, "wrappingWidth": 320 }
+}

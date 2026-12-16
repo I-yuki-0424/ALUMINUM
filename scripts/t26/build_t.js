@@ -4,6 +4,8 @@
 // (createConstruct: the same code as the Litematica page). Judged by the SERVER, cell by cell (`execute if block`): the block and the properties the builder decides must be the blueprint's
 // (power, connections, lit, extended, occupied, flowing fluid levels are the world's and are reported apart); a trial passes when the job ends by itself and no cell is wrong. The untouched site
 // must fail the same judge (the negative control). (Before 2026-11-21 20:00 a reference copy made by commands was compared: its own lava ran over the sky and made thousands of false differences.)
+// The last line of every run is validity.js result (RESULT validity= progress= correct= wrong= ...), and the exit code agrees with it: 0 = valid, complete and correct | 3 = valid, not complete or
+// not correct | 5 = invalid | 2 = the run broke or a precondition did not hold (TASK-20261216-101).
 //   scripts/t26/run.sh N build_t.js LITEMATIC=/app/tests/fixtures/iron-farm-34.litematic [DIM=nether] [BOTS=8] [LIMIT_MIN=120] [SEED_SITE=n] [CONTROL=noop] [WAIT_FOR=Seia_Y]
 //   SCAFFOLDS=n: n scaffolding more in the kit (the crew's own access columns, TASK-092); BUILD_ORDER=/out/<order.jsonl>: the builder follows a planned partial order
 //   FLAT=1 [SITE_DY=0]: a superflat world (up.sh N --new --flat): no site draws; the box starts on a chunk corner two chunks from the spawn, its lowest layer SITE_DY above the first air cell
@@ -21,7 +23,7 @@ const lit = require('../../src/work/jobs/litematic');
 const S = require('../../src/build/state');
 const { Target } = require('../../src/build/target');
 const V8 = require('./validity');
-const { judge: judge0 } = require('./judge');
+const { judge: judge0, judgeContainers, containerCells } = require('./judge');
 const PZ = require('../../src/build/pauses');
 
 const FLAT = process.env.FLAT === '1', SITE_DY = Number(process.env.SITE_DY || 0);
@@ -51,10 +53,15 @@ const dimCmd = (c) => (NETHER ? (/^execute /.test(c) ? c.replace(/^execute /, 'e
 const judge = (srv, target) => judge0(srv, target, { sky: !NETHER, sleep, strip, ...(Number(process.env.JUDGE_MAX_CELLS) > 0 ? { maxCells: Number(process.env.JUDGE_MAX_CELLS) } : {}) });
 // The throughput bench (scripts/sim/msbench.sh): MSBENCH=1; BENCH_MODE=place: materials are not what is measured (flat clear site, the host gets BUILD_KIT=given) | supply: the normal one
 const BENCH = process.env.MSBENCH === '1', MODE = process.env.BENCH_MODE === 'place' ? 'place' : 'supply';
+// the containers' judge takes at most this long (wall); above it a fixed choice of containers is judged and its share printed (RESULT containers_share=)
+const CONTENTS_JUDGE_MS = 1000 * Number(process.env.CONTENTS_JUDGE_S || 60);
+// the run's verdict once it is known (validity.js result): the last line of the output and the exit code
+let FINAL = null;
 const SK = require('../../src/work/operator/stock');          // the stock's packing, layout and commands (shared with the console's helper chests, service/helper.js)
 
 async function main() {
     const rep = T.reporter(process.env.REPORT || `${FLAT ? 'build_ci' : NETHER ? 'build_t_nether' : 'build_t'}${CREW ? `-c${CREW}` : ''}`);          // the plan line's name (history.js finds the result by it)
+    rep.onInvalid = (why) => console.log(V8.result({ valid: false, why, state: 'crashed' }).line);          // (a precondition that did not hold: lib.js ends the run, exit 2)
     const { S: S0, svc, seed, watch: V } = await T.open(names, { teleport: 'off', autoKit: false }, 'peaceful', { subject: 'work', test: 'build_t', weather: process.env.WEATHER !== '1' });
     // no weather for the build (owner's target note 2026-11-29: the test site must not collect snow while the crew works): b081af6 (1.21.1, seed -8020336877539039455) ended with
     // 2 091 snow layers in cells to stay empty and 1 840 clear tasks from them; WEATHER=1 keeps the world's weather
@@ -170,7 +177,11 @@ async function main() {
         for (const w of J.wrong) { const k = `${w.want.split('[')[0].replace('minecraft:', '')}${w.phase ? ' (phase)' : ''}`; by[k] = (by[k] || 0) + 1; }
         console.log(`[build_t] judge only: ${J.checked} cells, WRONG ${J.wrong.length} ${JSON.stringify(by)}, dynamic ${J.dynamic.length}, phase ${J.phase.length}`);
         for (const w of J.wrong.slice(0, 80)) console.log(`  wrong ${w.at.map((v, i) => v + [M.x, M.y, M.z][i]).join(' ')} want ${w.want}${w.phase ? ' (phase)' : ''}`);
-        await svc.stop(); process.exit(0);
+        // a readout of what stands, no measured run: the line says so and the exit code with it
+        const reg = J.counts.wrong ? await T.region(svc, { x0: M.x, x1: M.x + sx - 1, y0: M.y, y1: M.y + sy - 1, z0: M.z, z1: M.z + sz - 1 }, { bot: names[0] }) : null;
+        const has = (i) => { const c = target.cell(i), b = reg.at(c.x, c.y, c.z); return b ? b.name : null; };
+        FINAL = V8.result({ valid: false, why: 'judge_only', state: J.counts.wrong ? 'control' : 'finished', cells: V8.breakdown(J.bad, has), cellsShare: J.sampled, hasContainers: containerCells(placedBp).length > 0 });
+        await svc.stop(); console.log(FINAL.line); process.exit(FINAL.code);
     }
     // ---- the chest: on solid ground beside the box, its own cell and two cells over it free (a bot stands on it: a two-high gap wedged the crew's heads in the rock, live 2026-11-22 sF2 w5) ----
     let C = RES ? RES.chest : null;          // (a resumed run: its checkpoint's chest, the stock stands)
@@ -275,6 +286,9 @@ async function main() {
     const scan0 = await scanTemps(svc, names[0], target, M, [sx, sy, sz], tempNames(target, null));
     if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, names[0], { x0: M.x - 24, x1: M.x + sx + 23, y0: M.y - 16, y1: M.y + sy + 15, z0: M.z - 24, z1: M.z + sz + 23 }, 'the temp scan area before');
     console.log(`[build_t] temp scan before: ${scan0.cells.length} cells of ${[...scan0.names].join(',')} around the site (${scan0.unloaded} not loaded)`);
+    // what the box holds before the first block (RESULT: unbuilt = still that); a resumed run has its first segment's from the checkpoint
+    const before = RES && RES.beforeNames ? { names: RES.beforeNames, at: new Uint16Array(new Uint8Array(require('zlib').gunzipSync(fs.readFileSync(`${process.env.RESUME_FROM}/before.bin.gz`))).buffer) } : boxBefore(scan0.reg, target);
+    scan0.reg = null;
     // the run counts from here (validity.js): every bot online, alive, beside the chest, every chest with what was put in; a resumed run goes on as its checkpoint left it
     const perChest = (c) => { const m = {}; for (const sl of c) for (const st of sl.loose ? [sl.loose] : sl.box) m[st.it] = (m[st.it] || 0) + st.n; return m; };
     await V.start(RES ? {} : { bots: Object.fromEntries(names.map((n) => [n, { at: { x: C.x + 0.5, y: C.y + 1, z: C.z + 0.5 } }])), chests: chests.map((c, i) => ({ ...c, double: true, pre: NETHER ? 'execute in minecraft:the_nether run ' : '', items: perChest(chestSlots[i]) })) });
@@ -308,8 +322,9 @@ async function main() {
                 try {
                     const o = strip(await S0.cmd('save-all flush')); await svc.save();
                     if (fs.existsSync(`${CKPT}/data/state.json`)) fs.copyFileSync(`${CKPT}/data/state.json`, `${CKPT}/state.json`);
-                    const h = { v: 1, why, run: require('path').basename(CKPT), from: RES ? RES.run : null, job: job.id, box: M, chest: C, size: [sx, sy, sz], bots: names, region: process.env.REGION || '', seed, first, startAirWrong: control.airWrong || 0, ...smp };
+                    const h = { v: 1, why, run: require('path').basename(CKPT), from: RES ? RES.run : null, job: job.id, box: M, chest: C, size: [sx, sy, sz], bots: names, region: process.env.REGION || '', seed, first, startAirWrong: control.airWrong || 0, beforeNames: before.names, ...smp };
                     if (control.map && !fs.existsSync(`${CKPT}/start.bin.gz`)) fs.writeFileSync(`${CKPT}/start.bin.gz`, require('zlib').gzipSync(control.map));
+                    if (!fs.existsSync(`${CKPT}/before.bin.gz`)) fs.writeFileSync(`${CKPT}/before.bin.gz`, require('zlib').gzipSync(Buffer.from(before.at.buffer)));
                     fs.writeFileSync(`${CKPT}/harness.json.tmp`, JSON.stringify(h)); fs.renameSync(`${CKPT}/harness.json.tmp`, `${CKPT}/harness.json`);
                     console.log(`[ckpt] ${why}: game min ${(smp.gameMs / 60000).toFixed(1)} placed ${smp.placed} right ${smp.right}/${smp.total} -> ${CKPT} (${o.replace(/\s+/g, ' ').slice(0, 80)})`);
                 } catch (e) { console.log(`[ckpt] ${why}: failed: ${e.message}`); }
@@ -398,18 +413,28 @@ async function main() {
     }
     if (process.env.JUDGE_ALL === '1') console.log(`[judge] all: ${wrong.map((w) => `${w.at.join(',')}${/(^|:)air/.test(w.has) ? '' : '!'}`).join(' ')}`);   // every wrong cell (! = another block stands there)
     for (const w of wrong.slice(0, 40)) console.log(`  wrong ${w.at.join(',')} want ${w.want} has ${w.has}`);
-    // the containers' contents (the blueprint's block-entity Items, owner addendum 3): each goal container holds exactly its slots, read from the server
-    const CJ = NOJUDGE || process.env.JUDGE === 'cells' || !target.contents.length ? { checked: 0, wrong: [] } : await judgeContents(srv, target, plainTaggedAt(placedBp, M));
-    if (CJ.checked) { console.log(`[judge] contents: ${CJ.checked} containers checked; WRONG ${CJ.wrong.length}`); for (const w of CJ.wrong.slice(0, 20)) console.log(`  contents ${w.at} want ${w.want} has ${w.has}`); }
-    // every stack of every container the blueprint fills, renamed ones included (the goals above skip items with components): slot, item, count and custom name, per cell, from the server
-    const SJ = NOJUDGE || process.env.JUDGE === 'cells' ? null : await judgeStacks(srv, placedBp, M);
-    if (SJ && SJ.total) { console.log(`[judge] stacks: right ${SJ.right}/${SJ.total} renamed ${SJ.renamedRight}/${SJ.renamed} containers ${SJ.cells}`); for (const w of SJ.wrong.slice(0, 20)) console.log(`  stack ${w.at} slot ${w.slot} want ${w.want} has ${w.has}`); }
-    const pass = !NOJUDGE && controlFails && state === 'finished' && wrong.length === 0 && CJ.wrong.length === 0 && process.env.JUDGE !== 'cells' && J.sampled === 1 && !V.ownDeath();          // (a death by the crew's own work fails the build)
+    // the containers' contents (the blueprint's block-entity Items, owner addendum 3): every stack of every container the blueprint fills, renamed ones included, and nothing
+    // beside them: slot, item, count and custom name from the server (judge.js judgeContainers); JUDGE=cells: not asked, RESULT says judged=cells
+    const inBp = containerCells(placedBp).length, tc = T.clock.wall();
+    const CJ = NOJUDGE || process.env.JUDGE === 'cells' ? null : await judgeContainers(srv, placedBp, M, { budgetMs: CONTENTS_JUDGE_MS, wall: () => T.clock.wall(), strip });
+    if (CJ && CJ.total) {
+        console.log(`[judge] contents: ${CJ.checked} containers checked; WRONG ${CJ.wrong.length}; of ${CJ.total} in the blueprint (${(100 * CJ.checked / CJ.total).toFixed(1)} %), ${Math.round((T.clock.wall() - tc) / 1000)} s wall`);
+        for (const w of CJ.wrong.slice(0, 20)) console.log(`  contents ${w.at} want ${w.want} has ${w.has}`);
+        const SJ = CJ.stacks; console.log(`[judge] stacks: right ${SJ.right}/${SJ.total} renamed ${SJ.renamedRight}/${SJ.renamed} containers ${CJ.checked}`); for (const w of SJ.wrong.slice(0, 20)) console.log(`  stack ${w.at} slot ${w.slot} want ${w.want} has ${w.has}`);
+    }
+    // ---- the verdict: valid? how far? correct? (validity.js result; its line is the run's last, its code the exit code) ----
+    const hasNow = (i) => { const c = target.cell(i), b = wReg.at(c.x, c.y, c.z); return b ? b.name : null; };
+    const cells = NOJUDGE ? null : V8.breakdown(J.bad, hasNow, (i) => before.names[before.at[i]]);
+    // an untouched site that passes the judge measures nothing
+    const valid = verdict.valid && controlFails;
+    FINAL = V8.result({ valid, ...(verdict.valid ? { why: valid ? null : 'negative_control_passed' } : { why: verdict.why, bot: verdict.bot, at: verdict.at }), state, cells, cellsShare: NOJUDGE ? 1 : J.sampled,
+        containers: CJ ? { wrong: CJ.wrong.length, checked: CJ.checked, total: CJ.total } : null, hasContainers: inBp > 0, ownDeaths: verdict.own.length });
+    const pass = FINAL.code === 0;
     const bEnd = job ? await B({ leftover: true }) : null;
-    rep.trial(`${parsed.meta.name}${NETHER ? '@nether' : ''}`, pass, { state, err, minutes: Math.round((Date.now() - t0) / 6000) / 10, strict, wrong: wrong.length, wrongBy, wrongHas, wrongCells: wrong.slice(0, Number(process.env.WRONG_LIST || 80)), dynamic: dynamic.length, dynamicBy: dynBy, dynamicCells: dynamic.slice(0, 40), phaseCells: J.phase.length, contents: { checked: CJ.checked, wrong: CJ.wrong.length, cells: CJ.wrong.slice(0, 40) }, stacks: SJ ? { total: SJ.total, right: SJ.right, renamed: SJ.renamed, renamedRight: SJ.renamedRight, cells: SJ.cells } : null, controlFails, box: M, size: [sx, sy, sz], chest: C, boxes: boxes.length, result: res, status: st, history: bEnd ? bEnd.history : null, temps: { ...temps.summary, cells: temps.cells.slice(0, 200) }, pauses: bEnd ? bEnd.pauses : PZ.table(), leftover: bEnd ? bEnd.leftover : null, seed });
-    rep.write({ seed, file: FILE, required: '100 %' });
+    rep.trial(`${parsed.meta.name}${NETHER ? '@nether' : ''}`, pass, { state, err, minutes: Math.round((Date.now() - t0) / 6000) / 10, strict, wrong: wrong.length, wrongBy, wrongHas, wrongCells: wrong.slice(0, Number(process.env.WRONG_LIST || 80)), dynamic: dynamic.length, dynamicBy: dynBy, dynamicCells: dynamic.slice(0, 40), phaseCells: J.phase.length, contents: CJ ? { checked: CJ.checked, total: CJ.total, wrong: CJ.wrong.length, cells: CJ.wrong.slice(0, 40) } : null, stacks: CJ ? { total: CJ.stacks.total, right: CJ.stacks.right, renamed: CJ.stacks.renamed, renamedRight: CJ.stacks.renamedRight, cells: CJ.checked } : null, verdict: FINAL.line, controlFails, box: M, size: [sx, sy, sz], chest: C, boxes: boxes.length, result: res, status: st, history: bEnd ? bEnd.history : null, temps: { ...temps.summary, cells: temps.cells.slice(0, 200) }, pauses: bEnd ? bEnd.pauses : PZ.table(), leftover: bEnd ? bEnd.leftover : null, seed });
+    rep.write({ seed, file: FILE, required: '100 %', ...(verdict.valid && !valid ? { valid: false, invalid_why: 'negative_control_passed' } : {}) });
     await srv.cmd(`forceload remove ${M.x - 16} ${M.z - 16} ${M.x + sx + 16} ${M.z + sz + 16}`);
-    await svc.stop(); process.exit(pass ? 0 : 1);
+    await svc.stop(); console.log(FINAL.line); process.exit(FINAL.code);
 }
 
 /** The names a temporary block can have on this site: the crew's choices that the blueprint does not use, the operator's TEMP_BLOCK (pumpkins on the test worlds), and every item the ledger saw
@@ -434,7 +459,7 @@ async function scanTemps(svc, botName, target, M, size, names) {
         if (target.inside(x, y, z) && S.bare(target.stateOf(target.idx(x, y, z)).name) === b.name) continue;
         cells.push({ x, y, z, name: b.name });
     }
-    return { cells, unloaded, names };
+    return { cells, unloaded, names, reg };
 }
 
 /**
@@ -508,32 +533,16 @@ async function gatePair(srv, S0, scout, at, groundYAt, rd, C, M, [sx, sy, sz], c
     return { n: { x: G.x + 1, y: G.y, z: G.z }, o: { x: ox + 1, y: gy + 1, z: oz } };
 }
 
-/** The text of a custom name as a blueprint or the server stores it: a JSON text component (string, {text, extra}) or a bare string. */
-function nameText(v) {
-    if (v === undefined || v === null) return '';
-    if (typeof v === 'object') return (v.text !== undefined ? String(v.text) : '') + (Array.isArray(v.extra) ? v.extra.map(nameText).join('') : '');
-    const t = String(v); try { return nameText(JSON.parse(t)); } catch { return t; }
-}
-/** The top-level compounds of an SNBT list `[{..}, {..}]` (nested braces and quoted strings kept whole). */
-function snbtItems(o) {
-    const out = []; let depth = 0, q = null, start = -1;
-    for (let i = o.indexOf('['); i >= 0 && i < o.length; i++) {
-        const ch = o[i];
-        if (q) { if (ch === '\\') i++; else if (ch === q) q = null; continue; }
-        if (ch === '"' || ch === "'") q = ch;
-        else if (ch === '{') { if (depth++ === 0) start = i; }
-        else if (ch === '}') { if (--depth === 0) out.push(o.slice(start, i + 1)); }
-        else if (ch === ']' && depth === 0) break;
+/** What the box held before the first block, per cell of `target` (RESULT's unbuilt / misplaced): names[at[i]], 0 = air or not read. `reg`: a Region over the box. */
+function boxBefore(reg, target) {
+    const names = [null], ids = new Map(), at = new Uint16Array(target.n);
+    for (let i = 0; i < target.n; i++) {
+        const c = target.cell(i), b = reg.at(c.x, c.y, c.z);
+        if (!b || S.AIR.has(b.name)) continue;
+        let k = ids.get(b.name); if (k === undefined) { k = names.push(b.name) - 1; ids.set(b.name, k); }
+        at[i] = k;
     }
-    return out;
-}
-/** One server item compound: slot, item, count (top level, outside its components) and the custom name's text. */
-function snbtStack(c) {
-    let top = '', d = 0; for (const ch of c) { if (ch === '{') d++; if (d <= 1) top += ch; if (ch === '}') d--; }
-    const slot = /Slot: ?(-?\d+)b/.exec(top), id = /id: ?"(?:minecraft:)?([^"]+)"/.exec(top), n = /count: ?(\d+)/.exec(top);
-    const nm = /"minecraft:custom_name": ?(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(c);
-    const raw = nm ? (nm[1] !== undefined ? nm[1] : nm[2]).replace(/\\(.)/g, '$1') : null;
-    return slot && id ? { slot: Number(slot[1]), item: id[1], count: n ? Number(n[1]) : 1, name: raw === null ? '' : nameText(raw) } : null;
+    return { names, at };
 }
 /** Per world cell `x,y,z` (box corner M), the container stacks of `bp` whose components or tag hold only a zero damage or repair cost: [{ slot, item, count }]. */
 function plainTaggedAt(bp, M) {
@@ -557,41 +566,8 @@ function plainTagged(bp) {
     for (const l of plainTaggedAt(bp, { x: 0, y: 0, z: 0 }).values()) for (const c of l) out.set(c.item, (out.get(c.item) || 0) + c.count);
     return out;
 }
-/** The blueprint survey's contents verdict (TASK-20261214-098): every stack the placed blueprint's block entities hold (renamed items included), against the server's `data get block`. */
-async function judgeStacks(srv, bp, M) {
-    const r = { cells: 0, total: 0, right: 0, renamed: 0, renamedRight: 0, wrong: [] };
-    for (const b of bp.blocks || []) {
-        if (!b.nbt) continue;
-        const be = b.nbt.type ? require('prismarine-nbt').simplify(b.nbt) : b.nbt, items = Array.isArray(be.Items) ? be.Items : [];
-        if (!items.length) continue;
-        const x = M.x + b.x, y = M.y + b.y, z = M.z + b.z, at = `${x},${y},${z}`;
-        const has = new Map(); for (const c of snbtItems(strip(await srv.cmd(`data get block ${x} ${y} ${z} Items`)))) { const s = snbtStack(c); if (s) has.set(s.slot, s); }
-        r.cells++;
-        for (const it of items) {
-            if (!it || !it.id) continue;
-            const slot = Number(it.Slot), item = String(it.id).replace(/^minecraft:/, ''), count = Number(it.count ?? it.Count ?? 1);
-            const comp = it.components || {}, tag = it.tag || {};
-            const name = nameText(comp['minecraft:custom_name'] ?? (tag.display ? tag.display.Name : undefined));
-            const h = has.get(slot), ok = !!h && h.item === item && h.count === count && h.name === name;
-            r.total++; if (name) r.renamed++; if (ok) { r.right++; if (name) r.renamedRight++; }
-            else r.wrong.push({ at, slot, want: `${item}x${count}${name ? ` "${name}"` : ''}`, has: h ? `${h.item}x${h.count}${h.name ? ` "${h.name}"` : ''}` : '-' });
-        }
-    }
-    return r;
-}
-
-/** Every goal container's Items as the server reports them (`data get block`), against the blueprint's slots exactly. */
-async function judgeContents(srv, target, extra = new Map()) {
-    // (extra: per cell, the zero-damage stacks the Rust builder sets and the JS target skips, plainTaggedAt)
-    const cells = new Map(); for (const g of target.contents) cells.set(`${g.x},${g.y},${g.z}`, [...g.all, ...(extra.get(`${g.x},${g.y},${g.z}`) || [])]);
-    const fmt = (l) => l.map((c) => `${c.slot}:${c.item}x${c.count}`).join(' ') || '-', wrong = [];
-    for (const [at, all] of cells) {
-        const [x, y, z] = at.split(',').map(Number), o = strip(await srv.cmd(`data get block ${x} ${y} ${z} Items`)), has = [];
-        for (const m of o.matchAll(/\{([^{}]*)\}/g)) { const q = m[1], slot = /Slot: ?(\d+)b/.exec(q), id = /id: ?"(?:minecraft:)?([^"]+)"/.exec(q), c = /count: ?(\d+)/.exec(q); if (slot && id) has.push({ slot: Number(slot[1]), item: id[1], count: c ? Number(c[1]) : 1 }); }
-        const want = [...all].sort((a, b) => a.slot - b.slot); has.sort((a, b) => a.slot - b.slot);
-        if (fmt(want) !== fmt(has)) wrong.push({ at, want: fmt(want), has: fmt(has) });
-    }
-    return { checked: cells.size, wrong };
-}
-
-main().catch((e) => { console.error(e); process.exit(2); });
+main().catch((e) => {
+    console.error(e);
+    if (FINAL) { console.log(FINAL.line); process.exit(FINAL.code); }          // (the verdict stood before what failed)
+    console.log(V8.result({ valid: false, why: `crash ${String(e && e.message).slice(0, 60)}`, state: 'crashed' }).line); process.exit(2);
+});

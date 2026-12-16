@@ -19,7 +19,7 @@ Classes (first that holds):
   pit_left        "left by the pit": clear / fill / seal cells of the site the pit stage gave up (rust/aipbot/src/build/job/stage.rs)
   unplaceable_state  "got <other block>", "refused", "orient", "no click": the block was tried and the world holds another state
   stall           tasks never tried ("place X: ?"): the job's order waited (state stalled)
-  timeout         tasks never tried and the game time ran out (state done / below)
+  timeout         tasks never tried and the game time ran out (state time_up / below)
   and with no task left:
   circuit_fired   the job ended by itself, the wrong cells hold the wanted block in another state or a moving circuit's block (piston head, moving piston, air for a pushed block)
   wrong_cells     anything else wrong
@@ -125,7 +125,7 @@ else:
             if dom and by[dom] * 4 >= sum(by.values()):     # a real refusal of at least a quarter of what is left wins over "never tried"
                 cls = dom
             elif by.get('untried') or by.get('other'):
-                cls = 'timeout' if state in ('done', 'below', 'capped') else 'stall'
+                cls = 'timeout' if state in ('time_up', 'done', 'below', 'capped') else 'stall'
             elif state in ENDED:
                 # moved by the circuit: the wanted block in another state, a piston's moving part, or blocks shifted (a wanted block found in another wrong cell)
                 pairs = [(k.split(' <- ')[0].replace('minecraft:', ''), (k.split(' <- ') + [''])[1].replace('minecraft:', ''), n) for k, n in wh.items()]
@@ -133,7 +133,7 @@ else:
                 moved = sum(n for w, h, n in pairs if h == w or h in ('piston_head', 'moving_piston') or (h != 'air' and h in wants) or (h == 'air' and w in hass))
                 cls = 'circuit_fired' if wh and moved * 2 >= sum(wh.values()) else 'wrong_cells'
             else:
-                cls = 'timeout' if state in ('done', 'below', 'capped') else 'stall'
+                cls = 'timeout' if state in ('time_up', 'done', 'below', 'capped') else 'stall'
             topw = ', '.join(f'{k} {v}' for k, v in sorted(wh.items(), key=lambda x: -x[1])[:3]) or wby[:80]
             topl = ', '.join(f'{k} {v}' for k, v in sorted(left.items(), key=lambda x: -x[1])[:2])
             ev = f'state={state} wrong={wrong} [{topw}] left [{topl}]'

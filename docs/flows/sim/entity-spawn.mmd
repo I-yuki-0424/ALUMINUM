@@ -1,0 +1,24 @@
+%% root: tools/sim/src
+flowchart TB
+  S["level.rs next()<br/>Step::SpawnState"] --> SS["serve/mob/spawn.rs spawn_state()<br/>counts per category, chunks near<br/>players"]
+  SS --> C["serve/mob/spawn.rs<br/>spawn_for_chunk()<br/>one ticking chunk"]
+  C --> F1{"doMobSpawning, caps, friendly<br/>turn?"}
+  F1 -->|yes| CA["serve/mob/spawn.rs<br/>spawn_category_for_chunk()<br/>random column and height"]
+  W["serve/mob/spawn.rs<br/>water_allows(), water_near()<br/>SIM_FAST: skip water mobs away<br/>from water"]:::off -.-> CA
+  CA --> P["serve/mob/spawn.rs<br/>spawn_category_for_position(),<br/>pack_loop()<br/>three packs, player distance,<br/>despawn range"]
+  P --> MA["serve/mob/spawn.rs mobs_at()<br/>biome list, structure overrides"]
+  STR["serve/structs.rs mobs_at()"] --> MA
+  P --> V["serve/mob/spawn.rs<br/>valid_spawn_position(),<br/>placement_ok(), spawn_rules()"]
+  V --> D["serve/mob/spawn.rs dark_enough()<br/>light draws"]
+  V --> N["serve/mob/mod.rs new_mob()"]
+  N --> VP["serve/mob/spawn.rs<br/>valid_position_for_mob()"]
+  VP --> FS["serve/mob/mod.rs<br/>finalize_spawn()<br/>baby, equipment, jockey,<br/>difficulty"]
+  FS --> AD["serve/mob/mod.rs add_mob(),<br/>file()<br/>entity list and section"]
+  CU["serve/mob/phantom.rs<br/>phantom_spawner()<br/>serve/mob/illager/patrol.rs<br/>patrol_tick()<br/>serve/mob/trader.rs<br/>trader_spawner_tick()<br/>serve/mob/illager/raid.rs<br/>raids_tick_once()"] --> N
+  SU["serve/mob/spawn.rs summon()"] --> N
+  GE["serve/wgen.rs<br/>spawn_original_mobs(),<br/>spawn_packs()<br/>animals of a new chunk"] --> N
+  SA["serve/saved.rs load_entity(),<br/>read_entity()<br/>entities of a saved chunk"] --> N
+  BR["serve/mob/breed.rs,<br/>serve/mob/hatch.rs<br/>babies, eggs"] --> N
+  AD --> LI["serve/mob/mod.rs Ents: one list<br/>in join order"]:::data
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557

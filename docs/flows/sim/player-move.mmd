@@ -1,0 +1,23 @@
+%% root: tools/sim/src
+flowchart TB
+  M["serve/moving.rs moved()"] --> V{"finite numbers?"}
+  V -->|no| K["serve/moving.rs kick()"]
+  V -->|yes| U{"waiting for a teleport confirm?<br/>serve/moving.rs<br/>updating_teleport()"}
+  U -->|yes| IG["move ignored, position sent<br/>again"]
+  U -->|no| RL{"riding? serve/mob/ride/mod.rs<br/>ride_look()"}
+  RL -->|yes| LK["only the look changes"]
+  RL -->|no| SQ{"moved too quickly?<br/>over 100 blocks squared per<br/>packet"}
+  SQ -->|yes| TB["serve/moving.rs conn_teleport()<br/>back to the old place"]
+  SQ -->|no| JU["jump: serve/pmove.rs<br/>player_jump()<br/>serve/food.rs jump_exhaustion()"]
+  JU --> PM["serve/moving.rs player_move()"]
+  PM --> EM["serve/pmove.rs entity_move()"]
+  EM --> BO["serve/moving.rs back_off()<br/>sneaking at an edge"]
+  EM --> CO["serve/moving.rs collide(),<br/>cell_shapes()<br/>physics.rs collide_with_shapes()"]
+  CTX["serve/ctx.rs boxes_for(),<br/>player_ctx()<br/>shapes that depend on the player"] --> CO
+  EM --> SI["serve/pmove.rs player_step_on(),<br/>player_inside()<br/>plates, portals, fire, farmland"]
+  PM --> OK{"error under 0.25 blocks and<br/>nothing new hit?<br/>serve/moving.rs no_collision(),<br/>colliding_anything_new()"}
+  OK -->|no| TB
+  OK -->|yes| AC["position taken<br/>serve/moving.rs abs_rotate()"]
+  AC --> FA["serve/moving.rs check_fall()<br/>serve/players.rs land()"] --> HU["serve/mod.rs hurt()"]
+  AC --> MX["serve/food.rs move_exhaustion()"]
+  AC --> FL["floating: kick after 80 ticks in<br/>conn_tick<br/>unless SIM_ALLOW_FLIGHT is on<br/>(the default)"]

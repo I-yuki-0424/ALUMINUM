@@ -1,0 +1,21 @@
+%% root: tools/sim/src
+flowchart TB
+  B["level.rs begin()<br/>light.rs run(), game time + 1,<br/>block ticks collected"] --> P1
+  P1["BlockTicks: redstone.rs tick_scheduled()"] --> P2["FluidTicks: fluid.rs tick_scheduled()"]
+  P2 --> P3["RandomTicks: ticking.rs chunks_begin()<br/>loaded chunks shuffled with Level.random"]
+  P3 -->|Step::SpawnState| S1["serve/mob/illager/raid.rs raids_tick_once()<br/>serve/mob/spawn.rs spawn_state()"]
+  S1 --> P4["ticking.rs chunks_next()<br/>chunk by chunk"]
+  P4 -->|Step::Spawn| S2["serve/mob/spawn.rs spawn_for_chunk()"] --> P4
+  P4 -->|Step::Thunder| S3["serve/mob/lightning.rs thunder_strike()"] --> P4
+  P4 -->|ice, snow, random ticks| S4["ticking.rs tick_chunk_rest()"] --> P4
+  P4 -->|Step::Custom, after the last chunk| S5["serve/mob/phantom.rs custom_spawners()<br/>serve/mob/illager/patrol.rs patrol_tick()<br/>serve/mob/trader.rs trader_spawner_tick()"]
+  S5 --> P5["poi.rs tick()"]
+  P5 --> P6["BlockEvents: redstone.rs run_block_event()<br/>until the set is empty"]
+  P6 --> P7["Entities"]
+  P7 -->|Step::Mobs| S6["serve/mob/mod.rs tick_mobs()"]
+  S6 --> P8["gravity.rs tick_entities()<br/>falling blocks"]
+  P8 --> P9["Items: fluid.rs items_next()"]
+  P9 -->|Step::Inside: item in a hopper, plate or tripwire| S7["serve/hopper.rs hopper_entity_inside()<br/>components.rs inside_cell()"] --> P9
+  P9 --> P10["BlockEntities: redstone.rs tickers_begin(), tickers_next()"]
+  P10 -->|Step::Ticker| S8["serve/craft.rs tick_block_entity()"] --> P10
+  P10 --> P11["redstone.rs tickers_end()<br/>phase Idle"]

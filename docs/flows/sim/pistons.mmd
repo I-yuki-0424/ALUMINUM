@@ -1,0 +1,16 @@
+%% root: tools/sim/src
+flowchart TB
+  C["redstone.rs check_extend()"] --> P{"redstone.rs piston_powered()<br/>also from above: quasi-connectivity"}
+  P -->|state must change| RS["redstone.rs resolve()<br/>at most 12 blocks"]
+  RS --> LI["redstone.rs line(), branch(), pushable()<br/>slime and honey"]
+  RS -->|possible| BE["redstone.rs block_event()"]
+  BE --> RB["redstone.rs run_block_event()<br/>BlockEvents phase, same tick"]
+  RB --> TE["redstone.rs trigger_event()<br/>checks the power again"]
+  TE -->|extend| MB["redstone.rs move_blocks()"]
+  TE -->|retract, sticky| MB
+  TE -->|block still moving| FT["redstone.rs final_tick()<br/>dropped or placed at once"]
+  MB --> MS["redstone.rs moving_state(), add_mover()<br/>moving_piston cells"]
+  MB --> DR["destroyed blocks drop"]
+  MS --> MT["redstone.rs mover_tick()<br/>block-entity phase, half a block a tick"]
+  MT --> PC["push.rs move_collided(), area()<br/>items, mobs and players in the way"]
+  MT -->|after two ticks| PL["redstone.rs from_neighbour_shapes(), set_block()<br/>the block arrives"]

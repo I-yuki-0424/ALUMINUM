@@ -1,0 +1,23 @@
+%% root: tools/sim/src
+flowchart TB
+  N["redstone.rs tickers_next()<br/>insertion order"] -->|moving piston| MT["redstone.rs mover_tick()"]
+  N -->|daylight detector| DL["components.rs daylight_tick()"]
+  N -->|the rest| T["serve/craft.rs<br/>tick_block_entity()"]
+  T --> FU["serve/craft.rs tick_furnace(),<br/>smelting()"]
+  T --> HO["serve/hopper.rs hopper_tick()"]
+  T --> BR["serve/dt9.rs brew_tick(),<br/>campfire_tick(), jukebox_tick()"]
+  T --> CT["serve/crafter.rs crafter_tick()"]
+  T --> BH["serve/mob/pet/bee.rs<br/>bee_hive_tick()"]
+  T --> CA["serve/mob/sculk.rs<br/>catalyst_be_tick()"]
+  T --> GW["serve/portal.rs gateway_tick()"]
+  HO --> TM["serve/hopper.rs try_move_items()<br/>cooldown 8"]
+  HI["serve/hopper.rs<br/>hopper_entity_inside()<br/>an item falls in"] --> TM
+  TM --> EJ["serve/hopper.rs eject()"] --> AD["serve/hopper.rs add_item(),<br/>move_in()"]
+  TM --> SU["serve/hopper.rs suck_in()<br/>container above, else items"] --> AD
+  SU --> AB["serve/hopper.rs absorb()"] --> AD
+  CO["serve/hopper.rs cont_at(),<br/>items_at()<br/>block or chest cart"] --> EJ & SU
+  AD --> CH["serve/hopper.rs changed()"] --> CS["redstone.rs container_changed()<br/>comparators"]
+  RS["redstone power edge"] --> EF["serve/entities.rs effects()"]
+  EF --> DI["serve/entities.rs dispense()<br/>serve/dispense.rs<br/>dispense_more()"]
+  EF --> CD["serve/crafter.rs<br/>crafter_dispense()"]
+  DI -->|dropper| AD
