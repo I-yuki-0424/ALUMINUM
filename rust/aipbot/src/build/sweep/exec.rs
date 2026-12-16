@@ -26,7 +26,7 @@ use crate::build::drive::bot::bodies;
 use crate::build::facts::seen_of;
 use crate::build::ledger::Cell;
 use crate::build::mover::plan::PathNode;
-use crate::build::mover::{DigTool, GoalCx, GotoOpts, Mover, MoverHooks, MoverRef, PlanOpts};
+use crate::build::mover::{DigTool, GoalCx, GotoOpts, Mover, MoverHooks, MoverRef, PlanOpts, LEAN_DEPTH};
 use crate::build::state::{bare, item_of, matches, St};
 use crate::build::survey::replaceable;
 use crate::data::Registry;
@@ -1102,6 +1102,12 @@ fn feet_of(to: [i32; 3], off: [i32; 3], size: [i32; 3]) -> Vec<(Vec<[i32; 3]>, [
     sides.iter().map(way).collect()
 }
 
+/// On the way up to a lane a bot may walk away from a column of any height: the search lets it only as far as the cell beside the top of one
+/// deeper than [`LEAN_DEPTH`], and where the lanes around stand no column fits beside the start. The column is the crew's to take away.
+const ANY_DEPTH: f64 = 1000.0;
+/// Steps in front of the place a stroke stopped at that the bot may come into the lane by (as far as the floor was laid ahead).
+const AHEAD: i32 = 8;
+
 /// To one of `cells` by way of the ground beside the box: the way up is planned from there first, so no side is walked to in vain. The second
 /// value: how the search of each side ended (`no more cells` = the whole space of that side was looked through).
 async fn climb<H: MoverHooks>(
@@ -1125,6 +1131,7 @@ async fn climb<H: MoverHooks>(
                 temps: mv.temps(),
                 bx: Some(bx),
                 max_drop: drop_of(&mv.io),
+                lean_depth: ANY_DEPTH,
                 ..PlanOpts::default()
             };
             let own = cells.to_vec();
@@ -1140,9 +1147,9 @@ async fn climb<H: MoverHooks>(
                 );
                 continue;
             }
-            let below = go(mv, foot, &[foot], None, cancel).await;
+            let below = go(mv, foot, &[foot], None, LEAN_DEPTH, cancel).await;
             if below.ok && !cancel.is_set() {
-                let r = go(mv, to, cells, Some(bx), cancel).await;
+                let r = go(mv, to, cells, Some(bx), ANY_DEPTH, cancel).await;
                 if r.ok {
                     return (Some(r), sides);
                 }
@@ -1213,6 +1220,7 @@ async fn go<H: MoverHooks>(
     to: [i32; 3],
     cells: &[[i32; 3]],
     bx: Option<[f64; 6]>,
+    lean_depth: f64,
     cancel: &Cancel,
 ) -> crate::build::mover::GotoResult {
     let cells = cells.to_vec();
@@ -1227,6 +1235,7 @@ async fn go<H: MoverHooks>(
             tries: 3,
             bx,
             max_drop,
+            lean_depth,
             ..GotoOpts::default()
         },
     )
@@ -1327,10 +1336,20 @@ pub async fn run_stroke<H: MoverHooks>(
         } else {
             step
         });
-        let mut r = go(mv, to, &cells, None, cancel).await;
+        // a lane left half way is open in front only: in at the end of what stands, then back along the lane
+        let mut doors = cells.clone();
+        if step > 0 && !on.is_empty() {
+            for st in hi + 1..=(hi + AHEAD).min(len - 1) {
+                if !floor_at(mv, s, off, st) {
+                    break;
+                }
+                doors.push(at(st));
+            }
+        }
+        let mut r = go(mv, to, &doors, None, LEAN_DEPTH, cancel).await;
         // a tall climb is lost in the search of the whole site: from the ground beside the box, up in a narrow space
         if !r.ok && !cancel.is_set() && r.why.as_deref().is_some_and(|w| w.contains("no plan")) {
-            let (c, sides) = climb(mv, to, &cells, off, board.plan.size, cancel).await;
+            let (c, sides) = climb(mv, to, &doors, off, board.plan.size, cancel).await;
             if let Some(c) = c {
                 r = c;
             }
@@ -1341,14 +1360,16 @@ pub async fn run_stroke<H: MoverHooks>(
                 w.push_str(&sides);
             }
         }
+        if r.ok && step > 0 {
+            clear_own(mv, s, off, cancel).await;
+            r = go(mv, to, &cells, None, LEAN_DEPTH, cancel).await;
+            clear_own(mv, s, off, cancel).await;
+        }
         if cancel.is_set() {
             return ended(Stop::Cancelled);
         }
         if !r.ok {
             return ended(Stop::NoWay(r.why.unwrap_or_default()));
-        }
-        if step > 0 {
-            clear_own(mv, s, off, cancel).await;
         }
     }
     // 3. the hotbar, 4. the run
