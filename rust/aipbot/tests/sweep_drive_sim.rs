@@ -455,3 +455,285 @@ fn sweep_drive_cancelled_and_started_again_builds_everything() {
     assert_eq!(state, "finished");
     assert_eq!(temps, 0, "temporary blocks left in the box");
 }
+
+// ---- a lane high up, left half way (TASK-20261216-101): the way back to it, and the way out of it -----------------------------------------
+
+/// The floor of the high lane (blueprint), its length, and the step an earlier run stopped at.
+const HIGH: i32 = 20;
+const HIGH_LEN: i32 = 36;
+const STOP: i32 = 18;
+
+/// One stroke over its own floor: floor, two walls of three blocks, and the lane itself filled two cells behind the body. Who stops half way
+/// has walls on both sides, its own blocks behind it and the drop in front.
+fn high_text() -> String {
+    let end = HIGH_LEN - 1;
+    let (f, y) = (HIGH, HIGH + 1);
+    let mut o = format!(
+        "AIPSWEEP 1\nsize {HIGH_LEN} {} 3\nbots 1\ntemp dirt\n\
+stroke 1 0 0 X 1 0 {end} {y} 1 1 1 own 2 2 11 0\nitems stone bricks\nstate stone -\nstate bricks -\n",
+        HIGH + 4
+    );
+    for c in [1, 0, 2] {
+        o += &format!("click 0 4 {f} {c} 0 0 1 0.5 1 0.5 -90 40 0 -1,0,0\n");
+    }
+    for dy in 0..3 {
+        for (c, z) in [(0, 1), (2, 0)] {
+            o += &format!("click 0 2 {} {c} 1 1 1 0.5 0 {z} 0 20 0 0,-1,0\n", y + dy);
+        }
+    }
+    for dy in 0..2 {
+        o += &format!("click 0 -2 {} 1 0 0 1 0.5 0 0.5 90 40 0 0,-1,0\n", y + dy);
+    }
+    o + "end\n"
+}
+
+/// What the server has of the lane: (cells right, all cells, temporary blocks left in and around the box).
+fn high_count(ls: &mut Lockstep, off: [i32; 3], want: &Blocks) -> (usize, usize) {
+    let [x, y, z] = off;
+    let right = want
+        .iter()
+        .filter(|(c, (b, _))| {
+            let q = format!(
+                "execute if block {} {} {} minecraft:{b}",
+                x + c[0],
+                y + c[1],
+                z + c[2]
+            );
+            let a = ls.front.rcon(&q);
+            if !a.starts_with("Test passed") {
+                eprintln!("wrong: {q}: {a}");
+            }
+            a.starts_with("Test passed")
+        })
+        .count();
+    let mut temps = 0;
+    for dx in 0..HIGH_LEN {
+        for dy in HIGH..HIGH + 4 {
+            for dz in 0..3 {
+                let q = format!(
+                    "execute if block {} {} {} minecraft:dirt",
+                    x + dx,
+                    y + dy,
+                    z + dz
+                );
+                temps += usize::from(ls.front.rcon(&q).starts_with("Test passed"));
+            }
+        }
+    }
+    (right, temps)
+}
+
+/// The lane stands up to [`STOP`], the job goes on from there with one bot, `in_lane`: standing in it without an item, else at the chest.
+fn high_lane(in_lane: bool) {
+    let what = if in_lane { "out" } else { "in" };
+    let Some((region, spawn, cap)) = env() else {
+        eprintln!("SWEEP-HIGH {what} SKIPPED: no AIPBOT_SIM_WORLD / AIPBOT_SIM_CAPTURE");
+        return;
+    };
+    let name = if in_lane { "Sh1" } else { "Sh0" };
+    let spawn_s = format!("{},{},{}", spawn[0], spawn[1], spawn[2]);
+    let addr = format!("sweep-high-{what}:25565");
+    let a: Vec<String> = [
+        "--regions",
+        &region,
+        "--spawn",
+        &spawn_s,
+        "--capture",
+        &cap,
+        "--addr",
+        &addr,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let (wo, _) = WorldOpts::parse(&a).expect("world options");
+    let reg = Arc::new(Registry::try_vanilla().expect("registry"));
+    let kit = Arc::new(Kit::new(reg.clone()).expect("kit"));
+    let shared = Arc::new(Shared::with_vanilla(reg.clone()));
+    let mut ls = Lockstep::new(wo.open(reg).expect("sim world"));
+    let clocks = ls.clocks;
+    let (go, ended): (Slot<Go>, Slot<String>) = Default::default();
+    let link = Link::offline(&wo.addr, name);
+    let bot = Bot::connect(shared, kit, 1, link, Options::default(), clocks.real());
+    let b = DriveBrain {
+        name: name.to_string(),
+        go: go.clone(),
+        ended: ended.clone(),
+        task: None,
+        seen: 0,
+    };
+    ls.add(bot.expect("connect"), Box::new(b));
+    for _ in 0..400 {
+        if ls.front.players() == 1 {
+            break;
+        }
+        ls.step();
+    }
+    let (x, y, z) = (
+        spawn[0].floor() as i32 - 18,
+        spawn[1].floor() as i32 + 25,
+        spawn[2].floor() as i32 - 1,
+    );
+    let off = [x, y, z];
+    let (x0, x1, z0, z1) = (x - 8, x + HIGH_LEN + 6, z - 8, z + 14);
+    let site = [x - 5, y, z + 8];
+    let mut cmds = vec!["difficulty peaceful".to_string()];
+    for dy in (0..32).step_by(4) {
+        cmds.push(format!(
+            "fill {x0} {} {z0} {x1} {} {z1} minecraft:air",
+            y + dy,
+            y + dy + 3
+        ));
+    }
+    cmds.push(format!(
+        "fill {x0} {} {z0} {x1} {} {z1} minecraft:stone",
+        y - 1,
+        y - 1
+    ));
+    let mut want: Blocks = BTreeMap::new();
+    let plan = text::read(&high_text()).expect("plan");
+    let s = &plan.strokes[0];
+    for p in 0..HIGH_LEN {
+        for k in &s.clicks {
+            let b = s.states[usize::from(k.state)].name.clone();
+            assert!(want.insert([p, k.y, k.c], (b.clone(), vec![])).is_none());
+            // placed by the earlier run: what was due before the body stopped
+            if p - i32::from(k.lead) < STOP {
+                cmds.push(format!(
+                    "setblock {} {} {} minecraft:{b}",
+                    x + p,
+                    y + k.y,
+                    z + k.c
+                ));
+            }
+        }
+    }
+    // (the box begins on the ground)
+    want.insert([0, 0, 0], ("glass".into(), vec![]));
+    cmds.push(format!("setblock {x} {y} {z} minecraft:glass"));
+    let [sx, sy, sz] = site;
+    cmds.push(format!(
+        "setblock {sx} {sy} {sz} minecraft:chest[facing=south]"
+    ));
+    for (i, (k, n)) in [
+        ("stone", 64),
+        ("stone", 64),
+        ("stone", 64),
+        ("bricks", 64),
+        ("bricks", 64),
+        ("bricks", 64),
+        ("dirt", 64),
+        ("dirt", 64),
+        ("dirt", 64),
+        ("bread", 64),
+        ("iron_pickaxe", 1),
+        ("iron_shovel", 1),
+        ("iron_axe", 1),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cmds.push(format!(
+            "item replace block {sx} {sy} {sz} container.{i} with minecraft:{k} {n}"
+        ));
+    }
+    cmds.push(format!("gamemode survival {name}"));
+    // blocks to climb with, as a trip brings them
+    cmds.push(format!("give {name} minecraft:dirt 64"));
+    cmds.push(format!("tp {name} {}.5 {y} {}.5", x - 3, z + 10));
+    for c in cmds {
+        let a = ls.front.rcon(&c);
+        eprintln!("rcon {c}: {a}");
+    }
+    for _ in 0..80 {
+        ls.step();
+    }
+    let cells: Vec<Cell> = want
+        .iter()
+        .map(|(c, (b, p))| Cell {
+            x: c[0],
+            y: c[1],
+            z: c[2],
+            block: b.clone(),
+            props: p.clone(),
+        })
+        .collect();
+    let bp = from_cells(&cells).expect("blueprint");
+    let file = std::env::temp_dir().join(format!("sweep-high-{what}-{}.txt", std::process::id()));
+    std::fs::write(&file, high_text()).expect("plan file");
+    let crew = |tag: &'static str| {
+        crew_of(
+            Target::new(&bp, off).expect("target"),
+            Arc::new(move || clocks.wall()),
+            Arc::new(move |m: &str| {
+                eprintln!("log {tag} {:.0} {m}", clocks.wall() / 1000.0 % 100_000.0)
+            }),
+            vec!["dirt".into()],
+        )
+    };
+    let mut saved: Option<String> = None;
+    let mut state = "none".to_string();
+    let mut took = 0;
+    for part in 0..2 {
+        let c = crew(if part == 0 { "[0]" } else { "[1]" });
+        if let Some(s) = &saved {
+            sweep::restore(&c, &Json::parse(s).expect("saved"));
+        }
+        let sw = sweep::prepare(&c, 1, None, Some(file.clone()), false);
+        let cancel = Cancel::default();
+        *ended.lock().unwrap() = None;
+        *go.lock().unwrap() = Some(Go {
+            crew: c.clone(),
+            site,
+            cancel: cancel.clone(),
+        });
+        // ten game minutes: the trip, the climb and the rest of the lane take about two
+        let mut t = 0;
+        while ended.lock().unwrap().is_none() && t < 12_000 {
+            ls.step();
+            t += 1;
+            if part == 0 && !cancel.is_set() && sw.saved().is_some() {
+                // the name of the plan is known: the stroke counts as run up to STOP
+                let plan = sw
+                    .saved()
+                    .and_then(|s| s.get("plan").str().map(String::from));
+                saved =
+                    plan.map(|p| format!("{{\"plan\":\"{p}\",\"done\":[],\"at\":[[1,{STOP}]]}}"));
+                cancel.cancel();
+            }
+        }
+        state = ended.lock().unwrap().clone().unwrap_or("running".into());
+        took = t;
+        if part == 0 {
+            assert!(saved.is_some(), "a plan: {state}");
+            if in_lane {
+                ls.front.rcon(&format!("clear {name}"));
+                ls.front.rcon(&format!("give {name} minecraft:dirt 64"));
+                let at = format!("tp {name} {}.5 {} {}.5", x + STOP, y + HIGH + 1, z + 1);
+                eprintln!("{}", ls.front.rcon(&at));
+                for _ in 0..40 {
+                    ls.step();
+                }
+            }
+        }
+    }
+    std::fs::remove_file(&file).ok();
+    let (right, temps) = high_count(&mut ls, off, &want);
+    println!(
+        "SWEEP-HIGH {what} cells={} right={right} temps={temps} ticks={took} state={state}",
+        want.len()
+    );
+    assert_eq!(right, want.len(), "every cell is right");
+    assert_eq!(state, "finished");
+    assert_eq!(temps, 0, "temporary blocks left in the lane");
+}
+
+#[test]
+fn sweep_high_lane_left_half_way_is_reached_from_the_chest() {
+    high_lane(false);
+}
+
+#[test]
+fn sweep_high_lane_lets_a_bot_out_that_is_walled_in() {
+    high_lane(true);
+}
