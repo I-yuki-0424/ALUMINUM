@@ -153,3 +153,4 @@ body.kiosk .btn, body.kiosk .tab { min-height:40px; } body.kiosk input:not([type
 .upd-line.ok { border-left-color:var(--ok); } .upd-line.warn { border-left-color:var(--warn); } .upd-line.error { border-left-color:var(--bad); } .upd-line.ok, .upd-line.warn, .upd-line.error { color:var(--ink); }
 .upd-button { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .upd-button .hint { max-width:44ch; }
 .upd-changes { margin:6px 0 0; padding-left:18px; max-height:320px; overflow:auto; } .upd-changes li { overflow-wrap:anywhere; }
+.upd-state { white-space:nowrap; }

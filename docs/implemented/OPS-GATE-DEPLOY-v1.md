@@ -132,6 +132,8 @@ Per standing world (creative, survival):
 
 On a failed check the service is restarted on the `/app` source it had before: the previous release, or the developer checkout at the first cut-over. This is recorded in `state.json` (`services.<w>.rollback`: when, where to, why, and the checks after the rollback), and that sha is not tried again for that service (`services.<w>.failed`).
 
+**Smoke test.** Before anything moves to a new release, `scripts/ops/smoke.sh <release>` of that release runs, once per release (the verdict stays in `state.json`, `releases.<sha>.smoke`). Exit 0: installed. Exit 1, last line `SMOKE FAIL <step>: <why>`: the release is not installed and `current` does not move. Exit 2, a time-out or no such file: installed as `untested`, and the Update page says "not tested".
+
 Pruning keeps the newest 3 releases (`DEPLOY_KEEP`), plus every release that a container mounts or that a rollback needs.
 
 ### Test worlds and the other containers
@@ -147,10 +149,11 @@ Pruning keeps the newest 3 releases (`DEPLOY_KEEP`), plus every release that a c
 State and reports live in `/mnt/data/forgeaip-play/ops/deploy/`:
 
 - `state.json`: `services.<creative|survival|hub>` (sha, path, previous, deployed, how, pending_since, failed, rollback), `releases`, `gate` (tip, tip_gated, target, from), `watch.<world>` (the jobs' classification) and `test.<N>` (idle since);
+- `updates` in `state.json`: the last 20 updates with result, seconds and reason; `progress.json` while something moves; `answer.json`, the outcome of the last `--update`;
 - `last.json`, `status.json`;
 - `runs/<time>-<sha8>.log`. A tick with nothing to do writes no log.
 
-The other modes: `--dry-run` prints the plan, `--prepare` makes the release and `current` but restarts nothing, and `--selftest` checks the decision logic offline (the gated commit with an ungated tip, offline, stuck and working jobs, the 1 h rule, pending clock, idle test worlds, pruning, rollback choice, listener diff).
+The other modes: `--update SERVICE` is the Update page's button (section 6), `--dry-run` prints the plan, `--prepare` makes the release and `current` but restarts nothing, and `--selftest` checks the decision logic offline (the gated commit with an ungated tip, offline, stuck and working jobs, the 1 h rule, pending clock, idle test worlds, pruning, rollback choice, listener diff).
 
 ### Rolling back by hand
 
@@ -192,3 +195,33 @@ gh api -X PUT repos/I-yuki-0424/ALUMINUM/branches/main/protection --input - <<'J
  "allow_force_pushes": false, "allow_deletions": false}
 JSON
 ```
+
+## 6. The console's Update page (2026-12-16, TASK-20261216-101)
+
+The owner sees and runs updates on the console's page **Update**, without Claude and without a shell: what each world and the console run, the next checked version, the waiting changes and what the gate says about them, the last five updates. Two buttons:
+
+- **Check now** starts the gate on the newest `main-stage` commit at once, or says since when and at which of the 5 checks it already runs.
+- **Update now** (creative, survival, the console, or everything) installs the newest version that **passed the gate** at once, without the 1 h wait for working jobs. It uses the timer's lock, checks and rollback. A version that failed its checks on a service is not tried again by the timer, but the button there becomes "Try again". One that failed its smoke test cannot be installed.
+
+```
+page --POST, X-Work--> hub (src/work/hub/update.js) --check.json | update.json--> ops/requests --aip-update.path--> scripts/ops/update-request.sh --> aip-gate.service | deploy.sh --update SERVICE
+page <--GET /api/update-- hub <--summary.json (read-only mount)-- ops/public <--update-request.sh --summary-- called by deploy.sh, gate.sh and update-request.sh at every step
+```
+
+What keeps it closed (the hub can be reached through Cloudflare Access):
+
+- The hub has no docker socket, shell or git, and no new port. It writes one file of under 1 kB into `ops/requests` (mode 700, mounted for this only) and reads one file from `ops/public`.
+- The list of requests is closed: `check`, or `update` with `creative`, `survival`, `hub` or `all`. No request can name a commit. Both sides check it. A request must be a regular file of at most 1 kB with exactly the known keys, at most 10 minutes old, not seen before, at least 30 s after the last one, and the only one.
+- The host moves the file out of the hub's reach before it looks at it. `ops/update/requests.log` has time, kind and the Access user.
+- The summary has no paths, no log contents and no user names.
+- X-Work, Origin, Host and the refusal of proxy headers without a valid Access assertion apply as everywhere in the hub.
+
+| the page says | meaning |
+| --- | --- |
+| no answer from the host | the request was not picked up within 60 s: `systemctl --user status aip-update.path` |
+| the console is restarting | the hub's own update; the page goes on by itself and reloads when its files changed |
+| the host last reported at ... | no summary for 15 minutes: is `aip-deploy.timer` running? |
+
+The units `aip-update.{path,service}` come in by themselves: `update-request.sh --install` is called by `deploy.sh` once the hub runs its release (also by a run with nothing else to do, because the run that brings this page in is still the old script). Running it again changes nothing. To switch the buttons off, run `systemctl --user stop aip-update.path`; the deploy leaves a stopped but enabled unit alone.
+
+Tests: `tests/test_work_update_pure.js` (HTTP and page states), `update-request.sh --selftest`, `deploy.sh --selftest`, `gate.sh --selftest`, all offline. `scripts/ops/update-e2e.sh` runs the real hub, path unit and deploy on a stand-in with its own names, places and loopback port: an update, the hub's own restart, a check, an unchecked version that is not installed, and a version that fails its checks and goes back.

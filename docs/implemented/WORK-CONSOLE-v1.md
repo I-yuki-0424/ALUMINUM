@@ -451,6 +451,11 @@ Not verified live: the lift to a chest on the pit floor and back (pure tests and
 chunk inside a deep pit uses `travel`, whose legs are limited to 24 levels), a cobweb in a real pit. The owner's remaining "stuck near the target / at the target but not moving"
 cases are not explained by this batch.
 
+## The Update page (2026-12-16)
+
+The page **Update** (`public/work/page_update.js`, `src/work/hub/update.js`) belongs to the hub, not to a world. It shows which version each world and the console run, what waits and why, and has the buttons **Check now** and **Update now**.
+A dialog first names the bots online and the jobs running in the worlds that restart. The hub only writes a small request file; the host checks it again and does the work. Design, states and security: `OPS-GATE-DEPLOY-v1.md` section 6.
+
 ## Security basis (the console can reach RCON and control bots, so it is an administrative interface)
 
 - Not an extension of the old unauthenticated WebUI (docs/LESSONS.md L3), which stays on loopback and unchanged.
