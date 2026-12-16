@@ -616,9 +616,13 @@ struct Setup {
     bots: usize,
     kit: Option<KitFn>,
     file: Option<PathBuf>,
-    /// the server's clock is stepped by this process (the simulated server): planning holds it at real time
+    /// the server's clock is stepped by this process (the simulated server): planning costs a fixed game time ([`PLAN_MS`])
     paced: bool,
 }
+
+/// (simulated server) game ms the planning takes per cell of the blueprint: the main storage, 300,650 cells, is planned in about 100 s on 8
+/// threads. From the input alone, never from how long it took here: equal runs get the plan at the same tick on any number of cpus.
+const PLAN_MS: f64 = 100_000.0 / 300_650.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -653,8 +657,8 @@ struct State {
     stock: Option<SharedStock>,
     bots: HashMap<String, BotSt>,
     look_at: f64,
-    /// (simulated server) the game time up to which planning has been paid in wall time
-    paced: f64,
+    /// (simulated server) the game time from which the crew has the plan
+    due: f64,
     /// when the strokes began
     began: f64,
     open_since: Option<f64>,
@@ -697,7 +701,7 @@ impl Default for Sweep {
                 stock: None,
                 bots: HashMap::new(),
                 look_at: 0.0,
-                paced: 0.0,
+                due: 0.0,
                 began: 0.0,
                 open_since: None,
                 shorts: HashMap::new(),
@@ -862,10 +866,15 @@ impl Sweep {
                 true
             }
             Phase::Planning => {
-                if !self.planned(dx, mv) {
-                    if setup.paced {
-                        self.pace(dx);
+                if setup.paced {
+                    let left = lk(&self.st).due - now;
+                    if left > 0.0 {
+                        dx.sleep(left.min(250.0), "wait: the sweep's plan").await;
+                        return true;
                     }
+                    self.hold_game();
+                }
+                if !self.planned(dx, mv) {
                     dx.sleep(250.0, "wait: the sweep's plan").await;
                 }
                 true
@@ -890,6 +899,7 @@ impl Sweep {
             let job = dx.crew.job();
             (job.f.t.clone(), job.temp_item.clone())
         };
+        let cells = t.t.iter().filter(|s| **s != 0).count();
         let temp = temp
             // (not known before the chests are read: one the blueprint does not use, put right in `planned`)
             .or_else(|| {
@@ -903,6 +913,9 @@ impl Sweep {
                 return;
             }
             st.phase = Phase::Planning;
+            if setup.paced {
+                st.due = dx.now() + (cells as f64 * PLAN_MS).ceil();
+            }
             st.made.clone()
         };
         let (bots, file) = (setup.bots, setup.file.clone());
@@ -917,21 +930,16 @@ impl Sweep {
         });
     }
 
-    /// The simulated server's clock runs many times faster than the planning thread: while the plan is made a second of the game takes a second,
-    /// as on a real server. At most 250 ms in one call, so the host goes on answering.
-    fn pace(&self, dx: &Dx) {
-        const STEP: f64 = 250.0;
-        let out = {
-            let mut st = lk(&self.st);
-            let now = dx.now();
-            if now < st.paced {
-                return;
+    /// (simulated server) The plan is due: the game stands still in wall time until the planning thread is done (it always answers, a panic too).
+    fn hold_game(&self) {
+        loop {
+            {
+                let st = lk(&self.st);
+                if st.phase != Phase::Planning || lk(&st.made).is_some() {
+                    return;
+                }
             }
-            st.paced = now + STEP;
-            st.made.clone()
-        };
-        let t = std::time::Instant::now();
-        while lk(&out).is_none() && t.elapsed().as_millis() < STEP as u128 {
+            // wall: the game stands still meanwhile; what a tick does never reads it
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
@@ -1062,7 +1070,10 @@ impl Sweep {
         let bot = dx.io.bot();
         let mut job = dx.crew.job();
         let mut b = dbot(dx, &bot, &job, pn, &mv.facts, &mine);
-        for c in &hold.temps {
+        // (the ledger keeps the order they come in)
+        let mut temps: Vec<Cell> = hold.temps.iter().copied().collect();
+        temps.sort_unstable();
+        for c in &temps {
             if let Some(h) = b.seen(c.0, c.1, c.2) {
                 hold.seen_temp(&mut job.f.ledger, *c, &h.name);
             }
