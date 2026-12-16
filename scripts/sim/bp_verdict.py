@@ -12,16 +12,16 @@ Classes (first that holds):
   harness_error   no judge line (the run did not start, crashed, or the harness failed)
   timeout         the wall cap killed the run before the judge (msbench state capped, no judge line)
   built           the job finished, every cell right, every container stack right (slot, item, count, custom name)
-  contents_wrong  the job finished, every cell right, some container stacks wrong or missing
+  contents_wrong  the job ended by itself (finished or incomplete), every cell right, some container stacks wrong or missing
   then, from the dominant reason among the job's tasks left (`[left]`):
   out_of_stock    "missing_item" (the supply had none: the stock or the kit lacks it)
   unreachable     "no stance" (no place to stand within reach of the cell)
   pit_left        "left by the pit": clear / fill / seal cells of the site the pit stage gave up (rust/aipbot/src/build/job/stage.rs)
   unplaceable_state  "got <other block>", "refused", "orient", "no click": the block was tried and the world holds another state
   stall           tasks never tried ("place X: ?"): the job's order waited (state stalled)
-  timeout         tasks never tried and the game time ran out (state done / below)
+  timeout         tasks never tried and the game time ran out (state time_up / below)
   and with no task left:
-  circuit_fired   the job finished, the wrong cells hold the wanted block in another state or a moving circuit's block (piston head, moving piston, air for a pushed block)
+  circuit_fired   the job ended by itself, the wrong cells hold the wanted block in another state or a moving circuit's block (piston head, moving piston, air for a pushed block)
   wrong_cells     anything else wrong
 """
 import json
@@ -53,6 +53,9 @@ dry = str(meta.get('dry', '-'))
 def first(pat, s, g=1):
     m = re.search(pat, s, re.M)
     return m.group(g) if m else None
+
+
+ENDED = ('finished', 'incomplete')     # the job ended by itself; incomplete = with cells parked or wrong, or containers wrong (never `built`)
 
 
 def bucket(why):
@@ -105,7 +108,7 @@ else:
         c_ok = not sm or sm.group(1) == sm.group(2)
         if state == 'finished' and wrong == '0' and c_ok:
             cls, ev = 'built', f'judge: {judged} cells right, stacks {contents}'
-        elif state == 'finished' and wrong == '0':
+        elif state in ENDED and wrong == '0' and not c_ok:
             cls = 'contents_wrong'
             ev = f'stacks {contents} (renamed {sm.group(3)}/{sm.group(4)}); e.g. ' + (first(r'^  stack (.*)$', log) or '')
         else:
@@ -122,15 +125,15 @@ else:
             if dom and by[dom] * 4 >= sum(by.values()):     # a real refusal of at least a quarter of what is left wins over "never tried"
                 cls = dom
             elif by.get('untried') or by.get('other'):
-                cls = 'timeout' if state in ('done', 'below', 'capped') else 'stall'
-            elif state == 'finished':
+                cls = 'timeout' if state in ('time_up', 'done', 'below', 'capped') else 'stall'
+            elif state in ENDED:
                 # moved by the circuit: the wanted block in another state, a piston's moving part, or blocks shifted (a wanted block found in another wrong cell)
                 pairs = [(k.split(' <- ')[0].replace('minecraft:', ''), (k.split(' <- ') + [''])[1].replace('minecraft:', ''), n) for k, n in wh.items()]
                 wants, hass = {w for w, _, _ in pairs}, {h for _, h, _ in pairs}
                 moved = sum(n for w, h, n in pairs if h == w or h in ('piston_head', 'moving_piston') or (h != 'air' and h in wants) or (h == 'air' and w in hass))
                 cls = 'circuit_fired' if wh and moved * 2 >= sum(wh.values()) else 'wrong_cells'
             else:
-                cls = 'timeout' if state in ('done', 'below', 'capped') else 'stall'
+                cls = 'timeout' if state in ('time_up', 'done', 'below', 'capped') else 'stall'
             topw = ', '.join(f'{k} {v}' for k, v in sorted(wh.items(), key=lambda x: -x[1])[:3]) or wby[:80]
             topl = ', '.join(f'{k} {v}' for k, v in sorted(left.items(), key=lambda x: -x[1])[:2])
             ev = f'state={state} wrong={wrong} [{topw}] left [{topl}]'

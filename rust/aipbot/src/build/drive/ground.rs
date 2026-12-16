@@ -291,9 +291,10 @@ fn with_stock<T>(dx: &Dx, f: impl FnOnce(&StockIn<'_>) -> T) -> T {
             left_items.push(it);
         }
     }
+    let out = super::chests::out(dx);
     let ds = dx.crew.ds();
     let packs: Vec<Counts> = ds.packs.values().cloned().collect();
-    let site_holds: Vec<Option<Counts>> = ds.sites.iter().map(|s| s.holds_all.clone()).collect();
+    let site_holds: Vec<Option<Counts>> = in_use(&ds.sites, &out);
     let depot_holds: Vec<Counts> = lk(&dx.crew.depot)
         .iter()
         .filter_map(|b| lk(b).holds.clone())
@@ -322,16 +323,21 @@ fn with_stock<T>(dx: &Dx, f: impl FnOnce(&StockIn<'_>) -> T) -> T {
     f(&i)
 }
 
+/// What the chests hold without those left out ([`super::chests`]): nobody gets at their stock, and one never read must not keep the index
+/// from saying what is out.
+fn in_use(
+    sites: &[crate::build::supply::Site],
+    out: &[crate::build::ledger::Cell],
+) -> Vec<Option<Counts>> {
+    let l = sites.iter().filter(|s| !out.contains(&(s.x, s.y, s.z)));
+    l.map(|s| s.holds_all.clone()).collect()
+}
+
 /// What the stock index holds now: every item in some chest or depot box (None: no chest, or one not read yet). An item of the build
 /// that is not in it is out of stock ([`pure::stocked`]); the claim, the trips and the quarry ask this, never a timer.
 pub fn stocked(dx: &Dx) -> Option<std::collections::HashSet<String>> {
-    let sites: Vec<Option<Counts>> = dx
-        .crew
-        .ds()
-        .sites
-        .iter()
-        .map(|s| s.holds_all.clone())
-        .collect();
+    let out = super::chests::out(dx);
+    let sites = in_use(&dx.crew.ds().sites, &out);
     let depot: Vec<Counts> = lk(&dx.crew.depot)
         .iter()
         .filter_map(|b| lk(b).holds.clone())

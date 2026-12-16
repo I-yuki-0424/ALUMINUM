@@ -1,0 +1,20 @@
+%% root: tools/sim/src
+flowchart TB
+  G["serve/wgen.rs gen_join()<br/>generate around the spawn first"] --> J["serve/mod.rs join()"]
+  J --> EL["serve/mob/deaths.rs player_to_entity_list()"]
+  EL --> LP{"save directory set?"}
+  LP -->|yes| SP["serve/save.rs load_player()"]
+  LP -->|no| AS
+  SP -->|saved position| TP["serve/mod.rs teleport()<br/>serve/moving.rs conn_teleport()"]
+  SP -->|none| AS["serve/join_spawn.rs adjusted_spawn()<br/>scatter around the world spawn"]
+  WS["serve/mod.rs world_spawn()"] --> AS
+  AS --> OR["serve/join_spawn.rs overworld_respawn_pos()"] --> TP
+  IN["serve/world_spawn.rs vanilla_spawn(), initial_spawn()<br/>spawn of a new world from its seed"] --> WS
+  TP --> ST["position packet, wait for confirm:<br/>serve/moving.rs accept_teleport()"]
+  J --> PK["serve/tracking.rs info_join()<br/>serve/containers.rs full_state()<br/>serve/entities.rs pair_items()<br/>serve/mob/lightning.rs weather_join()"]
+  D["dead player: op respawn"] --> R["serve/players.rs respawn_player()"]
+  R --> RP["serve/players.rs respawn_point()<br/>bed, anchor or forced point"]
+  RP -->|found| TP
+  RP -->|none| AS
+  R --> DR["serve/dims.rs dims_respawn()<br/>death in another level"]
+  R --> RK["serve/dims.rs respawn_packet(), level_info()"]

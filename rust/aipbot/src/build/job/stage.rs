@@ -11,6 +11,13 @@ impl BuildJob {
     /// second bot await the running survey, which is what the lock's caller sees too: it surveys only when the stage is still exhausted.)
     pub fn resurvey<B: JobBot>(&mut self, bot: &mut B, why: &str) {
         let mut sv = bot.survey(&self.t);
+        // (only a survey of the settle stage can end the build) the cells it still has work for, whatever becomes of their tasks below
+        let wrong: Vec<String> = if self.stage == Stage::Settle {
+            let cells = sv.tasks.iter().filter(|tk| tk.i >= 0);
+            cells.map(|tk| tk.k.clone()).collect()
+        } else {
+            Vec::new()
+        };
         self.inc("surveys");
         self.survey_at = self.ms();
         if sv.unknown > 0 {
@@ -155,11 +162,11 @@ impl BuildJob {
                 let it = self.item_of(&tk).unwrap_or_else(|| "undefined".into());
                 if self.out_of_stock.as_ref().is_some_and(|o| o.has(&it)) {
                     let tr = TaskRef::new(tk);
-                    self.park(&tr, &format!("out of stock: {it}"));
+                    self.park(&tr, &self.no_item_why(&it, "out of stock: "));
                 } else {
                     // (TASK-099) kept with its task, so that stock coming back brings it back (`stock`), not only the next survey
                     let tr = TaskRef::new(tk);
-                    self.park(&tr, &format!("missing_item {it}"));
+                    self.park(&tr, &self.no_item_why(&it, "missing_item "));
                 }
                 continue;
             }
@@ -351,7 +358,7 @@ impl BuildJob {
         }
         if stage == Stage::Settle {
             if self.stage == Stage::Settle && sv.unknown == 0 {
-                self.finish(&sv);
+                self.finish(&sv, &wrong);
             }
             // (JS: whatever _finish set, the stage is 'settle' again here and the next survey comes after settleAt)
             self.stage = Stage::Settle;
@@ -369,8 +376,51 @@ impl BuildJob {
         self.frontier_now();
     }
 
-    /// `_finish(sv)`.
-    pub fn finish(&mut self, sv: &SurveyOut) {
+    /// What is not as the blueprint has it when the build ends: containers with wrong contents, and the reasons by count. `wrong`: the
+    /// cells the last survey had work for.
+    pub fn end_reasons(&self, wrong: &[String]) -> (usize, Vec<(String, usize)>) {
+        let mut by = Counts::new();
+        for (_, why) in self.parked.iter() {
+            let mut w = hash_digits(why);
+            if let Some(p) = w.find(" (has ") {
+                w.truncate(p);
+            }
+            bump(&mut by, &head(&w, 70), 1.0);
+        }
+        let no_task = if self.wrapping {
+            "wrapped up before it was right"
+        } else {
+            "wrong at the last survey, not parked"
+        };
+        for _ in wrong.iter().filter(|k| !self.parked.has(k)) {
+            bump(&mut by, no_task, 1.0);
+        }
+        let mut cells: HashSet<Cell> = self.t.contents_unset.iter().copied().collect();
+        if !cells.is_empty() {
+            bump(
+                &mut by,
+                "container with renamed or filled stacks: the builder has no such item",
+                cells.len() as f64,
+            );
+        }
+        for g in &self.t.contents {
+            if self.contents_done.contains(&g.k) {
+                continue;
+            }
+            cells.insert((g.x, g.y, g.z));
+            if !self.parked.has(&g.k) {
+                bump(&mut by, "container contents not set", 1.0);
+            }
+        }
+        let mut reasons: Vec<(String, usize)> =
+            by.iter().map(|(k, n)| (k.clone(), *n as usize)).collect();
+        reasons.sort_by_key(|r| std::cmp::Reverse(r.1));
+        reasons.truncate(REASONS);
+        (cells.len(), reasons)
+    }
+
+    /// `_finish(sv)`. `wrong`: the cells the survey had work for.
+    pub fn finish(&mut self, sv: &SurveyOut, wrong: &[String]) {
         if self.wrapping && !self.f.ledger.list(|e| e.keep.is_none()).is_empty() {
             self.parked.clear();
             self.fails.clear();
@@ -449,8 +499,13 @@ impl BuildJob {
             .collect();
         let minutes = js_round((self.ms() - self.started) / 6000.0) / 10.0;
         let stats = self.stats.clone();
+        let (contents_wrong, reasons) = self.end_reasons(wrong);
+        let ok = parked.is_empty() && wrong.is_empty() && contents_wrong == 0;
         self.result = Some(BuildResult {
-            ok: parked.is_empty(),
+            ok,
+            wrong: wrong.len(),
+            contents_wrong,
+            reasons,
             right: sv.right,
             dynamic: sv.dynamic,
             parked: parked.clone(),
@@ -459,10 +514,14 @@ impl BuildJob {
         });
         self.say(&format!(
             "build finished: {} after {} min",
-            if parked.is_empty() {
+            if ok {
                 "every cell right".to_string()
             } else {
-                format!("{} cells parked", parked.len())
+                format!(
+                    "{} cells parked, {} wrong, {contents_wrong} containers wrong",
+                    parked.len(),
+                    wrong.len()
+                )
             },
             js::num_str(minutes)
         ));
@@ -1163,7 +1222,7 @@ impl BuildJob {
             if !self.out_of_stock.as_ref().is_some_and(|o| o.has(&it)) {
                 continue;
             }
-            self.park(&tr, &format!("out of stock: {it}"));
+            self.park(&tr, &self.no_item_why(&it, "out of stock: "));
             self.del_task(&k);
             parked += 1;
         }
@@ -1699,7 +1758,9 @@ pub fn repair_wanted(old: &str, new: &str, want: &str) -> bool {
 /// (TASK-099) A cell parked for want of its item (none in any chest, or never in the supply): it comes back when the stock does
 /// (`stock`), never by the revive timer or a quiet round, which would only park it again.
 pub(crate) fn stock_park(why: &str) -> bool {
-    why.starts_with("out of stock: ") || why.starts_with("missing_item ")
+    why.starts_with("out of stock: ")
+        || why.starts_with("missing_item ")
+        || why.starts_with("unreachable stock: ")
 }
 
 /// (TASK-099) How long a failed water refill (no infinite source within reach) keeps the water cells to the chest's filled buckets:
@@ -1707,6 +1768,15 @@ pub(crate) fn stock_park(why: &str) -> bool {
 pub const REFILL_RETRY_MS: f64 = 120_000.0;
 
 impl BuildJob {
+    /// Why a cell is parked for want of `it`: `unreachable stock` when a chest the crew cannot get at holds it, or was never read and may
+    /// hold it, else `word` and the item.
+    pub(crate) fn no_item_why(&self, it: &str, word: &str) -> String {
+        match &self.behind {
+            Some(b) if b.items.contains(it) => format!("unreachable stock: {it}"),
+            Some(b) if b.unread => format!("unreachable stock: {it} (or none: a chest is unread)"),
+            _ => format!("{word}{it}"),
+        }
+    }
     /// (TASK-099) Whether water may be poured from a bucket filled at a water source: no refill failed in the last [`REFILL_RETRY_MS`].
     pub fn refill_ok(&self) -> bool {
         let t = self.stat("refillFailAt");

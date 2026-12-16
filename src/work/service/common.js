@@ -9,6 +9,9 @@ const COORD = 29_999_000;
 const MIN_Y = -64, MAX_Y = 319;
 const MAX_CHUNKS = 100, MAX_SIDE = MAX_CHUNKS * 16, MAX_DEPTH = 256;          // a pit is at most 100 x 100 chunks (owner 2026-11-10; it was 256 blocks = 16 chunks); the job's unit budget (jobs/pit.js MAX_UNITS) limits the depth of a very wide one
 const ACTIVE = new Set(['running', 'paused', 'ready']);
+/** The states in which a job has ended: `incomplete` = it ended by itself with cells or containers wrong (its `result` says what). Whoever waits for a job asks `isTerminal`, never for one state. */
+const TERMINAL = new Set(['finished', 'incomplete', 'cancelled']);
+const isTerminal = (state) => TERMINAL.has(state);
 
 // Pits: more attempts per unit than the default (a unit is retried by other bots after waits), and lanes stay within one layer of each other
 // so that the floors of neighbouring lanes never differ by more than a step (the bots walk between them).
@@ -37,4 +40,4 @@ function normalizeBox(b, dim = 'overworld', limits = null) {
 const overlap = (a, b) => a.x0 <= b.x1 && b.x0 <= a.x1 && a.z0 <= b.z1 && b.z0 <= a.z1 && a.y0 <= b.y1 && b.y0 <= a.y1;
 const notPorted = (what, doc = 'docs/proposed/bot-rust/service.md section 6') => new Problem(`${what} is not ported to BOT_RUNTIME=rust yet (${doc})`, 501);
 
-module.exports = { notPorted, Problem, need, int, normalizeBox, overlap, BOT_NAME, STRUCT_NAME, ITEM_ID, PLAYER_NAME, COORD, MIN_Y, MAX_Y, MAX_SIDE, MAX_CHUNKS, MAX_DEPTH, ACTIVE, PIT_LEDGER, DEFAULT_KIT };
+module.exports = { notPorted, Problem, need, int, normalizeBox, overlap, BOT_NAME, STRUCT_NAME, ITEM_ID, PLAYER_NAME, COORD, MIN_Y, MAX_Y, MAX_SIDE, MAX_CHUNKS, MAX_DEPTH, ACTIVE, isTerminal, PIT_LEDGER, DEFAULT_KIT };

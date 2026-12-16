@@ -1,0 +1,20 @@
+%% root: tools/sim/src
+flowchart TB
+  F["fast.rs on()<br/>SIM_FAST=1, off by default"]:::off --> FE["fast.rs feature()<br/>one switch per feature wins over<br/>SIM_FAST"]
+  FE -->|SIM_ACT| A["serve/mob/fastact.rs from_env()"]
+  A --> A1["serve/mob/fastact.rs<br/>act_inactive()<br/>over 48 blocks from every player<br/>and idle"]
+  A1 --> A2["serve/mob/fastact.rs act_tick()<br/>idle clock and sun draw only"]
+  A2 --> X1["not vanilla: such mobs do not<br/>move"]
+  FE -->|SIM_SPAWNCACHE| S["fast.rs SpawnIdx fast()"]
+  S --> S1["serve/mob/spawn.rs<br/>water_allows(), water_near()<br/>skip water categories without<br/>water in reach"]
+  S1 --> X2["not vanilla: fewer random draws"]
+  E["always on, same results:<br/>fast.rs SpawnIdx set(),<br/>chunk_changed()<br/>edited sections, height columns"] --> S2["serve/mob/spawn.rs surface(),<br/>forget_cols()"]
+  subgraph cache["generation cache, same results"]
+    C["wg/gcache.rs open()<br/>SIM_GEN_CACHE=folder"] --> K["key: hash of the sources and<br/>data (tools/sim/build.rs),<br/>seed, dimension, settings,<br/>chunk, structure input"]
+    K --> G["wg/gcache.rs get()"]
+    G -->|hit| H["chunk at CARVERS rebuilt<br/>wg/gcache.rs decode()"]
+    G -->|miss| M["wg/mod.rs generate_carved_post()<br/>wg/gcache.rs put(), encode()"]
+    H --> CK["SIM_GEN_CACHE_CHECK=1: also<br/>generated,<br/>the process stops on a<br/>difference"]
+  end
+  P["serve/wgen_pool.rs threads(),<br/>take()<br/>SIM_GEN_THREADS workers, same<br/>results"] --> M
+classDef off stroke-dasharray:5 4,fill:#fff

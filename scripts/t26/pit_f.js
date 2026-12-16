@@ -76,7 +76,7 @@ const SOFT = /^(short_grass|tall_grass|grass|fern|large_fern|dead_bush|.*_flower
     const pit = await svc.createPit({ box, bots: names, start: true, plants: true, ...(process.env.METHOD ? { method: process.env.METHOD } : {}) });
     let state = 'timeout', lastM = 0, m = null;
     for (const limit = T.budget(() => (svc.bots.get(names[0]) || {}).bot, LIMIT_MIN); !limit.over();) {
-        const j = svc.jobs.get(pit.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; }
+        const j = svc.jobs.get(pit.id); if (!j || T.isTerminal(j.state)) { state = j ? j.state : 'gone'; break; }
         if (T.clock.now() - lastM >= 120000) {
             lastM = T.clock.now();
             try { m = await measure(); } catch (e) { console.log(`[pit_f] measure: ${e.message}`); }

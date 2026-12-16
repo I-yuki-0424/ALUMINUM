@@ -85,7 +85,7 @@ def main():
     for b in ('DemoA', 'DemoB', 'DemoC'): rcon('tp', b, f'{BX + 20}.5', str(TOP + 10), f'{BZ + 20}.5')      # out of the old pit before the arena is rebuilt
     try:
         for j in con.call('GET', '/api/state')['jobs']:
-            if j['state'] in ('finished', 'cancelled', 'paused'): con.call('DELETE', f'/api/jobs/{j["id"]}')
+            if j['state'] in ('finished', 'incomplete', 'cancelled', 'paused'): con.call('DELETE', f'/api/jobs/{j["id"]}')
     except Exception as e: print('old jobs', e)
     time.sleep(2)
     rcon('forceload', 'add', str(BX - 32), str(BZ - 32), str(BX + 64), str(BZ + 64))

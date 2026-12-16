@@ -848,6 +848,7 @@ impl Service {
     fn status(&self) -> Json {
         let cjobs: Vec<Json> = self.construct_views();
         let bjobs: Vec<Json> = self.build_views();
+        let problems = self.problems_view().get("recent").items().len();
         let g = lock(&self.inner);
         let pjobs = self.pit_views(&g);
         let counts = read(&self.ws.temps).counts();
@@ -882,7 +883,7 @@ impl Service {
             ),
             ("maxBots", j::i(self.cfg.max_bots as i64)),
             ("map", j::b(false)),
-            ("problems", j::i(0)),
+            ("problems", j::i(problems as i64)),
             (
                 "bots",
                 j::a(g.bots.values().map(|r| self.view(&g, r)).collect()),
@@ -1791,7 +1792,7 @@ impl Service {
                 let k = g.log.len().saturating_sub(n);
                 Ok(j::a(g.log.iter().skip(k).cloned().collect()))
             }
-            Method::Problems => Ok(j::o(vec![("list", j::a(vec![]))])),
+            Method::Problems => Ok(self.problems_view()),
             Method::BlockAt { x, y, z, scope } => Ok(self
                 .block_name_in(x, y, z, &scope)
                 .map_or(Json::Null, |b| j::s(&b))),
@@ -1851,10 +1852,13 @@ impl Service {
             Method::StartJob { id } => self.start_job(&id),
             Method::DeleteJob { id } if self.is_build(&id) => self.build_delete(&id),
             Method::RepairJob { id } if self.is_build(&id) => self.build_repair(&id),
+            Method::RepairJob { id } if lock(&self.constructs).get(&id).is_some() => {
+                self.construct_repair(&id)
+            }
             Method::DeleteJob { id } => self.other_delete(&id),
             Method::RepairJob { .. } => Err(Error::new(
                 "not_ported",
-                "repair_job: only build jobs are ported (docs/proposed/bot-rust/unit-a3b.md)",
+                "repair_job: only build and construct jobs are ported (docs/proposed/bot-rust/unit-a3b.md)",
             )),
             Method::Assign { id, bots } => self.assign(&id, &bots),
             Method::Unassign { id, bots } => self.unassign(&id, &bots),
@@ -1907,6 +1911,7 @@ impl Service {
                         continue;
                     }
                     if let Some(line) = lock(&self.constructs).ended(n, id, &o) {
+                        Self::dirty(&mut g);
                         notes.push(("info", line));
                         continue;
                     }

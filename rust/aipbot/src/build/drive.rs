@@ -30,6 +30,7 @@
 )]
 
 pub mod bot;
+pub mod chests;
 pub mod column;
 pub mod feed;
 pub mod ground;
@@ -208,6 +209,8 @@ pub struct PitWatch {
 pub struct DriveShared {
     /// `job.sites` with their last read (`holdsAll`)
     pub sites: Vec<Site>,
+    /// what became of each of them ([`chests`]), in the same order; empty until the first read
+    pub chests: Vec<chests::Chest>,
     pub gate: Gate,
     pub pocket_back: OrdMap<String, f64>,
     pub progress_at: OrdMap<String, f64>,

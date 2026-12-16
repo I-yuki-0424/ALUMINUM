@@ -15,7 +15,7 @@ const { Problems } = require('../bot/problems');
 const { Health } = require('./health');
 const { Force } = require('../bot/force');
 const watchdog = require('./watchdog');
-const { need, BOT_NAME, STRUCT_NAME, DEFAULT_KIT, Problem, normalizeBox } = require('./common');
+const { need, BOT_NAME, STRUCT_NAME, DEFAULT_KIT, Problem, normalizeBox, isTerminal } = require('./common');
 
 /** Default bot factory: a Mineflayer bot with the FML3 handshake and the mod table (BOT_MOD_TABLE). */
 function defaultFactory({ host, port }) {
@@ -151,7 +151,7 @@ class WorkService extends EventEmitter {
         const data = {
             settings: this.settings, seq: this.seq, sites: this.sites.list(), placed: [...this.placed].slice(-300), temps: this.temps.toJSON(),
             bots: [...this.bots.values()].filter((b) => !b.removed).map((b) => ({ name: b.name, job: b.job })),
-            jobs: [...this.jobs.values()].map((j) => ({ id: j.id, kind: j.kind, name: j.name, spec: j.spec, state: j.state, created: j.created, bots: [...j.bots], homes: j.impl && j.impl.ledger && j.impl.ledger.homes ? j.impl.ledger.homes() : undefined })),
+            jobs: [...this.jobs.values()].map((j) => ({ id: j.id, kind: j.kind, name: j.name, spec: j.spec, state: j.state, result: j.result || undefined, created: j.created, bots: [...j.bots], homes: j.impl && j.impl.ledger && j.impl.ledger.homes ? j.impl.ledger.homes() : undefined })),
         };
         fs.writeFileSync(f + '.tmp', JSON.stringify(data)); fs.renameSync(f + '.tmp', f);
     }
@@ -174,7 +174,8 @@ class WorkService extends EventEmitter {
                 if (j.homes && job.impl && job.impl.ledger && job.impl.ledger.adopt) job.impl.ledger.adopt(Object.fromEntries(Object.entries(j.homes).filter(([n, r]) => BOT_NAME.test(n) && typeof r === 'string')));      // every bot back at its own post after a restart
                 // A job that was running when the process ended comes back running (owner 2026-11-09: "it should resume by itself"); the world is the truth, units run again are no-ops.
                 // Not after repeated freezes (watchdog.js): then it comes back paused so that a job that freezes the process cannot do it again every minute.
-                job.state = ['finished', 'cancelled'].includes(j.state) ? j.state : (j.state === 'running' && resume ? 'running' : 'paused');
+                job.state = isTerminal(j.state) ? j.state : (j.state === 'running' && resume ? 'running' : 'paused');
+                job.result = isTerminal(j.state) && j.result && typeof j.result === 'object' ? j.result : null;
                 job.bots = new Set((j.bots || []).filter((n) => BOT_NAME.test(n)));
                 this.jobs.set(job.id, job);
             } catch (e) { this.note('warn', `job ${j.id} not restored: ${e.message}`); }

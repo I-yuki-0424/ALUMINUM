@@ -856,6 +856,7 @@ pub async fn hold<W: Walker + ?Sized>(
                     .goto(
                         af,
                         GotoOpts {
+                            see: None,
                             goal: Some(goal),
                             cancel: Some(cancel2),
                             max_nodes: Some(20000),
@@ -1032,6 +1033,7 @@ pub async fn ask(
                 .goto(
                     gf,
                     GotoOpts {
+                        see: None,
                         goal: Some(near(gf, Some(v), true)),
                         cancel: Some(cancel2),
                         max_nodes: Some(15000),
@@ -1121,6 +1123,7 @@ pub async fn ask(
             mv.goto(
                 c,
                 GotoOpts {
+                    see: None,
                     goal: Some(goal),
                     cancel: Some(cancel.clone()),
                     max_nodes: Some(3000),

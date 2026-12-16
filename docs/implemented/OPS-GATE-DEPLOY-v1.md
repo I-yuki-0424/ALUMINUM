@@ -8,16 +8,24 @@ Every change reaches `main` only through the branch `main-stage` and a gate on t
 owner / Claude  --push-->  main-stage  --gate (scripts/ops/gate.sh, every 5 min)-->  main  --deploy (scripts/ops/deploy.sh, every 5 min)-->  creative, survival, hub
 ```
 
-- People push to `main-stage` (or merge into it), never to `main`. GitHub branch protection on `main` requires the commit status `aip-gate`.
+- People push to `main-stage` (or merge into it), never to `main`. Pull requests go to `main-stage` too.
+- GitHub branch protection on `main` requires the commit status `aip-gate`, for admins as well (`enforce_admins`), and allows no force push and no deletion (set on 2026-12-16; until then
+  `main` had no protection, and PRs 71-129 went to it directly). A push or a merge of a commit without the gate's PASS is refused by GitHub.
+  Tried on 2026-12-16 with an empty, unjudged commit: `remote: error: GH006: Protected branch update failed for refs/heads/main. - Required status check "aip-gate" is expected.`
 - The gate always judges the **newest** `main-stage` commit S against `main` M. A commit replaced on `main-stage` during a run is never judged on its own.
-- On PASS the gate sets the status `aip-gate` = success on S and pushes S to `main` as a fast-forward (`git push origin S:refs/heads/main`, never forced).
+- On PASS the gate sets the status `aip-gate` = success on S (its text is the score, for example `9/11 pass, 2 known failures within limits`) and pushes S to `main` as a fast-forward (`git push origin S:refs/heads/main`, never forced).
 - The deploy turns each new `main` commit into a release and moves the services onto it: each world when it is idle, or 6 h after it fell behind at the latest. The hub moves right away.
 
 ## 2. The gate (`scripts/ops/gate.sh`)
 
 Nothing to do when: `main-stage` does not exist, S == M, S is already in `main` (an old scratch use of `main-stage`), or S is already judged (`state.json`).
 
-The gate does not start when another gate run holds the lock, or when `/` has less than 60 GB free (`GATE_MIN_FREE_GB`). It tries again on the next tick.
+When the gate **cannot run**, the commit says so: status `error`, `aip-gate cannot run: <reason>` (once per commit and reason; also in `ops/gate/cannot.json`), and the unit ends with exit 1. It tries again on the next tick. The reasons:
+
+- **Disk**: `/` has less than 60 GB free (`GATE_MIN_FREE_GB`). The gate first deletes the build caches in `/mnt/data/forgeaip-play/aip/target/` that nothing wrote to for 3 days (never `gate` or `main-merge`, nor one that a process or a container uses); only when that is not enough does it report the error.
+- **Lock**: another gate run has held the lock, or a manual run the simulated CI's lock, for more than 3 h (`GATE_LOCK_MAX`).
+- **Protection**: each run reads `main`'s branch protection back from GitHub. If the `aip-gate` check, `enforce_admins`, or the ban on force pushes or deletion is missing, nothing is judged or published.
+- **Twice an ERROR in a row** (see the outcomes below), whatever the cause.
 
 FAIL at once when M is not an ancestor of S: "not based on main". Rebase `main-stage` on `main` and push again.
 
@@ -29,52 +37,89 @@ The checks run in a detached worktree at S (`/mnt/data/forgeaip-play/ops/gate/wt
 | b | `npm audit --omit=dev --audit-level=high --json` | any high or critical advisory (the counts are kept in the report) |
 | c | `scripts/bot/test.sh` (fmt, clippy -D warnings, every aipbot test) | exit != 0 |
 | d | `NAME=gate scripts/pc/validate.sh fast 14` (the merge gate: tools/sim gate, oracles, host_sim, differential catalogue) | the last line is not exactly `VERDICT: OK` |
-| e | the simulated CI, `REF=<S's sha> scripts/sim/ci.sh` (the gate's own history `ops/gate/simci`, own clone `ops/gate/simci-repo`) | a test that passes on main's last gated commit does not pass on S (a regression) |
+| e | the simulated CI on 5 seeds per test, `SEEDS=5 RERUN=1 REF=<S's sha> scripts/sim/ci.sh` (the gate's own history `ops/gate/simci`, own clone `ops/gate/simci-repo`), judged by `scripts/ci/judge.py` | any rule of "How (e) judges" is broken |
 
-For (e) the verdicts are read from the run's record in `ops/gate/simci/history.jsonl` (`scripts/ci/history.js`), keyed by `name/kind`.
+### How (e) judges
 
-- The baseline is the verdict set of main's last gated commit, kept in `state.json` (`baseline`).
-- When there is none, or `main` moved without the gate, the gate first runs the simulated CI on M to record one.
-- Every other change (fail to pass, a time) is reported in the run log, not judged.
+The limits are absolute and checked in: `scripts/ci/baseline.json` of the judged commit. What `main` did last is not asked, so a change that reached `main` around the gate can never become the measure.
+
+Per test, `baseline.json` holds:
+
+- `seeds`: the fixed seed of `plan.txt` (cached real region files), then four drawn ones whose worlds the Rust server generates (`scripts/sim/mkworld.py`).
+- `require`: `{pass, of}`, how many of the seeds must pass. A seed passes when every trial of its run does; a crash, a run without a result and an INVALID run are not a pass.
+- `known_failure` (only for a test that misses `require` today): `reason`, `issue`, and limits: `max_wrong` and `max_containers_wrong` (on every seed), `max_median_wrong` (the median of the seeds: catches a fault that makes all seeds a little worse), `min_pass`, `max_no_result`.
+- `measured`: the figures of the run the limits were set from: commit, n, and min, median and max of the game time, the wrong cells and the wrong containers.
+
+The commit FAILS when:
+
+- a test passes on fewer seeds than `require` says;
+- a known failure is worse than one of its limits;
+- a known failure meets `require`: take the `known_failure` off the list in the same change;
+- a test has no entry, a seed did not run, or an entry has no run;
+- the fixed seed, run twice, gives two different `[det]` hashes.
+
+`last.json` (`sim`) lists every test with its verdict per seed, and the known failures with their numbers and limits. When S accepts more than `main`'s `baseline.json` did (a lower `require`, a higher limit, other seeds, a new known failure), the PASS text ends with `limits loosened: <which>`.
+
+The runs repeat exactly (the same bot and server code gives the same `[det]` hash and the same wrong cells), so a commit that changes no behaviour meets the measured figures to the cell; the
+margin above them is only for changes of behaviour.
+
+Negative control (2026-12-16, the real gate on a local stand-in for GitHub, checks a to d stubbed): `main-stage` `1bc71210` with a builder that skips every second block and counts it
+as right is refused. `build_t` passes on 0 of 5 seeds (4 without the fault), and `build_ci`'s median rises from 1,018 to 1,247 wrong cells (limit 1,120). `place_c` does not change
+with that fault (it builds through another path), so it cannot show faults of this kind.
+
+To measure again after an intended change of behaviour (push the work to a `stage-<topic>` branch first):
+
+```bash
+REF=origin/stage-<topic> LABEL=base SEEDS=5 RERUN=1 JOBS=6 scripts/sim/ci.sh      # exit 75 = another simulated CI or a sweep holds the lock: try again
+python3 -I scripts/ci/judge.py judge <simci>/runs/<id>.json scripts/ci/baseline.json               # what the gate would say
+python3 -I scripts/ci/judge.py measure <simci>/runs/<id>.json scripts/ci/baseline.json > new.json  # the same file with `measured` renewed; limits are edited by hand
+```
 
 There are three outcomes:
 
-- **PASS**: the status is success and `main` moves to S. If posting the status or the push fails, the PASS is kept as unpublished, and only the publishing is retried on the next tick.
+- **PASS**: the status is success and `main` moves to S. If `main` moved during the run, S gets `failure` instead (rebase `main-stage`), so that no commit keeps a success that could not reach `main`. If posting the status or the push fails, the PASS is kept as unpublished, and only the publishing is retried on the next tick.
 - **FAIL**: the status is `failure`, with a description of at most 140 characters naming the check (a status that could not be posted is posted on the next tick). S is not judged again: push a new commit.
-- **ERROR**: the cause is outside the commit (`npm ci`, the audit service unreachable, the simulated-CI lock held by a manual run, the worktree). Nothing is posted, and S is judged again on the next tick.
+- **ERROR**: the cause is outside the commit (`npm ci`, the audit service unreachable, the worktree, the simulated CI's lock). S is judged again on the next tick; the second ERROR in a row sets the status `error` with the reason.
 
 Every check has a time limit (npm test 45 min, bot tests 3 h, validate 5 h, simulated CI 4 h); a check that times out counts as FAIL.
 
-`--dry-run` fetches and prints the decision. `--selftest` checks the decision logic offline: ancestor, already judged, regressions, disk floor, the parsers.
+`--dry-run` fetches and prints the decision. `--selftest` checks every rule offline: the decision, the judge on made-up runs, the protection's answers, the cache pruning, and whole runs against a local repository in GitHub's place.
 
 ### Where to see why a commit was refused
 
 - On GitHub: the commit's status `aip-gate` (its description names the check).
-- `/mnt/data/forgeaip-play/ops/gate/last.json`: sha, main, verdict, description, each check with result, seconds and detail.
+- `/mnt/data/forgeaip-play/ops/gate/last.json`: sha, main, verdict, description, each check with result, seconds and detail, and `sim` (above).
 - `ops/gate/runs/<time>-<sha8>.log` (kept 90 days; deploy logs 30 days): the whole run, plus `.npmtest.log`, `.audit.json`, `.bottest.log` and `.validate.log` next to it. The simulated CI's own folder is `/mnt/data/forgeaip-play/t26/out/simci-<id>-gate`.
-- `ops/gate/state.json`: `judged` (sha -> verdict, description, report, published) and `baseline`.
-- `ops/gate/last-poll`: the last tick's decision.
+- `ops/gate/state.json`: `judged` (sha -> verdict, description, report, published) and `errors` (ERRORs in a row).
+- `ops/gate/last-poll`: the last tick's decision; `ops/gate/cannot.json`: the last reason it could not run.
 
 To judge the same commit again after an ERROR, do nothing. After a FAIL whose cause was outside the commit, delete its entry: `jq 'del(.judged["<sha>"])'` on `state.json`.
 
 ## 3. The deploy (`scripts/ops/deploy.sh`)
 
-Releases are blue/green: `/mnt/data/forgeaip-play/deploy/releases/<sha>` is a detached worktree of the deploy clone (`deploy/repo`) at `origin/main`. Each release gets:
+**Which commit.** The newest commit of `main` that has the status `aip-gate` = success and descends from the current release. GitHub's status is asked for the newest 100 commits; the PASS verdicts in the gate's `state.json` count too (older commits, or GitHub not answering). When there is none (a commit reached `main` without the gate), the current release stays: nothing is rolled back, the run log says `main tip <sha> has no aip-gate success`, and `status.json` has `tip_gated: false`. A release that went out before this rule stays until a newer gated commit exists, and `status.sh` marks its containers `UNGATED`.
+
+Releases are blue/green: `/mnt/data/forgeaip-play/deploy/releases/<sha>` is a detached worktree of the deploy clone (`deploy/repo`) at the commit chosen above. Each release gets:
 
 - `node_modules`: hard links of the previous release's when `package-lock.json` is unchanged, else `npm ci` in docker;
 - `rust/aipbot/bin/aipbot` from `scripts/bot/ensure.sh`;
 - a passing `tests/test_modules_load_pure.js`.
 
-Then `.ready` is written and `deploy/current` points to the release. A release that fails to build three times is marked `bad` and skipped until the next `main`.
+Then `.ready` is written and `deploy/current` points to the release. A release that fails to build three times is marked `bad` and skipped until another commit is the target.
 
-`current` means "the newest release that built"; the timers run the ops scripts from it. Which release a service runs is its containers' `/app` mount, recorded in `state.json` (`services.<w>.path`). A rollback therefore moves the service, not `current`.
+`current` means "the newest gated release that built"; the timers run the ops scripts from it. Which release a service runs is its containers' `/app` mount, recorded in `state.json` (`services.<w>.path`). A rollback therefore moves the service, not `current`.
 
 The containers mount the release's real path, never `current`. `AIP_REPO=<release> <release>/scripts/t26/<world>.sh restart-console` recreates the world's bot host and its console, and `console.sh hub` recreates the hub. All compose files take `AIP_REPO`.
 
 Per standing world (creative, survival):
 
-- **Running job**: the world's `console-data/<world>/state.json` has an entry in `.jobs` with `.state == "running"` (written by the Rust host, `rust/aipbot/src/host/service/state.rs`, and by the JS service). The hub's `/api/worlds` `running` count must also be 0. An unreadable `state.json` counts as busy.
-- **When it moves**: at once when idle. When busy, it waits until 6 h (`DEPLOY_MAX_WAIT`) after the world first fell behind, then it is deployed anyway (`deploy-forced`). Newer releases do not restart that 6 h clock.
+- **Which jobs hold a deploy**: a job is running when the world's `console-data/<world>/state.json` or the console's view (`/w/<world>/api/state` on the hub) says `running`. Each run classifies it:
+  - **offline**: none of its bots is online (also a bot that is no longer in the roster). It holds nothing.
+  - **stuck**: its progress counters (`progress` without `leased`, `pit.done`, `pit.round` of `/api/jobs/<id>`) have not changed for 30 min (`DEPLOY_STUCK`). It holds nothing.
+  - **working**: anything else with a bot online. It holds the deploy.
+  - **unknown**: the console does not answer, or `state.json` is unreadable. It counts as working.
+  A job that holds nothing is not cancelled or edited. A construct job resumes after the restart (`construct_resume`).
+- **When it moves**: at once when no job holds it. Else it waits until 1 h (`DEPLOY_MAX_WAIT`) after the world first fell behind, then it is deployed anyway (`deploy-forced`). Newer releases do not restart that clock.
 - **Stopped worlds**: a world whose console is not running is left alone.
 - **The hub**: it has no jobs and moves on the first tick, after the worlds.
 
@@ -89,13 +134,23 @@ On a failed check the service is restarted on the `/app` source it had before: t
 
 Pruning keeps the newest 3 releases (`DEPLOY_KEEP`), plus every release that a container mounts or that a rollback needs.
 
+### Test worlds and the other containers
+
+- **Test worlds** (the containers of slot 1-9: `forgeaip-w*-N`, `forgeaip-w*-dev-N`, `fabric121-console-test-N`, `fabric121-aipbot-test-N`) are not updated. One that nobody uses for 2 h (`DEPLOY_TEST_IDLE`) is stopped: `docker stop` by name, the hub leaves its network and drops it from the world list. Used means: a player or bot is online (`rcon-cli list`; no answer counts as used), or another container (a harness run) is on the world's network. The world volume is kept; `scripts/t26/up.sh N` starts the world again (its console starts on empty bot data, as at every start).
+- **`aipsim-human`** (the owner's play server, `scripts/sim/human.sh`) is never touched. Its world is not saved: the region files are mounted read-only and everything built lives in the container's memory, so `human.sh down` / `up` would lose it.
+- **Game servers** of creative and survival run a server image, not the repository.
+
+### What runs where (`scripts/ops/status.sh`)
+
+`scripts/ops/status.sh` prints one line for every running `fabric121-*`, `forgeaip-w*-*` and `aipsim-human` container: name, commit (or source), commits behind the gated main, age since start, and the reason (idle, busy since, not managed). It exits 1 when a managed service (creative, survival, hub) has been behind for over 1 h. Every deploy run writes the same as `ops/deploy/status.json` (`--write`; `--json` prints it).
+
 State and reports live in `/mnt/data/forgeaip-play/ops/deploy/`:
 
-- `state.json`: `services.<creative|survival|hub>` (sha, path, previous, deployed, how, pending_since, failed, rollback) and `releases`;
-- `last.json`;
-- `runs/<time>-<sha8>.log`. A tick with nothing to do writes nothing.
+- `state.json`: `services.<creative|survival|hub>` (sha, path, previous, deployed, how, pending_since, failed, rollback), `releases`, `gate` (tip, tip_gated, target, from), `watch.<world>` (the jobs' classification) and `test.<N>` (idle since);
+- `last.json`, `status.json`;
+- `runs/<time>-<sha8>.log`. A tick with nothing to do writes no log.
 
-The other modes: `--dry-run` prints the plan, `--prepare` makes the release and `current` but restarts nothing, and `--selftest` checks the decision logic offline (busy detection, the 6 h rule, pending clock, pruning, rollback choice, listener diff).
+The other modes: `--dry-run` prints the plan, `--prepare` makes the release and `current` but restarts nothing, and `--selftest` checks the decision logic offline (the gated commit with an ungated tip, offline, stuck and working jobs, the 1 h rule, pending clock, idle test worlds, pruning, rollback choice, listener diff).
 
 ### Rolling back by hand
 
@@ -106,15 +161,15 @@ AIP_REPO=$R $R/scripts/t26/creative.sh restart-console         # same for surviv
 systemctl --user stop aip-deploy.timer                          # else the next tick moves it forward again; start it when main is fixed
 ```
 
-A bad commit on `main` is fixed by a new commit through `main-stage` (a revert), not by resetting `main`.
+A bad commit on `main` is fixed by a new commit through `main-stage` (a revert), not by resetting `main`. The deploy takes the revert only with its `aip-gate` status: a revert merged to `main` without the gate is not deployed.
 
 **A manual `scripts/t26/console.sh deploy` (or `creative.sh restart-console`) from the developer checkout now remounts the developer checkout.** The next deploy tick moves the service back to the release. Stop `aip-deploy.timer` first when you want the checkout to stay.
 
 ## 4. What the owner does
 
-- Work on `fix/*` or `owner/*` as before (CONTRIBUTING.md), then `git push origin HEAD:main-stage` (or merge into `main-stage` and push). Never push to `main`.
+- Work on `fix/*` or `owner/*` as before (CONTRIBUTING.md), then `git push origin HEAD:main-stage` (or merge into `main-stage` and push). Never push to `main`: GitHub refuses it, for the owner's account too.
 - `main-stage` must be based on the current `main`: `git fetch && git rebase origin/main` first. Otherwise the gate refuses with "not based on main".
-- Watch the commit's `aip-gate` status on GitHub. When it is green, `main` has the commit, and the consoles follow within minutes (a busy world within 6 h).
+- Watch the commit's `aip-gate` status on GitHub. `error` means that the gate itself cannot run, and why; `failure` names the check. When it is green, `main` has the commit, and the consoles follow within minutes (a busy world within 6 h).
 
 ## 5. Units and cut-over
 
@@ -129,4 +184,11 @@ Install them by hand once:
 2. Run `scripts/ops/deploy.sh --prepare` (it makes the first release and `current`; nothing restarts).
 3. Run `scripts/ops/gate.sh --dry-run`, then `cp deploy/systemd/aip-*.{service,timer} ~/.config/systemd/user/ && systemctl --user daemon-reload`.
 4. Run `systemctl --user enable --now aip-gate.timer aip-deploy.timer`.
-5. On GitHub, require the status check `aip-gate` on `main` (and do not require pull requests). The gate's direct push passes the protection because S already carries the success status.
+5. Protect `main` on GitHub (done on 2026-12-16). The gate's direct push passes the protection because S already carries the success status:
+
+```bash
+gh api -X PUT repos/I-yuki-0424/ALUMINUM/branches/main/protection --input - <<'JSON'
+{"required_status_checks": {"strict": false, "contexts": ["aip-gate"]}, "enforce_admins": true, "required_pull_request_reviews": null, "restrictions": null,
+ "allow_force_pushes": false, "allow_deletions": false}
+JSON
+```

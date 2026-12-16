@@ -1,0 +1,21 @@
+%% root: tools/sim/src
+%% root: rust/aipbot/src
+flowchart TB
+  T["RCON client (the test harness)"] --> RC["host/sim_rcon.rs start(),<br/>client()<br/>loopback, password, 4 clients"]
+  RC -->|channel, answered between ticks| IN["host/sim.rs serve_inner()"]
+  HO["the host's own commands<br/>host/service/rcon_link.rs"] --> IN
+  IN --> FR["host/sim_front.rs rcon(),<br/>rcon_as()"] --> H["serve/mod.rs handle() op cmd"]
+  H -->|as a player| PC["serve/ops.rs player_command()<br/>op level against the command's"]
+  H --> C
+  PC --> C["serve/commands.rs command()"]
+  C --> DM["serve/dims.rs dims_command(),<br/>dims_merge()<br/>players of every level together"] --> C
+  C --> RU["serve/commands.rs run_cmd()"]
+  RU -->|execute| EX["serve/commands.rs execute()<br/>predicate()"] --> RU
+  RU -->|setblock, fill, clone| W["serve/world.rs setblock()<br/>fill(), clone_blocks()"]
+  W --> PS["serve/world.rs parse_state()<br/>place_input()<br/>serve/dt7.rs load_be_tag()"]
+  RU -->|give, clear, item, loot, data| IT["serve/commands.rs item_cmd()<br/>loot(), data()"]
+  RU -->|tp, spreadplayers, effect| TP["serve/commands.rs tp()<br/>serve/spread.rs spreadplayers()<br/>serve/effect.rs effect_cmd()"]
+  RU -->|summon| SU["serve/mob/spawn.rs summon()<br/>serve/hanging.rs summon_hang()"]
+  RU -->|the rest| ST["state of the server: gamerule, time, tick, difficulty, forceload, kill<br/>serve/mob/lightning.rs weather_command()<br/>serve/commands.rs scoreboard()<br/>serve/ops.rs op_command(), save()"]
+  ST -.-> NO["accepted without any effect:<br/>say, title, particle, xp,<br/>attribute, advancement ..."]
+  SEL["serve/selector.rs parse(), entities()<br/>at-selectors"] --> EX & TP

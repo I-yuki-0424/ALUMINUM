@@ -97,6 +97,13 @@ impl BuildJob {
                     }
                     return false;
                 }
+                if self.stage != Stage::Prepare {
+                    // filled as soon as the items stay in it, whatever else there is to build; nothing left that could help: as it stands
+                    return self
+                        .contents_wait(gi, &mut |c| bot.seen(c.0, c.1, c.2))
+                        .is_none()
+                        || !self.still_building();
+                }
             }
         }
         if tk.kind == Kind::Untemp {
@@ -717,6 +724,16 @@ impl BuildJob {
                 .is_some_and(|gi| !self.contents_first_open(gi, &|_| false).is_empty())
         {
             return "waits for the sorter's lower hopper (rule 1)".into();
+        }
+        if let Some(gi) = tk.goal.filter(|_| tk.kind == Kind::Contents) {
+            if self.still_building() {
+                if let Some(w) = self.contents_wait(gi, &mut |c| bot.seen(c.0, c.1, c.2)) {
+                    return format!("its items would not stay: {w}");
+                }
+            }
+            if self.stage != Stage::Prepare {
+                return "ready".into();
+            }
         }
         if tk.stage() != self.stage
             && !tk.after.is_some_and(|a| a.stage() == self.stage)

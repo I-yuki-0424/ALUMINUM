@@ -15,6 +15,27 @@ use aipbot::work::world::dimensions as D;
 
 // ------------------------------------------------------------------------------------------------ patterns
 
+/// Where Rust deliberately answers another way than the recorded JS (frozen), the answer it must give; everywhere else the JS holds.
+/// - `r_wall_attach`: skulls, heads and coral fans on a wall hang on the block behind them (ada1d700, as vanilla 1.21.1);
+/// - `decided`: no click gives a composter its `level`, so the builder does not decide it (359fdc35).
+fn wall_attach_now(n: &str, js: bool) -> bool {
+    js || ["_wall_skull", "_wall_head", "_wall_fan"]
+        .iter()
+        .any(|e| n.ends_with(e))
+}
+fn decided_now(n: &str, keys: &[&str], js: &str) -> String {
+    let level = keys.iter().position(|k| *k == "level");
+    js.char_indices()
+        .map(|(i, c)| {
+            if pat::bare(n) == "composter" && Some(i) == level {
+                '0'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn patterns_equal_the_js_regexes() {
     let f = fixture("work_patterns.json.gz");
@@ -56,11 +77,19 @@ fn patterns_equal_the_js_regexes() {
     ];
     let regex = f.get("regex");
     let mut bad = Vec::new();
+    let mut corrected = 0;
     for (k, fun) in &fns {
         let want = s(regex.get(k));
         assert_eq!(want.len(), names.len(), "{k}");
         for (i, c) in want.bytes().enumerate() {
-            if (c == b'1') != fun(&names[i]) {
+            let js = c == b'1';
+            let want = if *k == "r_wall_attach" {
+                wall_attach_now(&names[i], js)
+            } else {
+                js
+            };
+            corrected += usize::from(want != js);
+            if want != fun(&names[i]) {
                 bad.push(format!("{k} {:?}: js {}", names[i], c as char));
             }
         }
@@ -128,15 +157,22 @@ fn patterns_equal_the_js_regexes() {
         "power",
         "half",
     ];
-    cmp(
-        "decided",
-        &|n| {
-            keys.iter()
-                .map(|k| if S::decided(n, k) { '1' } else { '0' })
-                .collect()
-        },
-        &mut bad,
-    );
+    for (n, w) in names.iter().zip(fnj.get("decided").items()) {
+        let js = s(w);
+        let want = decided_now(n, &keys, &js);
+        corrected += usize::from(want != js);
+        let got: String = keys
+            .iter()
+            .map(|k| if S::decided(n, k) { '1' } else { '0' })
+            .collect();
+        if got != want {
+            bad.push(format!(
+                "decided {n:?}: js {js:?} wanted {want:?} rust {got:?}"
+            ));
+        }
+    }
+    // 17 wall blocks and the composter, each with and without its namespace
+    assert_eq!(corrected, 36, "answers that differ from the JS on purpose");
     let mut sorted = names.clone();
     sorted.sort_by(|a, b| js::locale_cmp(a, b));
     let want: Vec<String> = fnj.get("locale_sorted").items().iter().map(s).collect();

@@ -47,6 +47,9 @@ Owner: "Too many measurement results are overestimated or underestimated because
 - **Numbers come from the server:** msbench's `rate` and `steady` are cells the server's judge confirms; `placed` and every rate taken with `JUDGE=0` are the "builder's own count": say so when quoting one.
 - **Never compare** an invalid run, a run without a verdict, or `BENCH_MODE=place` with `supply` (`msbench-set.sh --compare` refuses). Sweeps leave invalid lines out and end `SWEEP-INCOMPLETE`: rerun
   them (`RESUME=1`). A run by hand on a real server follows the same rule; a report names an INVALID result as such, with the reason.
+- **One run is no evidence of a difference.** Equal simulated runs are identical (equal `[det]`), so the sample comes from different seeds (world seed on natural terrain, start seed
+  `MS_START_SEED` on the flat site); two arms use the same seeds. Fewer than 5 valid simulated seeds or 3 valid real worlds = INCONCLUSIVE, two commits in one condition = refused, a
+  `[det]` mismatch of a repeated run = NOT REPRODUCIBLE, a 95 % interval of the paired difference that contains 0 = no difference shown (`scripts/eval/report.py`).
 
 ## Where the work stands and what is open
 
@@ -90,13 +93,13 @@ unit. A blocking `jobd_exec` / `jobd_wait` call is killed after about a minute a
 `scripts/pc/waitany.sh ID...` (590 s). An agent cut off by a usage limit ends as `error` with its commits on its branch: continue it with an agent whose `cwd`
 is that worktree. Efficiency work (`docs/proposed/efficiency/unit-*.md`) must keep outputs identical: the server bench digests (`E3_DIGEST`), the oracles, host_sim.
 
-## Real servers: at most one run per large task (owner 2026-12-08, binding)
+## Real servers: debug on the Rust server, conclude from many runs (owner 2026-12-16, binding; replaces "at most one run per large task" of 2026-12-08)
 
-Bot behaviour is debugged on the Rust server; a real Fabric server is used at most ONCE per large task, as the final confirmation (owner: "the Rust
-server is pointless unless we keep real-server testing to at most one run per large task"). Owner, same day: "it's strange to keep using a
-wall-clock-based JVM once it's no longer one": nothing on the simulated path reads wall time; what a real server does in real time (chunk sending,
-generation latency, stalls) is modelled in game ticks (TASK-20261208-094, docs/proposed/sim-real/). The T26 rates below remain the owner's acceptance
-scale; they are measured in that one run, not used for iteration.
+Debugging stays on the Rust server: bot behaviour is not iterated on a real server, and nothing on the simulated path reads wall time (what a real server does in real time, chunk sending,
+generation latency and stalls, is modelled in game ticks: TASK-20261208-094, docs/proposed/sim-real/). **A final evaluation uses at least 3 real worlds in parallel and at least 5
+simulated seeds. With fewer there is no conclusion**: write INCONCLUSIVE and the counts, not a rate from one run. `scripts/eval/run.sh PLAN` does this
+(`scripts/eval/plans/final-sim.txt`, `final-real.txt`; docs/implemented/EVALUATION-v1.md): its report's `CONCLUSION` lines are made by the script, never by hand, and are quoted as
+they stand. The T26 rates below remain the owner's acceptance scale; they are measured in the final evaluation, not used for iteration.
 
 ## Verification standard (owner 2026-11-14, binding, MASTER_GUIDANCE `<verification>` "T26 STANDARD")
 
@@ -238,7 +241,7 @@ BOT_RUNTIME=js scripts/t26/creative.sh restart-console   # a standing console ba
 
 Nothing is pushed to `main` by hand, Claude included: push to `main-stage` (based on the current `main`). `scripts/ops/gate.sh` (user timer `aip-gate`, every 5 min)
 judges the newest `main-stage` commit: npm test, npm audit (high/critical), `scripts/bot/test.sh`, `NAME=gate scripts/pc/validate.sh fast 14`, the simulated CI
-(no test that passes on main may stop passing); PASS = GitHub status `aip-gate` success + fast-forward of `main`. Why a commit was refused:
+(5 seeds per test against the limits in `scripts/ci/baseline.json`); PASS = GitHub status `aip-gate` success + fast-forward of `main`. Why a commit was refused:
 `/mnt/data/forgeaip-play/ops/gate/last.json` and `runs/`. `scripts/ops/deploy.sh` (timer `aip-deploy`) builds a release per `main` commit in
 `/mnt/data/forgeaip-play/deploy/releases/<sha>` and moves the creative and survival consoles + bot hosts (only when no job is `running` in their state.json, at most
 6 h late) and the hub onto it, checks the hub, the proxy-header refusal and the listeners, and rolls back on a failed check; state in `/mnt/data/forgeaip-play/ops/deploy/`.

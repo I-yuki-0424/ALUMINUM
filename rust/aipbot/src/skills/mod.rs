@@ -215,6 +215,7 @@ pub(crate) fn schema(name: &str) -> Option<Schema> {
                     ("signal", "strength", true),
                     ("item", "item", true),
                     ("exact", "bool", true),
+                    ("blind", "bool", true),
                 ],
             ),
             vec![vec!["contents"], vec!["signal", "item"]],

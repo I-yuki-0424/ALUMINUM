@@ -1,0 +1,25 @@
+%% root: tools/sim/src
+flowchart TB
+  OP["serve/containers.rs open_menu(), open_menu_as()"] --> FS["serve/containers.rs full_state()<br/>window_items, state id"]
+  OP --> OS["components.rs openers()<br/>lid, sound, recheck tick"]
+  CL["serve/containers.rs click()<br/>window, state id, slot, button, mode"] --> V{"menu still valid?<br/>serve/containers.rs menu_valid()"}
+  V -->|no| NO["ignored"]
+  V -->|yes| MI["serve/containers.rs menu_items()<br/>menu slots from block and pack"]
+  MI --> MC["serve/containers.rs Menu click()"]
+  MC -->|normal slot| CS["serve/containers.rs click_slots()"]
+  CS -->|shift| QM["serve/containers.rs quick_move_stack(), move_to()"]
+  CS -->|drag| QR["serve/containers.rs quick_replace()"]
+  CS -->|pick up, swap, drop| SI["serve/containers.rs safe_insert(), try_remove()"]
+  MC -->|result slot| RC["serve/containers.rs result_click(), take_craft()"] --> CR["serve/craft.rs craft()<br/>shaped, shapeless, special"]
+  MC -->|villager result| MR["serve/containers.rs merchant_result_click()<br/>serve/mob/villager/trades.rs notify_trade()"]
+  QM & QR & SI & CR & MR --> PM["serve/containers.rs put_menu_items()"]
+  PM --> BE["serve/mod.rs be()<br/>Items of the block entity"]:::data
+  PM --> CK{"the client's state id is the current one?"}
+  CK -->|no| FS
+  CK -->|yes| SY["serve/containers.rs sync(), sync_menu()<br/>only the slots that differ"]
+  BE --> SG["serve/entities.rs refresh_signals(), signal_of()<br/>comparators read it"]
+  LO["serve/loot_fill.rs unpack_loot(), fill()<br/>generated chest, first access"] --> BE
+  CM["serve/containers.rs check_menu()<br/>every tick: too far or gone"] --> CC["serve/containers.rs close_menu()"]
+  CC --> TH["serve/entities.rs throw()<br/>what does not fit is dropped"]
+  IT["serve/items.rs Item from_json(), json(), from_nbt()"] -.-> CL
+classDef data fill:#eef6ff,stroke:#557

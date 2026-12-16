@@ -1096,6 +1096,15 @@ pub async fn work(
             {
                 continue;
             }
+            // (nor is a hopper filled that would pass its items on)
+            let waits = {
+                let bot = dx.io.bot();
+                let job = dx.crew.job();
+                job.contents_wait(g, &mut |c| B::seen(&bot, c))
+            };
+            if waits.is_some() {
+                continue;
+            }
             let ct = dx.crew.job().contents_task(g);
             let c = set_contents(dx, mv, &ct).await;
             if c.ok {
@@ -1192,7 +1201,17 @@ pub async fn set_contents(dx: &Dx, mv: &mut Mover<DriveHooks>, tk: &Task) -> Don
         Some(g) => (g.slots.clone(), g.count, g.item.clone()),
         None => (Vec::new(), 0.0, String::new()),
     };
-    let args = j::o(vec![
+    // closed in by its neighbours: opened through them
+    let blind = {
+        let bot = dx.io.bot();
+        let w = place::BotWorld::new(
+            super::hooks::Bw(crate::build::mover::bot_world(&bot)),
+            &bot.kit.reg,
+        );
+        let f = B::feet(&bot);
+        place::clickable(&w, [tk.x, tk.y, tk.z], [f.0, f.1, f.2], place::REACH, None).is_none()
+    };
+    let mut args = j::o(vec![
         ("x", j::i(i64::from(tk.x))),
         ("y", j::i(i64::from(tk.y))),
         ("z", j::i(i64::from(tk.z))),
@@ -1212,6 +1231,11 @@ pub async fn set_contents(dx: &Dx, mv: &mut Mover<DriveHooks>, tk: &Task) -> Don
             ),
         ),
     ]);
+    if blind {
+        if let Json::Obj(kv) = &mut args {
+            kv.push(("blind".into(), Json::Bool(true)));
+        }
+    }
     let r = crate::skills::execute(
         dx.io.clone(),
         dx.rules.clone(),

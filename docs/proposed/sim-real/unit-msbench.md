@@ -1,8 +1,8 @@
 # MS bench: builder throughput on the owner's main storage, on the Rust server (TASK-20261212-097, 2026-12-12)
 
-`scripts/sim/msbench.sh` runs `build_t.js` on a superflat world of the Rust server with the owner's 369 x 57 x 369 main storage blueprint and prints ONE line: blocks placed per bot-minute of game time.
+`scripts/sim/msbench.sh` runs `build_t.js` on a superflat world of the Rust server with the owner's 369 x 57 x 369 main storage blueprint and prints two lines: the numbers (blocks placed per bot-minute of game time) and, last, the verdict (`RESULT`, section "The verdict line and the exit code").
 **Since TASK-20261215-100 (2026-12-15, CLAUDE.md "Measurement validity")** `rate` and `steady` count cells the SERVER confirms (right at the end minus right at the start) and only a valid run has them
-(`valid=no`: `rate=none why=<reason>`, exit 5); `JUDGE` is on by default (`cells`); every rate below without `right_server=` is the **builder's own count**. `BENCH_MODE=place` measures without the
+(`valid=no`: `rate=none why=<reason>`, exit 5); `JUDGE` is on by default (`1` = cells and containers since TASK-20261216-101; it was `cells`); every rate below without `right_server=` is the **builder's own count**. `BENCH_MODE=place` measures without the
 material supply (it passes `BUILD_KIT=given`, which only the sweep builder reads: the old one walks to the chests all the same) and is never compared with `supply`. Region `A1` (one arm, not in the default set) stands for the repetition.
 First line of the new kind (R1, 4 bots, 8 game minutes, VPS, judge under 1 s):
 `MSBENCH bots=4 game_min=8.0 placed=397 rate=12.75 steady=15.66 startup_s=96 state=done right_server=506 wrong_server=2612 right_start=98 judged_share=1.000 valid=yes mode=supply`
@@ -16,7 +16,7 @@ Every builder change from now on is judged by that number (target 25; the last r
 `stats.placed` is the builder's own count of placements (the real run's 0.66 is 1 676 placed / (12 x 211 min)); the judge is off (`JUDGE=0`, as in the real run), so a placement is not
 checked cell by cell. `right` is the builder's count of cells already right, air included (7 460 527 of 7 761 177 after the survey, with nothing built: the same number as in the real run).
 `trip_s idle_s walk_s climb_s place_s` are the job's `time` table, bot-seconds summed over the crew (`walk` = level + downhill, `climb` = uphill, `trip` = going to the chest and back with materials).
-The rest of the line: `wall_s` of the container, `speed` = game minutes per wall minute, `state` (`done` = GAME_MIN reached, `finished` = the job ended itself, `capped` = the wall cap killed it, `ended` = it stopped before GAME_MIN).
+The rest of the line: `wall_s` of the container, `speed` = game minutes per wall minute, `state` (`time_up` = the GAME_MIN minutes are up, which says nothing of the build; it was `done` before TASK-20261216-101 and the recorded lines below keep that word; `finished` = the job ended itself, `capped` = the wall cap killed it, `ended` = it stopped before GAME_MIN).
 
 ## How to run
 
@@ -27,8 +27,30 @@ BOTS=12 GAME_MIN=30 REGION=138,0,138,233,56,233 scripts/sim/msbench.sh          
 ```
 
 Options (header of the script): `BOTS` 1..64, `GAME_MIN`, `REGION=x0,y0,z0,x1,y1,z1` (blueprint cells, cut by `scripts/sim/msb_crop.js`, checked cell by cell against the original),
-`CAP` wall minutes, `CI_CPUS` (2) and `CI_MEM` (4 GB + 0.25 GB per bot), `MS_VIEW` (32), `BENCH_ENV="SIM_FAST=1 ..."`. Exit 0 = GAME_MIN reached (or the job finished), 1 = crashed, 2 = bad setup,
-4 = stopped before GAME_MIN (wall cap or the harness's wall guard), 75 = a run with this BOTS and REGION is going.
+`CAP` wall minutes, `CI_CPUS` (2) and `CI_MEM` (4 GB + 0.25 GB per bot), `MS_VIEW` (32), `BENCH_ENV="SIM_FAST=1 ..."`. Exit codes: next section.
+
+## The verdict line and the exit code (TASK-20261216-101, 2026-12-16)
+
+Three things were mixed: was the measurement valid, how far did the build get, is what stands there correct. A valid run exited 0 with 276 469 wrong cells, and `state=done` only meant the time was up.
+Every `build_t.js` run and every msbench run now ends with one line (`scripts/t26/validity.js` `result`), and the exit code agrees with it:
+
+```
+RESULT validity=VALID|INVALID:<reason> progress=complete|incomplete|timeout|stalled|below|crashed correct=yes|no|unjudged wrong=<n> unbuilt=<n> misplaced=<n> extra=<n> containers_wrong=<a>/<b> judged=cells+contents|cells|none
+```
+
+| exit | meaning |
+|---|---|
+| 0 | VALID, complete and correct |
+| 3 | VALID measurement, the build is not complete or not (known to be) correct. A speed measurement over `GAME_MIN` ends so: its callers accept 0 and 3 |
+| 5 | INVALID: no measurement |
+| 1, 2, 75 | the run did not start, bad setup or a broken run, another such run is going |
+
+- `progress`: the job's end (`complete`, `incomplete`) or the run's (`timeout` = the game minutes are up, `stalled`, `below`, `crashed`).
+- `unbuilt` = the cell holds what was there before the build, or nothing; `misplaced` = another block or state; `extra` = should be empty and is not. Their sum is `wrong`, over every wrong cell (not only the 100 000 the judge keeps as a list).
+- `containers_wrong=a/b`: of the `b` containers the blueprint fills and the judge asked, `a` differ (slot, item, count, custom name, or a stack that should not be there). Renamed items count, so `b` can be larger than in runs before (the old `contents:` line counted only the containers the job had goals for).
+- `correct=yes` needs every cell and every container judged. `-` = not judged. Appended only when they apply: `judged_share=` (a sample of the cells), `containers_share=` (the containers took over `CONTENTS_JUDGE_S`=60 wall seconds, so a fixed choice was judged), `unread=` (wrong cells whose block no bot could read; counted as misplaced), `own_deaths=`.
+- The containers' judge asks 64 at a time, one `data get` each. The whole main storage fills 1 121 containers (3 187 stacks); 69 of them (region `202,30,172,281,53,196`) took under 1 s, so the 60 s are not expected to be reached there (not measured on the whole blueprint).
+- First run with it (that region, 4 bots, 5 game minutes, VPS, exit 3): `RESULT validity=VALID progress=timeout correct=no wrong=26200 unbuilt=26189 misplaced=10 extra=1 containers_wrong=69/69 judged=cells+contents`.
 
 How it works: the script makes a snapshot commit of THIS working tree (tracked and untracked files; nothing is pushed, no branch is made, only `refs/msbench/<tag>`), fetches it into its own clone
 `/mnt/data/forgeaip-play/simci/repo-msbench`, and calls `scripts/sim/ci.sh` with a one-line plan (own CI home `t26/out/msbench/ci-<key>`, the world `t26/out/msbench/worlds/88088`: the level.dat of
@@ -124,7 +146,7 @@ MSBENCH_ON=pc BOTS=12 GAME_MIN=30 CAP=40 scripts/sim/msbench.sh      # or script
 
 `scripts/sim/msbench-pc.sh` (1) snapshots the working tree as `msbench.sh` does, (2) ships to the PC with the helpers of `sweep.sh` (now in `scripts/sim/pc-lib.sh`: `SSH`, `PCSH`, `pc_ship`) the tree
 (`/root/aip/data/msb/trees/<tree hash>`), the blueprint (`msb/bp-<hash>`, outside any repository), the flat world's `level.dat`, and sweep's `node_modules` and capture copies (`/root/aip/sweep`), each once per content,
-(3) starts `msbench.sh` there, detached, `AIP_DATA=/root/aip/data AIP_NATIVE=0 nice -n 10`, (4) polls, then fetches the line (stdout, same exit codes) and the logs to `$AIP_DATA/t26/out/msbench-pc/<job>/`
+(3) starts `msbench.sh` there, detached, `AIP_DATA=/root/aip/data AIP_NATIVE=0 nice -n 10`, (4) polls, then fetches the two lines (stdout, same exit codes; the host fields go onto the `MSBENCH` line) and the logs to `$AIP_DATA/t26/out/msbench-pc/<job>/`
 (`msbench-fixed.log` = the test, `err` = msbench.sh's stderr, `load` = the PC's 1-minute load every 30 s, `env`, `tests.txt`, `run.env`). `msbench.sh` itself now takes its paths from `scripts/env.sh` (`AIP_DATA`) instead of `/mnt/data/forgeaip-play`.
 - **Build:** aipbot and forgeaip-sim are built on the PC in the `rust:1-bookworm` container (`AIP_NATIVE=0`, as on the VPS), not with the WSL cargo: the binaries run in the bookworm node image (glibc 2.36) and WSL's glibc 2.39 would not load there.
   The first run pulls that image; the first bench of a tree builds (one at a time, `msbench.sh`'s `src.lock`; about 8 minutes on a loaded PC), the next ones of the same tree find the binaries current.
@@ -191,7 +213,7 @@ scripts/sim/msbench-set.sh --compare old-9a6f6b7d new-<sha>                # rat
 ```
 
 TSV columns: region, bots, rate (cells the server confirms per bot-minute of game time; `none` = invalid run), steady (after the first placement), startup_s (game seconds to the first placement), temps_per_block, placed, right / wrong / judged
-(the server's, of the blueprint's non-air cells; empty with `JUDGE=0`), trip_s, idle_s, walk_s, climb_s, place_s (bot-seconds), wall_s, speed, game_min, state, exit, valid, why, mode. `--compare` refuses (exit 3) invalid runs, runs without a verdict and two modes.
+(the server's, of the blueprint's non-air cells; empty with `JUDGE=0`), trip_s, idle_s, walk_s, climb_s, place_s (bot-seconds), wall_s, speed, game_min, state, exit (3 = valid, build not complete or not correct: counts like 0 here), valid, why, mode. `--compare` refuses (exit 3) invalid runs, runs without a verdict and two modes.
 
 The rail-dense alternative `40,1,96,95,21,147` (950 rails: 671 powered, 279 activator, 850 side by side, 56 ascending, no curve or corner; 3 601 blocks) is not in the set: R3 is the box that has activators, ascending rails,
 the 48 curves and parallel tracks together (axis changes elsewhere sit in the power-only top network at y = 51). The scan that found the boxes was a coarse prefix-sum search (4-cell tiles, about ten fixed y bands), not an exhaustive one.
@@ -252,7 +274,7 @@ GAME_MIN=300 GOAL_MIN=300 scripts/sim/msbench.sh                     # the whole
 - `state=below`: needs `GOAL_MIN`, and is checked only after `WARM_MIN` (15) game minutes of the whole build. The run ends when the blocks still to place cannot be placed by `GOAL_MIN` at the
   steady rate so far times `MARGIN` (1.5). The blocks still to place are `total - right` of the last survey, less what was placed since that survey (`right` is counted by surveys only).
   The steady rate is the placements since the build's first one, per game minute.
-- The line gets `projected_min=`: the game minute at which the build would be done at that rate (`none` before a first placement), and `ckpt=<run id>`. Both early states exit 0. The
+- The line gets `projected_min=`: the game minute at which the build would be done at that rate (`none` before a first placement), and `ckpt=<run id>`. Both early states exit 3 (a valid, unfinished build). The
   `[early]` line of the log gives the reason.
 
 **What the stack keeps and where** (found first, as the task asked):

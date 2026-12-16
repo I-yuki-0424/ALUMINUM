@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/sim/msbench-pc.sh   scripts/sim/msbench.sh on the owner's PC (owner 2026-12-12: "if there's no instruction not to, you may use it"; TASK-20261212-097,
 # docs/proposed/sim-real/unit-msbench.md). Same env and the same ONE output line as msbench.sh; start it as `MSBENCH_ON=pc scripts/sim/msbench.sh` or directly.
+# Exit and the two output lines (MSBENCH, then RESULT last) as msbench.sh (0 complete and correct | 3 valid, not complete or not correct | 5 invalid).
 # What it does: (1) a snapshot of THIS working tree (as msbench.sh: tracked + untracked, not ignored), (2) ships to the PC (WSL Ubuntu 24.04, scripts/sim/pc-lib.sh: the ssh and
 # pc_ship helpers of sweep.sh) the tree, the owner's blueprint (MS_LITEMATIC, copied from the VPS path; PC: $PCDATA/msb/bp-<hash>/; never into the repository), the flat world's level.dat,
 # node_modules and the login capture (the last two are sweep.sh's copies under /root/aip/sweep), each once per content, (3) starts `msbench.sh` THERE, detached, under nice 10, with
@@ -63,7 +64,7 @@ fi
 BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; BENCH_ENV=${BENCH_ENV:-}; CI_CPUS=${CI_CPUS:-2}; CI_MEM=${CI_MEM:-}; MS_VIEW=${MS_VIEW:-}
 MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-}; MS_TOOL_VOL=${MS_TOOL_VOL:-}; NODE_HEAP=${NODE_HEAP:-}; MS_SEED=${MS_SEED:-}
 [[ $MS_SEED =~ ^(-?[0-9]{1,20})?$ ]] || { echo "msbench-pc: MS_SEED must be a world seed" >&2; exit 2; }
-[[ $MS_TAG =~ ^[a-z0-9]{0,8}$ && $JUDGE =~ ^[01]?$ && $MS_TOOL_VOL =~ ^[0-9]{0,8}$ && $NODE_HEAP =~ ^[0-9]{0,6}$ ]] || { echo "msbench-pc: bad MS_TAG, JUDGE, MS_TOOL_VOL or NODE_HEAP" >&2; exit 2; }
+[[ $MS_TAG =~ ^[a-z0-9]{0,8}$ && $JUDGE =~ ^([01]|cells)?$ && $MS_TOOL_VOL =~ ^[0-9]{0,8}$ && $NODE_HEAP =~ ^[0-9]{0,6}$ ]] || { echo "msbench-pc: bad MS_TAG, JUDGE, MS_TOOL_VOL or NODE_HEAP" >&2; exit 2; }
 RESUME=${RESUME:-}; EARLY=${EARLY:-}; STALL_MIN=${STALL_MIN:-}; WARM_MIN=${WARM_MIN:-}; MARGIN=${MARGIN:-}; GOAL_MIN=${GOAL_MIN:-}; CKPT=${CKPT:-}; CKPT_MIN=${CKPT_MIN:-}
 [[ $RESUME =~ ^([0-9]{4}-[0-9]{6}-[a-z0-9-]+)?$ ]] || { echo "msbench-pc: bad RESUME" >&2; exit 2; }
 for v in EARLY STALL_MIN WARM_MIN MARGIN GOAL_MIN CKPT CKPT_MIN; do [[ ${!v} =~ ^([0-9]{1,4}(\.[0-9]{1,3})?)?$ ]] || { echo "msbench-pc: bad $v" >&2; exit 2; }; done
@@ -138,6 +139,7 @@ if [ -s "$OUT/line" ]; then
   HL=$(grep -a '\[host\] simulated: stopped' "$OUT/msbench-fixed.log" 2>/dev/null | tail -n 1); [ -n "$HL" ] || HL=$(grep -a '\[host\] sim t=' "$OUT/msbench-fixed.log" 2>/dev/null | tail -n 1)
   RSS=$(sed -n 's/.*rss[= ]\([0-9]*\) kB.*/\1/p' <<< "$HL"); CPU=$(sed -n 's/.*cpu[= ]\([0-9.]*\) s.*/\1/p' <<< "$HL")
   LD=$([ -s "$OUT/load" ] && awk '{ t += $1 } END { printf "%.1f", t / NR }' "$OUT/load")
-  echo "$(cat "$OUT/line") host_rss_mb=$(( ${RSS:-0} / 1024 )) host_cpu_s=${CPU:-0} pc_load=${LD:-?} on=pc"
+  # (the host fields go to the MSBENCH line; the RESULT line stays the last)
+  sed "/^MSBENCH /s/\$/ host_rss_mb=$(( ${RSS:-0} / 1024 )) host_cpu_s=${CPU:-0} pc_load=${LD:-?} on=pc/" "$OUT/line"
 fi
 exit "$RC"

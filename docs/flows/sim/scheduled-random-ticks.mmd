@@ -1,0 +1,23 @@
+%% root: tools/sim/src
+flowchart TB
+  SB["redstone.rs schedule_block(), schedule_fluid()"] --> Q["level.rs LevelTicks schedule()<br/>per chunk: time, priority, sub order<br/>one per position and type"]
+  Q --> CO["level.rs collect()<br/>due ticks merged over chunks, at most 65536"]
+  CO --> NX["level.rs next()"]
+  NX -->|block still the same| TB["redstone.rs tick_scheduled(), tick_block()"]
+  NX -->|fluid still the same| TF["fluid.rs tick_scheduled()"]
+  TB --> T1["redstone parts, components.rs tick()"]
+  TB --> T2["ticking.rs tick()<br/>fire.rs, gravity.rs, plants.rs, support.rs, dripstone.rs"]
+  CB["ticking.rs chunks_begin()"] --> CN["ticking.rs chunks_next()"]
+  CN --> AL{"player within 128 blocks?<br/>ticking.rs allowed()<br/>tickets.rs block_range()"}
+  AL -->|no| CN
+  AL -->|yes| TH["weather.rs thunder_roll()"]
+  TH --> TR["ticking.rs tick_chunk_rest()"]
+  TR --> IS["weather.rs tick_precipitation()<br/>ice, snow, cauldrons"]
+  TR --> RP["ticking.rs block_random_pos()<br/>randomTickSpeed cells per section"]
+  RP --> SE{"section has random-ticking blocks?<br/>ticking.rs chunk_counts(), adjust()"}
+  SE -->|yes| RT["ticking.rs random_tick()"]
+  RT --> PL["plants.rs random_tick()"]
+  RT --> LA["fire.rs lava_random_tick()"]
+  RT --> DR["dripstone.rs random_tick()"]
+  RT --> EG["serve/mob/hatch.rs turtle_egg_random_tick()"]
+  SA["level.rs copy_area(), drop_chunk(), of_chunk()<br/>clone, unload, save"] --> Q

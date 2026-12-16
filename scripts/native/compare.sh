@@ -9,5 +9,5 @@ h=$(TZ=Asia/Tokyo date +%H); if [ "$h" -ge 3 ] && [ "$h" -lt 6 ]; then echo "03:
 for mode in ${MODES:-mf native}; do
   h=$(TZ=Asia/Tokyo date +%H); if [ "$h" -ge 3 ] && [ "$h" -lt 6 ]; then echo "03:00-06:00 JST: $mode not started" >&2; exit 3; fi
   v=0; [ "$mode" = native ] && v=1; EXTRA=(NATIVE_PHYSICS=$v NATIVE_INVENTORY=$v NATIVE_DIG=$v NATIVE_INPUTS=$v)          # both explicit: the default depends on the version
-  REPO=$HERE SEEDS="$SEED" FIRST=7 RUN="cmp-$TEST-$SEED-$mode" "$HERE/scripts/t26/suite.sh" "$TEST" 1 "${EXTRA[@]}" "$@" | tail -3
+  REPO=$HERE SEEDS="$SEED" FIRST=7 RUN="cmp-$TEST-$SEED-$mode" "$HERE/scripts/t26/suite.sh" "$TEST" 1 "${EXTRA[@]}" "$@" | tail -3 || echo "compare: suite exit $? (the comparison goes on)"
 done

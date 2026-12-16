@@ -1,0 +1,22 @@
+%% root: tools/sim/src
+flowchart TB
+  C["serve/moving.rs conn_tick()<br/>once per player, after the level"] --> R["serve/moving.rs reset_position()"]
+  R --> F["serve/food.rs food_phase()"]
+  F --> F1["serve/mob/boss/shrieker.rs warden_tracker_tick()"]
+  F1 --> F2["serve/pmove.rs player_fluids()<br/>serve/moving.rs update_swimming()"]
+  F2 --> F3["serve/burn.rs player_fire_tick()"]
+  F3 --> F4["void damage under y -128<br/>serve/pmove.rs player_base_tick(): wall, air"]
+  F4 --> F5["serve/mob/mech.rs mech_player_tick()<br/>equipment, changed block"]
+  F5 --> F6["serve/effect.rs player_tick_effects()"]
+  F6 --> DD{"dead?"}
+  DD -->|yes| SH
+  DD -->|no| F7["serve/food.rs eat_tick()"]
+  F7 --> F8["serve/pmove.rs player_travel()<br/>the server's own motion"]
+  F8 --> F9["serve/mob/mod.rs player_push_entities()"]
+  F9 --> F10["serve/pmove.rs player_shoulder_draws()<br/>two draws of Level.random"]
+  F10 --> F11["serve/food.rs food_tick()<br/>regeneration, starving"]
+  F11 --> F12["serve/pmove.rs player_pose()"]
+  F12 --> SH["serve/food.rs send_health()"]
+  SH --> FG["position back to the client's last accepted one"]
+  FG --> FK["floating over 80 ticks: serve/moving.rs kick()"]
+  FG --> PO["serve/portal.rs portal_tick()"]

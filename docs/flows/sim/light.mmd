@@ -1,0 +1,22 @@
+%% root: tools/sim/src
+flowchart TB
+  S["sim.rs set()"] --> CH["ticking.rs changed()"] --> OS["light.rs on_set()"]
+  OS --> DL{"light.rs different_light()"}
+  DL -->|yes| US["light.rs update_sources()<br/>lowest sky source of the column"]
+  US --> Q["cell queued"]
+  DL -->|no| NO["nothing to do"]
+  B["level.rs begin()<br/>start of the next tick"] --> R["light.rs run()"]
+  Q --> R
+  R --> BU["light.rs build()<br/>first use: every loaded chunk"]
+  R --> SS["light.rs section_status()<br/>empty or not"]
+  R --> CB["light.rs check_block()"] --> RU["light.rs run_updates(), run_layer()<br/>block light, then sky light"]
+  RU --> CN["light.rs check_node(): block_check(), sky_check()"]
+  CN --> DE["light.rs propagate_decrease()<br/>all decreases first"]
+  DE --> IN["light.rs propagate_increase()<br/>opacity, face occlusion"]
+  IN --> MI["light.rs mark_inconsistencies()<br/>sections created or removed"]
+  AC["a chunk joins: light.rs add_chunk(), add_chunk_lit()<br/>saved light or computed"] --> RU
+  RC["a chunk leaves: light.rs remove_chunk()"] --> RU
+  V["light.rs block_value(), sky_value()"] --> RD["ticking.rs raw_brightness(), local_brightness()<br/>weather.rs sky_darken()"]
+  RD --> U["spawning, crops, grass, ice, burning undead"]
+  IN --> V
+  SV["light.rs layers()"] --> SA["serve/save.rs chunk_tag()"]

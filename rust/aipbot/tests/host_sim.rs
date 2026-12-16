@@ -127,18 +127,19 @@ fn u15fam_wither_boss_bar_reaches_a_bot_without_bad_packets() {
 /// serial loop (byte-identical to a run without the option); with 4 threads every bot joins and every trial still passes, graded from
 /// serve. The streams of 4 threads are printed against the serial ones, not asserted equal: the bots share the world store (and a crew
 /// its job), whose writes then come in thread order (the unit page).
+/// Its own address: the tests of this file run at the same time in one process, and an address has one listener.
 #[test]
 fn workers_1_and_n_pass_the_trials() {
     if env().is_none() {
         eprintln!("host_sim: no AIPBOT_SIM_WORLD / AIPBOT_SIM_CAPTURE: skipped");
         return;
     }
-    let base = run("sim-test:25565", &[]);
-    let one = run("sim-test:25565", &["--workers", "1"]);
+    let base = run("sim-workers:25565", &[]);
+    let one = run("sim-workers:25565", &["--workers", "1"]);
     assert_eq!(base.get("hashes"), one.get("hashes"));
     assert_eq!(base.get("ticks"), one.get("ticks"));
     for _ in 0..3 {
-        let four = run("sim-test:25565", &["--workers", "4"]);
+        let four = run("sim-workers:25565", &["--workers", "4"]);
         assert_eq!(four.get("joined").int(), Some(4));
         assert_eq!(four.get("bad").int(), Some(0));
         assert_eq!(four.get("trials").items().len(), 4);

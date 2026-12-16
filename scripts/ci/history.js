@@ -24,8 +24,11 @@ function result(root, id, name, kind) {
     // wrong cells of a build test (place_c, build_t: detail.wrongBy {block: n} or a number `wrong`): a failing build's trend, compared when the rate is unchanged
     let wrong = null;
     for (const t of trials) { const d0 = t.detail || {}, w = d0.wrongBy && typeof d0.wrongBy === 'object' ? Object.values(d0.wrongBy).reduce((a, x) => a + (Number(x) || 0), 0) : Number.isFinite(d0.wrong) ? d0.wrong : null; if (w !== null) wrong = (wrong || 0) + w; }
+    // containers whose contents are wrong (build_t: detail.contents {checked, wrong}); null when no trial judged any
+    let cwrong = null;
+    for (const t of trials) { const c = (t.detail || {}).contents; if (c && Number.isFinite(c.wrong)) cwrong = (cwrong || 0) + c.wrong; }
     return {
-        wrong,
+        wrong, cwrong, invalid: d.valid === false ? String(d.invalid_why || 'no reason given').slice(0, 160) : null,
         k, n: trials.length, sec: Number.isFinite(d.sec) ? d.sec : null, seedReported: d.seed ? String(d.seed).replace(/\D*(-?\d+).*/s, '$1') : null, speed: d.speed || null,
         fails: trials.filter((t) => !t.ok).slice(0, 4).map((t) => `${t.bot}: ${JSON.stringify(t.detail).slice(0, 240)}`),
     };
@@ -36,17 +39,18 @@ function record(runDir, root) {
     const e = env(path.join(runDir, 'run.env')), id = e.id, tests = [];
     const lines = fs.existsSync(path.join(runDir, 'tests.txt')) ? fs.readFileSync(path.join(runDir, 'tests.txt'), 'utf8').trim().split('\n').filter(Boolean) : [];
     for (const l of lines) {
-        const [st, name, kind, seed, wall, rc, speed] = l.split(' ');
-        const t = { name, kind, seed, status: st === 'ran' ? 'ran' : st === 'skip' ? 'skipped' : 'no_world', wall: Number(wall) || null, exit: rc === undefined ? null : Number(rc), speed: speed ? Number(speed) : null };
+        const [st, name, kind, seed, wall, rc, speed, det] = l.split(' ');
+        const t = { name, kind, seed, status: st === 'ran' ? 'ran' : st === 'skip' ? 'skipped' : 'no_world', wall: Number(wall) || null, exit: rc === undefined ? null : Number(rc), speed: speed ? Number(speed) : null, det: det && det !== '-' ? det : null };
         if (st === 'ran') {
             const r = result(root, id, name, kind);
-            if (r) Object.assign(t, { k: r.k, n: r.n, rate: r.n ? r.k / r.n : 0, sec: r.sec, wrong: r.wrong, fails: r.fails });
+            if (r) Object.assign(t, { k: r.k, n: r.n, rate: r.n ? r.k / r.n : 0, sec: r.sec, wrong: r.wrong, cwrong: r.cwrong, invalid: r.invalid, fails: r.fails });
             else t.status = 'no_result';                                     // it crashed or hit the wall cap before writing its report
         }
-        t.verdict = t.status !== 'ran' ? t.status : t.n > 0 && t.k === t.n ? 'pass' : 'fail';
+        t.verdict = t.status !== 'ran' ? t.status : t.invalid ? 'invalid' : t.n > 0 && t.k === t.n ? 'pass' : 'fail';
         tests.push(t);
     }
-    const pass = tests.filter((t) => t.verdict === 'pass').length, ran = tests.filter((t) => t.status === 'ran' || t.status === 'no_result' || t.status === 'no_world').length;
+    const own = tests.filter((t) => t.kind !== 'rerun');                           // the rerun of the fixed seed (ci.sh RERUN=1) only checks repeatability
+    const pass = own.filter((t) => t.verdict === 'pass').length, ran = own.filter((t) => t.status === 'ran' || t.status === 'no_result' || t.status === 'no_world').length;
     return { id, name: runName({ name: e.name, subject: e.subject, sha: e.sha, id }), why: e.why || '', sha: e.sha, ref: e.ref, label: e.label || '', subject: e.subject || '', committed: Number(e.committed) || null, profile: e.profile, runtime: e.runtime || 'js', started: Number(e.started) || null, ended: Number(e.ended) || null, pass, ran, tests };
 }
 
@@ -83,13 +87,13 @@ function main() {
     fs.mkdirSync(path.join(ciDir, 'runs'), { recursive: true });
     fs.writeFileSync(path.join(ciDir, 'runs', `${rec.id}.json`), JSON.stringify(rec, null, 1));
     const line = { id: rec.id, name: rec.name, why: rec.why, sha: rec.sha, label: rec.label, subject: rec.subject.slice(0, 160), runtime: rec.runtime, started: rec.started, ended: rec.ended, pass: rec.pass, ran: rec.ran, worse: rec.worse, better: rec.better,
-        tests: rec.tests.map((t) => ({ name: t.name, kind: t.kind, verdict: t.verdict, k: t.k ?? null, n: t.n ?? null, sec: t.sec ?? null, wrong: t.wrong ?? null })) };
+        tests: rec.tests.map((t) => ({ name: t.name, kind: t.kind, verdict: t.verdict, k: t.k ?? null, n: t.n ?? null, sec: t.sec ?? null, wrong: t.wrong ?? null, cwrong: t.cwrong ?? null })) };
     fs.appendFileSync(histF, JSON.stringify(line) + '\n');
     // the report
     const out = [`CI run "${rec.name}" (${rec.id})${rec.label ? ` [${rec.label}]` : ''}${rec.why ? ` ${rec.why}` : ''}: ${rec.sha.slice(0, 8)} "${rec.subject.slice(0, 90)}" on ${rec.profile}${rec.runtime === 'rust' ? ' (Rust bot host)' : ''}, test world 9: ${rec.pass}/${rec.ran} tests passed${rec.baseline ? `; against ${rec.baseline}` : '; first run (no baseline)'}`];
     for (const t of rec.tests) {
         const c = t.change, ch = c ? ` | rate ${c.rate}${c.rate !== 'same' ? ` (was ${c.was.k ?? '-'}/${c.was.n ?? '-'} ${c.was.verdict})` : ''}, time ${c.time}${c.was.sec && t.sec ? ` (${c.was.sec} -> ${t.sec} s)` : ''}${c.sameSeed ? '' : ' [other seed]'}` : '';
-        out.push(`  ${t.verdict.toUpperCase().padEnd(9)} ${t.name.padEnd(12)} ${t.kind.padEnd(6)} seed ${t.seed}${t.speed ? ` x${t.speed}` : ''}: ${t.n !== undefined ? `${t.k}/${t.n}` : '-'}${t.sec ? ` in ${t.sec} s` : ''}${t.wrong != null ? `, ${t.wrong} wrong cells${c && c.was.wrong != null ? ` (was ${c.was.wrong})` : ''}` : ''}${ch}`);
+        out.push(`  ${t.verdict.toUpperCase().padEnd(9)} ${t.name.padEnd(12)} ${t.kind.padEnd(6)} seed ${t.seed}${t.speed ? ` x${t.speed}` : ''}: ${t.n !== undefined ? `${t.k}/${t.n}` : '-'}${t.sec ? ` in ${t.sec} s` : ''}${t.wrong != null ? `, ${t.wrong} wrong cells${c && c.was.wrong != null ? ` (was ${c.was.wrong})` : ''}` : ''}${t.cwrong ? `, ${t.cwrong} containers wrong` : ''}${t.invalid ? `, INVALID ${t.invalid}` : ''}${ch}`);
         for (const f of (t.fails || []).slice(0, 2)) out.push(`      ${f.slice(0, 200)}`);
     }
     out.push(`  worse: ${rec.worse.join(', ') || 'none'} | better: ${rec.better.join(', ') || 'none'}`);
