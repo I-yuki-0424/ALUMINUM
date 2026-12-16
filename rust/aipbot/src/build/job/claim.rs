@@ -69,7 +69,14 @@ impl BuildJob {
         need.into_iter()
             .map(|(it, c)| {
                 let part = (c / n * 1.5).ceil().max(4.0);
-                (it, c.min(part))
+                if c <= part {
+                    return (it, c);
+                }
+                // (a container's goal is one bot's: two with 7 of its 9 items each never fill it)
+                let goals = self.t.contents.iter().filter(|g| g.item == it);
+                let open = goals.filter(|g| !self.contents_done.contains(&g.k));
+                let one = open.map(|g| g.count).fold(0.0, f64::max);
+                (it, c.min(part.max(one)))
             })
             .collect()
     }
