@@ -64,6 +64,8 @@ pub struct Target {
     pub portals: Vec<Portal>,
     pub contents: Vec<ContentsGoal>,
     pub contents_at: HashMap<(i32, i32, i32), Vec<usize>>,
+    /// containers with stacks the builder has no item for (renamed, filled, damaged): no goal sets them, so they stay wrong
+    pub contents_unset: Vec<(i32, i32, i32)>,
     /// per contents goal, the goals that must be done first (rule 1 of CIRCUIT-CLASSES-v1: a sorter's lower hopper before its filter)
     pub contents_first: HashMap<usize, Vec<usize>>,
     pub pistons: Vec<Piston>,
@@ -92,6 +94,7 @@ impl Target {
             portals: Vec::new(),
             contents: Vec::new(),
             contents_at: HashMap::new(),
+            contents_unset: contents::unset_containers(bp, origin),
             contents_first: HashMap::new(),
             pistons: Vec::new(),
             cycles: OnceLock::new(),

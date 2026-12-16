@@ -4,7 +4,7 @@
 //! its bots are released (their orders cancelled, their record's job cleared), the job leaves the registry and its immutable blueprint copy
 //! (`<data>/jobs/<file>`, the name checked again by `nbt_name_ok`: never a path outside the data dir's jobs/) is removed.
 //! `repair_job`: every stuck unit is requeued (crew.js `requeueStuck(now)`: no filter, the operator's repair retries all); when some were,
-//! the job's quick repairs start over (`repairs = 0`), a finished job runs again (`state = 'paused'; startJob(id)`: its crew gets new
+//! the job's quick repairs start over (`repairs = 0`), a finished or incomplete job runs again (`state = 'paused'; startJob(id)`: its crew gets new
 //! orders), and a running job's idle bots get theirs. Answer `{requeued, job}` as jobs.js.
 
 use super::builder::build_view;
@@ -94,12 +94,11 @@ impl super::Service {
                 .iter_mut()
                 .find(|j| j.id == id)
                 .ok_or_else(|| Error::new("not_found", format!("no build job {id}")))?;
-            let n = crate::work::builder::job::lk(&jb.sh.ledger).requeue_stuck(now, &mut |_| true);
+            // (an incomplete job restored from state.json has no stuck units: they are pending again, so it runs whatever `n` is)
+            let n = jb.again(now);
             let mut restarted = false;
-            if n > 0 {
-                jb.repairs = 0;
-                jb.repair_at = None;
-                if jb.state == "finished" {
+            if n > 0 || jb.state == "incomplete" {
+                if matches!(jb.state.as_str(), "finished" | "incomplete") {
                     jb.state = "running".into();
                     jb.ended = None;
                     restarted = true;
@@ -215,6 +214,7 @@ mod tests {
                 idle_since: None,
                 auto_tries: 0,
             }],
+            result: Json::Null,
             repairs: 3,
             repair_at: None,
             diff: None,
@@ -410,6 +410,15 @@ mod tests {
             assert_eq!(r.jobs[0].repairs, 0);
             assert!(lk(&r.jobs[0].sh.ledger).stuck.is_empty());
         }
+        // an incomplete job starts again by the same path, with or without stuck units in the ledger (a restored one has none)
+        job(&s, "j5", "b1-7.nbt", "incomplete");
+        assert_eq!(
+            super::super::resume::state_after("incomplete", true),
+            "incomplete"
+        );
+        let v = s.build_repair("j5").expect("repair");
+        assert_eq!(v.get("job").get("state").str(), Some("running"));
+        assert!(v.get("job").get("result").is_null());
         assert_eq!(
             s.build_repair("nope").err().map(|e| e.code),
             Some("not_found")

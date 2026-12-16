@@ -316,4 +316,4 @@ function tempTable(rs) {
     return t;
 }
 
-module.exports = { ...L, ...require('./reads'), validity: V8, serverHas, replaySettled, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, kitOf, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, EARLY, stallMin, stallWatch, reporter, say, open, toolItems, tempTable };
+module.exports = { ...L, isTerminal: require('../../src/work/service/common').isTerminal, ...require('./reads'), validity: V8, serverHas, replaySettled, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, kitOf, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, EARLY, stallMin, stallWatch, reporter, say, open, toolItems, tempTable };

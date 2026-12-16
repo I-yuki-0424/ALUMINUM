@@ -123,7 +123,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
             return { n, wet };
         };
         for (const limit = T.budget(() => (svc.bots.get(name) || {}).bot, LIMIT_MIN); !limit.over();) {
-            const j = svc.jobs.get(pit.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; }
+            const j = svc.jobs.get(pit.id); if (!j || T.isTerminal(j.state)) { state = j ? j.state : 'gone'; break; }
             if (T.EARLY) {
                 const pg = svc._jobView(j).progress || {};
                 watch.same('ledger', [pg.done, pg.total, pg.stuck, (pg.pending || 0) + (pg.leased || 0), pg.finished, pg.regionsDone]);

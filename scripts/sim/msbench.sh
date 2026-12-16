@@ -53,7 +53,7 @@
 #       (valid=no: rate=none steady=none, exit 5. right= and placed= are the builder's own numbers)
 #       sweep_cells=<cells the strokes build> rest_cells=<the others> run_share=<of the crew's time since the strokes began: running them>   (BUILD_SWEEP=1 only; the builder's own count)
 #       projected_min=<game minutes at which the build would be done at the steady rate since its first placement, `none` before one> [ckpt=<run id>]   (states: time_up (the game minutes are up: it says
-#       nothing of the build; `done` in runs before TASK-20261216-101), finished, capped, ended, stalled, below)
+#       nothing of the build; `done` in runs before TASK-20261216-101), finished, incomplete, capped, ended, stalled, below)
 # then the verdict, ALWAYS the last line (scripts/t26/validity.js result; build_t.js prints it, this script overrides its validity with its own reason):
 #   RESULT validity=VALID|INVALID:<reason> progress=complete|incomplete|timeout|stalled|below|crashed correct=yes|no|unjudged wrong=<n> unbuilt=<n> misplaced=<n> extra=<n>
 #          containers_wrong=<a>/<b> judged=cells+contents|cells|none        (unbuilt: still what was there before; extra: should be empty; unbuilt + misplaced + extra = wrong)
@@ -213,7 +213,7 @@ placed = int(st.get('placed', 0)); gmin = gms / 60000.0 if gms else 0.0
 final = gms >= game_min * 60000 - 4000
 ts = re.search(r'^\[build_(?:t|ci)[^\]]*\] (?:PASS|FAIL) \S+ .*?"state":"(\w+)"', text, re.M)
 tstate = ts.group(1) if ts else 'none'
-finished = tstate == 'finished'
+finished = tstate in ('finished', 'incomplete')
 # start-up and steady state (the whole-run rate averages the survey and the supply read, with no placement, into the builder's speed): the samples are
 # [progress] lines (PROGRESS_MS apart, some printed twice); the first with placed > 0 ends the start-up, the steady rate counts what was placed after it
 samples = sorted({int(g.group(1)): int(js(x, 'stats').get('placed', 0)) for x in lines for g in [re.search(r' gameMs (\d+)', x)] if g}.items())
@@ -236,7 +236,7 @@ num = lambda k: f"{bench[k]:.2f}" if why is None and bench.get(k) is not None el
 pm = re.search(r' projected ([\d.]+)$', l); projected = pm.group(1) if pm else 'none'
 line = (f"MSBENCH bots={bots} game_min={gmin:.1f} placed={placed} right={right} rate={num('rate')} trip_s={tm.get('trip', 0):.0f} idle_s={tm.get('idle', 0):.0f} "
         f"walk_s={tm.get('walk', 0) + tm.get('walk_down', 0):.0f} climb_s={tm.get('walk_up', 0):.0f} place_s={tm.get('place', 0):.0f} wall_s={wall} "
-        f"speed={((gms - g0) / 60000.0 / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'time_up' if final else 'finished' if finished else early if early else 'ended'} "
+        f"speed={((gms - g0) / 60000.0 / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'time_up' if final else tstate if finished else early if early else 'ended'} "
         f"steady={num('steady')} startup_s={startup_s:.0f} temps_per_block={temps_pb:.2f} projected_min={projected}" + (f" ckpt={rid}" if rid else ""))
 cell = lambda k: '-' if bench.get(k) is None else bench[k]
 line += (f" right_server={cell('right_server')} wrong_server={cell('wrong_server')} right_start={cell('right_start')} judged_share={bench.get('judged_share', 0):.3f} "

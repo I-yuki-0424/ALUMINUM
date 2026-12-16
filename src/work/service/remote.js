@@ -273,7 +273,7 @@ class RemoteWorkService extends EventEmitter {
         } else if (ev === 'removed') {
             this.bots.delete(d.name);
         } else if (ev === 'job') {
-            this.jobs.set(d.id, d);                                   // a build job's state changed (host builder.rs)
+            this.jobs.set(d.id, d);                                   // a build or construct job's state changed (host builder.rs, construct.rs)
         } else if (ev === 'moved') {
             this._moved(d.name, d.m);
         }
@@ -430,7 +430,7 @@ class RemoteWorkService extends EventEmitter {
     async cancelJob(id) { const r = await this._call('cancel_job', { id: String(id) }); const j = this.jobs.get(id); if (j && j.state === 'running') j.state = 'cancelled'; return r; }
     /** jobs.js `deleteJob(id)` of a build job (host: service::build_admin): not while running or paused; the bots are freed, the job's blueprint copy removed. */
     async deleteJob(id) { const r = await this._call('delete_job', { id: String(id) }); this.jobs.delete(String(id)); return r; }
-    /** jobs.js `repairJob(id)` of a build job: every stuck unit requeued, a finished job runs again. {requeued, job} */
+    /** jobs.js `repairJob(id)` of a build job (every stuck unit requeued, a finished or incomplete job runs again) or of an incomplete construct job (started again, from a survey). {requeued, job} */
     async repairJob(id) { const r = await this._call('repair_job', { id: String(id) }); if (r.job && r.job.id) this.jobs.set(r.job.id, r.job); return r; }
     /** index.js `_dirty()` for the parts run on this side (the structure library): the console refreshes; nothing of theirs is in state.json. */
     _dirty() { this.emit('change'); }
@@ -483,11 +483,16 @@ class RemoteWorkService extends EventEmitter {
     async restore() {
         await this.ready;
         this._restored = true;
-        try { return await this._call('restore', {}); } catch (e) {
+        try { const r = await this._call('restore', {}); await this._pullJobs(); return r; } catch (e) {
             // a shared host that already runs (the console restarted, the host container did not): its roster and jobs stand, the views come at its next pass
-            if (this.shared && e.code === 'conflict') { this.note('info', 'attached to the running bot host: its bots and jobs are kept'); return { attached: true }; }
+            if (this.shared && e.code === 'conflict') { this.note('info', 'attached to the running bot host: its bots and jobs are kept'); await this._pullJobs(); return { attached: true }; }
             throw e;
         }
+    }
+    /** The host's jobs into the mirror (its `status` holds every kind; build and construct jobs are pushed only when their state changes). */
+    async _pullJobs() {
+        try { const s = await this._call('status', {}); for (const v of (s && Array.isArray(s.jobs) ? s.jobs : [])) if (v && v.id) this.jobs.set(v.id, v); } catch (e) { this.note('debug', `jobs not read from the host: ${e.message}`); }
+        this.emit('change');
     }
     /** After a reconnect the mirror of the jobs may be stale (2026-12-13: a job shown as cancelled was running in the restarted host, so it could be neither deleted nor
      *  replaced): every mirrored job is asked for again; one the host no longer has is dropped. */
