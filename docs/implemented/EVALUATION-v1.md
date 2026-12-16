@@ -61,5 +61,9 @@ With n = 5 (or 3) the bootstrap interval is close to the range of the values: it
 
 - `final-sim` and `final-real` are written, not yet run. The real-world path (`suite`) is checked by fixtures and `--dry-run` only.
 - A real run is one per world: it has no `[det]` and no repeated run.
+- Run once on 2026-12-16 (commit `0eaad4be`): 2 conditions (old and sweep builder, region (a), 4 bots), start seeds 1 and 2, 3 game minutes, 36 wall minutes with the first build of the tree on
+  both machines: 6 of 6 runs valid, both repeated runs equal, PC and VPS gave equal hashes, all conclusions INCONCLUSIVE. 3 minutes say nothing about the builder. A natural world seed was run
+  once at an earlier commit of this work (the runner makes the world's `level.dat` and `meta.json`).
+- The first run of a new tree builds the simulator and the bot host in its clone, on each machine (several minutes, one build at a time).
 - The suite runs replace the test worlds `EVAL_FIRST_WORLD` (1) to +2 and leave their servers up.
 - Test: `tests/test_eval_report_pure.js` (skipped without python3).
