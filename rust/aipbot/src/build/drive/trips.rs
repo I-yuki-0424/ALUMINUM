@@ -29,7 +29,9 @@ pub fn keep_rubble(dx: &Dx) -> KeepRubble {
         .as_ref()
         .map(|a| a.keys().cloned().collect())
         .unwrap_or_default();
-    KeepRubble::new(dx.crew.temp_kinds(), dx.crew.items.clone(), available)
+    let mut k = KeepRubble::new(dx.crew.temp_kinds(), dx.crew.items.clone(), available);
+    k.left = dx.crew.job().t.items.iter().cloned().collect();
+    k
 }
 
 /// `needsFor(job, bot, need)` now.
@@ -447,7 +449,7 @@ fn trip_bill(dx: &Dx, need: &Counts) -> Counts {
     let first: Vec<(String, f64)> = need.to_vec();
     let up: Vec<(String, f64)> = {
         let mut job = dx.crew.job();
-        if job.pit_phase.as_ref().is_some_and(|p| !p.done) {
+        if job.pit_phase.as_ref().is_some_and(|p| !p.done) && !job.builds_meanwhile(&name) {
             Vec::new()
         } else {
             job.upcoming(&name, from, 4096)

@@ -11,6 +11,7 @@ use super::{analyze, cli, levels, order, scaffold, text, verify};
 use crate::build::drive::hooks::DriveHooks;
 use crate::build::drive::work::{dbot, pool_names};
 use crate::build::drive::{lk, progress_now, stat_add, stat_set, Crew, Dx};
+use crate::build::job::ground::strips;
 use crate::build::job::{JobBot, PIT_ROUNDS};
 use crate::build::ledger::{Cell, Mark, TempLedger};
 use crate::build::mover::{block_at, DigTool, GoalCx, GotoOpts, Mover, ViewMemo};
@@ -80,6 +81,81 @@ pub enum Climb {
     Lanes,
     /// in cells of strokes nobody runs, too: there is no other way to the start
     Cells,
+}
+
+/// The columns a stroke needs clear (blueprint, both corners): its cells and its lane with the run-up.
+fn footprint(s: &Stroke) -> [i32; 4] {
+    let (a, b) = (s.from.min(s.to) - 1, s.from.max(s.to) + 1);
+    let mut r = match s.axis {
+        Axis::X => [a, b, s.feet[1], s.feet[1]],
+        Axis::Z => [s.feet[1], s.feet[1], a, b],
+    };
+    for (c, _) in cells_of(s) {
+        r = [
+            r[0].min(c[0]),
+            r[1].max(c[0]),
+            r[2].min(c[2]),
+            r[3].max(c[2]),
+        ];
+    }
+    r
+}
+
+/// The unfinished strokes that reach into a part of the site that is not clear.
+fn undug(board: &Board, g: &crate::build::job::ground::Ground) -> std::collections::BTreeSet<usize> {
+    let o = board.off;
+    let strokes = board.plan.strokes.iter().enumerate();
+    strokes
+        .filter(|(i, s)| {
+            let r = footprint(s);
+            !board.is_done(*i)
+                && !g.open_box([r[0] + o[0], r[1] + o[0], r[2] + o[2], r[3] + o[2]])
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Which way to cut the site so that more strokes (by their cells) lie in one part.
+fn cut_across_x(board: &Board, (x, z): ((i32, i32), (i32, i32))) -> bool {
+    let o = board.off;
+    let whole = |across: bool| -> usize {
+        let parts = strips(x, z, across);
+        let strokes = board.plan.strokes.iter();
+        strokes
+            .filter(|s| {
+                let r = footprint(s);
+                let (a, b) = if across {
+                    (r[0] + o[0], r[1] + o[0])
+                } else {
+                    (r[2] + o[2], r[3] + o[2])
+                };
+                let of = |v: i32| {
+                    parts.iter().position(|p| {
+                        let (lo, hi) = if across { (p.x0, p.x1) } else { (p.z0, p.z1) };
+                        (lo..=hi).contains(&v)
+                    })
+                };
+                of(a) == of(b)
+            })
+            .map(|s| cells_of(s).count())
+            .sum()
+    };
+    let (ax, az) = (whole(true), whole(false));
+    ax > az || ax == az && x.1 - x.0 >= z.1 - z.0
+}
+
+/// (after a restart) The columns where strokes have been run or begun.
+fn begun_columns(board: &Board) -> Vec<(i32, i32)> {
+    let o = board.off;
+    let mut v = Vec::new();
+    for (i, s) in board.plan.strokes.iter().enumerate() {
+        if board.is_done(i) || board.begun(i) {
+            v.extend(cells_of(s).map(|(c, _)| (c[0] + o[0], c[2] + o[2])));
+        }
+    }
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 /// A stroke's clicked cells (blueprint).
@@ -657,6 +733,8 @@ struct State {
     stock: Option<SharedStock>,
     bots: HashMap<String, BotSt>,
     look_at: f64,
+    /// the survey with a part of the site ready that was looked at last
+    look_gen: Option<u64>,
     /// (simulated server) the game time from which the crew has the plan
     due: f64,
     /// when the strokes began
@@ -668,6 +746,8 @@ struct State {
     short_all: HashMap<(usize, String), u32>,
     /// strokes without a way: tries, when the first one was, until when it is parked
     noway: HashMap<usize, (u32, f64, f64)>,
+    /// strokes parked because their ground is not clear yet
+    undug: std::collections::BTreeSet<usize>,
     /// the board's placed cells already in the job's stats
     flushed: u64,
     /// ms of all bots: fetch, refill, waiting for a stroke, the rest's work
@@ -701,12 +781,14 @@ impl Default for Sweep {
                 stock: None,
                 bots: HashMap::new(),
                 look_at: 0.0,
+                look_gen: None,
                 due: 0.0,
                 began: 0.0,
                 open_since: None,
                 shorts: HashMap::new(),
                 short_all: HashMap::new(),
                 noway: HashMap::new(),
+                undug: std::collections::BTreeSet::new(),
                 flushed: 0,
                 fetch: 0.0,
                 refill: 0.0,
@@ -1039,6 +1121,8 @@ impl Sweep {
                 dx.say("sweep: the saved progress is of another plan: from the start (what stands right is kept)");
             }
         }
+        let across_x = cut_across_x(&board, dx.crew.job().site_xz());
+        let built = if again { begun_columns(&board) } else { Vec::new() };
         let hold = Arc::new(Hold::new(board.clone()));
         st.plan = name;
         st.board = Some(board);
@@ -1048,6 +1132,8 @@ impl Sweep {
         {
             let mut job = dx.crew.job();
             job.f.hold = Some(hold.clone());
+            job.ground.across_x = Some(across_x);
+            job.ground.built = built;
             if again {
                 // the site was cleared before: no pit through what the crew has built (blocks of its own it left are taken away)
                 job.pit_rounds = PIT_ROUNDS;
@@ -1085,11 +1171,17 @@ impl Sweep {
     fn look(&self, dx: &Dx, mv: &Mover<DriveHooks>) -> bool {
         let now = dx.now();
         let hold = {
+            // (a part of the site just got ready: looked at once, before the crew goes digging in the next one)
+            let part = {
+                let job = dx.crew.job();
+                job.ground.mixed().then_some(job.gen)
+            };
             let mut st = lk(&self.st);
-            if now - st.look_at < LOOK_MS {
+            if now - st.look_at < LOOK_MS && (part.is_none() || part == st.look_gen) {
                 return false;
             }
             st.look_at = now;
+            st.look_gen = part;
             st.hold.clone()
         };
         let Some(hold) = hold else { return false };
@@ -1104,9 +1196,28 @@ impl Sweep {
             let left = hold.filter(sv.tasks, &mut |c| {
                 b.seen(c.0, c.1, c.2).map(|s| S::bare(&s.name).to_string())
             });
-            let n = left.iter().filter(|t| !job.parked.has(&t.k)).count();
-            let pit = job.pit_phase.as_ref().is_some_and(|p| !p.done);
-            (n > 0 || pit, sv.unknown)
+            // (parts of the site that are clear already: only they count, if a stroke lies in them)
+            let mixed = job.ground.mixed();
+            let n = left
+                .iter()
+                .filter(|t| !job.parked.has(&t.k) && (!mixed || job.ground.open(t.x, t.z)))
+                .count();
+            let pit = job.pit_phase.as_ref().is_some_and(|p| !p.done) || job.ground.partial();
+            let shut = if mixed {
+                undug(&hold.board, &job.ground)
+            } else {
+                Default::default()
+            };
+            let some = mixed
+                && (0..hold.board.plan.strokes.len())
+                    .any(|i| !hold.board.is_done(i) && !shut.contains(&i));
+            if n == 0 && some {
+                for i in &shut {
+                    hold.board.park(*i, true);
+                }
+                lk(&self.st).undug = shut;
+            }
+            (n > 0 || pit && !some, sv.unknown)
         };
         {
             let mut st = lk(&self.st);
@@ -1149,10 +1260,25 @@ impl Sweep {
             let away = st.bots.get(&dx.name).map_or(0.0, |b| b.away);
             (b, away, st.began)
         };
-        {
+        let shut = {
             // the cells the strokes keep are no reason for the quiet rule to park the rest
             let mut job = dx.crew.job();
             job.ok_at = job.ms();
+            let waits = !lk(&self.st).undug.is_empty();
+            waits.then(|| undug(&board, &job.ground))
+        };
+        if let Some(shut) = shut {
+            // another part of the site is dug: its strokes can run
+            let mut st = lk(&self.st);
+            let free: Vec<usize> = st.undug.difference(&shut).copied().collect();
+            for i in &free {
+                board.park(*i, false);
+                st.undug.remove(i);
+            }
+            drop(st);
+            if !free.is_empty() {
+                dx.say(&format!("sweep: {} more strokes have clear ground", free.len()));
+            }
         }
         if away > now {
             return false;

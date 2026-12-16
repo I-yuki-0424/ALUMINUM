@@ -1009,6 +1009,7 @@ pub fn build_detail(crew: &Arc<Crew>, o: &DetailOpts) -> Json {
                 ("stuck", g.get("stuck").clone()),
                 ("leased", g.get("leased").clone()),
                 ("regionsDone", g.get("regionsDone").clone()),
+                ("spent", g.get("spent").clone()),
             ])
         }
         _ => Json::Null,

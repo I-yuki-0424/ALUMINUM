@@ -609,6 +609,7 @@ pub fn state_str(w: &St) -> String {
 }
 
 mod claim;
+pub mod ground;
 pub mod load;
 pub mod order;
 pub mod rails;
@@ -709,6 +710,8 @@ pub struct BuildJob {
     pub fluid_left: bool,
     pub pit_rounds: u32,
     pub pit_phase: Option<PitPhase>,
+    /// the site's ground in parts, cleared one after the other (job/ground.rs)
+    pub ground: ground::Ground,
     /// the survey generation `this.tasks` / `this.buckets` belong to (JS compares the Map objects)
     pub gen: u64,
     pit_for: Option<u64>,
@@ -888,6 +891,7 @@ impl BuildJob {
             fluid_left: false,
             pit_rounds: 0,
             pit_phase: None,
+            ground: ground::Ground::default(),
             gen: 0,
             pit_for: None,
             contents_done: HashSet::new(),

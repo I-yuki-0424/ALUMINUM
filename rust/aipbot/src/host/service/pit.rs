@@ -2430,13 +2430,29 @@ impl crate::build::job::PitHandle for Handle {
         }
     }
     fn progress(&self) -> String {
-        self.0
-            .as_ref()
-            .map_or("{}".into(), |p| progress_json(p).to_string())
+        let Some(p) = &self.0 else {
+            return "{}".into();
+        };
+        let mut v = progress_json(p);
+        if let Json::Obj(o) = &mut v {
+            // TASK-20261216-101: where the crew's time went (bot seconds by step)
+            let spent = crate::work::jobs::pit_unit::lk(&p.st).spent_text();
+            o.push(("spent".into(), j::s(&spent)));
+        }
+        v.to_string()
     }
     fn regions(&self) -> usize {
         self.0.as_ref().map_or(0, |p| p.plan.regions.len())
     }
+}
+
+/// The width of the cells a bot digs from one place in a build job's pit (BUILD_PIT_TILE=1..7, default the pit's own).
+fn build_tile() -> i32 {
+    std::env::var("BUILD_PIT_TILE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|t| (1..=7).contains(t))
+        .unwrap_or(crate::work::jobs::pit::TILE)
 }
 
 /// job.js `planPit`'s `pit.createPitJob(box, PIT_LEDGER, {lanes, method, road: false, plants: true})`, kept in `slot` for the crew's workers.
@@ -2461,7 +2477,7 @@ pub fn pit_factory(
                 &PitOpts {
                     lanes,
                     method: m,
-                    tile: crate::work::jobs::pit::TILE,
+                    tile: build_tile(),
                     road: false,
                     plants: true,
                 },

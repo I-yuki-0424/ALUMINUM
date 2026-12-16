@@ -27,6 +27,9 @@ impl BuildJob {
                 bot.username()
             ));
         }
+        // (TASK-20261216-101) what stands in a part of the site that is not clear yet is no work now
+        sv.tasks = self.ground_survey(std::mem::take(&mut sv.tasks), sv.unknown);
+        let partial = self.ground.partial() && !self.wrapping;
         let stage_in =
             |ts: &[Task], st: &[Stage]| ts.iter().any(|tk| st.contains(&tk.kind.stage()));
         let pp = [Stage::Prepare, Stage::Place];
@@ -37,8 +40,9 @@ impl BuildJob {
         }
         // (BUILD_SWEEP) strokes are left: nothing of this survey means the end of the build
         let hold = self.f.hold.clone().filter(|h| h.on() && !self.wrapping);
-        self.endgame = hold.is_none() && !stage_in(&sv.tasks, &ppl);
-        if self.wrapping || hold.is_none() && !stage_in(&sv.tasks, &ppl) {
+        let more = hold.is_some() || partial;
+        self.endgame = !more && !stage_in(&sv.tasks, &ppl);
+        if self.wrapping || !more && !stage_in(&sv.tasks, &ppl) {
             let cells: Vec<Cell> = self
                 .f
                 .ledger
@@ -85,7 +89,7 @@ impl BuildJob {
             }
             sv.tasks.push(Task::at(Kind::Untemp, -1, [c.0, c.1, c.2]));
         }
-        if self.wrapping || hold.is_none() && !stage_in(&sv.tasks, &ppl) {
+        if self.wrapping || !more && !stage_in(&sv.tasks, &ppl) {
             let cells: Vec<Cell> = self
                 .f
                 .ledger
@@ -134,7 +138,8 @@ impl BuildJob {
         for gi in 0..self.t.contents.len() {
             let g = &self.t.contents[gi];
             let h = sv.have.get(g.i).cloned();
-            if !self.contents_done.contains(&g.k)
+            if !partial
+                && !self.contents_done.contains(&g.k)
                 && h.as_ref()
                     .is_some_and(|h| S::matches(self.t.state_of(g.i), h))
             {
@@ -201,7 +206,7 @@ impl BuildJob {
             .any(|t| matches!(t.get().kind, Kind::Fill | Kind::Seal));
         self.break_cycles(bot);
         let pit_running = self.pit_phase.as_ref().is_some_and(|p| !p.done);
-        if self.pit_rounds >= PIT_ROUNDS && !pit_running {
+        if self.ground.mixed() || !partial && self.pit_rounds >= PIT_ROUNDS && !pit_running {
             let (mut n, mut adopted) = (0usize, 0usize);
             let mut ex: Vec<String> = Vec::new();
             let mut by = Counts::new();
@@ -301,8 +306,13 @@ impl BuildJob {
                 stage
             };
         }
-        if hold.is_some() && stage == Stage::Settle {
-            stage = Stage::Survey;
+        if more && stage == Stage::Settle {
+            // (parts of the site left to dig: the pit's work)
+            stage = if partial && !self.ground.later.is_empty() {
+                Stage::Prepare
+            } else {
+                Stage::Survey
+            };
         }
         let t_now = self.ms();
         self.history.push(Hist {
@@ -770,10 +780,13 @@ impl BuildJob {
             return None;
         }
         self.pit_for = Some(self.gen);
-        if self.pit_rounds >= PIT_ROUNDS {
+        let partial = self.ground.partial();
+        if !partial && self.pit_rounds >= PIT_ROUNDS {
             return None;
         }
-        if self.pit_phase.as_ref().is_some_and(|p| p.stalled) || self.stat("placed") > 0.0 {
+        if !partial
+            && (self.pit_phase.as_ref().is_some_and(|p| p.stalled) || self.stat("placed") > 0.0)
+        {
             if self
                 .tasks
                 .values()
@@ -784,38 +797,18 @@ impl BuildJob {
             self.pit_rounds = PIT_ROUNDS;
             return None;
         }
-        let (mut top, mut bottom, mut n) = (i32::MIN, i32::MAX, 0usize);
-        let (mut x0, mut x1, mut z0, mut z1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
-        for t in self.tasks.values() {
-            let tk = t.get();
-            if !(matches!(tk.kind, Kind::Clear | Kind::Fill)
-                || (tk.kind == Kind::Place && tk.wrong))
-            {
-                continue;
-            }
-            if !self.t.inside(tk.x, tk.y, tk.z) {
-                continue;
-            }
-            n += 1;
-            top = top.max(tk.y);
-            bottom = bottom.min(tk.y);
-            x0 = x0.min(tk.x);
-            x1 = x1.max(tk.x);
-            z0 = z0.min(tk.z);
-            z1 = z1.max(tk.z);
-        }
-        if n == 0 {
-            return None;
-        }
+        let dig = self.ground_dig();
+        let n = dig.len();
+        let bx = Self::box_of(&dig)?;
         self.pit_rounds += 1;
-        let bx = PitBox {
+        let PitBox {
             x0,
             x1,
             z0,
             z1,
             top,
             bottom,
-        };
+        } = bx;
         let cols = ((x1 - x0 + 1) as f64 * (z1 - z0 + 1) as f64 / 25.0).floor() as usize;
         let lanes = 1usize.max((self.bots.len().max(1)).min(cols));
         let method = if std::env::var("BUILD_PIT_METHOD").ok().as_deref() == Some("rows") {

@@ -1973,7 +1973,9 @@ impl<L: PitCrew + Send + 'static> Job for PitJob<L> {
     }
     fn cleanup<'a>(&'a mut self, env: &'a mut BotEnv) -> Option<Step<'a, ()>> {
         Some(Box::pin(async move {
+            let t0 = env.now();
             let _ = self.end(env).await;
+            lk(&self.st).spend("end", env.now() - t0);
         }))
     }
     fn audit(&mut self, env: &mut BotEnv, now: f64, full: bool) -> Option<Result<Json, String>> {
@@ -2010,7 +2012,9 @@ impl<L: PitCrew + Send + 'static> Job for PitJob<L> {
     ) -> Step<'a, Json> {
         Box::pin(async move {
             let id = ck.region.str().unwrap_or("").to_string();
-            self.check_layer_at(env, &id, ck.layer, now).await
+            let r = self.check_layer_at(env, &id, ck.layer, now).await;
+            lk(&self.st).spend("layer check", env.now() - now);
+            r
         })
     }
     fn sweep<'a>(&'a mut self, env: &'a mut BotEnv, now: f64) -> Option<Step<'a, Json>> {
@@ -2018,7 +2022,9 @@ impl<L: PitCrew + Send + 'static> Job for PitJob<L> {
             if self.wrapping() {
                 return j::o(vec![]);
             }
-            self.sweep_at(env, now).await
+            let r = self.sweep_at(env, now).await;
+            lk(&self.st).spend("last look", env.now() - now);
+            r
         }))
     }
     fn rescue<'a>(&'a mut self, env: &'a mut BotEnv, reason: &'a str) -> Option<Step<'a, Json>> {

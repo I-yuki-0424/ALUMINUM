@@ -845,6 +845,8 @@ pub struct PitState {
     pub short: bool,
     /// Unit mineb-last: a unit of this job ended ok (before that a fill short of blocks quarries them: nothing dug gives any)
     pub dug: bool,
+    /// TASK-20261216-101: where the crew's time in this pit goes: step -> (times, ms), [`PitState::spend`]
+    pub spent: std::collections::BTreeMap<&'static str, (u32, f64)>,
 }
 
 /// TASK-20261213-097 (unit mineb-water): how many of a cheap dug block the expert's drop sweep and the janitor keep (`max` = the keep).
@@ -862,6 +864,21 @@ pub fn stone_cap(name: &str, max: f64, short: bool) -> f64 {
 }
 
 impl PitState {
+    pub fn spend(&mut self, step: &'static str, ms: f64) {
+        let e = self.spent.entry(step).or_default();
+        e.0 += 1;
+        e.1 += ms;
+    }
+    /// `mine 812x 431s, station 96x 120s`, the longest first.
+    pub fn spent_text(&self) -> String {
+        let mut v: Vec<_> = self.spent.iter().collect();
+        v.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
+        let t: Vec<String> = v
+            .iter()
+            .map(|(k, (n, ms))| format!("{k} {n}x {:.0}s", ms / 1000.0))
+            .collect();
+        t.join(", ")
+    }
     pub fn lake_has(&self, c: C3) -> bool {
         self.lake_filled.contains(&c)
     }
