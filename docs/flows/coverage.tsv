@@ -296,6 +296,7 @@ scripts/native/replay_report.js	pending
 scripts/ops/deploy.sh	pending
 scripts/ops/gate.sh	pending
 scripts/ops/status.sh	pending
+scripts/ops/update-e2e.sh	pending
 scripts/ops/update-request.sh	pending
 scripts/pc/compress-x.sh	pending
 scripts/pc/gate.sh	pending
