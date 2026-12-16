@@ -26,7 +26,9 @@ use crate::build::drive::bot::bodies;
 use crate::build::facts::seen_of;
 use crate::build::ledger::Cell;
 use crate::build::mover::plan::PathNode;
-use crate::build::mover::{DigTool, GoalCx, GotoOpts, Mover, MoverHooks, MoverRef, PlanOpts, LEAN_DEPTH};
+use crate::build::mover::{
+    DigTool, GoalCx, GotoOpts, Mover, MoverHooks, MoverRef, PlanOpts, LEAN_DEPTH,
+};
 use crate::build::state::{bare, item_of, matches, St};
 use crate::build::survey::replaceable;
 use crate::data::Registry;

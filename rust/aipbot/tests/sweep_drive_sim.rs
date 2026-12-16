@@ -474,11 +474,11 @@ stroke 1 0 0 X 1 0 {end} {y} 1 1 1 own 2 2 11 0\nitems stone bricks\nstate stone
         HIGH + 4
     );
     for c in [1, 0, 2] {
-        o += &format!("click 0 4 {f} {c} 0 0 1 0.5 1 0.5 -90 40 0 -1,0,0\n");
+        o += &format!("click 0 3 {f} {c} 0 0 1 0.5 1 0.5 -90 40 0 -1,0,0\n");
     }
     for dy in 0..3 {
         for (c, z) in [(0, 1), (2, 0)] {
-            o += &format!("click 0 2 {} {c} 1 1 1 0.5 0 {z} 0 20 0 0,-1,0\n", y + dy);
+            o += &format!("click 0 3 {} {c} 1 1 1 0.5 0 {z} 0 20 0 0,-1,0\n", y + dy);
         }
     }
     for dy in 0..2 {
@@ -661,11 +661,16 @@ fn high_lane(in_lane: bool) {
     let bp = from_cells(&cells).expect("blueprint");
     let file = std::env::temp_dir().join(format!("sweep-high-{what}-{}.txt", std::process::id()));
     std::fs::write(&file, high_text()).expect("plan file");
+    let running = Arc::new(Mutex::new(false));
     let crew = |tag: &'static str| {
+        let running = running.clone();
         crew_of(
             Target::new(&bp, off).expect("target"),
             Arc::new(move || clocks.wall()),
             Arc::new(move |m: &str| {
+                if tag == "[1]" && m.contains("the site is clear") {
+                    *running.lock().unwrap() = true;
+                }
                 eprintln!("log {tag} {:.0} {m}", clocks.wall() / 1000.0 % 100_000.0)
             }),
             vec!["dirt".into()],
@@ -674,6 +679,7 @@ fn high_lane(in_lane: bool) {
     let mut saved: Option<String> = None;
     let mut state = "none".to_string();
     let mut took = 0;
+    let mut put = false;
     for part in 0..2 {
         let c = crew(if part == 0 { "[0]" } else { "[1]" });
         if let Some(s) = &saved {
@@ -692,6 +698,23 @@ fn high_lane(in_lane: bool) {
         while ended.lock().unwrap().is_none() && t < 12_000 {
             ls.step();
             t += 1;
+            if part == 1 && in_lane && !put && *running.lock().unwrap() {
+                // the strokes run: the bot stands in the lane with nothing but blocks to climb on, the items are in the chest
+                put = true;
+                let chest = |i: u32, b: &str| {
+                    format!("item replace block {sx} {sy} {sz} container.{i} with minecraft:{b} 64")
+                };
+                let mut v = vec![
+                    format!("clear {name}"),
+                    format!("give {name} minecraft:dirt 64"),
+                    format!("tp {name} {}.5 {} {}.5", x + STOP, y + HIGH + 1, z + 1),
+                ];
+                v.extend((0..3).map(|i| chest(i, "stone")));
+                v.extend((3..6).map(|i| chest(i, "bricks")));
+                for c in v {
+                    eprintln!("rcon {c}: {}", ls.front.rcon(&c));
+                }
+            }
             if part == 0 && !cancel.is_set() && sw.saved().is_some() {
                 // the name of the plan is known: the stroke counts as run up to STOP
                 let plan = sw
@@ -706,15 +729,6 @@ fn high_lane(in_lane: bool) {
         took = t;
         if part == 0 {
             assert!(saved.is_some(), "a plan: {state}");
-            if in_lane {
-                ls.front.rcon(&format!("clear {name}"));
-                ls.front.rcon(&format!("give {name} minecraft:dirt 64"));
-                let at = format!("tp {name} {}.5 {} {}.5", x + STOP, y + HIGH + 1, z + 1);
-                eprintln!("{}", ls.front.rcon(&at));
-                for _ in 0..40 {
-                    ls.step();
-                }
-            }
         }
     }
     std::fs::remove_file(&file).ok();
@@ -723,6 +737,7 @@ fn high_lane(in_lane: bool) {
         "SWEEP-HIGH {what} cells={} right={right} temps={temps} ticks={took} state={state}",
         want.len()
     );
+    assert_eq!(put, in_lane, "the bot was put into the lane");
     assert_eq!(right, want.len(), "every cell is right");
     assert_eq!(state, "finished");
     assert_eq!(temps, 0, "temporary blocks left in the lane");
