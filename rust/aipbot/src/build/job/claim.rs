@@ -291,7 +291,9 @@ impl BuildJob {
                 if box_dist(eye, tk_c(tk)) > 4.2 {
                     return None;
                 }
-                bot.clickable(over, tk_c(tk), f, false).map(Way::Contents)
+                bot.clickable(over, tk_c(tk), f, false)
+                    .or_else(|| bot.blind_click(tk_c(tk)))
+                    .map(Way::Contents)
             }
         }
     }
@@ -2218,7 +2220,11 @@ impl BuildJob {
             self.fails.set(tk.k.clone(), n);
             self.inc("failed");
             self.cool.set(tk.k.clone(), now + 2000.0 * n.min(5.0));
-            if n >= MAX_FAILS && matches!(tk.kind, Kind::Fill | Kind::Seal) {
+            // (a container's goal is kept as long as something is built: what is in the way now may not be later)
+            if n >= MAX_FAILS
+                && (matches!(tk.kind, Kind::Fill | Kind::Seal)
+                    || tk.kind == Kind::Contents && self.still_building())
+            {
                 self.fails.set(tk.k.clone(), 0.0);
                 self.cool.set(tk.k.clone(), now + 60000.0);
                 continue;
