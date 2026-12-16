@@ -2006,6 +2006,7 @@ mod tests {
         assert_eq!(own_slots(&pack, Some("dirt")), 3);
         let full: Vec<Stack> = (0..CHEST).map(|i| pile(i, "stone", 64.0)).collect();
         let mut s = stock(&[full, vec![pile(0, "stone", 64.0)]]);
+        s.chests[1].at = [9, 0, 0];
         let near = [0.0, 0.0, 0.0];
         assert_eq!(s.roomy(near, &HashSet::new()), Some(1));
         // one the crew cannot use is no place for them, until it can be

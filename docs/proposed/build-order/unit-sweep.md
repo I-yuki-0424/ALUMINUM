@@ -190,23 +190,34 @@ Causes and what was done (the bench's stock was not at fault: it holds every ite
 5. **A short stroke went round the crew**, each bot walking for it. It is left alone for a while, and its bot keeps what it has fetched for other strokes.
 6. **The same run again for nothing**: the second run for cells that have no block beside them placed none. It is left out.
 
-Region 202,30,172,281,53,196, 4 bots, 30 game min, supply, `valid=yes`, Rust server:
+Found when the branch was merged with the container contents (t10) and the chest list (t11); the first merged tree (`0e69ca56`) placed 19,862 cells with a stall of 114 s:
 
-| | before (5d1ccdc0) | after |
-|---|---|---|
-| state | stalled at 18.9 min | time up at 30 min |
-| cells placed (of 26,919) | 5,514 | 24,502 |
-| cells per game minute | 72 | 201 |
-| strokes run | never finished | 66 of 66 |
-| longest time without a new cell | 304 s | 85 s |
-| of the crew's time running strokes | | 12.7 % |
+7. **Items for containers pushed a stroke's own items out of the kit** (384 of 480 chests for stroke 3, which 50 strokes wait for). They come along only in slots the strokes leave free.
+8. **A bot asked for an item it had in the hand**: the second run's hotbar kept the only stack in the place of an item no longer carried, and the run ended `Missing` at the same cell 15 times (`kit.rs` `to_hand`).
+9. **Several bots filled containers while strokes were free**, one of them with 12 searches in a row that found no way. One bot fills while strokes are free, and after a container without a way it runs strokes first.
+10. **Two bots with 7 of a chest's 9 items each**: a bot's share of a bill holds one container's goal whole (`job/claim.rs` `share`; both builders).
 
-The three runs of the last three commits gave 201, 200 and 201 cells per minute and 95, 97 and 85 s: the last two fixes are within the noise of the rate.
+Leftovers and the other two units: what a bot carries for containers it still has to fill is no leftover (`Source::spare`, at most six slots), and a chest the chest list has as left out takes none (`Stock::shut`). Such a
+chest counts as read again only when somebody has seen its window since.
 
-**What is left**: four stretches of 64 to 85 s (game 264, 1058, 1172 and 1601 s), each ending by itself; **the aim of 60 s is not met**. No single cause is left in them: trips of 20 to 60 s for a stroke's items
-(22 %) or for the rest (22 %), waiting (15 %), the rest finds no way to its cells (12 %). Four bots run a stroke in 8 to 15 s and then fetch and climb for 50 to 100 s, so now and then all four are on
-the way at once, most of all near the end, when the strokes left are one chain (51, 65, 66) and one bot can work. Shorter by: fewer and shorter trips, the way into a lane left half way and the first run's return
-pass over cells that have nothing beside them (30 s, `exec.rs` `pass_over`), and a rest that takes only cells it can reach.
+Region 202,30,172,281,53,196, 4 bots, 30 game min, supply, `valid=yes`, Rust server, one run each:
+
+| | before (5d1ccdc0) | the branch alone (cd63d2c1) | merged with main-stage (8a62d8a6) |
+|---|---|---|---|
+| state | stalled at 18.9 min | time up at 30 min | time up at 30 min |
+| cells placed (of 26,919) | 5,514 | 24,502 | 24,504 |
+| cells per game minute | 72 | 201 | 201 |
+| longest time without a new cell | 304 s | 85 s | 75 s |
+| stretches over 60 s | | 4 | 3 |
+| containers wrong (of 69) | 69 | 69 | 41 |
+| of the crew's time running strokes | | 12.7 % | 13.4 % |
+
+**The aim of 60 s is not met.** Three stretches are left in the merged run, 75 s (game 278), 75 s (796) and 74 s (1466), each ending by itself. `stall_report.py` names no single cause: trips for a stroke that then
+ran 35 %, the way to the lane 17 %, the rest finds no way to its cells 17 %, waiting 15 %, running strokes 9 %. Four bots run a stroke in 8 to 15 s and then fetch and climb for 50 to 100 s, so now and then all four
+are on the way at once. Shorter by: fewer and shorter trips, the way into a lane left half way, the first run's return pass over cells that have nothing beside them (30 s, `exec.rs` `pass_over`), and a rest that takes
+only cells it can reach.
+
+**These are single runs on one region with one crew size.** The spread between start seeds is not known, so 75 s against 85 s says nothing; the evaluation (docs/implemented/EVALUATION-v1.md) measures it.
 
 ## Equal runs are equal (TASK-20261216-101, 2026-12-16)
 
