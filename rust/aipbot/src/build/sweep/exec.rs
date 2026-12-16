@@ -273,9 +273,9 @@ fn same_yaw(a: f32, b: f32) -> bool {
 }
 
 /// The item's fullest stack in the pack and the hotbar (slots 9..44 without `not`): (slot, count).
-fn stack_of(bot: &Bot, item: &str, not: std::ops::Range<i64>) -> Option<(i64, i32)> {
+fn stack_of(bot: &Bot, item: &str, not: impl Fn(i64) -> bool) -> Option<(i64, i32)> {
     (9..45i64)
-        .filter(|s| !not.contains(s))
+        .filter(|s| !not(*s))
         .filter_map(|s| {
             let i = bot.inv.inventory.slot(s)?;
             (&*i.name == item).then_some((s, i.count))
@@ -303,7 +303,14 @@ fn load(bot: &mut Bot, items: &[String]) {
         if in_slot(bot, s, it) > 0 {
             continue;
         }
-        if let Some((from, _)) = stack_of(bot, it, 36..37 + s as i64) {
+        // (not out of the place of one before it, unless the pack has none of that one: kit.rs `to_hand`)
+        let placed = |q: i64| {
+            (36..36 + s as i64).contains(&q) && {
+                let k = (q - 36) as usize;
+                in_slot(bot, k, &items[k]) > 0
+            }
+        };
+        if let Some((from, _)) = stack_of(bot, it, placed) {
             let _ = bot.click(from as i16, s as i8, 2);
         }
     }
@@ -808,7 +815,8 @@ impl Run {
             if need == 0 || have >= need {
                 continue;
             }
-            let Some((from, m)) = stack_of(bot, &self.items[s], own_slots(&self.items)) else {
+            let own = own_slots(&self.items);
+            let Some((from, m)) = stack_of(bot, &self.items[s], |q| own.contains(&q)) else {
                 continue;
             };
             if m > have && bot.click(from as i16, s as i8, 2).is_ok() {
@@ -924,7 +932,8 @@ impl Run {
                 let s = usize::from(c.u.slot);
                 if left[s] <= 0 {
                     if self.slots[s].0 <= 0
-                        && stack_of(bot, &self.items[s], own_slots(&self.items)).is_none()
+                        && stack_of(bot, &self.items[s], |q| own_slots(&self.items).contains(&q))
+                            .is_none()
                     {
                         missing = Some(self.items[s].clone());
                     }
