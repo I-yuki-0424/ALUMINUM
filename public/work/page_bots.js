@@ -8,10 +8,12 @@ function botsPage() {
     const tableBox = h('div', { class: 'table-wrap' }), bulk = h('span', { class: 'row tight' }), detail = h('div', { class: 'detail-pane' });
     const filter = h('input', { class: 'search', placeholder: 'Filter bots', oninput: (e) => { filterText = e.target.value.toLowerCase(); render(); } });
     const stateSel = h('select', { class: 'sel', onchange: (e) => { stateFilter = e.target.value; render(); } }, [['', 'All states'], ['online', 'online'], ['offline', 'offline'], ['connecting', 'connecting']].map(([v, t]) => h('option', { value: v, text: t })));
+    /** Which of the added bots a running job takes at once (its crew names them). */
+    const claimed = (r) => r.added.filter((b) => b.claimed).map((b) => `; ${b.name} works on the running job ${b.claimed.id} (${b.claimed.name})`).join('');
     const addBots = () => {
         const name = h('input', { placeholder: 'Work1', maxlength: 16 }), prefix = h('input', { value: 'Work', maxlength: 13 }), count = h('input', { type: 'number', class: 'num', value: 4, min: 1, max: 24 });
-        const m = modal('Add bots', [h('div', { class: 'row' }, field('One bot', name), h('button', { class: 'btn primary', onclick: act(async () => { await api('POST', '/api/bots', { name: name.value.trim() }); m.close(); }, 'bot added') }, 'Add')), h('div', { class: 'sep' }),
-            h('div', { class: 'row' }, field('Name prefix', prefix), field('How many', count), h('button', { class: 'btn primary', onclick: act(async () => { const r = await api('POST', '/api/bots', { prefix: prefix.value.trim(), count: num(count.value) }); m.close(); return r; }, (r) => `${r.added.length} bots added`) }, 'Add batch')),
+        const m = modal('Add bots', [h('div', { class: 'row' }, field('One bot', name), h('button', { class: 'btn primary', onclick: act(async () => { const r = await api('POST', '/api/bots', { name: name.value.trim() }); m.close(); return r; }, (r) => `bot added${claimed(r)}`) }, 'Add')), h('div', { class: 'sep' }),
+            h('div', { class: 'row' }, field('Name prefix', prefix), field('How many', count), h('button', { class: 'btn primary', onclick: act(async () => { const r = await api('POST', '/api/bots', { prefix: prefix.value.trim(), count: num(count.value) }); m.close(); return r; }, (r) => `${r.added.length} bots added${claimed(r)}`) }, 'Add batch')),
             h('p', { class: 'muted small', text: 'Bots log in under their own name (offline mode: the network is the access control) and start in survival with an empty inventory.' })]);
     };
     Keep.fields('bots', { filter, state: stateSel }); filterText = filter.value.toLowerCase(); stateFilter = stateSel.value;

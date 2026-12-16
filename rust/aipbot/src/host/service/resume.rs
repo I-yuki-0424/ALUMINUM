@@ -449,7 +449,7 @@ impl Service {
     }
 
     /// The state of a job of any kind (None: no such job).
-    fn job_state(&self, id: &str) -> Option<String> {
+    pub(super) fn job_state(&self, id: &str) -> Option<String> {
         if let Some(j) = lock(&self.pits).get(id) {
             return Some(j.state.clone());
         }

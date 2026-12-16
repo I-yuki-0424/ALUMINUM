@@ -55,8 +55,11 @@ pub fn time_of_day(env: &dyn Env) -> Option<f64> {
         .map(|t| t.time_of_day())
 }
 
-/// `isNight(env.bot)` with the env's difficulty: `true` only (JS truthiness).
+/// `isNight(env.bot)` with the env's difficulty: `true` only (JS truthiness). Never in creative mode: no mob hurts the bot.
 pub fn night_now(env: &dyn Env) -> bool {
+    if env.io().bot().session.state.game.game_mode.as_deref() == Some("creative") {
+        return false;
+    }
     is_night(time_of_day(env), env.difficulty().as_deref()) == Some(true)
 }
 

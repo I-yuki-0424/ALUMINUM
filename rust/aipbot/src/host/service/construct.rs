@@ -228,9 +228,12 @@ impl super::Service {
         let Some(r) = g.bots.get_mut(n) else {
             return false;
         };
+        r.job = j::s(&jb.id);
+        if r.away(&jb.id) {
+            return false;
+        }
         g.cmd_seq = seq;
         let cancel = Cancel::default();
-        r.job = j::s(&jb.id);
         // the line executor (BUILD_PLAN, build/line): the crew's members and its .litematic for the plan
         if crate::build::line::selected().is_some() {
             let f = self
@@ -1306,6 +1309,7 @@ mod unit099_tests {
                 snap: Snap::default(),
                 script: None,
                 per_bot: PerBot::default(),
+                hold: None,
             },
         );
     }

@@ -102,7 +102,7 @@ function CommandPanel(o) {
         const t = o.targets().find((x) => x.value === targetSel.value) || o.targets()[0];
         if (!t || !t.names.length) throw new Error('no bot to send to');
         const r = await api('POST', '/api/commands', { bots: t.value === 'all' ? 'all' : t.names, command: spec.name, args: readArgs() });
-        result.replaceChildren(h('div', { class: 'ok-line', text: `Started on ${r.started.length}: ${r.started.join(', ') || '-'}` }), ...r.refused.map((x) => h('div', { class: 'err-line', text: `${x.name}: ${x.why}` })));
+        result.replaceChildren(h('div', { class: 'ok-line', text: `Started on ${r.started.length}: ${r.started.join(', ') || '-'}` }), ...(r.notes || []).map((t) => h('div', { class: 'ok-line', text: t })), ...r.refused.map((x) => h('div', { class: 'err-line', text: `${x.name}: ${x.why}` })));
         if (!r.started.length) toast(r.refused[0] ? `${r.refused[0].name}: ${r.refused[0].why}` : 'nothing started', true);
         return r;
     });
@@ -113,7 +113,7 @@ function CommandPanel(o) {
         if (!t || !t.names.length) throw new Error('no bot to send to');
         const command = (CATALOG || []).some((c) => c.name === 'go') ? 'go' : 'come';
         const r = await api('POST', '/api/commands', { bots: t.value === 'all' ? 'all' : t.names, command, args: {} });
-        result.replaceChildren(h('div', { class: 'ok-line', text: `Started on ${r.started.length}: ${r.started.join(', ') || '-'}` }), ...r.refused.map((x) => h('div', { class: 'err-line', text: `${x.name}: ${x.why}` })));
+        result.replaceChildren(h('div', { class: 'ok-line', text: `Started on ${r.started.length}: ${r.started.join(', ') || '-'}` }), ...(r.notes || []).map((t) => h('div', { class: 'ok-line', text: t })), ...r.refused.map((x) => h('div', { class: 'err-line', text: `${x.name}: ${x.why}` })));
         if (!r.started.length) toast(r.refused[0] ? `${r.refused[0].name}: ${r.refused[0].why}` : 'nothing started', true);
         return r;
     });

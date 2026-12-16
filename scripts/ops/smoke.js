@@ -95,15 +95,22 @@ async function setup(kind, n) {
     await do_('add', async () => {
         const r = await api('POST', '/api/bots', { name: BOT }); say(`    ${JSON.stringify({ job: r.added[0].job, claimed: r.added[0].claimed, note: r.note })}`);
         await until(`${BOT} online`, 25000, async () => (await view()).state === 'online');
-        await rcon(`spreadplayers ${spawnAt[0]} ${spawnAt[2]} 0 3 false ${BOT}`); await sleep(1500);
-        home = (await pos(BOT)).map(Math.floor);
-        // ten blocks away on ground at most two higher or lower
-        for (const [dx, dz] of [[10, 0], [-10, 0], [0, 10], [0, -10], [8, 6], [-8, 6], [8, -6], [-8, -6]]) { const s = await api('GET', `/api/surface?x=${home[0] + dx}&z=${home[2] + dz}`); if (s.y !== null && !/water|lava/.test(s.block) && Math.abs(s.y + 1 - home[1]) <= 2) { goal = { x: home[0] + dx, y: s.y + 1, z: home[2] + dz }; break; } }
-        if (!goal) say(`    home ${home} ${JSON.stringify(await api('GET', `/api/surface?x=${home[0] + 10}&z=${home[2]}`))}`); if (!goal) throw new Cannot('no flat ground 10 blocks from the start');
+        // a start near the world's spawn on open ground and a goal ten blocks from it, at most one block higher or lower (the surface as the console reads it)
+        const ground = async (x, z) => { const s = await api('GET', `/api/surface?x=${x}&z=${z}`); return s.y === null || /water|lava|ice|magma/.test(s.block) ? null : s.y + 1; };
+        await rcon(`tp ${BOT} ${spawnAt[0]}.5 ${spawnAt[1] + 1} ${spawnAt[2]}.5`); await sleep(1500);
+        for (let r = 0; r <= 40 && !goal; r += 10) for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+            const x = spawnAt[0] + a * r, z = spawnAt[2] + b * r, y = await ground(x, z); if (y === null) continue;
+            for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) { let g = y, flat = true; for (let i = 2; i <= 10 && flat; i += 2) { const v = await ground(x + dx * i, z + dz * i); flat = v !== null && Math.abs(v - g) <= 1; g = v; } if (flat) { home = [x, y, z]; goal = { x: x + dx * 10, y: g, z: z + dz * 10 }; break; } }
+            if (goal) break;
+        }
+        if (!goal) throw new Cannot('no even ground near the spawn');
+        await rcon(`tp ${BOT} ${home[0]}.5 ${home[1]} ${home[2]}.5`); await until('the bot stands at the start', 8000, async () => { const p = await pos(BOT); return far(p, [home[0] + 0.5, 0, home[2] + 0.5]) < 1 && Math.abs(p[1] - home[1]) < 1; });
         if (job) await until(`${BOT} works on the saved job`, 15000, async () => (await view()).job === 'j1');
         if (job) await sleep(3000);
     });
     const back = () => ({ x: home[0], y: home[1], z: home[2] });
+    if (process.env.SMOKE_BREAK) for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const y of [0, 1]) await rcon(`setblock ${home[0] + x} ${home[1] + y} ${home[2] + z} bedrock`);      // the negative control: a cage
+    if (process.env.SMOKE_BREAK) await rcon(`setblock ${home[0]} ${home[1] + 2} ${home[2]} bedrock`), await rcon(`setblock ${home[0]} ${home[1] - 1} ${home[2]} bedrock`);
     await do_('walk', () => walk(goal, 25000));
     await do_('walk-back', () => walk(back(), 25000));
     await do_('command-in-walk', async () => {
@@ -114,6 +121,12 @@ async function setup(kind, n) {
     await do_('stop', async () => {
         started(await command('go', goal), 'go'); await sleep(1200); started(await command('stop'), 'stop');
         await until('the command ended', 3000, async () => (await view()).cmd.status !== 'running'); await sleep(400); await stands(2500);
+    });
+    if (job) await do_('resume', async () => {
+        const back2 = () => tails[`host-${kind}`].filter((x) => /j1: Smoke1 back to work/.test(x)).length, n = back2();
+        await sleep(1500); if (back2() !== n) throw new Error('the job took the stopped bot back by itself');
+        await api('POST', `/api/bots/${BOT}/resume`, {}); await until('the bot on its job again after Resume', 5000, () => back2() > n); const m = back2();
+        await walk(goal, 25000); await until('the bot on its job again after the command', 8000, () => back2() > m);
     });
     await do_('log', async () => { const l = tails[`host-${kind}`].filter((x) => /\bcmd\b/.test(x)); if (!l.some((x) => /Smoke1.*\bgo\b/.test(x))) throw new Error('the bot host logged no line for the commands'); say(l.slice(-3).map((x) => `    ${x}`).join('\n')); });
     await do_('map', async () => {

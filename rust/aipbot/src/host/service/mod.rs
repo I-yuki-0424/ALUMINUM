@@ -20,6 +20,7 @@ mod go;
 mod inventory;
 pub mod kit_given;
 pub mod litematica;
+mod operate;
 pub mod operator;
 pub mod pit;
 mod players;
@@ -195,6 +196,8 @@ struct Rec {
     script: Option<(u64, Cancel)>,
     /// what the bot keeps across its envs (`bot.__stations`)
     per_bot: PerBot,
+    /// the job the operator's Stop keeps the bot from (operate.rs)
+    hold: Option<String>,
 }
 
 struct Inner {
@@ -246,6 +249,10 @@ pub struct Service {
     syncs: litematica::Syncs,
     /// the running routines (scripts.rs)
     routines: scripts::Book,
+    /// the rate limit of the command lines (operate.rs)
+    cmd_log: Mutex<operate::CmdLog>,
+    /// the jobs' views are pushed at most once a second (`clocks.real()` of the last time)
+    jobs_at: Mutex<f64>,
     /// the region maps of the world folder (`--world`; world_view.rs): maps.js's cache
     maps: crate::work::world::maps::MapStore,
 }
@@ -456,6 +463,8 @@ impl Service {
             pits: Mutex::new(pit::Registry::default()),
             syncs: litematica::Syncs::default(),
             routines: scripts::Book::default(),
+            cmd_log: Mutex::default(),
+            jobs_at: Mutex::new(f64::NEG_INFINITY),
             maps,
         }))
     }
@@ -677,14 +686,23 @@ impl Service {
                     snap: Snap::default(),
                     script: None,
                     per_bot: PerBot::default(),
+                    hold: None,
                 },
             );
             Self::dirty(&mut g);
         }
         self.connect(name);
-        self.note("info", &format!("bot {name} added"));
+        let claim = self.claimed_by(name);
+        let why = claim.as_ref().map_or(String::new(), |(id, n)| {
+            format!(": the running job {id} ({n}) has it in its crew and takes it")
+        });
+        self.note("info", &format!("bot {name} added{why}"));
         let g = lock(&self.inner);
-        Ok(g.bots.get(name).map_or(Json::Null, |r| self.view(&g, r)))
+        let v = g.bots.get(name).map_or(Json::Null, |r| self.view(&g, r));
+        Ok(match claim {
+            Some((id, _)) => j::merge(v, j::o(vec![("claimed", j::s(&id))])),
+            None => v,
+        })
     }
 
     fn remove_bot(&self, name: &str) -> Result<Json, Error> {
@@ -1012,6 +1030,8 @@ impl Service {
         names.sort_by(|a, b| by_name(a, b));
         names.dedup();
         let (mut started, mut refused, mut cmds) = (Vec::new(), Vec::new(), Vec::new());
+        // what the answer adds in words (operate.rs), the log's lines, the ends of replaced commands
+        let (mut says, mut lines, mut ends) = (Vec::new(), Vec::new(), Vec::new());
         for n in names {
             let refuse = |why: String| j::o(vec![("name", j::s(&n)), ("why", j::s(&why))]);
             let seq = g.cmd_seq + 1;
@@ -1023,28 +1043,34 @@ impl Service {
                 refused.push(refuse(r.state.into()));
                 continue;
             }
-            let running =
-                r.cmd.as_ref().is_some_and(|c| c.status == "running") || r.script.is_some();
             if command == "stop" {
+                // Stop always stops: the command, the script or routine, the work on a job; the bot stands until it is told otherwise
+                let mut what = Vec::new();
                 if let Some(c) = r.cmd.as_ref().filter(|c| c.status == "running") {
                     c.cancel.cancel();
+                    what.push(c.name.clone());
                 }
-                // commands.js: Stop ends a routine too (never a one-off script)
-                if let Some((id, c)) = &r.script {
-                    if self.routines.is_routine(&n, Some(*id)) {
-                        c.cancel();
+                if let Some((_, c)) = &r.script {
+                    c.cancel();
+                    what.push("the script".into());
+                }
+                r.ctl.evict.store(true, Ordering::SeqCst);
+                if let Some(id) = self.off_job(&g, &n) {
+                    says.push(operate::said(format!(
+                        "{n}: stopped; job {id} goes on without it until Resume, Start or a new assignment"
+                    )));
+                    what.push(format!("its work on job {id}"));
+                    if let Some(r) = g.bots.get_mut(&n) {
+                        r.hold = Some(id);
                     }
                 }
-                started.push(j::s(&n));
-                continue;
-            }
-            if running {
-                let busy = match (&r.cmd, &r.script) {
-                    (_, Some(_)) => "a script".to_string(),
-                    (Some(c), None) => c.name.clone(),
-                    (None, None) => String::new(),
+                let what = if what.is_empty() {
+                    "nothing ran".to_string()
+                } else {
+                    what.join(", ")
                 };
-                refused.push(refuse(format!("busy with {busy} (send Stop first)")));
+                lines.push(("info", format!("cmd {n} stop: {what}")));
+                started.push(j::s(&n));
                 continue;
             }
             // commands.js: the operator's move_to climbs / walks in legs, a container verb at a cell goes through its line, build_bridge and
@@ -1081,6 +1107,51 @@ impl Service {
                 refused.push(refuse(why));
                 continue;
             }
+            // the operator's command wins over whatever the bot does (operate.rs)
+            let old = r
+                .cmd
+                .as_ref()
+                .filter(|c| c.status == "running")
+                .map(|c| (c.id, c.name.clone(), c.cancel.clone()));
+            let script = r.script.as_ref().map(|s| s.1.clone());
+            let mut tail = String::new();
+            if let Some((id, was, c)) = old {
+                c.cancel();
+                let o = crate::skills::runner::Outcome::failed(
+                    crate::skills::runner::Reason::Cancelled,
+                    j::o(vec![("why", j::s(&format!("replaced by {sent}")))]),
+                );
+                if let Some((v, l)) = self.finished(&mut g, &n, id, &o) {
+                    ends.push(j::o(vec![
+                        ("name", j::s(&n)),
+                        ("cmd", v),
+                        ("ticks", j::i(0)),
+                    ]));
+                    lines.push(("info", l));
+                }
+                says.push(operate::said(format!("{n}: {was} replaced")));
+            }
+            if let Some(c) = script {
+                c.cancel();
+                says.push(operate::said(format!("{n}: its script was stopped")));
+            }
+            if let Some(id) = self.off_job(&g, &n) {
+                let held = g.bots.get(&n).is_some_and(|r| r.hold.is_some());
+                tail = format!(" (off job {id})");
+                says.push(operate::said(if held {
+                    format!("{n}: job {id} still goes on without it (Stop was pressed; Resume puts it back)")
+                } else {
+                    format!("{n}: taken off job {id} for this command, it goes back to it afterwards")
+                }));
+            }
+            lines.push((
+                "info",
+                format!("cmd {n} {sent}{}: started{tail}", operate::args_text(&args)),
+            ));
+            let Some(r) = g.bots.get_mut(&n) else {
+                continue;
+            };
+            r.ctl.evict.store(true, Ordering::SeqCst);
             let cancel = Cancel::default();
             r.cmd = Some(Cmd {
                 id: seq,
@@ -1111,7 +1182,18 @@ impl Service {
         if !via.is_empty() {
             out.push(("via", j::a(via.iter().map(|v| j::s(v)).collect())));
         }
+        if !says.is_empty() {
+            out.push(("notes", j::a(says)));
+        }
+        for x in &refused_lines(&out) {
+            lines.push(("warn", format!("cmd {} {sent}: refused, {}", x.0, x.1)));
+        }
         out.push(("cmds", Json::Obj(cmds.into_iter().collect())));
+        drop(g);
+        self.cmd_lines(lines);
+        for e in ends {
+            self.broadcast(&proto::event("cmd", e));
+        }
         Ok(j::o(out))
     }
 
@@ -1140,14 +1222,14 @@ impl Service {
         )]))
     }
 
-    /// A finished command (commands.js `_exec`'s `finish`).
+    /// A finished command (commands.js `_exec`'s `finish`): its view and its line for the log.
     fn finished(
         &self,
         g: &mut Inner,
         name: &str,
         id: u64,
         o: &crate::skills::Outcome,
-    ) -> Option<Json> {
+    ) -> Option<(Json, String)> {
         let r = g.bots.get_mut(name)?;
         let c = r.cmd.as_mut().filter(|c| c.id == id)?;
         let ok = o.ok;
@@ -1194,10 +1276,12 @@ impl Service {
             ("at", j::n(c.started)),
         ]);
         let view = Self::cmd_view(c);
+        let (cmd, args) = (c.name.clone(), c.args.clone());
+        let line = operate::end_line(name, &cmd, &args, o, ms, r);
         r.history.push_front(h);
         r.history.truncate(12);
         Self::dirty(g);
-        Some(view)
+        Some((view, line))
     }
 
     /// `run_script`: script.js `runScript(script, env)` on one bot's work env (remote.js's `envFactory(bot).runRemote`); answers the id at
@@ -1537,6 +1621,20 @@ impl Service {
 
     // ---- state.json ------------------------------------------------------------------------------------------------------------------
 
+    /// The construct and build jobs' views, once a second (None: not due), read before the service's own lock.
+    fn job_views_due(&self, now: f64) -> Option<Vec<Json>> {
+        {
+            let mut at = lock(&self.jobs_at);
+            if now - *at < 1000.0 {
+                return None;
+            }
+            *at = now;
+        }
+        let mut v = self.construct_views();
+        v.extend(self.build_views());
+        Some(v)
+    }
+
     pub fn save(&self) -> Result<(), Error> {
         let mut cj: Vec<Json> = self.construct_saved();
         cj.extend(self.pit_saved());
@@ -1715,6 +1813,12 @@ impl Service {
             }
             self.gate.withdraw();
         }
+        match &m {
+            Method::Assign { bots, .. } => self.unhold(|r| bots.contains(&r.name)),
+            Method::ResumeBot { name } => self.unhold(|r| r.name == *name),
+            Method::StartJob { id } => self.unhold(|r| r.hold.as_ref() == Some(id)),
+            _ => {}
+        }
         match m {
             Method::Clock { until } => Ok(self.gate.grant(until, self.clocks.real())),
             Method::Hello => Ok(self.hello()),
@@ -1879,6 +1983,8 @@ impl Service {
         let mut events = Vec::new();
         let mut changed = Vec::new();
         let mut pit_ended = Vec::new();
+        let (mut cmd_lines, mut freed) = (Vec::new(), Vec::new());
+        let all_jobs = self.job_views_due(now);
         let jobs_view;
         let mut onlined = Vec::new();
         {
@@ -1938,15 +2044,14 @@ impl Service {
                         ));
                         continue;
                     }
-                    if let Some(v) = self.finished(&mut g, n, id, &o) {
-                        notes.push((
-                            "debug",
-                            format!(
-                                "{n} {} {}",
-                                v.get("name").str().unwrap_or(""),
-                                v.get("status").str().unwrap_or("")
-                            ),
-                        ));
+                    if let Some((v, l)) = self.finished(&mut g, n, id, &o) {
+                        cmd_lines.push(("info", l));
+                        if g.bots
+                            .get(n)
+                            .is_some_and(|r| !r.job.is_null() && r.hold.is_none())
+                        {
+                            freed.push(n.clone());
+                        }
                         events.push(proto::event(
                             "cmd",
                             j::o(vec![
@@ -1993,8 +2098,28 @@ impl Service {
                     notes.push(("info", format!("bot {n} online")));
                     onlined.push(n.clone());
                 }
-                if was != r.state {
+                let changed_state = was != r.state;
+                // a command the bot's connection took with it before its brain had it: over, else the bot would be busy with it for ever
+                let lost = r
+                    .cmd
+                    .as_ref()
+                    .filter(|c| r.state == "offline" && c.status == "running")
+                    .map(|c| c.id);
+                if changed_state {
                     Self::dirty(&mut g);
+                }
+                if let Some(id) = lost {
+                    let o = crate::skills::runner::Outcome::failed(
+                        crate::skills::runner::Reason::Disconnected,
+                        j::o(vec![]),
+                    );
+                    if let Some((v, l)) = self.finished(&mut g, n, id, &o) {
+                        cmd_lines.push(("info", l));
+                        events.push(proto::event(
+                            "cmd",
+                            j::o(vec![("name", j::s(n)), ("cmd", v), ("ticks", j::i(0))]),
+                        ));
+                    }
                 }
             }
             for n in &names {
@@ -2008,14 +2133,18 @@ impl Service {
                 }
             }
             // the pit jobs' views (remote.js mirrors them in `svc.jobs`), pushed when they changed
-            let pj = j::a(self.pit_views(&g));
-            let key = pj.to_string();
-            jobs_view = if g.pushed.get("@jobs") != Some(&key) {
-                g.pushed.insert("@jobs".into(), key);
-                Some(pj)
-            } else {
-                None
-            };
+            // the construct and build jobs' with them (once a second): after a restart the console did not know the jobs of state.json, so
+            // a saved job took a new bot without the page showing any job
+            let mut due = Vec::new();
+            for (k, v) in [("@jobs", Some(self.pit_views(&g))), ("@builds", all_jobs)] {
+                let Some(v) = v else { continue };
+                let key = j::a(v.clone()).to_string();
+                if g.pushed.get(k) != Some(&key) {
+                    g.pushed.insert(k.into(), key);
+                    due.extend(v);
+                }
+            }
+            jobs_view = (!due.is_empty()).then(|| j::a(due));
         }
         self.pit_pass(pit_ended);
         for e in events {
@@ -2031,9 +2160,13 @@ impl Service {
         for (l, m) in notes {
             self.note(l, &m);
         }
+        self.cmd_lines(cmd_lines);
         for n in reconnect {
             self.connect(&n);
         }
+        // a bot whose command is over goes back to its job (operate.rs)
+        self.construct_resume(&freed);
+        self.jobs_resume(&freed);
         // bots.js: a bot that comes online goes back to its job (workers.js `_resume`; construct jobs: construct.rs)
         self.construct_resume(&onlined);
         self.jobs_resume(&onlined);
@@ -2092,6 +2225,18 @@ fn is_air(b: &str) -> bool {
 }
 
 /// A job kept from state.json as the page lists it (not ported: shown, never run).
+/// (name, why) of an answer's refusals.
+fn refused_lines(out: &[(&str, Json)]) -> Vec<(String, String)> {
+    out.iter()
+        .filter(|(k, _)| *k == "refused")
+        .flat_map(|(_, v)| v.items())
+        .map(|x| {
+            let t = |k: &str| x.get(k).str().unwrap_or("").to_string();
+            (t("name"), cut(&t("why"), 160))
+        })
+        .collect()
+}
+
 fn kept_job_view(jb: &Json) -> Json {
     j::o(vec![
         ("id", jb.get("id").clone()),

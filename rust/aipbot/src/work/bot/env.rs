@@ -324,6 +324,8 @@ enum Job {
 
 /// env.js `botEnv`'s object (module doc).
 pub struct BotEnv {
+    /// the walks go on by night (the operator's `go`): no digging in until the morning
+    pub by_night: bool,
     pub io: Arc<Io>,
     pub rules: Arc<Rules>,
     pub pack: Pack,
@@ -386,6 +388,7 @@ impl BotEnv {
             io,
             rules,
             pack,
+            by_night: false,
             unit: cancel.clone(),
             cancel,
             work,
@@ -884,7 +887,8 @@ impl BotEnv {
     // ---- walking ---------------------------------------------------------------------------------------------------------------------
 
     /// `env.nav(t, o)`: nav's walker with this env (its cancel is the unit's).
-    pub fn nav_go<'a>(&'a mut self, t: Target, o: GoOpts) -> Step<'a, Json> {
+    pub fn nav_go<'a>(&'a mut self, t: Target, mut o: GoOpts) -> Step<'a, Json> {
+        o.no_shelter |= self.by_night;
         Box::pin(async move {
             if let Some(f) = self.feed.walk(&self.io, &t, &o) {
                 return f.await;
