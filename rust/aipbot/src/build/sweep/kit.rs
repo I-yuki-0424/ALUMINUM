@@ -13,6 +13,7 @@ use crate::build::drive::trips::near_container;
 use crate::build::supply::{
     self, get, is_shulker, is_tool, CancelFn, GotoOpts, Hands, Stack, Walker,
 };
+use crate::build::survey::{replaceable, watery};
 use crate::nav::env::Step;
 use crate::work::ordmap::{bump, Counts};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -925,17 +926,39 @@ fn aside(b: &mut Body<'_>, at: [i32; 3], taken: &[[i32; 3]]) -> Option<[i32; 3]>
     })
 }
 
-/// Is it a plant or the like: in the way of the click, not of a body?
-fn weed(name: &str, solid: bool) -> bool {
+/// Wild flowers of the Overworld (what else grows there is [`replaceable`]).
+const FLOWERS: [&str; 17] = [
+    "dandelion",
+    "poppy",
+    "blue_orchid",
+    "allium",
+    "azure_bluet",
+    "red_tulip",
+    "orange_tulip",
+    "white_tulip",
+    "pink_tulip",
+    "oxeye_daisy",
+    "cornflower",
+    "lily_of_the_valley",
+    "sunflower",
+    "lilac",
+    "rose_bush",
+    "peony",
+    "sweet_berry_bush",
+];
+
+/// Does it grow there by itself, or lie there as snow? Never a torch, a wire or a sign: they may be somebody's.
+fn weed(name: &str) -> bool {
     let n = crate::build::state::bare(name);
-    !solid && !n.ends_with("air") && n != "water" && n != "lava"
+    let grows = replaceable(n) && !n.ends_with("air") && !watery(n);
+    grows && !matches!(n, "light" | "structure_void") || FLOWERS.contains(&n)
 }
 
 /// (TASK-20261216-101) Break what grows in the cell `c` for a box and in the bot's own: no face is in sight through it, and beside the chests on
 /// natural ground grass may be on every cell.
 async fn weeded(b: &mut Body<'_>, c: [i32; 3]) {
     for at in [b.mover.feet(), c] {
-        if b.hands.block_at(at).is_some_and(|(n, s)| weed(&n, s)) {
+        if b.hands.block_at(at).is_some_and(|(n, _)| weed(&n)) {
             b.mover.dig(at).await;
         }
     }
@@ -1802,9 +1825,23 @@ mod tests {
 
     #[test]
     fn kit_only_plants_are_broken_for_a_box() {
-        assert!(weed("minecraft:short_grass", false) && weed("poppy", false));
-        assert!(!weed("air", false) && !weed("minecraft:cave_air", false));
-        assert!(!weed("water", false) && !weed("grass_block", true));
+        assert!(weed("minecraft:short_grass") && weed("poppy") && weed("snow"));
+        for n in [
+            "air",
+            "minecraft:cave_air",
+            "water",
+            "seagrass",
+            "grass_block",
+            "torch",
+            "wall_torch",
+            "redstone_wire",
+            "oak_sign",
+            "rail",
+            "lever",
+            "wheat",
+        ] {
+            assert!(!weed(n), "{n}");
+        }
     }
 
     #[test]

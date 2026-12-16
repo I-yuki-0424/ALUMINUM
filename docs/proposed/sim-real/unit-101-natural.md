@@ -14,7 +14,7 @@ failures 1,142. 2,514 of 2,530 units were dug and nothing was placed: the last u
 | A blueprint with cobblestone kept every cobblestone dug: the pack stayed full and no trip brought a tool | kept up to the blueprint's count (`drive/pure.rs` `KeepRubble`) |
 | Rubble thrown out to have room was picked up again | rubble of every filling block stays where it was thrown (`drive/ground.rs` `recover_ground()`) |
 | Nothing was placed until the pit over the whole site was done | **sweep builder only:** a site with 1,500 cells or more to dig is cut into parts about 22 wide, across the side that leaves more strokes whole. A part that is clear is built on while the next one is dug (`job/ground.rs`, `sweep/drive.rs` `undug()`) |
-| Sweep builder: a bot sets a box down to unpack it, and finds no face to click through a plant. On overgrown ground no box was ever opened, and all 85 strokes went to the ordinary builder without material | the plants in the box's cell and in the bot's own are broken first (`sweep/kit.rs` `weeded()`) |
+| Sweep builder: a bot sets a box down to unpack it, and finds no face to click through a plant. On overgrown ground no box was ever opened, and all 85 strokes went to the ordinary builder without material | grass, flowers and snow in the box's cell and in the bot's own are broken first (`sweep/kit.rs` `weeded()`); torches, wires, signs and crops are left alone |
 
 ## Before and after
 
