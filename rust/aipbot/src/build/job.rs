@@ -1283,7 +1283,7 @@ impl BuildJob {
         if S::bare(&want.name) == "hopper" {
             let d = want
                 .prop("facing")
-                .map_or([0, -1, 0], |f| super::mover::sight::vec_of(f));
+                .map_or([0, -1, 0], super::mover::sight::vec_of);
             let to = (g.x + d[0], g.y + d[1], g.z + d[2]);
             let w = self.t.at(to.0, to.1, to.2);
             if let Some(w) = w.filter(|w| super::contents::has_inventory(S::bare(&w.name))) {
