@@ -4,7 +4,7 @@
 
 ## The commit
 
-- `bc1a83772a61c348ceb2d9b96258935f6971bebd` contains all merged work of phases 1 and 2, including t20 (PR 144), t21 (PR 145) and t22 (PR 146), and the bot flow diagrams (PR 147, documents and their checker only).
+- `bc1a83772a61c348ceb2d9b96258935f6971bebd` contains all merged work of phases 1 and 2, PRs 130 to 147 (140 was closed and replaced by 146), including t20 (PR 144), t21 (PR 141) and t22 (PR 146). PR 147 is flow diagrams and their checker only. No t101 branch on GitHub is unmerged.
 - `origin/main` = `origin/main-stage` = this commit; GitHub status `aip-gate` = success. Nothing was pushed to `main` by hand, the protection stayed on.
 - The new gate judged it (main already had it: `8742829e`), so there was no bootstrap problem.
 
@@ -60,6 +60,7 @@ One bot with a new name (`AipCheck`), in no job, its pack empty, by day on natur
 
 - The console's position of the bot agreed with the server's after each walk. The bot was removed; the rosters and jobs are as before.
 - It broke and placed nothing: the server's statistics of this name have no mined block and no used item on either world.
+- What stays behind: the player data and statistics files of `AipCheck` in both worlds.
 
 **Map** (headless Chromium, page Map of the live hub): terrain, the bot's dot and a player's dot are drawn on both worlds (the dots checked by the pixel at the position, the terrain by the chunks drawn), no page error.
 
@@ -75,6 +76,8 @@ coordinates. With `AipCheck` chosen under "I am", the fields were exactly its po
 | an update that names a commit | refused, HTTP 400 | |
 
 **Not proven live:** an update started by the button that really installs a newer version. None passed the gate during this task; `scripts/ops/update-e2e.sh` covers it on a stand-in.
+
+**Open, harmless:** `Check now` writes `update-request.sh: line 67: echo: write error: Broken pipe` to the journal; the answer is right.
 
 ## Found on the live worlds and fixed here
 
