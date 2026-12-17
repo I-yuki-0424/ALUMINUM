@@ -1,0 +1,18 @@
+%% root: scripts
+%% root: .
+%% no functions: bot/test.sh is one sequence
+flowchart TB
+  A["bot/test.sh [cargo test arguments]"] --> F["cargo fmt --check"]
+  F --> C["clippy, every warning is an error"]
+  C --> T["cargo test of rust/aipbot and rust/aipcore<br/>container without network"]
+  T --> U["units: planner, router, builder rules,<br/>state files, work service"]
+  T --> P["parity with the frozen JS bot<br/>see parity-fixtures, parity-replay"]
+  T --> S["bots on the Rust server in one process<br/>see host-sim"]
+  D["corpus, cached world, login capture<br/>mounted when the host has them"]:::data --> P
+  D --> S
+  P -.-> SK["without the data these tests return early<br/>and count as passed"]:::lim
+  S -.-> SK
+  U & P & S --> E["exit code of cargo: not 0 = failed"]:::rep
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

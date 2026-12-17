@@ -1,0 +1,11 @@
+%% root: scripts
+%% root: .
+%% no functions: short scripts without functions
+flowchart TB
+  B["fabric/build.sh<br/>rust/aipserver and tools/aipserver-mod"] --> U["fabric/up.sh N"]
+  P["t26/profile.sh, t26/mods.sh<br/>docker/tw/PROFILE"] --> U
+  U --> S["real Fabric server in test-world slot N,<br/>started by the launcher, see sim/aipserver"]
+  S --> R["t26/run.sh N: the same tests as on a test world"]
+  S --> TP["--tps: other tick rate"]:::off
+  D["fabric/down.sh N"] --> S
+classDef off stroke-dasharray:5 4,fill:#fff

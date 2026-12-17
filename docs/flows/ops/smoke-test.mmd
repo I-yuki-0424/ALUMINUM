@@ -1,0 +1,24 @@
+%% root: scripts
+flowchart TB
+  S["ops/smoke.sh<br/>one release, container without network"] --> P{"cached world, login capture, binary there?"}
+  P -->|no| X2["exit 2: untested"]:::rep
+  P -->|yes| R["ops/smoke.js run(), setup()"]
+  R --> B["aipbot sim serve + bot host + world console<br/>all three from the release"]
+  B --> E["set-up empty: no job"]
+  B --> J["set-up job: one job in the saved state"]
+  E --> A["add a bot through the console<br/>ops/smoke.js api(), until()"]
+  J --> JL["the job is listed"] --> A
+  A --> W["ops/smoke.js walk(): there and back<br/>position read by ops/smoke.js rcon(), pos()"]
+  W --> C["command during a walk, stop<br/>ops/smoke.js stands()"]
+  C --> RE["job set-up: resume"]
+  RE --> L["log, map and its saves, players<br/>ops/smoke.js raw()"]
+  L --> RM["remove the bot"]
+  RM --> D{"all steps held within 420 s?"}
+  D -->|yes| OK["ops/smoke.js end(): exit 0"]:::rep
+  D -->|no| F["exit 1 with set-up, step and value"]:::rep
+  F --> N["deploy does not install the release"]
+  K["SMOKE_BREAK=1: bot walled in with bedrock<br/>must end with exit 1"]:::off -.-> W
+  RM -.-> LI["not seen: a real Fabric server, hub, browser,<br/>digging, building, other dimensions, mobs"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

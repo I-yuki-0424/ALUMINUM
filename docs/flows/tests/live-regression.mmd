@@ -1,0 +1,16 @@
+%% root: scripts
+flowchart TB
+  T["ci/trigger.sh last(), say()<br/>its crontab line is commented out since 2026-11-28"]:::off --> R["ci/regress.sh one()<br/>by hand, test world 9"]:::off
+  R --> H{"ci/regress.sh hour(): 03:00 to 06:00?"}:::off
+  H -->|yes| X3["exit 3"]:::rep
+  H -->|no| L{"lock free?"}
+  L -->|no| X75["exit 75"]:::rep
+  L -->|yes| P["ci/plan.txt on a real Fabric server<br/>fixed seed, and one random seed"]
+  P --> HI["ci/history.js main(), change()"]
+  HI --> RP["report; the page CI of the console"]:::rep
+  RP --> B["ci/b4.js loadRun(), compare()<br/>test by test against a simulated run"]
+  B --> BR["same verdict or not, with the reason"]:::rep
+  RP -.-> L1["judges nothing for the gate:<br/>no real world runs before a commit reaches main"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

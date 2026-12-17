@@ -1,0 +1,23 @@
+%% root: scripts
+%% root: tests
+%% no functions: the runner is one loop
+flowchart LR
+  A["npm test"] --> R["run_suite.js<br/>one node process per line of suite.txt, in order"]
+  R --> G1["old bot: JS units on fakes<br/>frozen code, the tests still run"]
+  R --> G2["world console and hub<br/>requests, sessions, Update page, on stand-ins"]
+  R --> G6["link from the console to the Rust bot host<br/>against a fake host"]
+  R --> G7["planner core: src/core/aipcore.wasm<br/>against the JS original"]
+  R --> G8["browser/console_map.js<br/>map page in a real browser"]
+  R --> G3["harness: validity, judge, sweep, msbench, evaluation<br/>on written-down runs"]
+  R --> G4["operations: selftests of the Update page and deploy,<br/>only where bash, git and jq exist"]
+  R --> G5["test_flows_pure.js<br/>these diagrams, strict"]
+  G3 & G4 & G5 & G8 --> PY{"tools there?<br/>python3, git, jq, a browser"}
+  PY -->|no| SK["these cases print SKIP, the file passes"]:::lim
+  PY -->|yes| RUN["run"]
+  G1 & G2 & G6 & G7 & RUN & SK --> E{"a file ended with an error?"}
+  E -->|yes| F["exit 1, names the files"]:::rep
+  E -->|no| OK["exit 0: all test files passed"]:::rep
+  WH["gate: node:20-slim, none of the tools, no network<br/>GitHub CI: all but the browser"] --> A
+  OK -.-> L["no Minecraft server and no Rust bot runs here"]:::lim
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

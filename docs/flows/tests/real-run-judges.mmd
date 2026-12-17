@@ -1,0 +1,26 @@
+%% root: scripts
+%% no functions: the judged quantity per test script
+flowchart LR
+  S["server's answers: positions, blocks, inventories, deaths"]:::data --> MA["t26/move_a.js: 4 blocks from the target, no death<br/>also move_n: 300 blocks at night"]
+  S --> MB["t26/move_b.js, t26/cave.js<br/>sees the sky, no death"]
+  S --> MI["t26/mine_a.js: 8 of each of 5 items, per bot"]
+  S --> MN["t26/mine_b.js, t26/fixtures_kept.js<br/>every layer of the box empty"]
+  S --> PA["t26/place_a.js: 30 cells not air"]
+  S --> PB["t26/place_b.js: equal to a reference copy"]
+  S --> PC["t26/place_c.js: iron golem trap, cell by cell"]
+  S --> BT["t26/build_t.js, t26/judge.js<br/>every cell and every container; also build_ci"]
+  S --> TG["ci/tags.js: the right items in the right chests"]
+  S --> CB["native/container_b.js: 61 of 486 containers exact"]
+  S --> PF["t26/pit_f.js: dug cells of a Pit job"]:::off
+  S --> SW["t26/swarm.js: many bots, load of host and server"]:::off
+  RD["t26/reads.js, t26/reach.js, t26/clock.js<br/>reading aids of the harness"] --> MN
+  RD --> BT
+  PA -.-> L1["which block it is"]:::lim
+  MA -.-> L2["way taken, blocks left behind, portals"]:::lim
+  BT -.-> L3["powered states, whether the machine works"]:::lim
+  TG -.-> L4["no validity watch; exit code always 0"]:::lim
+  CB -.-> L4
+  PC -.-> L5["no validity watch"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

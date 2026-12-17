@@ -1,0 +1,15 @@
+%% root: scripts
+%% root: scripts/native
+flowchart LR
+  CA["container_suite.sh, container_a.js<br/>containers on new worlds, then CONTROL=noop"]:::off --> R["server's contents per slot"]:::rep
+  CB["container_b.js itemsAt(), usedSlots(), fillBox()<br/>a line of ci/plan.txt"] --> R
+  SC["make_sorter_cell.js<br/>blueprint of the test build_t"]:::off
+  CP["compare.sh, compare_report.js<br/>old against native physics, same seed"]:::off
+  PR["click_probe.js, craft_probe.js, probe_click_wire.js<br/>what the server answers to one click"]:::off
+  TR["ntrace.sc: trace of a real player"]:::off --> FC["fake_trace.sh, fake_trace.js, fake_convert.js, fake_cases.js"]:::off
+  FC --> G["tests/golden_native"]:::data
+  MG["make_golden.js"]:::off --> G
+  G --> RP["replay_report.js replayPrismarine()<br/>part of the JS physics, frozen"]:::off
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

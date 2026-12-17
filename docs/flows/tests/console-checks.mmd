@@ -1,0 +1,15 @@
+%% root: scripts
+%% root: .
+%% no functions: scripts started by hand
+flowchart TB
+  B["work/browser_test.sh<br/>tests/browser/console_map.js in an image with a browser"] --> M["map, positions, position buttons<br/>hub, console and page real, bot host fake"]:::rep
+  U["work/ui_check.js<br/>page without a browser, answers made up"]:::off --> R["reads the page and its requests"]:::rep
+  C["work/browser_check_t077.js<br/>page of a test world's console"]:::off --> W["a test world, see test-worlds"]
+  D["work/display_watch_live.js<br/>counts display entities the server sends"]:::off --> W
+  F["work/flicker_live.js<br/>glass and redstone: what changes per second"]:::off --> W
+  V["work/movement_report.py<br/>walk errors in a console's logs, before and after a time"]:::off --> L["console logs"]:::data
+  M -.-> X["no login through Cloudflare, no job started from the page"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

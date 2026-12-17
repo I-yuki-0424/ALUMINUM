@@ -1,0 +1,25 @@
+%% root: scripts
+%% root: scripts/sim
+flowchart TB
+  P["plan: test, seeds, arguments"] --> E["sweep.py expand(), drawn_seed(), ci_plan()"]
+  E --> Q["queue of lines"]:::data
+  RS["RESUME=1: sweep.py line_done()<br/>lines with a result stay out"]:::off -.-> Q
+  Q --> C["sweep.sh claim()"]
+  C --> V["sweep.sh run_vps(), slot(), memok()"]
+  C --> K["sweep.sh run_pc(), pc_setup()"]
+  V & K --> L["sweep_line.sh<br/>one test on one generated world"]
+  L --> R["result per line"]:::data
+  R --> N["sweep.sh needcheck()"]
+  N -->|"NEED reached, or out of reach"| SE["SWEEP-EARLY"]:::rep
+  N --> C
+  R --> T["sweep.py report(), classes(), wilson(), invalid_of()"]
+  T --> O{"every line valid?"}
+  O -->|yes| OK["SWEEP-OK, rate with its interval"]:::rep
+  O -->|no| IN["SWEEP-INCOMPLETE: invalid lines<br/>are not in the rate"]:::rep
+  SR["seed_run.sh: lines of one test by hand"]:::off --> L
+  ST["sweep-selftest.txt: a short plan to try the tool"]:::off -.-> E
+  T -.-> LI["a rate on the Rust server; what a real<br/>server does to it is not measured here"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

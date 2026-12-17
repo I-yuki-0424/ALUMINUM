@@ -1,0 +1,17 @@
+%% root: scripts
+%% root: .
+%% root: tools
+flowchart TB
+  TB["tools/tblog<br/>training log to TensorBoard files, see bot/training-ppo"] --> TV["TensorBoard container"]:::rep
+  TD["tools/train-dash<br/>page with the state of training runs"]:::off
+  OM["tools/order-ml: order-ml/prep.py, order-ml/feat.py"]:::off --> OT["order-ml/train.py main()"]:::off
+  OT --> OE["order-ml/evaluate.py main()"]:::off
+  OE --> OU["ranker for the planner sequence,<br/>not wired into the builder"]:::off
+  RT["tools/route: route/sim.js, route/train.js"]:::off --> RE["route/eval.js"]:::off
+  RE --> RM["models/experts/route.json"]:::data
+  SF["tools/site-finder<br/>start places from the seed alone"] --> SC["train/candidates.sh<br/>start places of the RL bots"]
+  TI["tools/tickrate<br/>mod for a faster game clock"] --> TU["train/up.sh<br/>servers of the RL bots"]
+  E4["bench/e4_moe.py, bench/e4_rl3.py<br/>timing lines of the trainers"]:::off
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

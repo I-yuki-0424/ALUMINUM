@@ -1,0 +1,14 @@
+%% root: scripts
+%% root: .
+flowchart TB
+  O["the owner builds teacher samples in game"] --> L["circuits/label.sh up LABEL<br/>docker/tw/labels.yaml, service mc: one empty world per label"]
+  L --> C["circuits/label.sh current(), running(), check_label()"]
+  C --> E["circuits/label.sh extract, aipbot()<br/>reads the saved chunks"]
+  E --> S["samples, one per chunk"]:::data
+  S --> M["circuits/label.sh match LABEL BLUEPRINT<br/>exact matches in a blueprint"]:::rep
+  S --> ML["circuits/ml.sh<br/>aipbot circuits cells, then the learned classifier"]
+  BP["blueprints"]:::data --> ML
+  BP --> M
+  ML --> R["class per cell, and the score<br/>with one design left out"]:::rep
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

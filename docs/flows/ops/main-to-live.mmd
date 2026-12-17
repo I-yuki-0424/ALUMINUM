@@ -1,0 +1,26 @@
+%% root: scripts
+flowchart TB
+  A["a branch, pull request or merge"] --> S["GitHub branch main-stage"]:::data
+  S --> GH["GitHub CI (tests/github-ci)<br/>shown only, not required"]
+  T["deploy/systemd/aip-gate.timer, every 5 min<br/>aip-gate.service"] --> G["ops/gate.sh main(), decide()<br/>the copy of the running release"]
+  S --> G
+  G -->|"not based on main, or main moved"| RB["status failure: rebase"]:::rep
+  G -->|"a check failed"| F["status failure, never judged again"]:::rep
+  G -->|"cannot judge"| E["status error, tried again"]:::rep
+  G -->|"all checks passed"| P["ops/gate.sh publish_pass(), gh_status()<br/>status aip-gate success"]
+  P --> PR["GitHub protection of main: aip-gate required,<br/>admins bound, no force push, no deletion"]
+  PR -->|"fast-forward push"| M["GitHub branch main"]:::data
+  PR -->|"push refused"| UP["kept as unpublished, pushed again<br/>at the next tick"]
+  UP --> PR
+  D["deploy/systemd/aip-deploy.timer, every 5 min<br/>aip-deploy.service"] --> DP["ops/deploy.sh update(), gated_target()<br/>only a commit the gate passed"]
+  M --> DP
+  U["Update page, see update-page"] --> DP
+  DP --> SM["ops/deploy.sh smoke_release()"]
+  SM -->|failed| X["not installed"]:::rep
+  SM -->|"passed or untested"| IN["ops/deploy.sh restart(), checks()<br/>survival, creative, hub"]
+  IN -->|"a check failed"| BK["ops/deploy.sh rollback_target()<br/>previous release back"]:::rep
+  IN -->|ok| LV["live worlds and hub"]
+  BK --> LV
+  LV --> ST["ops/status.sh<br/>status for the hub"]:::rep
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

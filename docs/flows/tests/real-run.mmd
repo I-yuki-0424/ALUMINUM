@@ -1,0 +1,25 @@
+%% root: scripts
+flowchart TB
+  A["t26/suite.sh TEST 3"] --> N{"at least 3 worlds?"}
+  N -->|no| NX["no verdict"]:::rep
+  N -->|yes| U["t26/up.sh --new per world"]
+  U --> R["t26/run.sh N TEST<br/>container with its own name, bot/ensure.sh"]
+  R --> O["t26/lib.js open(), kit()<br/>bot host next to the test"]
+  O --> P["t26/validity.js preconditions(), checkStart()<br/>set and read back: peaceful, day, no mobs, kit, chests"]
+  P -->|"one did not take"| X2["exit 2"]:::rep
+  P --> RS["t26/replay.js start()<br/>recording of the run"]
+  RS --> C["t26/lib.js command(), budget()<br/>the test's trials"]
+  C --> W["t26/validity.js deathCause(), deathsInLog(), isEdit()<br/>watch from start to end"]
+  W -->|"mob kill, lost tool, disconnect, edit,<br/>crash, stall, time cap"| I["INVALID with bot, reason, minute: no rate<br/>exit 5"]:::rep
+  W -->|"death by the thing under test"| F["FAIL, in the rate"]:::rep
+  C --> J["grading from the server: see real-run-judges"]
+  J --> Q["t26/validity.js rateOf(), line()<br/>RESULT line"]
+  F --> Q
+  Q --> S["t26/suite.js: rate over the worlds<br/>against the required rate"]
+  I --> S
+  S --> E["exit 0 PASSED, 1 below, 5 an invalid world"]:::rep
+  E --> RP["t26/replay.js listAll(), writeIndex()<br/>replay kept for the Replays page"]
+  ST["t26/stop.sh kids(): stops a run by its name"]:::off -.-> R
+  MU["t26/multi.sh, t26/batch.sh<br/>several builds at once"]:::off -.-> R
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef rep fill:#e3f4e1,stroke:#3a7d34

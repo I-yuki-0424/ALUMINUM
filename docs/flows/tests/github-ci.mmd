@@ -1,0 +1,14 @@
+%% root: scripts
+%% root: .github/workflows
+%% no functions: a workflow file
+flowchart TB
+  P["push to main or main-stage, or a pull request"] --> W["ci.yml"]
+  W --> N["job node: npm ci, npm test<br/>syntax check of the shell scripts in ci and t26"]
+  W --> S["job sim: cargo test --release in tools/sim"]
+  N --> R["two marks on the commit"]:::rep
+  S --> R
+  S -.-> L1["the oracle data and the cached worlds are not there:<br/>those tests are left out or skipped"]:::lim
+  N -.-> L2["the only place in the chain<br/>where the python cases of npm test run"]
+  R -.-> L3["not required by the protection of main:<br/>red here does not stop a commit"]:::lim
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

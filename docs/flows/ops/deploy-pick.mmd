@@ -1,0 +1,20 @@
+%% root: scripts
+flowchart TB
+  T["timer, or ops/deploy.sh main() --update SERVICE"] --> O["ops/deploy.sh observe(), live_view()<br/>what runs now"]
+  O --> G["ops/deploy.sh gated_list(), gated_of_state(), gated_of_history()"]
+  G --> P["ops/deploy.sh pick_target()<br/>newest gated commit that descends from the running one"]
+  P -->|none| N["nothing to do"]
+  P -->|"this commit failed here before"| FX["not tried again by the timer"]:::rep
+  P --> J["per world: ops/deploy.sh classify_jobs(), progress_fp()<br/>jobs read from the world's state file"]
+  J --> D["ops/deploy.sh decision(), pending_since()"]
+  D -->|"no job running"| GO["install now: see deploy-install"]
+  D -->|"job without progress for 30 min"| GO
+  D -->|"waited over 1 h"| GO
+  D -->|"asked for on the Update page"| GO
+  D -->|"job is working"| W["wait, named in the status"]:::rep
+  PL["ops/deploy.sh players_of()"] --> D
+  O --> TW["ops/deploy.sh tend_test_worlds(), test_use(), test_decision()"]
+  TW -->|"unused for 2 h"| TS["ops/deploy.sh stop_test_world()"]
+  DR["--dry-run: ops/deploy.sh report()<br/>--selftest: selftest()"]:::off -.-> T
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef rep fill:#e3f4e1,stroke:#3a7d34

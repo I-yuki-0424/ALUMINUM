@@ -1,0 +1,24 @@
+%% root: scripts
+flowchart TB
+  J["a heavy job"] --> K{"kind"}
+  K -->|"Rust build or test"| R["pc/rust.sh sync(), env_lines()"]
+  K -->|"one simulated line"| L["sim/line-pc.sh<br/>sim/msbench-pc.sh"]
+  K -->|"seed sweep"| S["sim/sweep.sh run_vps(), run_pc(), claim()<br/>both machines at once"]
+  R & L --> H["pc/host.sh vps_state(), pc_state()"]
+  H -->|"RUST_ON or MSBENCH_ON"| PIN["the named host"]:::off
+  H --> C["free share of each machine<br/>pc/host.sh pc_pick(), pc_pending()"]
+  C -->|"PC freer"| P["pc/host.sh pc_reserve(), pc_ssh()"]
+  C -->|"VPS freer"| V["pc/host.sh vps_take(), vps_register()"]
+  C -->|"both full"| W["wait, then exit 75"]:::rep
+  C -->|"PC not reachable"| V
+  P --> B["pc/share.sh share_budget(), share_take()<br/>one budget for all kinds: 50 % of threads and memory"]
+  S --> B
+  B -->|"request too large"| CUT["cut, with a message"]:::rep
+  B --> PR["pc/rust.sh pc_pre(), pc()<br/>sim/pc-lib.sh pc_ship()"]
+  CUT --> PR
+  V --> VR["pc/rust.sh vps()<br/>container, nice 10"]
+  W2["pc/waitany.sh<br/>blocks until one of several jobs ends"]
+  OX["pc/compress-x.sh<br/>binary packed for the upload"]:::off
+  ST["pc/host.sh --selftest"]:::off -.-> H
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef rep fill:#e3f4e1,stroke:#3a7d34

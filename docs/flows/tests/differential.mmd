@@ -1,0 +1,21 @@
+%% root: scripts
+%% root: .
+flowchart TB
+  C["dt/catalogue.py and its parts:<br/>dt/catalogue_deaths.py, dt/catalogue_fid.py, dt/catalogue_unload.py"] --> S["scenarios: tools/sim/dt"]:::data
+  C2["dt/catalogue_n1.py, dt/catalogue_n3.py,<br/>dt/catalogue_n4.py, dt/catalogue_n5.py"] --> S
+  R0["dt/streams/dt13_mvs0.txt<br/>recorded movement of a player"] --> C2
+  S --> H["dt/check.sh NAME...<br/>or dt/run.sh --all"]
+  H --> A["real Fabric server, thrown away, flat world<br/>with the mod tools/dt-mod"]
+  H --> B["Rust server: tools/sim/src/serve/dt.rs run(), run_one()"]
+  A --> DA["blocks, entities, players after every step"]:::data
+  B --> DB["tools/sim/src/serve/dt.rs dump()"]:::data
+  DA & DB --> Q["dt/compare.py"]
+  Q -->|equal| OK["same: exit 0 when all are"]:::rep
+  Q -->|different| X["first difference with step and field"]:::rep
+  X --> K["tools/sim/dt/KNOWN_DIFF.txt<br/>see sim/known-differences"]
+  TR["DT_TRACE: every random draw with its caller"]:::off -.-> H
+  OK -.-> L["only what a scenario does: a small flat world,<br/>few entities, no natural terrain, no real client"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

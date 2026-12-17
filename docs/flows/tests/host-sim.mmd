@@ -1,0 +1,14 @@
+%% root: scripts
+%% root: rust/aipbot
+flowchart TB
+  W{"cached world and login capture there?"} -->|no| SK["tests/host_sim.rs env(): returns, counts as passed"]:::lim
+  W -->|yes| R["tests/host_sim.rs run()<br/>src/host/sim.rs run_scenario()"]
+  R --> T1["tests/host_sim.rs trials_pass_and_runs_are_byte_identical()"]
+  T1 --> A["4 bots walk 8 blocks and dig the floor,<br/>judged from the server"]
+  T1 --> B["second run and run at a capped pace:<br/>the same bytes sent by every bot"]
+  R --> T2["tests/host_sim.rs workers_1_and_n_pass_the_trials()"]
+  R --> T3["tests/host_sim.rs u15fam_wither_boss_bar_reaches_a_bot_without_bad_packets()"]
+  A & B & T2 & T3 --> E["cargo exit code;<br/>pc/validate.sh wants 3 passed"]:::rep
+  E -.-> L["one world, one scenario, one minute:<br/>repeatable, not good"]:::lim
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

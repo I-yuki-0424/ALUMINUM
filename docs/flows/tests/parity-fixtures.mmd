@@ -1,0 +1,23 @@
+%% root: scripts
+%% root: scripts/bot
+%% root: rust/aipbot/tests
+%% no functions: generators and the tests that read them
+flowchart LR
+  J["frozen JS bot code<br/>its answers were written down once"]:::data --> A["client_fixtures.js, codec_fixtures.js, codec_fixtures.sh<br/>world_fixtures.js, inv_fixtures.js, act_fixtures.js"]:::off
+  J --> B["nav_fixtures.js, skills_fixtures.js,<br/>experts_fixtures.js, rl_fixtures.js"]:::off
+  J --> C["builder_fixtures.js, build_crew_fixtures.js, build_drive_fixtures.js,<br/>build_job_fixtures.js, build_mover_fixtures.js,<br/>build_place_fixtures.js, build_supply_fixtures.js"]:::off
+  J --> D["pit_fixtures.js, pit_run_fixtures.js, work_fixtures.js,<br/>work_bot_fixtures.js, work3_fixtures.js"]:::off
+  A --> FX["rust/aipbot/tests/fixtures"]:::data
+  B & C & D --> FX
+  FX --> T1["codec_parity.rs, world_parity.rs, inv_l3.rs, act_l3.rs"]
+  FX --> T2["nav_l3.rs, skills_l3.rs, experts_l3.rs, rl_l3.rs"]
+  FX --> T3["builder_l3.rs, build_crew_l3.rs, build_job_l3.rs,<br/>build_mover_l3.rs, build_place_l3.rs, build_supply_l3.rs"]
+  FX --> T4["pit_l3.rs, work_l3.rs, work_bot_l3.rs, work3_l3.rs"]
+  T1 & T2 & T3 & T4 --> E["part of bot/test.sh: not equal = failed"]:::rep
+  GP["gen_proto.js, gen_proto.sh, proto_patches.js<br/>packet tables of the Rust host"]:::off --> PT["tables in rust/aipbot/src"]:::data
+  GD["gen_data.js, data_fixtures.js, build_loot.js<br/>block, item and loot tables"]:::off --> PT
+  E -.-> L["equal to the old bot, not right:<br/>a fault of the old bot passes"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

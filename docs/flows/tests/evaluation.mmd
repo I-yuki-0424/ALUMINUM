@@ -1,0 +1,23 @@
+%% root: scripts
+flowchart TB
+  P["eval/plans/final-sim.txt, eval/plans/final-real.txt"] --> R["eval/run.sh one(), main()"]
+  R --> RS["eval/report.py parse_plan(), expand()"]
+  RS -->|sim| S["sim/msbench.sh or a CI test per seed,<br/>one seed run twice"]
+  RS -->|real| W["t26/suite.sh: new worlds in parallel"]
+  S & W --> RU["results"]:::data
+  RU -->|INVALID| AG["repeated, at most twice"]
+  AG --> RU
+  RU --> L["eval/report.py load_runs(), classify(), condition()"]
+  L --> C1{"one commit and one mode per arm?"}
+  C1 -->|no| X1["REFUSED"]:::rep
+  C1 -->|yes| C2{"repeated run equal?"}
+  C2 -->|no| X2["NOT REPRODUCIBLE"]:::rep
+  C2 -->|yes| C3{"5 valid seeds, or 3 valid real worlds?"}
+  C3 -->|no| X3["INCONCLUSIVE, with the counts"]:::rep
+  C3 -->|yes| C4["eval/report.py compare(), interval()<br/>paired difference, 95 %"]
+  C4 -->|"contains 0"| X4["no difference shown"]:::rep
+  C4 -->|"does not"| X5["CONCLUSION line with the interval"]:::rep
+  X5 -.-> LI["true for the seeds and sizes of the plan only"]:::lim
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

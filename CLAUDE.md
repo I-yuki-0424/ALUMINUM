@@ -51,6 +51,12 @@ Owner: "Too many measurement results are overestimated or underestimated because
   `MS_START_SEED` on the flat site); two arms use the same seeds. Fewer than 5 valid simulated seeds or 3 valid real worlds = INCONCLUSIVE, two commits in one condition = refused, a
   `[det]` mismatch of a repeated run = NOT REPRODUCIBLE, a 95 % interval of the paired difference that contains 0 = no difference shown (`scripts/eval/report.py`).
 
+## Flow diagrams
+
+`docs/flows/README.md` shows every live flow (server, bot, tests, operations); `docs/flows/TEST-COVERAGE.md` says what each test proves and what it does not.
+A change that adds, removes or reroutes a flow updates its `.mmd`, the `.svg` (`scripts/flows/render.sh`) and `docs/flows/coverage.tsv` in the same PR; `npm test` refuses a file
+without a row and `pending` rows where python3 is there (GitHub CI; the gate's image skips it, so run `python3 scripts/flows/check.py --strict`).
+
 ## Where the work stands and what is open
 
 `docs/proposed/REMAINING-WORK-20261206.md` is the ordered list of everything still to do (overview, scope, priority, failures caused, dependencies per item).
