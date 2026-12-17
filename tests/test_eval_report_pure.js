@@ -101,6 +101,16 @@ test('real worlds: 3 are enough, 2 are not', () => {
     assert.ok(r.text.includes('- c seed 9 sample attempt 1: host_stall@3.0min'), r.text);
 });
 
+test('real worlds: a slow server (server.json) makes a run INVALID; its ticks and the sweep counters are shown', () => {
+    const c = cond('c', 'suite', ['7', '8', '9']), dir = (ev, s) => path.join(ev, 'runs', 'c', `${s}.sample.1`);
+    const r = report([c], (ev) => ['7', '8', '9'].forEach((s) => { run(ev, c, s, { world: { rate: 90, valid: true } });
+        fs.appendFileSync(path.join(dir(ev, s), 'world.log'), '[progress 30 min] stats {"sweepCells":9,"longestStallS":42,"sweepGivenUp":{"noWay":2,"fell":1}}\n');
+        write(path.join(dir(ev, s), 'server.json'), JSON.stringify({ tps_mean: 20, tps_low: 19.9, corrections: 5, invalid: s === '9' ? 'server_below_19_ticks_per_s:12.0@3.0min' : null })); }));
+    assert.strictEqual(r.conclusions.c, 'INCONCLUSIVE: 2 valid real worlds of 3 planned; at least 3 needed');
+    assert.ok(r.text.includes('- c seed 9 sample attempt 1: server_below_19'), r.text);
+    assert.ok(r.text.includes('| c | 7 | 1 | 20 | 19.9 | n/a | n/a | n/a | 5 | n/a | 42 | 3 |'), r.text);
+});
+
 test('fields other tasks add are read, unknown ones do not fail, missing ones are n/a', () => {
     const r = report([A], (ev) => { A.seeds.forEach((s, i) => run(ev, A, s, { out: MS(10, ` longest_stall_s=${40 + i} sweepGivenUp=${i} brand_new=1 containers_empty=2`).replace('judged=', `containers=not_placed:${i},empty:0 judged=`) })); run(ev, A, '1', { role: 'repro', out: MS(10) }); });
     assert.ok(r.text.includes('| 3 (3..3) | 44 | 2 (0..4) |'), r.text);
