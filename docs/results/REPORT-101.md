@@ -12,7 +12,7 @@ This page answers the owner's six questions of 2026-12-16 and the later report t
 | :-- | :-- |
 | `bc1a8377` | the gated commit both evaluations measured (the reports show `a95c4c5a` and `3f6bfa5b`: the same bot, server and harness code plus the rules pages and the report script) |
 | `9cfc8da1` | `main`, and what creative, survival and the hub run (gate PASS 2026-12-18 00:59, `OPS/gate/last.json`; `scripts/ops/status.sh` at 03:39: 0 behind, exit 0) |
-| `03ca477a` | `main-stage` at 03:40: adds the real-server results and the report script; not judged by the gate when this was written |
+| `03ca477a` | `main-stage`: adds the real-server results and the report script; the gate began to judge it at 03:41, no verdict when this was written |
 
 ## 1. Result in five lines
 
@@ -53,7 +53,7 @@ This page answers the owner's six questions of 2026-12-16 and the later report t
 
 | Fault | Cause found | Changed | Evidence now | Still open |
 | :-- | :-- | :-- | :-- | :-- |
-| High lane skipped (`NoWay`) | Mostly the **return** to a lane left half way: the bot was not allowed to climb through that stroke's own unbuilt cells, and could step off its column only right beside it. The search then ran to its limit of 40,001 cells | PR 142 | Region A1, 12 bots: 13 of 99 runs ended `NoWay` before, 0 of 54 after, one run each (SWEEP). Region of the evaluation: 0 in four seeds, 1 in the fifth (table below) | **Not solved on the whole blueprint** (table below) |
+| High lane skipped (`NoWay`) | Mostly the **return** to a lane left half way: the bot was not allowed to climb through that stroke's own unbuilt cells, and could step off its column only right beside it. The search then ran to its limit of 40,001 cells | PR 142 | Region A1, 12 bots: 13 of 99 runs ended `NoWay` before, 0 of 54 after, one run each (SWEEP). Region of the evaluation, 4 bots: 0 in four seeds, 1 of 78 in the fifth (counted for this report, `a-sweep` logs of SIM) | **Not solved on the whole blueprint** (table below) |
 | Stall around minute 16 | Eleven causes, the largest: leftovers put into a full chest, kits that never fit, a second run that asked for the whole stroke's items again, waiting behind a stroke nobody runs (SWEEP, "The standstill") | PR 143 | Region, 4 bots: longest time without a new cell 304 s before (one run); now 53 to 92 s simulated, 63 to 90 s real (REAL) | **The aim of 60 s is missed.** Whole blueprint 72 to 106 s; natural ground 68 to 1,543 s |
 | 69 of 69 containers wrong | 47 were not placed, 22 were empty, 0 held wrong items. The sweep builder filled nothing before its last stroke, which never came; the old builder filled hoppers before they were locked, so the items ran out | PR 139 | Test with 51 containers: 51 right with both builders. Region: 39 to 52 of 69 wrong simulated, 41 to 63 real (SIM, REAL) | **Most are still wrong.** Whole blueprint: 1,121 of 1,121 in all five sweep seeds. Whether the common 39 would be filled with more time is not decided (REAL, finding 4) |
 
@@ -139,8 +139,8 @@ This page answers the owner's six questions of 2026-12-16 and the later report t
 
 **Evidence now.**
 - GitHub refused a test push: `GH006: Protected branch update failed`, `Required status check "aip-gate" is expected` (PR 135).
-- It refused this plan as well: the plan still had `main` as its target, so PR 140 stood from 00:04 to 18:35 on 2026-12-17 and was replaced by PR 146, which had to be moved to `main-stage`. Five merges with `--admin` were refused in that time (jobd plan `p1216-1450-28a2547a`, events).
-- What had gone in unjudged did not pass: the first three gate runs on `main-stage` ended FAIL at `npm test`. PR 136 lists five kinds of failure that had reached `main`.
+- It refused this plan as well: the plan still had `main` as its target, so PR 140 (opened 00:04 on 2026-12-17) could not be merged; PR 146 replaced it at 17:20 and had to be moved to `main-stage` after 18:32. Five merges with `--admin` were refused in that time (jobd plan `p1216-1450-28a2547a`, events).
+- The unjudged `main` did not pass its own checks: PR 136 lists five failures that had reached it. The first three gate runs on `main-stage` ended FAIL at `npm test` (`OPS/gate/state.json`).
 
 **Still open.** Plans and jobd's own documentation PR still aim at `main` by default; they have to be sent to `main-stage` (HANDOFF.md).
 
