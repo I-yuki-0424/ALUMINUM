@@ -22,11 +22,15 @@ services:
       WORK_PORT: "3020"
       WORK_STUCK_DIR: /stuck
       WORK_CI_DIR: /ci
+      WORK_REQUESTS_DIR: /requests # the Update page: the only place the hub writes on the host, one small request file (src/work/hub/update.js, scripts/ops/update-request.sh)
+      WORK_OPS_DIR: /ops           # and what it reads: summary.json, made by the host without paths, names or logs
     volumes:
       - ${AIP_REPO:-/home/coder/projects/ALUMINUM}:/app:ro
       - /mnt/data/forgeaip-play/worlds:/worlds:ro
       - /mnt/data/forgeaip-play/t26/out/stuck:/stuck:ro
       - /mnt/data/forgeaip-play/t26/out/ci:/ci:ro
+      - /mnt/data/forgeaip-play/ops/requests:/requests
+      - /mnt/data/forgeaip-play/ops/public:/ops:ro
     networks: [creative, survival]
     ports:
       - "100.77.246.23:3034:3020"  # the owner's browser on the tailnet

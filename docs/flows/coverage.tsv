@@ -3,6 +3,8 @@ deploy/systemd/aip-deploy.service	pending
 deploy/systemd/aip-deploy.timer	pending
 deploy/systemd/aip-gate.service	pending
 deploy/systemd/aip-gate.timer	pending
+deploy/systemd/aip-update.path	pending
+deploy/systemd/aip-update.service	pending
 docker/compose.yaml#dev	pending
 docker/forge-server/compose.yaml#bot-system	pending
 docker/forge-server/compose.yaml#forge-server	pending
@@ -296,6 +298,8 @@ scripts/ops/gate.sh	pending
 scripts/ops/smoke.js	pending
 scripts/ops/smoke.sh	pending
 scripts/ops/status.sh	pending
+scripts/ops/update-e2e.sh	pending
+scripts/ops/update-request.sh	pending
 scripts/pc/compress-x.sh	pending
 scripts/pc/gate.sh	pending
 scripts/pc/host.sh	pending

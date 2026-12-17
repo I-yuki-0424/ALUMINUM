@@ -9,11 +9,6 @@ LATE_AFTER=3600
 
 age() { local s=$1; if [ "$s" -ge 172800 ]; then echo "$((s / 86400))d"; elif [ "$s" -ge 3600 ]; then echo "$((s / 3600))h"; else echo "$((s / 60))m"; fi; }
 at() { date -d "@$1" '+%m-%d %H:%M'; }
-# commit_of APP_SOURCE: a release names its commit; a checkout has a HEAD; a copy or a removed directory has neither (nothing printed)
-commit_of() {
-  [[ $1 =~ /releases/([0-9a-f]{40})$ ]] && { echo "${BASH_REMATCH[1]}"; return; }
-  [ -e "$1/.git" ] && git -C "$1" rev-parse -q --verify HEAD 2>/dev/null
-}
 # behind_of COMMIT SOURCE: how many commits of the gated main COMMIT lacks (0 = has all, also when it is ahead), "?" when neither repository knows both
 behind_of() {
   local r

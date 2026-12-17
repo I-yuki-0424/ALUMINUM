@@ -1,0 +1,12 @@
+# The Update page's requests (docs/implemented/OPS-GATE-DEPLOY-v1.md section 6): the hub writes one of these two files, this starts aip-update.service, which takes it away.
+# Installed by scripts/ops/update-request.sh --install (scripts/ops/deploy.sh calls it). To switch the buttons off: systemctl --user stop aip-update.path
+[Unit]
+Description=forgeaip: a request of the console's Update page
+
+[Path]
+PathExists=/mnt/data/forgeaip-play/ops/requests/check.json
+PathExists=/mnt/data/forgeaip-play/ops/requests/update.json
+Unit=aip-update.service
+
+[Install]
+WantedBy=default.target

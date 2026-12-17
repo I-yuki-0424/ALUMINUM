@@ -1,0 +1,15 @@
+# Answers a request of the console's Update page (scripts/ops/update-request.sh): start the gate, or update one service to the newest gated version. User unit, no root.
+[Unit]
+Description=forgeaip: check or update on request of the Update page (scripts/ops/update-request.sh)
+After=docker.service network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/mnt/data/forgeaip-play/deploy/current/scripts/ops/update-request.sh
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=DOCKER_HOST=unix:///run/user/1000/docker.sock
+Nice=10
+# every step inside has its own limit (build 65 min, smoke test 20 min, restart 15 min per service); this is the last one
+TimeoutStartSec=3h
