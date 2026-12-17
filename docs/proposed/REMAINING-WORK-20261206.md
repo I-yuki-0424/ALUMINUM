@@ -8,6 +8,9 @@ of the 2026-12-06 units, the TASK-092 wrap-up of the builder session, and the te
 from how long comparable units took on 2026-12-05/06 (one unit = one agent in a worktree, 1 to 4 hours of work plus about 30 minutes of
 validation on the owner's PC); they are not measured for the item itself.
 
+> **Read first (2026-12-18): [REPORT-101](../results/REPORT-101.md)** says which figures count. Bench figures from before 2026-12-16 in this list are single runs, most of them the builder's own count.
+> New items from plan 101 are in section 3a.
+
 ## 1. How to read it
 
 - **Dependency** is meant strictly: "X depends on Y" = X cannot be finished, or its result cannot be trusted, until Y is done. "Blocks" is
@@ -17,7 +20,7 @@ validation on the owner's PC); they are not measured for the item itself.
   - **P1** = on the chain to the owner's stated goal (a construction that finishes on the Rust server and then on a real server).
   - **P2** = completes the server or the tooling; nothing on the goal chain waits for it.
   - **P3** = improvement with no failure today.
-- **Real-server limit** (owner 2026-12-08, binding, `CLAUDE.md`): at most one real-server run per large task; iteration happens on the Rust server (TASK-20261208-094).
+- **Real servers** (owner 2026-12-16, binding, `CLAUDE.md`; replaces "at most one run per large task"): iteration happens on the Rust server; a conclusion needs at least 5 simulated seeds and 3 real worlds in parallel (`scripts/eval/run.sh`).
 - **Evidence rule** (binding, `CLAUDE.md`): rates count only on the T26 test worlds; the Rust server and the simulated CI are the fast
   check, never the evidence. Several items below exist only because that measurement has not been made.
 
@@ -52,7 +55,7 @@ Server completeness (C1..C9) and efficiency leftovers (E1..E3) hang on nothing a
 | A2 | Temporary blocks left, wrong cells not repaired, no clean finish | P1 | 2-4 days | A1 | A4, A5 |
 | A3 | Builds from the Rust console (start, resume after restart, structure library) | P1 | 2-3 days | none | A5, the owner's own use |
 | A4 | CI-build on a real Fabric 1.21.1 test world | P1 | 1-2 days | A1, A2, B1 | goal G |
-| A5 | Main storage build (5 h = 1,002 per game min; sweep builder, opt-in, 2026-12-16: 522 at 12 bots, 643 at 24, 1.6x short) | P1 | weeks | A1, A2, A3 | none |
+| A5 | Main storage build (5 h = 1,002 per game min; sweep builder, opt-in, 12 bots, 5 seeds, first 30 min: median 817.0, best 890.9; nothing finished, all containers wrong) | P1 | weeks | A1, A2, A3 | none |
 | B1 | T26 suite for the Rust bots on main | P1 | 1 day machine + 0.5 day reading | none | A4, B2, B4, F2 |
 | B2 | Bring the T26 rates to the required values | P1 | 3-10 days (unknown until B1) | B1 | A4 on natural terrain |
 | B3 | A real Fabric client on the Rust server; command parity rest | P2 | 2-4 days | none | people using the Rust server directly |
@@ -67,7 +70,7 @@ Server completeness (C1..C9) and efficiency leftovers (E1..E3) hang on nothing a
 | C8 | Systems not ported: raids from bad omen, fishing, the rest of the dispenser list | P2 | 3-5 days | C2 | none |
 | C9 | Normal mode (wrapped jar): bot debugging tools | P3 | 1 day | none | none |
 | D1 | Last wall-clock dependencies of the simulated CI | P2 | 1 day | none | B4 |
-| D2 | The gates run by hand | P2 | 1-2 days | P0-1 | none |
+| D2 | The gates run by hand (**done 2026-12-16**: `aip-gate`, required by GitHub; rest in 3a) | P2 | 1-2 days | P0-1 | none |
 | E1 | Unbounded growth in the bot host; inflate without a limit | P2 | 1 day | none | week-long runs |
 | E2 | Python ML changes unmeasured on the GPU; a broken CLI path | P2 | 0.5 day on the PC | none | F1 |
 | E3 | Remaining speed candidates | P3 | 2-4 days | none | none |
@@ -75,6 +78,25 @@ Server completeness (C1..C9) and efficiency leftovers (E1..E3) hang on nothing a
 | F2 | Learned experts that hold on real terrain; the LLM / policy split | P2 | weeks | F1, B1 | the owner's research direction |
 | G1 | Stale "open" sections across unit pages | P3 | 1 day | none | none |
 | G2 | Owner decisions waiting | P1 where named | minutes each | none | A3, B1, F2 |
+
+## 3a. Open after plan 101 (2026-12-18, TASK-20261216-101)
+
+Evidence for each: [REPORT-101](../results/REPORT-101.md) sections 2, 4 and 7. None is started.
+
+| Id | Item | Priority | First step |
+| :-- | :-- | :-- | :-- |
+| R1 | The creative and the survival world have no backup | P0 | a backup job and one tried restore |
+| R2 | Sweep builder, whole blueprint: a bot shut in without climbing blocks ended 679 stroke runs; 366 strokes given up in start seed 5 and 72 in seed 3, mostly `noItem` | P1 | trace these two seeds; they repeat exactly |
+| R3 | Containers: 1,121 of 1,121 wrong on the whole blueprint, 39 to 63 of 69 in the region | P1 | one longer run of the region on 5 seeds: more time or a fault? |
+| R4 | `d/old`, start seed 1: two `[det]` hashes for equal runs. Blocks the decision about the default | P1 | the same seed several times, compare the `request during a grant` lines |
+| R5 | Real servers push 79 to 158 observers one cell away, the Rust server 1 | P1 | differential scenario observer, sticky piston, observer |
+| R6 | `projected_min` of msbench is wrong when the job reports `right` 0 (every whole-blueprint sweep run); the report shows strokes given up as `n/a` although the log has them | P1 | fix `build_t.js` and `scripts/eval/report.py`, with a test |
+| R7 | Time without a new cell: aim 60 s missed; natural ground up to 1,543 s (hill) and 709 s | P2 | `scripts/sim/stall_report.py` on the two runs |
+| R8 | Planning takes about 127 s for the region on real servers, the simulator charges 16 s | P2 | measure per blueprint, then charge that |
+| R9 | The gate: tests without python3, a browser, the cached world or recordings count as passed; a full disk is FAIL instead of ERROR | P2 | make a skipped test visible in the verdict |
+| R10 | No evaluation yet: 24 bots, over 30 minutes, the sweep builder on real natural ground, the whole blueprint on a real server, the T26 tests on today's code | P2 | plans for `scripts/eval/run.sh` |
+| R11 | 12 open ends of the diagrams ([flows/README](../flows/README.md)), R1 among them | P2 | one fix each |
+| R12 | README, `PLAN-20261212.md` and `CLAUDE.md` still carry withdrawn figures or old rules ("6 h", "the one real run") | P2 | small documents change |
 
 ## 4. P0: small, blocking or protecting data
 
@@ -232,6 +254,10 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Priority:** P2 until A1 to A3 hold.
 - **Dependencies:** A1, A2, A3.
 
+**State 2026-12-18 ([REPORT-101](../results/REPORT-101.md)).** Whole blueprint, 12 bots, 30 game minutes, 5 seeds, commit `bc1a8377`: new right cells per crew game minute, sweep median 817.0 (635.2 to 890.9), old builder 146.5
+(94.0 to 159.2); 1,002 not reached; 1,121 of 1,121 containers wrong; nothing finished; the time to finish is not measured. Point 1 below (ways to the lanes) is better but not solved, see R2; natural ground is measured
+(5 seeds, 3 real worlds with the old builder), no build finished. The figures of 2026-12-16 below are single runs of older code and are replaced.
+
 **State 2026-12-16 (`build-order/unit-sweep.md`).** The sweep builder (`BUILD_SWEEP=1`) puts 522 (12 bots) and 643 (24 bots) new right cells per game minute on the whole blueprint with supply, the old
 builder 138 (12 bots); server-judged, valid, 30 minutes, one run each. Open, in this order:
 1. Trips to the chests take 62 % of the crew's time (chests and shelf in one corner of the site); 45 of 121 stroke runs at 12 bots ended without a way to the lane (115 of 318 at 24): no access column per arm yet.
@@ -281,10 +307,10 @@ builder 138 (12 bots); server-judged, valid, 30 minutes, one run each. Open, in 
 
 ### B2 Bring the rates to the required values
 
-**Superseded 2026-12-12 by `PLAN-20261212.md` section 6** (decision A: each test at about 80 % and a run that gets through to the end; the required values below no longer apply and mine_b is not chased). Update 2026-12-13: mine_b 24/30 = 80 % on the Rust server (`sim-real/unit-mineb-water.md`); left for B2: the single real run. Builder state: `PLAN-20261212.md` section 8.
+**Superseded 2026-12-12 by `PLAN-20261212.md` section 6** (decision A: each test at about 80 % and a run that gets through to the end; the required values below no longer apply and mine_b is not chased). Update 2026-12-13: mine_b 24/30 = 80 % on the Rust server (`sim-real/unit-mineb-water.md`); left for B2: the real-server evaluation (3 worlds per test). Builder state: `PLAN-20261212.md` section 8.
 
-- **Overview:** acceptance since 2026-12-11 (owner): every T26 test runs end to end and reaches >= 80 % on an equal-seed Rust-server sweep, then the
-  one real run agrees; what fails beyond that is a known issue (the earlier targets, move_a 100 %, move_b 80 %, mine_a 90 %, mine_b 100 %, place_a 100 %, place_b 100 %, are dropped). Known open causes:
+- **Overview:** acceptance since 2026-12-11 (owner): every T26 test runs end to end and reaches >= 80 % on an equal-seed Rust-server sweep, then a
+  final evaluation on at least 3 real worlds agrees (rule of 2026-12-16; not done); what fails beyond that is a known issue (the earlier targets, move_a 100 %, move_b 80 %, mine_a 90 %, mine_b 100 %, place_a 100 %, place_b 100 %, are dropped). Known open causes:
   mine_b leaves a dirty bottom layer in a box with water (Rust 5 of 7 runs fail on one seed), deep caves in move_b, the fight reflex
   still chases archers on level ground (the bot survives by healing, not by cover), one seed where the bot cannot walk to the pit box.
 - **Scope and time:** unknown until B1; from the history 3 to 10 days.
@@ -455,6 +481,8 @@ structure mobs exact; the level follows its players. What follows is what the do
   them under load. Two full simulated CI runs were identical on all 11 tests, with the base's verdicts. A late outside byte is now logged (`[det-late]`).
 
 ### D2 The gates run by hand
+
+**Done 2026-12-16** (PR 135): the gate judges every `main-stage` commit and GitHub refuses a `main` without its success. What it still lets through: R9 in section 3a.
 
 - **Overview:** `scripts/pc/validate.sh` and the simulated CI were run by the session before each merge; GitHub Actions runs only
   `npm test`; the live CI (`CI-v1.md`) takes an hour per commit on one world. The simulated CI now takes about four minutes and is

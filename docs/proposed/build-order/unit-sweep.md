@@ -11,6 +11,9 @@ With `BUILD_SWEEP=1` a build job turns the blueprint into strokes ("run along th
 | Items | `kit.rs` | `unit-sweep-kit.md` |
 | Inside the build job | `drive.rs` | this page |
 
+> **Status of the figures on this page (2026-12-18, [REPORT-101](../../results/REPORT-101.md) section 6).** The speeds of 2026-12-16 are single runs of older code and are replaced by the evaluation on `bc1a8377`
+> (5 seeds, 3 real worlds): [eval-101-sim](../../results/eval-101-sim.md), [eval-101-real](../../results/eval-101-real.md). Marked below where they stand: **[replaced]**, **[withdrawn]**, **[unproven]**.
+
 ## Switches
 
 - **`BUILD_SWEEP=1`**: on. `BUILD_PLAN` (the line executor) goes before it.
@@ -99,6 +102,9 @@ planner puts a power source behind what it feeds, so the torch cannot come earli
 - After a restart only the parts of such a site that nothing was built on are dug (not tested); elsewhere blocks left by the crew are taken away as temporary blocks, other terrain is parked.
 
 ## The whole main storage with supply (2026-12-16)
+
+> **2026-12-18.** 12 bots, sweep, 522: **[replaced]** by median 817.0 (635.2 to 890.9, n=5). Old builder 138: confirmed, median 146.5 (94.0 to 159.2, n=5). 24 bots, 643: **[unproven]**, not measured again.
+> "Projected finish" (28 h, 9.0 h, 6.5 h): **[withdrawn]**; the time to finish is not measured. 1,002 is still not reached on any seed, and 1,121 of 1,121 containers are wrong.
 
 300,650 cells, Rust server, flat clear site, items from the chests (150 chests, 1,046 boxes of one kind each, in one corner of the site), 30 game minutes, every row `mode=supply valid=yes`. Right
 cells are the server judge's; 4,896 cells are right before the first block (cells that must stay as the ground is), so **new right** = right - 4,896. One run per row.
@@ -200,7 +206,13 @@ cells right, job `finished`, no temporary block on the whole site. Old code with
 - The old rescue (`closed in ... out`) came eight times in all (0 in the first run, 1 in the second). Six were the ordinary builder's bots (`Bd0f`, `Bd0k`) on supply trips from 32 to 35,-50,3 to 4 with over 240 blocks
   on board, each out by digging a built piston; one was a supply trip after a finished stroke, with nothing built dug. None was a return to a stroke. Why the ordinary builder gets shut in there was not looked into.
 
+> **2026-12-18, the whole blueprint measured again** (12 bots, 5 seeds, counted from the logs for REPORT-101): runs that ended `NoWay` 5 of 100, 7 of 107, 3 of 111, 5 of 104 and **684 of 803**. In the last seed one bot was shut in
+> with no climbing block and caused 679 of them; 366 strokes were given up there and 72 in the third. The fault is **not solved** on the whole blueprint.
+
 ## The default: off
+
+> **2026-12-18.** The wrong-cell comparison below (919 to 1,078 against 921) is **[withdrawn]**: one seed, planning ended by wall time. The evaluation's CI-build condition (30 minutes) gave no conclusion, because the old builder's repeat was
+> NOT REPRODUCIBLE. The default stays off: not decided.
 
 `BUILD_SWEEP` unset = the old builder. The sweep wins on the whole blueprint (3.8 times the right cells at 12 bots), but the second condition does not hold: **CI-build gets worse**
 (`build_ci`, 1,908 cells, 8 bots, seed 88088, simulated CI, wrong cells at the time limit):
@@ -255,6 +267,9 @@ chest counts as read again only when somebody has seen its window since.
 
 Region 202,30,172,281,53,196, 4 bots, 30 game min, supply, `valid=yes`, Rust server, one run each:
 
+> **2026-12-18.** The row "cells per game minute" is per **bot** minute (24,497 cells in 30 minutes by 4 bots); the crew's rate is about four times as much. **[replaced]** by crew median 800.8 (n=5), real servers 790.3 (n=3); longest time
+> without a new cell 53 to 92 s simulated, 63 to 90 s real.
+
 | | before (5d1ccdc0) | the branch alone (cd63d2c1) | merged with t10, t11 (8a62d8a6) | and with t8, final code (d73e14f9) |
 |---|---|---|---|---|
 | state | stalled at 18.9 min | time up at 30 min | time up at 30 min | time up at 30 min |
@@ -288,6 +303,9 @@ same `[det]` hash: that fix was not needed in this region; `sweep_drive_sim` sho
 The `[det] t=` lines on the way are the same in the four sweep runs, too. 912 is one seed and no gain over 921 or over the mean of 1,000 above: the plan now comes about a minute earlier in the game than it did (Limits).
 
 ## Real server
+
+> **[withdrawn] 2026-12-18:** the verdict below rests on one run on each side, of older code. Replaced by three real worlds in parallel: 677.0, 790.3 and 793.9 against the simulated 799.9 to 806.5
+> ([eval-101-real](../../results/eval-101-real.md)). The observers in cells to stay empty were found again there; the cause is not found.
 
 One run on a real Fabric 1.21.1 test world against the same run on the Rust server (TASK-20261215-100, 2026-12-16). Both at commit `4b305c9f`: region `202,30,172,281,53,196` (26,919 non-air cells),
 4 bots, `mode=supply`, `BUILD_SWEEP=1`, 30 game minutes, flat clear site, view distance 10 on both servers, the validity gate's preconditions (peaceful, fixed day, no weather, keep inventory).
