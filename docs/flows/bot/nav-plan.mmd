@@ -8,6 +8,9 @@ flowchart TB
   A -->|"reaches the goal"| P["path"]
   A -->|no| B["second search, every move:<br/>nav.rs compute_dig_cost()<br/>digging and placing cost extra"]
   B -->|goal| P
-  B -->|"limit of nodes or nothing left"| C["part of the way to the best cell,<br/>or none: see nav-walk"]:::err
+  B -->|"limit of nodes or nothing left"| C["part of the way to the best cell,<br/>or none"]:::err --> NW["the walker walks that part, or reports<br/>unreachable: see nav-walk"]:::rep
+  A --- Z["work.rs node()<br/>nodes counted, turned into thinking time<br/>on the Rust server"]
+  B --- Z
 classDef data fill:#eef6ff,stroke:#557
 classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

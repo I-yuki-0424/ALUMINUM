@@ -95,7 +95,7 @@ rust/aipcore/src/route.rs	bot/aipcore.mmd
 rust/aipcore/src/stack.rs	bot/router.mmd,bot/search-views.mmd,bot/aipcore.mmd
 rust/aipcore/src/table.rs	bot/nav-plan.mmd,bot/aipcore.mmd
 rust/aipcore/src/walk.rs	bot/instruction.mmd,bot/search-views.mmd,bot/aipcore.mmd
-rust/aipcore/src/work.rs	bot/search-views.mmd,bot/aipcore.mmd
+rust/aipcore/src/work.rs	bot/nav-plan.mmd,bot/search-views.mmd,bot/aipcore.mmd
 rust/aipcore/src/world.rs	bot/aipcore.mmd
 rust/aipserver/src/main.rs	sim/aipserver.mmd
 scripts/BlockDumper.java	pending

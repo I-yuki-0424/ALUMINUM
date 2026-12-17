@@ -7,7 +7,7 @@ flowchart TB
   W2 -->|no| W4["world/store.rs log(), shadow_chunk()<br/>kept 5 s for a handover"]
   UL["unload, leave, other dimension"] --> W5["world/store.rs untrack(), promote()<br/>the next tracker's log is replayed"]
   W5 --> W3
-  W1 -->|"bad chunk data"| WE["the column stays as it was, counted"]:::err
+  W1 -->|"bad chunk data"| WE["the column stays as it was, counted"]:::err --> WO["client/session.rs feed_with(): the counter<br/>is shown nowhere on a console"]:::open
   R -->|"entities, time, health, chat"| T["client/state.rs apply()"]
   R -->|"windows, slots"| I["client/inv/mod.rs packet()<br/>client/inv/native.rs, window.rs, item.rs"]
   R -->|"teleport, own velocity, health, respawn"| B["act/body.rs packet(), teleport()"]
@@ -18,3 +18,4 @@ flowchart TB
   W3 --> SN["world/read.rs snapshot_for()<br/>read without a lock"]:::data --> VW
 classDef data fill:#eef6ff,stroke:#557
 classDef err fill:#fff3d6,stroke:#b57500
+classDef open fill:#ffd9d6,stroke:#c00,stroke-width:3px

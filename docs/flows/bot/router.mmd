@@ -25,6 +25,6 @@ flowchart TB
   O --> P["stack/router.rs perform()"]
   P -->|"step done"| L
   P -->|"died, disconnected, cancelled"| X
-  X --> W["shown by the command's result,<br/>or handled by the job: see worker-loop"]:::rep
+  X --> W["shown by the command's result,<br/>or handled by the job: see worker-failure"]:::rep
 classDef err fill:#fff3d6,stroke:#b57500
 classDef rep fill:#e3f4e1,stroke:#3a7d34

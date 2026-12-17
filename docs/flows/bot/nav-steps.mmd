@@ -14,7 +14,8 @@ flowchart TB
   B -->|yes| F5["stuck, with the blocks left"]:::err
   B -->|no| W["plans the next piece: see nav-walk"]
   R1 --> W
-  F --> RR["the caller decides: router, job unit<br/>or the command's result"]
+  F --> RR["the caller decides, the person sees the reason:<br/>command: see command-path, job: see worker-failure"]:::rep
   F4 --> RR
   F5 --> RR
 classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

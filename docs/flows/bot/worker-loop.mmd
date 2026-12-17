@@ -11,7 +11,7 @@ flowchart TB
   B3 --> U["the job runs the unit: see pit-unit"]
   U -->|ok| D["work/jobs/crew.rs done()"]
   U -->|"part of it"| RE["work/jobs/crew.rs release()"]
-  U -->|failed| F["see worker-failure"]:::err
+  U -->|failed| F["work/jobs/crew.rs fail()"]:::err --> FR["tried again, or stuck in the job view:<br/>see worker-failure"]:::rep
   D --> AG["the next unit of the claim,<br/>then a new round from the top"]
   RE --> AG
   CL -->|nothing| NC{"why nothing?"}
@@ -19,5 +19,6 @@ flowchart TB
   NC -->|"in a comrade's way"| YI["work/bot/env.rs step_aside()"] --> AG2
   NC -->|"others still work"| ID["job's idle step, pause"] --> AG2
   NC -->|"all settled"| SW["sweep or full audit, then<br/>work/bot/worker.rs end_pass()"] --> FI["ended: finished<br/>see worker-ends"]
-  NC -->|"nothing open 20 times"| SD["ended: stalled<br/>see worker-ends"]:::err
+  NC -->|"nothing open 20 times"| SD["ended: stalled"]:::err --> SR["log line: see worker-ends"]:::rep
 classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

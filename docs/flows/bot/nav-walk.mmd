@@ -14,7 +14,8 @@ flowchart TB
   P -->|"no way"| P3["unreachable"]:::err
   P -->|"the bot stands on no node"| P1["waits 0.4 s, more than 20 times: stuck"]:::err
   S -->|"died, disconnected, stuck"| F
-  F --> RR["the caller decides: router, job unit<br/>or the command's result"]
+  F --> RR["the caller decides, the person sees the reason:<br/>command: see command-path, job: see worker-failure"]:::rep
   P1 --> RR
   P3 --> RR
 classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

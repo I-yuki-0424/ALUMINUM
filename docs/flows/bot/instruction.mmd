@@ -30,5 +30,6 @@ flowchart TB
   F2 --> FI
   F3 --> FI
   F1 --> FI
-  OK --> FI["skills/runner.rs finish()<br/>keys released, window closed,<br/>reason, detail and phases to the caller"]
+  OK --> FI["skills/runner.rs finish()<br/>keys released, window closed,<br/>reason, detail and phases to the caller"] --> RP["the person sees the reason:<br/>command: see command-path, job: see worker-failure"]:::rep
 classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

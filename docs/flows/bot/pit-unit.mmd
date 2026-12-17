@@ -26,9 +26,10 @@ flowchart TB
   CF --> H
   W2 -->|"no block to fill with"| NS["missing_item: the worker's script fetches or digs some"]:::err
   H -->|"over the time limit of a unit"| TO["timeout with the cell"]:::err
-  LE --> WL["see worker-loop"]
+  LE --> WL["reason counted, unit tried again or shown as stuck:<br/>see worker-failure"]:::rep
   SE --> WL
   CF --> WL
   NS --> WL
   TO --> WL
 classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

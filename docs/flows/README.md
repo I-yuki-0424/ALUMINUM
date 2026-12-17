@@ -62,7 +62,7 @@ A red box in a diagram: an error path that ends without telling anybody who coul
 | Diagram | What gets lost |
 | :-- | :-- |
 | [login-protocol](bot/login-protocol.mmd) | Why the server closed a connection: `client/state.rs` passes the reason on, `host/service/mod.rs pass()` logs only "bot NAME disconnected". |
-| [login-protocol](bot/login-protocol.mmd) | Packets and chunks that could not be decoded are counted in `client/session.rs`; no console shows the number. |
+| [login-protocol](bot/login-protocol.mmd), [play-packets](bot/play-packets.mmd) | Packets and chunks that could not be decoded are counted in `client/session.rs`; no console shows the number. |
 | [state-restore](bot/state-restore.mmd) | A state file that is unreadable or too large counts as a first start: no log line, and the next save overwrites it. |
 | [host-process](bot/host-process.mmd) | The bot host handles no SIGTERM: a stopped container is killed after the grace time, and up to 500 ms of changes are lost without a line. |
 | [host-process](bot/host-process.mmd) | A panic in a worker thread stops every bot of that thread; the console goes on showing their last state. |
