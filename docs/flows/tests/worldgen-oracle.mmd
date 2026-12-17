@@ -1,0 +1,20 @@
+%% root: scripts
+%% root: .
+%% root: tools/sim/src
+flowchart TB
+  O["wg/oracle.sh make_request(), run_request()"] --> M["real server with tools/wg-oracle-mod"]
+  M --> D["chunks of fixed seeds, written once"]:::data
+  D --> T7["wg/wg7_tests.rs<br/>wg7_oracle: every stage, all chunks"]
+  D --> T6["serve/wgen_tests.rs<br/>wg6_oracle: chunks as the server serves them"]
+  D --> T9["serve/wgen_w9_tests.rs, serve/loot_fill_tests.rs<br/>wg9_oracle: loot, structure mobs, flat world"]
+  T7 --> V["ORACLE wg-all total N/N"]
+  T6 --> V6["ORACLE served 42: 25/25 and 9/9"]
+  V & V6 --> G["pc/validate.sh reads both lines"]:::rep
+  T9 --> N["a normal test: exit code only"]:::rep
+  SP["wg/spawn_oracle.sh one()<br/>start place per seed, by hand"]:::off --> D
+  RC["wg/region_compare.py main(), compare_biomes(), compare_structures()<br/>a saved real world, by hand"]:::off --> D
+  V -.-> L["only the dumped seeds and chunks;<br/>the End and rare structures only where a dump has them"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

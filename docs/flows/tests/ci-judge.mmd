@@ -1,0 +1,26 @@
+%% root: scripts
+flowchart TB
+  A["run record of sim/ci.sh"]:::data --> J["ci/judge.py measure(), entries(), judge()"]
+  B["ci/baseline.json of the judged commit"]:::data --> J
+  J --> S{"5 seeds and all 11 tests there?"}
+  S -->|no| F["not ok, with the reason"]:::rep
+  S -->|yes| D{"repeat of the fixed seed:<br/>equal [det]?"}
+  D -->|no| F
+  D -->|yes| I{"an invalid run?"}
+  I -->|yes| F
+  I -->|no| K{"listed as a known failure?"}
+  K -->|no| Q{"4 of 5 pass?"}
+  Q -->|no| F
+  Q -->|yes| OK["ok"]
+  K -->|yes| M{"passes 4 of 5 now?"}
+  M -->|yes| TO["not ok: take it off the list"]:::rep
+  M -->|no| W{"wrong cells, median and containers<br/>within the written limits?"}
+  W -->|no| F
+  W -->|yes| KF["known failure within limits"]
+  OK --> E["score, exit 0 = judged: read the field ok<br/>exit 2 = bad input"]:::rep
+  KF --> E
+  J --> LO["ci/judge.py loosened()<br/>limits weaker than main's, named only"]:::lim
+  W -.-> L["place_c and build_ci: these limits catch a worse build,<br/>they do not show that the build works"]:::lim
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

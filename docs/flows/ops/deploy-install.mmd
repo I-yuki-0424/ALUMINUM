@@ -1,0 +1,24 @@
+%% root: scripts
+flowchart TB
+  A["ops/deploy.sh update()"] --> B["ops/deploy.sh make_release()<br/>checkout, packages, bot/build.sh"]
+  B -->|fails| BX["ops/deploy.sh outcome(): failed, nothing changed"]:::rep
+  B --> S["ops/deploy.sh smoke_release()<br/>the release's own ops/smoke.sh, once per release"]
+  S --> V["ops/deploy.sh smoke_verdict()"]
+  V -->|"exit 1"| SX["smoke failed: not installed"]:::rep
+  V -->|"exit 2 or no script"| UT["untested: installed all the same,<br/>named in the status"]:::rep
+  V -->|"exit 0"| R
+  UT --> R["ops/deploy.sh set_current(), restart()<br/>one service at a time"]
+  R --> C["ops/deploy.sh checks()"]
+  C --> C1["container runs on the release's files"]
+  C --> C2["hub answers 200, the world is up in its list"]
+  C --> C3["a request with proxy headers gets 403,<br/>also with a made-up assertion"]
+  C --> C4["ops/deploy.sh outside_listeners(), new_listeners()<br/>no new port open to the outside"]
+  C1 & C2 & C3 & C4 --> K{"all hold?"}
+  K -->|yes| OK["ops/deploy.sh record(), outcome(): installed<br/>prune_list(): three releases kept"]:::rep
+  K -->|no| RB["ops/deploy.sh rollback_target(), restart()<br/>the release before"]
+  RB --> RC["checks again: rolled back,<br/>or rollback failed"]:::rep
+  OK --> SH["ops/status.sh"]
+  RC --> SH
+  C2 -.-> L["no bot is started or moved on the live world"]:::lim
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

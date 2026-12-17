@@ -1,0 +1,25 @@
+%% root: scripts
+flowchart TB
+  R["REF on GitHub, TESTS, SEEDS, RERUN, JOBS"] --> C["sim/ci.sh"]
+  C --> L{"lock free?"}
+  L -->|no| X["exit 75"]:::rep
+  L -->|yes| B["fetch the commit, bot/build.sh"]
+  B --> P["ci/plan.txt: 11 lines<br/>sim/ci.sh seeds_of()"]
+  P --> W["worlds: sim/mkworld.py<br/>the fixed seed and 4 drawn ones"]
+  W --> O["sim/ci.sh slotwait(), one()<br/>one container per line, no network"]
+  O --> S["bot/sim_run.sh starts aipbot sim serve:<br/>bots and server in step"]
+  S --> T["the same test script as on a real world,<br/>drawn seeds through sim/seed_probe.js<br/>t26/lib.js open(), reporter()"]
+  T --> G["report with trials and verdicts, [det] line"]:::data
+  G -->|"host stood still over 10 s"| AG["repeated once"]
+  AG --> O
+  G --> H["ci/history.js record(), result(), change()<br/>pass = every trial ok, invalid, no_result"]
+  H --> HI["run record and history"]:::data
+  HI --> J["ci/judge.py, see ci-judge"]
+  H --> RP["report: worse or better than the last run"]:::rep
+  PS["ci/plan-supply.txt: a build from chests, by hand"]:::off -.-> P
+  BR["BOT_RUNTIME=js: the frozen JS bots"]:::off -.-> O
+  T -.-> N["no real network, no wall time, no other mods,<br/>a few game minutes per test"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

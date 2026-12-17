@@ -1,0 +1,13 @@
+%% root: scripts
+%% no functions: single questions asked by hand
+flowchart LR
+  H["by hand: t26/run.sh N PROBE<br/>answers one question, no verdict for a gate"]:::off --> A["place and build: t26/gate_probe.js, t26/orient_probe.js,<br/>t26/place_probe.js, t26/plan_probe.js, t26/sign_probe.js"]:::off
+  H --> B["move: t26/move_bench.js, t26/move_probe.js, t26/nav_probe.js,<br/>t26/step_probe.js, t26/walk_probe.js, t26/start_probe.js"]:::off
+  H --> C["stuck and water: t26/stuck_probe.js, t26/sink_probe.js,<br/>t26/under_probe.js, t26/water_probe.js"]:::off
+  H --> D["supply and chests: t26/supply_probe.js, t26/shulker_probe.js,<br/>t26/syncmatica_probe.js"]:::off
+  H --> E["what a bot sees: t26/view_probe.js, t26/view_probe2.js,<br/>t26/scan.js, t26/reads_probe.js, t26/diff_probe.js"]:::off
+  H --> F["dig and night: t26/probe_mine.js, t26/night_probe.js"]:::off
+  H --> G["t26/trace_fail.js, t26/loop_lag.js<br/>why a trial failed, event loop of the harness"]:::off
+  SA["t26/speed_ab.sh N TEST SPEEDS SEED"]:::off --> SS["t26/speed_sample.sh"]:::off
+  SS --> SR["t26/speed_report.py, t26/pace_report.py,<br/>t26/pause_report.py"]:::off
+classDef off stroke-dasharray:5 4,fill:#fff

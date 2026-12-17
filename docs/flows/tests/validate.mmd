@@ -1,0 +1,19 @@
+%% root: scripts
+%% root: rust/aipbot
+%% no functions: validate.sh and gate.sh are one sequence
+flowchart TB
+  A["pc/validate.sh FILTER MIN<br/>NAME=gate: fast 14"] --> G["pc/gate.sh"]
+  G --> G1["tools/sim builds without a warning"]
+  G1 --> G2["every test passes, at least MIN names<br/>contain FILTER"]
+  G2 --> G3["rust/aipbot builds"]
+  G3 --> W["wg6_oracle: 25 of 25 overworld, 9 of 9 nether chunks<br/>wg7_oracle: wg-all total, 100 %"]
+  W --> H["tests/host_sim.rs: 3 passed"]
+  H --> D["dt/run.sh --all, STRICT=1"]
+  D --> K{"a scenario differs?"}
+  K -->|"not listed"| BAD["VERDICT: FAILED"]:::rep
+  K -->|"none, or listed in tools/sim/dt/KNOWN_DIFF.txt"| OK["VERDICT: OK"]:::rep
+  G1 & G2 & G3 & W & H -->|"a step fails"| BAD
+  H -.-> L1["3 passed is also printed when the cached world<br/>is missing and nothing ran"]:::lim
+  K -.-> L2["a listed scenario that became equal is only printed"]:::lim
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

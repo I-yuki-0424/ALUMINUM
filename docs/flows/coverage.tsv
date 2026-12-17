@@ -1,28 +1,28 @@
 # item	diagrams | pending | excluded	note (scripts/flows/check.py; docs/flows/README.md)
-deploy/systemd/aip-deploy.service	pending
-deploy/systemd/aip-deploy.timer	pending
-deploy/systemd/aip-gate.service	pending
-deploy/systemd/aip-gate.timer	pending
-deploy/systemd/aip-update.path	pending
-deploy/systemd/aip-update.service	pending
-docker/compose.yaml#dev	pending
-docker/forge-server/compose.yaml#bot-system	pending
-docker/forge-server/compose.yaml#forge-server	pending
-docker/rl-server/compose.yaml#mc	pending
-docker/rl-server/compose.yaml#rl-env	pending
-docker/tw/compose.yaml#mc	pending
+deploy/systemd/aip-deploy.service	ops/main-to-live.mmd
+deploy/systemd/aip-deploy.timer	ops/main-to-live.mmd
+deploy/systemd/aip-gate.service	ops/main-to-live.mmd,ops/update-page.mmd
+deploy/systemd/aip-gate.timer	ops/main-to-live.mmd
+deploy/systemd/aip-update.path	ops/update-page.mmd
+deploy/systemd/aip-update.service	ops/update-page.mmd
+docker/compose.yaml#dev	ops/dev-tools.mmd
+docker/forge-server/compose.yaml#bot-system	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+docker/forge-server/compose.yaml#forge-server	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+docker/rl-server/compose.yaml#mc	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+docker/rl-server/compose.yaml#rl-env	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+docker/tw/compose.yaml#mc	tests/test-worlds.mmd
 docker/tw/console.yaml#hub	bot/console-start.mmd
 docker/tw/creative.yaml#aipbot-creative	bot/console-start.mmd
 docker/tw/creative.yaml#console-creative	bot/console-start.mmd
 docker/tw/creative.yaml#creative	bot/console-start.mmd
-docker/tw/labels.yaml#mc	pending
+docker/tw/labels.yaml#mc	ops/circuits-label.mmd
 docker/tw/survival.yaml#aipbot-survival	bot/console-start.mmd
 docker/tw/survival.yaml#console-survival	bot/console-start.mmd
 docker/tw/survival.yaml#survival	bot/console-start.mmd
-docker/world-server/compose.yaml#bench	pending
-docker/world-server/compose.yaml#intent-check	pending
-docker/world-server/compose.yaml#llm-bot	pending
-docker/world-server/compose.yaml#registry-dump	pending
+docker/world-server/compose.yaml#bench	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+docker/world-server/compose.yaml#intent-check	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+docker/world-server/compose.yaml#llm-bot	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+docker/world-server/compose.yaml#registry-dump	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 docker/world-server/compose.yaml#train	bot/training-ppo.mmd
 docker/world-server/compose.yaml#train-dash	bot/training-ppo.mmd
 docker/world-server/compose.yaml#train-env	bot/training-ppo.mmd
@@ -35,8 +35,8 @@ docker/world-server/compose.yaml#train-s1	bot/training-ppo.mmd
 docker/world-server/compose.yaml#train-s2	bot/training-ppo.mmd
 docker/world-server/compose.yaml#train-s3	bot/training-ppo.mmd
 docker/world-server/compose.yaml#train-s4	bot/training-ppo.mmd
-docker/world-server/compose.yaml#world	pending
-docker/world-server/compose.yaml#world-test	pending
+docker/world-server/compose.yaml#world	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+docker/world-server/compose.yaml#world-test	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 rust/aipbot/src/act/	bot/bot-tick.mmd,bot/play-packets.mmd,bot/death-reconnect.mmd,bot/command-path.mmd
 rust/aipbot/src/bot.rs	bot/overview.mmd,bot/host-process.mmd,bot/bot-tick.mmd,bot/play-packets.mmd
 rust/aipbot/src/build/	bot/order-planner.mmd,bot/construct-bot.mmd,bot/sweep-plan.mmd,bot/construct-claim.mmd
@@ -98,24 +98,24 @@ rust/aipcore/src/walk.rs	bot/instruction.mmd,bot/search-views.mmd,bot/aipcore.mm
 rust/aipcore/src/work.rs	bot/nav-plan.mmd,bot/search-views.mmd,bot/aipcore.mmd
 rust/aipcore/src/world.rs	bot/aipcore.mmd
 rust/aipserver/src/main.rs	sim/aipserver.mmd
-scripts/BlockDumper.java	pending
-scripts/README.md	pending
-scripts/accept/cmd_probe.js	pending
-scripts/accept/column_probe.js	pending
-scripts/accept/dryworld.sh	pending
-scripts/accept/exit_probe.js	pending
-scripts/accept/leg_probe.js	pending
-scripts/accept/ore_probe.js	pending
-scripts/accept/probe.js	pending
-scripts/accept/real_escape.js	pending
-scripts/accept/real_move.js	pending
-scripts/accept/run.sh	pending
-scripts/accept/slice_probe.js	pending
-scripts/accept/stairs_probe.js	pending
-scripts/accept/swim_probe.js	pending
-scripts/accept/t1_chunk.js	pending
-scripts/accept/t2_walk.js	pending
-scripts/accept/t3t4_items.js	pending
+scripts/BlockDumper.java	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
+scripts/README.md	ops/dev-tools.mmd
+scripts/accept/cmd_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/column_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/dryworld.sh	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/exit_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/leg_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/ore_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/real_escape.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/real_move.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/run.sh	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/slice_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/stairs_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/swim_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/t1_chunk.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/t2_walk.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/t3t4_items.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
 scripts/adhoc/README.md	excluded	frozen: old probes, not tests (CLAUDE.md "Repository layout", scripts/adhoc/README.md)
 scripts/adhoc/adv_probe.js	excluded	frozen: old probes, not tests (CLAUDE.md "Repository layout", scripts/adhoc/README.md)
 scripts/adhoc/check_item.js	excluded	frozen: old probes, not tests (CLAUDE.md "Repository layout", scripts/adhoc/README.md)
@@ -153,119 +153,119 @@ scripts/adhoc/test_spoof_timeout2.js	excluded	frozen: old probes, not tests (CLA
 scripts/adhoc/test_spoof_timeout3.js	excluded	frozen: old probes, not tests (CLAUDE.md "Repository layout", scripts/adhoc/README.md)
 scripts/adhoc/test_timing.js	excluded	frozen: old probes, not tests (CLAUDE.md "Repository layout", scripts/adhoc/README.md)
 scripts/adhoc/test_vein.js	excluded	frozen: old probes, not tests (CLAUDE.md "Repository layout", scripts/adhoc/README.md)
-scripts/bench/e4_moe.py	pending
-scripts/bench/e4_rl3.py	pending
-scripts/beta_debugger.js	pending
-scripts/bot/act_fixtures.js	pending
-scripts/bot/act_l2.sh	pending
-scripts/bot/bot_l2.sh	pending
-scripts/bot/build.sh	pending
-scripts/bot/build_crew_fixtures.js	pending
-scripts/bot/build_drive_fixtures.js	pending
-scripts/bot/build_job_fixtures.js	pending
-scripts/bot/build_loot.js	pending
-scripts/bot/build_mover_fixtures.js	pending
-scripts/bot/build_place_fixtures.js	pending
-scripts/bot/build_supply_fixtures.js	pending
-scripts/bot/builder_fixtures.js	pending
-scripts/bot/builder_real.sh	pending
-scripts/bot/builder_sim.sh	pending
-scripts/bot/client_fixtures.js	pending
-scripts/bot/codec_fixtures.js	pending
-scripts/bot/codec_fixtures.sh	pending
-scripts/bot/corpus/bench_enc.js	pending
-scripts/bot/corpus/cpu.js	pending
-scripts/bot/corpus/crew_dump.js	pending
-scripts/bot/corpus/record.js	pending
-scripts/bot/corpus/run.sh	pending
-scripts/bot/corpus/stats.py	pending
-scripts/bot/corpus/test_record.js	pending
-scripts/bot/data_fixtures.js	pending
-scripts/bot/ensure.sh	pending
-scripts/bot/experts_fixtures.js	pending
-scripts/bot/experts_l3.sh	pending
-scripts/bot/fallthrough_live.sh	pending
-scripts/bot/fallthrough_replay.js	pending
-scripts/bot/gen_data.js	pending
-scripts/bot/gen_proto.js	pending
-scripts/bot/gen_proto.sh	pending
-scripts/bot/inv_fixtures.js	pending
-scripts/bot/inv_l2.sh	pending
-scripts/bot/live.sh	pending
-scripts/bot/nav_fixtures.js	pending
-scripts/bot/nav_l4.sh	pending
-scripts/bot/pit_fixtures.js	pending
-scripts/bot/pit_l4.sh	pending
-scripts/bot/pit_record.sh	pending
-scripts/bot/pit_run_fixtures.js	pending
-scripts/bot/pit_scripts.js	pending
-scripts/bot/pit_sim.sh	pending
-scripts/bot/proto_patches.js	pending
-scripts/bot/rl_compare.py	pending
-scripts/bot/rl_episode.sh	pending
-scripts/bot/rl_fixtures.js	pending
-scripts/bot/rl_policy.py	pending
-scripts/bot/runtime.sh	pending
-scripts/bot/service_e2e.js	pending
-scripts/bot/sim_clock.js	pending
-scripts/bot/sim_run.sh	pending
-scripts/bot/skills_fixtures.js	pending
-scripts/bot/skills_l4.sh	pending
-scripts/bot/stamp.sh	pending
-scripts/bot/test.sh	pending
-scripts/bot/work3_fixtures.js	pending
-scripts/bot/work_ab.sh	pending
-scripts/bot/work_bot_fixtures.js	pending
-scripts/bot/work_bot_l4.sh	pending
-scripts/bot/work_fixtures.js	pending
-scripts/bot/work_reflex_l4.sh	pending
-scripts/bot/work_simci.sh	pending
-scripts/bot/world_fixtures.js	pending
-scripts/build_mod_knowledge_index.js	pending
-scripts/ci/b4.js	pending
-scripts/ci/baseline.json	pending
-scripts/ci/history.js	pending
-scripts/ci/judge.py	pending
-scripts/ci/plan-supply.txt	pending
-scripts/ci/plan.txt	pending
-scripts/ci/regress.sh	pending
-scripts/ci/tags.js	pending
-scripts/ci/trigger.sh	pending
-scripts/circuits/label.sh	pending
-scripts/circuits/ml.sh	pending
-scripts/core/build.sh	pending
-scripts/core/stamp.sh	pending
-scripts/core/test.sh	pending
-scripts/crawl_wiki_sources.py	pending
-scripts/dev-selftest.sh	pending
-scripts/dev.sh	pending
+scripts/bench/e4_moe.py	ops/learning-tools.mmd
+scripts/bench/e4_rl3.py	ops/learning-tools.mmd
+scripts/beta_debugger.js	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
+scripts/bot/act_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/act_l2.sh	tests/parity-replay.mmd
+scripts/bot/bot_l2.sh	tests/parity-replay.mmd
+scripts/bot/build.sh	ops/deploy-install.mmd,ops/dev-tools.mmd,tests/simulated-ci.mmd
+scripts/bot/build_crew_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/build_drive_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/build_job_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/build_loot.js	tests/parity-fixtures.mmd
+scripts/bot/build_mover_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/build_place_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/build_supply_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/builder_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/builder_real.sh	tests/parity-replay.mmd
+scripts/bot/builder_sim.sh	tests/parity-replay.mmd
+scripts/bot/client_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/codec_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/codec_fixtures.sh	tests/parity-fixtures.mmd
+scripts/bot/corpus/bench_enc.js	tests/parity-replay.mmd
+scripts/bot/corpus/cpu.js	tests/parity-replay.mmd
+scripts/bot/corpus/crew_dump.js	tests/parity-replay.mmd
+scripts/bot/corpus/record.js	tests/parity-replay.mmd
+scripts/bot/corpus/run.sh	tests/parity-replay.mmd
+scripts/bot/corpus/stats.py	tests/parity-replay.mmd
+scripts/bot/corpus/test_record.js	tests/parity-replay.mmd
+scripts/bot/data_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/ensure.sh	ops/dev-tools.mmd,ops/human-server.mmd,tests/real-run.mmd
+scripts/bot/experts_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/experts_l3.sh	tests/parity-replay.mmd
+scripts/bot/fallthrough_live.sh	tests/parity-replay.mmd
+scripts/bot/fallthrough_replay.js	tests/parity-replay.mmd
+scripts/bot/gen_data.js	tests/parity-fixtures.mmd
+scripts/bot/gen_proto.js	tests/parity-fixtures.mmd
+scripts/bot/gen_proto.sh	tests/parity-fixtures.mmd
+scripts/bot/inv_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/inv_l2.sh	tests/parity-replay.mmd
+scripts/bot/live.sh	tests/parity-replay.mmd
+scripts/bot/nav_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/nav_l4.sh	tests/parity-replay.mmd
+scripts/bot/pit_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/pit_l4.sh	tests/parity-replay.mmd
+scripts/bot/pit_record.sh	tests/parity-replay.mmd
+scripts/bot/pit_run_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/pit_scripts.js	tests/parity-replay.mmd
+scripts/bot/pit_sim.sh	tests/parity-replay.mmd
+scripts/bot/proto_patches.js	tests/parity-fixtures.mmd
+scripts/bot/rl_compare.py	tests/parity-replay.mmd
+scripts/bot/rl_episode.sh	tests/parity-replay.mmd
+scripts/bot/rl_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/rl_policy.py	tests/parity-replay.mmd
+scripts/bot/runtime.sh	ops/dev-tools.mmd
+scripts/bot/service_e2e.js	tests/parity-replay.mmd
+scripts/bot/sim_clock.js	tests/parity-replay.mmd
+scripts/bot/sim_run.sh	tests/simulated-ci.mmd
+scripts/bot/skills_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/skills_l4.sh	tests/parity-replay.mmd
+scripts/bot/stamp.sh	ops/dev-tools.mmd
+scripts/bot/test.sh	ops/dev-tools.mmd,ops/gate-run.mmd,tests/bot-test.mmd
+scripts/bot/work3_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/work_ab.sh	tests/parity-replay.mmd
+scripts/bot/work_bot_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/work_bot_l4.sh	tests/parity-replay.mmd
+scripts/bot/work_fixtures.js	tests/parity-fixtures.mmd
+scripts/bot/work_reflex_l4.sh	tests/parity-replay.mmd
+scripts/bot/work_simci.sh	tests/parity-replay.mmd
+scripts/bot/world_fixtures.js	tests/parity-fixtures.mmd
+scripts/build_mod_knowledge_index.js	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
+scripts/ci/b4.js	tests/live-regression.mmd
+scripts/ci/baseline.json	ops/gate-run.mmd,tests/ci-judge.mmd
+scripts/ci/history.js	tests/live-regression.mmd,tests/simulated-ci.mmd
+scripts/ci/judge.py	ops/gate-run.mmd,tests/ci-judge.mmd,tests/simulated-ci.mmd
+scripts/ci/plan-supply.txt	tests/simulated-ci.mmd
+scripts/ci/plan.txt	tests/live-regression.mmd,tests/native-probes.mmd,tests/simulated-ci.mmd
+scripts/ci/regress.sh	tests/live-regression.mmd
+scripts/ci/tags.js	tests/real-run-judges.mmd
+scripts/ci/trigger.sh	tests/live-regression.mmd
+scripts/circuits/label.sh	ops/circuits-label.mmd
+scripts/circuits/ml.sh	ops/circuits-label.mmd
+scripts/core/build.sh	ops/dev-tools.mmd
+scripts/core/stamp.sh	ops/dev-tools.mmd
+scripts/core/test.sh	ops/dev-tools.mmd
+scripts/crawl_wiki_sources.py	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
+scripts/dev-selftest.sh	ops/dev-tools.mmd
+scripts/dev.sh	ops/dev-tools.mmd
 scripts/dt/catalogue.py	sim/known-differences.mmd
-scripts/dt/catalogue_deaths.py	pending
-scripts/dt/catalogue_fid.py	pending
-scripts/dt/catalogue_n1.py	pending
-scripts/dt/catalogue_n3.py	pending
-scripts/dt/catalogue_n4.py	pending
-scripts/dt/catalogue_n5.py	pending
-scripts/dt/catalogue_unload.py	pending
+scripts/dt/catalogue_deaths.py	tests/differential.mmd
+scripts/dt/catalogue_fid.py	tests/differential.mmd
+scripts/dt/catalogue_n1.py	tests/differential.mmd
+scripts/dt/catalogue_n3.py	tests/differential.mmd
+scripts/dt/catalogue_n4.py	tests/differential.mmd
+scripts/dt/catalogue_n5.py	tests/differential.mmd
+scripts/dt/catalogue_unload.py	tests/differential.mmd
 scripts/dt/check.sh	sim/known-differences.mmd
 scripts/dt/compare.py	sim/known-differences.mmd
 scripts/dt/run.sh	sim/known-differences.mmd
-scripts/dt/streams/dt13_mvs0.txt	pending
-scripts/endgatewayportallocation.py	pending
-scripts/env.sh	pending
-scripts/eval/plans/final-real.txt	pending
-scripts/eval/plans/final-sim.txt	pending
-scripts/eval/report.py	pending
-scripts/eval/run.sh	pending
-scripts/experimental_shards.example.json	pending
-scripts/extract_debug_logs.js	pending
-scripts/fabric/build.sh	pending
-scripts/fabric/down.sh	pending
-scripts/fabric/up.sh	pending
-scripts/flows/check.py	pending
-scripts/flows/mermaid.json	pending
-scripts/flows/render.mjs	pending
-scripts/flows/render.sh	pending
+scripts/dt/streams/dt13_mvs0.txt	tests/differential.mmd
+scripts/endgatewayportallocation.py	ops/dev-tools.mmd
+scripts/env.sh	ops/dev-tools.mmd
+scripts/eval/plans/final-real.txt	tests/evaluation.mmd
+scripts/eval/plans/final-sim.txt	tests/evaluation.mmd
+scripts/eval/report.py	tests/evaluation.mmd
+scripts/eval/run.sh	tests/evaluation.mmd
+scripts/experimental_shards.example.json	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
+scripts/extract_debug_logs.js	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
+scripts/fabric/build.sh	ops/wrapped-server.mmd
+scripts/fabric/down.sh	ops/wrapped-server.mmd
+scripts/fabric/up.sh	ops/wrapped-server.mmd
+scripts/flows/check.py	ops/dev-tools.mmd
+scripts/flows/mermaid.json	ops/dev-tools.mmd
+scripts/flows/render.mjs	ops/dev-tools.mmd
+scripts/flows/render.sh	ops/dev-tools.mmd
 scripts/moe/Dockerfile	bot/training-experts.mmd
 scripts/moe/baseline.sh	bot/training-experts.mmd
 scripts/moe/chain-all.sh	bot/training-experts.mmd
@@ -277,37 +277,37 @@ scripts/moe/router.sh	bot/training-experts.mmd
 scripts/moe/test.sh	bot/training-experts.mmd
 scripts/moe/train-all.sh	bot/training-experts.mmd
 scripts/moe/train-expert.sh	bot/training-experts.mmd
-scripts/native/click_probe.js	pending
-scripts/native/compare.sh	pending
-scripts/native/compare_report.js	pending
-scripts/native/container_a.js	pending
-scripts/native/container_b.js	pending
-scripts/native/container_suite.sh	pending
-scripts/native/craft_probe.js	pending
-scripts/native/fake_cases.js	pending
-scripts/native/fake_convert.js	pending
-scripts/native/fake_trace.js	pending
-scripts/native/fake_trace.sh	pending
-scripts/native/make_golden.js	pending
-scripts/native/make_sorter_cell.js	pending
-scripts/native/ntrace.sc	pending
-scripts/native/probe_click_wire.js	pending
-scripts/native/replay_report.js	pending
-scripts/ops/deploy.sh	pending
-scripts/ops/gate.sh	pending
-scripts/ops/smoke.js	pending
-scripts/ops/smoke.sh	pending
-scripts/ops/status.sh	pending
-scripts/ops/update-e2e.sh	pending
-scripts/ops/update-request.sh	pending
-scripts/pc/compress-x.sh	pending
-scripts/pc/gate.sh	pending
-scripts/pc/host.sh	pending
-scripts/pc/rust.sh	pending
-scripts/pc/share.sh	pending
-scripts/pc/validate.sh	pending
-scripts/pc/waitany.sh	pending
-scripts/print_banner.sh	pending
+scripts/native/click_probe.js	tests/native-probes.mmd
+scripts/native/compare.sh	tests/native-probes.mmd
+scripts/native/compare_report.js	tests/native-probes.mmd
+scripts/native/container_a.js	tests/native-probes.mmd
+scripts/native/container_b.js	tests/native-probes.mmd,tests/real-run-judges.mmd
+scripts/native/container_suite.sh	tests/native-probes.mmd
+scripts/native/craft_probe.js	tests/native-probes.mmd
+scripts/native/fake_cases.js	tests/native-probes.mmd
+scripts/native/fake_convert.js	tests/native-probes.mmd
+scripts/native/fake_trace.js	tests/native-probes.mmd
+scripts/native/fake_trace.sh	tests/native-probes.mmd
+scripts/native/make_golden.js	tests/native-probes.mmd
+scripts/native/make_sorter_cell.js	tests/native-probes.mmd
+scripts/native/ntrace.sc	tests/native-probes.mmd
+scripts/native/probe_click_wire.js	tests/native-probes.mmd
+scripts/native/replay_report.js	tests/native-probes.mmd
+scripts/ops/deploy.sh	ops/deploy-install.mmd,ops/deploy-pick.mmd,ops/main-to-live.mmd
+scripts/ops/gate.sh	ops/gate-outcomes.mmd,ops/gate-run.mmd,ops/main-to-live.mmd
+scripts/ops/smoke.js	ops/smoke-test.mmd
+scripts/ops/smoke.sh	ops/deploy-install.mmd,ops/smoke-test.mmd
+scripts/ops/status.sh	ops/deploy-install.mmd,ops/gate-outcomes.mmd,ops/main-to-live.mmd
+scripts/ops/update-e2e.sh	ops/update-page.mmd
+scripts/ops/update-request.sh	ops/update-page.mmd
+scripts/pc/compress-x.sh	ops/machine-choice.mmd
+scripts/pc/gate.sh	tests/validate.mmd
+scripts/pc/host.sh	ops/machine-choice.mmd
+scripts/pc/rust.sh	ops/machine-choice.mmd
+scripts/pc/share.sh	ops/machine-choice.mmd
+scripts/pc/validate.sh	ops/gate-run.mmd,tests/host-sim.mmd,tests/validate.mmd
+scripts/pc/waitany.sh	ops/machine-choice.mmd
+scripts/print_banner.sh	ops/dev-tools.mmd
 scripts/real/lib.js	excluded	frozen: the real-world copy was deleted with the play world on 2026-11-27, these scripts are history (CLAUDE.md "Verification standard, earlier")
 scripts/real/probe_column.js	excluded	frozen: the real-world copy was deleted with the play world on 2026-11-27, these scripts are history (CLAUDE.md "Verification standard, earlier")
 scripts/real/real_cmd.js	excluded	frozen: the real-world copy was deleted with the play world on 2026-11-27, these scripts are history (CLAUDE.md "Verification standard, earlier")
@@ -316,152 +316,152 @@ scripts/real/real_move.js	excluded	frozen: the real-world copy was deleted with 
 scripts/real/real_pit.js	excluded	frozen: the real-world copy was deleted with the play world on 2026-11-27, these scripts are history (CLAUDE.md "Verification standard, earlier")
 scripts/real/run.sh	excluded	frozen: the real-world copy was deleted with the play world on 2026-11-27, these scripts are history (CLAUDE.md "Verification standard, earlier")
 scripts/real/trace_walk.js	excluded	frozen: the real-world copy was deleted with the play world on 2026-11-27, these scripts are history (CLAUDE.md "Verification standard, earlier")
-scripts/rl/advancement-table.sh	pending
-scripts/rl/advancement_table.py	pending
-scripts/rl/down.sh	pending
-scripts/rl/envs.sh	pending
-scripts/rl/run_evals.sh	pending
-scripts/rl/summarize_run.py	pending
-scripts/rl/up.sh	pending
-scripts/rl/verify_game_side.py	pending
+scripts/rl/advancement-table.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/rl/advancement_table.py	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/rl/down.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/rl/envs.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/rl/run_evals.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/rl/summarize_run.py	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/rl/up.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/rl/verify_game_side.py	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/rl3-py.sh	bot/training-experts.mmd
 scripts/rl3/pc.sh	bot/training-experts.mmd
-scripts/run_crawl_wikis.js	pending
-scripts/run_experimental_instruction_suite.js	pending
-scripts/set-remotes.ps1	pending
-scripts/sim/bp_stats.py	pending
-scripts/sim/bp_verdict.py	pending
-scripts/sim/bpsurvey.sh	pending
-scripts/sim/capture.js	pending
-scripts/sim/ci.sh	pending
-scripts/sim/front.js	pending
-scripts/sim/front/client.js	pending
-scripts/sim/front/clock.js	pending
-scripts/sim/front/common.js	pending
-scripts/sim/front/follow.js	pending
-scripts/sim/front/install.js	pending
-scripts/sim/front/items.js	pending
-scripts/sim/front/serve.js	pending
-scripts/sim/front/server.js	pending
-scripts/sim/front/syncmatica.js	pending
-scripts/sim/front_check.js	pending
-scripts/sim/gen_sounds.py	pending
+scripts/run_crawl_wikis.js	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
+scripts/run_experimental_instruction_suite.js	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
+scripts/set-remotes.ps1	ops/dev-tools.mmd
+scripts/sim/bp_stats.py	tests/msbench-compare.mmd
+scripts/sim/bp_verdict.py	tests/msbench-compare.mmd
+scripts/sim/bpsurvey.sh	tests/msbench-compare.mmd
+scripts/sim/capture.js	tests/sim-worlds.mmd
+scripts/sim/ci.sh	ops/gate-run.mmd,tests/ci-judge.mmd,tests/msbench.mmd
+scripts/sim/front.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front/client.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front/clock.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front/common.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front/follow.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front/install.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front/items.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front/serve.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front/server.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front/syncmatica.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/front_check.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/gen_sounds.py	ops/human-server.mmd
 scripts/sim/human.sh	sim/start-modes.mmd
-scripts/sim/human_check.py	pending
-scripts/sim/human_probe.js	pending
-scripts/sim/line-pc.sh	pending
-scripts/sim/mkworld.py	pending
-scripts/sim/msb_crop.js	pending
-scripts/sim/msb_regions.py	pending
-scripts/sim/msbench-pc.sh	pending
-scripts/sim/msbench-set.sh	pending
-scripts/sim/msbench.sh	pending
-scripts/sim/natural-seeds.txt	pending
-scripts/sim/natural-world.py	pending
-scripts/sim/parity.sh	pending
-scripts/sim/pc-lib.sh	pending
-scripts/sim/play.js	pending
-scripts/sim/record.js	pending
-scripts/sim/regions.sh	pending
-scripts/sim/seed_probe.js	pending
-scripts/sim/seed_run.sh	pending
-scripts/sim/stall_report.py	pending
-scripts/sim/sweep-selftest.txt	pending
-scripts/sim/sweep.py	pending
-scripts/sim/sweep.sh	pending
-scripts/sim/sweep_line.sh	pending
-scripts/sim/sweep_wrong.py	pending
-scripts/sim/wallclock_lint.sh	pending
-scripts/skills/bench.js	pending
-scripts/skills/bench_lv2.js	pending
-scripts/skills/intent_check.js	pending
-scripts/skills/report.py	pending
-scripts/smoke_run_60s.sh	pending
-scripts/t26/batch.sh	pending
-scripts/t26/build_t.js	pending
-scripts/t26/cave.js	pending
-scripts/t26/clock.js	pending
+scripts/sim/human_check.py	ops/human-server.mmd
+scripts/sim/human_probe.js	ops/human-server.mmd
+scripts/sim/line-pc.sh	ops/machine-choice.mmd,tests/msbench.mmd
+scripts/sim/mkworld.py	tests/sim-worlds.mmd,tests/simulated-ci.mmd
+scripts/sim/msb_crop.js	tests/msbench-compare.mmd
+scripts/sim/msb_regions.py	tests/msbench-compare.mmd
+scripts/sim/msbench-pc.sh	ops/machine-choice.mmd,tests/msbench.mmd
+scripts/sim/msbench-set.sh	tests/msbench-compare.mmd
+scripts/sim/msbench.sh	tests/evaluation.mmd,tests/msbench-compare.mmd,tests/msbench.mmd
+scripts/sim/natural-seeds.txt	tests/sim-worlds.mmd
+scripts/sim/natural-world.py	tests/sim-worlds.mmd
+scripts/sim/parity.sh	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/pc-lib.sh	ops/machine-choice.mmd
+scripts/sim/play.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/record.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/regions.sh	tests/sim-worlds.mmd
+scripts/sim/seed_probe.js	tests/sim-worlds.mmd,tests/simulated-ci.mmd
+scripts/sim/seed_run.sh	tests/sweep.mmd
+scripts/sim/stall_report.py	tests/msbench-compare.mmd
+scripts/sim/sweep-selftest.txt	tests/sweep.mmd
+scripts/sim/sweep.py	tests/sweep.mmd
+scripts/sim/sweep.sh	ops/machine-choice.mmd,tests/sweep.mmd
+scripts/sim/sweep_line.sh	tests/sweep.mmd
+scripts/sim/sweep_wrong.py	tests/msbench-compare.mmd
+scripts/sim/wallclock_lint.sh	tests/sim-worlds.mmd
+scripts/skills/bench.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/skills/bench_lv2.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/skills/intent_check.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/skills/report.py	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/smoke_run_60s.sh	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
+scripts/t26/batch.sh	tests/real-run.mmd
+scripts/t26/build_t.js	tests/msbench.mmd,tests/real-run-judges.mmd
+scripts/t26/cave.js	tests/real-run-judges.mmd
+scripts/t26/clock.js	tests/real-run-judges.mmd
 scripts/t26/console.sh	bot/console-start.mmd
 scripts/t26/creative.sh	bot/console-start.mmd
-scripts/t26/deploy-consoles.sh	pending
-scripts/t26/dev.sh	pending
-scripts/t26/dev_watch.js	pending
-scripts/t26/diff_probe.js	pending
-scripts/t26/down.sh	pending
-scripts/t26/f26.sh	pending
-scripts/t26/fixtures_kept.js	pending
-scripts/t26/gate_probe.js	pending
-scripts/t26/judge.js	pending
-scripts/t26/lib.js	pending
-scripts/t26/limits.sh	pending
-scripts/t26/lock-difficulty.js	pending
-scripts/t26/login_probe.js	pending
-scripts/t26/loop_lag.js	pending
-scripts/t26/mine_a.js	pending
-scripts/t26/mine_b.js	pending
-scripts/t26/mods.sh	pending
-scripts/t26/move_a.js	pending
-scripts/t26/move_b.js	pending
-scripts/t26/move_bench.js	pending
-scripts/t26/move_probe.js	pending
-scripts/t26/multi.sh	pending
-scripts/t26/nav_probe.js	pending
-scripts/t26/night_probe.js	pending
-scripts/t26/orient_probe.js	pending
-scripts/t26/pace_report.py	pending
-scripts/t26/pause_report.py	pending
-scripts/t26/pit_f.js	pending
-scripts/t26/place_a.js	pending
-scripts/t26/place_b.js	pending
-scripts/t26/place_c.js	pending
-scripts/t26/place_probe.js	pending
-scripts/t26/plan_probe.js	pending
-scripts/t26/ports.sh	pending
-scripts/t26/probe_mine.js	pending
-scripts/t26/profile.sh	pending
-scripts/t26/rcon.sh	pending
-scripts/t26/reach.js	pending
-scripts/t26/reads.js	pending
-scripts/t26/reads_probe.js	pending
-scripts/t26/replay.js	pending
-scripts/t26/rule.sh	pending
-scripts/t26/run.sh	pending
-scripts/t26/scan.js	pending
-scripts/t26/shulker_probe.js	pending
-scripts/t26/sign_probe.js	pending
-scripts/t26/sink_probe.js	pending
-scripts/t26/smoke.js	pending
-scripts/t26/speed.sh	pending
-scripts/t26/speed_ab.sh	pending
-scripts/t26/speed_report.py	pending
-scripts/t26/speed_sample.sh	pending
-scripts/t26/start_probe.js	pending
-scripts/t26/step_probe.js	pending
-scripts/t26/stop.sh	pending
-scripts/t26/stuck_probe.js	pending
-scripts/t26/suite.js	pending
-scripts/t26/suite.sh	pending
-scripts/t26/supply_probe.js	pending
+scripts/t26/deploy-consoles.sh	excluded	frozen: the 26.x profile is frozen (docs/implemented/MIGRATION-1.21.1.md)
+scripts/t26/dev.sh	tests/test-worlds.mmd
+scripts/t26/dev_watch.js	tests/test-worlds.mmd
+scripts/t26/diff_probe.js	tests/real-run-probes.mmd
+scripts/t26/down.sh	tests/test-worlds.mmd
+scripts/t26/f26.sh	excluded	frozen: the 26.x profile is frozen (docs/implemented/MIGRATION-1.21.1.md)
+scripts/t26/fixtures_kept.js	tests/real-run-judges.mmd
+scripts/t26/gate_probe.js	tests/real-run-probes.mmd
+scripts/t26/judge.js	tests/msbench.mmd,tests/real-run-judges.mmd
+scripts/t26/lib.js	tests/real-run.mmd,tests/simulated-ci.mmd
+scripts/t26/limits.sh	tests/test-worlds.mmd
+scripts/t26/lock-difficulty.js	tests/test-worlds.mmd
+scripts/t26/login_probe.js	tests/test-worlds.mmd
+scripts/t26/loop_lag.js	tests/real-run-probes.mmd
+scripts/t26/mine_a.js	tests/real-run-judges.mmd
+scripts/t26/mine_b.js	tests/real-run-judges.mmd
+scripts/t26/mods.sh	ops/wrapped-server.mmd,tests/test-worlds.mmd
+scripts/t26/move_a.js	tests/real-run-judges.mmd
+scripts/t26/move_b.js	tests/real-run-judges.mmd
+scripts/t26/move_bench.js	tests/real-run-probes.mmd
+scripts/t26/move_probe.js	tests/real-run-probes.mmd
+scripts/t26/multi.sh	tests/real-run.mmd
+scripts/t26/nav_probe.js	tests/real-run-probes.mmd
+scripts/t26/night_probe.js	tests/real-run-probes.mmd
+scripts/t26/orient_probe.js	tests/real-run-probes.mmd
+scripts/t26/pace_report.py	tests/real-run-probes.mmd
+scripts/t26/pause_report.py	tests/real-run-probes.mmd
+scripts/t26/pit_f.js	tests/real-run-judges.mmd
+scripts/t26/place_a.js	tests/real-run-judges.mmd
+scripts/t26/place_b.js	tests/real-run-judges.mmd
+scripts/t26/place_c.js	tests/real-run-judges.mmd
+scripts/t26/place_probe.js	tests/real-run-probes.mmd
+scripts/t26/plan_probe.js	tests/real-run-probes.mmd
+scripts/t26/ports.sh	tests/test-worlds.mmd
+scripts/t26/probe_mine.js	tests/real-run-probes.mmd
+scripts/t26/profile.sh	ops/wrapped-server.mmd,tests/test-worlds.mmd
+scripts/t26/rcon.sh	tests/test-worlds.mmd
+scripts/t26/reach.js	tests/real-run-judges.mmd
+scripts/t26/reads.js	tests/real-run-judges.mmd
+scripts/t26/reads_probe.js	tests/real-run-probes.mmd
+scripts/t26/replay.js	tests/real-run.mmd
+scripts/t26/rule.sh	tests/test-worlds.mmd
+scripts/t26/run.sh	ops/wrapped-server.mmd,tests/real-run-probes.mmd,tests/real-run.mmd
+scripts/t26/scan.js	tests/real-run-probes.mmd
+scripts/t26/shulker_probe.js	tests/real-run-probes.mmd
+scripts/t26/sign_probe.js	tests/real-run-probes.mmd
+scripts/t26/sink_probe.js	tests/real-run-probes.mmd
+scripts/t26/smoke.js	excluded	frozen: the 26.x profile is frozen (docs/implemented/MIGRATION-1.21.1.md)
+scripts/t26/speed.sh	tests/test-worlds.mmd
+scripts/t26/speed_ab.sh	tests/real-run-probes.mmd
+scripts/t26/speed_report.py	tests/real-run-probes.mmd
+scripts/t26/speed_sample.sh	tests/real-run-probes.mmd
+scripts/t26/start_probe.js	tests/real-run-probes.mmd
+scripts/t26/step_probe.js	tests/real-run-probes.mmd
+scripts/t26/stop.sh	tests/real-run.mmd
+scripts/t26/stuck_probe.js	tests/real-run-probes.mmd
+scripts/t26/suite.js	tests/real-run.mmd
+scripts/t26/suite.sh	tests/evaluation.mmd,tests/real-run.mmd
+scripts/t26/supply_probe.js	tests/real-run-probes.mmd
 scripts/t26/survival.sh	bot/console-start.mmd
-scripts/t26/swarm.js	pending
-scripts/t26/syncmatica_probe.js	pending
-scripts/t26/trace_fail.js	pending
-scripts/t26/under_probe.js	pending
-scripts/t26/up.sh	pending
-scripts/t26/vacuum.sh	pending
-scripts/t26/validity.js	pending
-scripts/t26/version_probe.js	pending
-scripts/t26/view_probe.js	pending
-scripts/t26/view_probe2.js	pending
-scripts/t26/walk_probe.js	pending
-scripts/t26/water_probe.js	pending
-scripts/t26/worlds.sh	pending
-scripts/tk_common.sh	pending
-scripts/tk_ensure_docker.sh	pending
-scripts/tk_start_ai_session.sh	pending
-scripts/tk_start_claude.sh	pending
-scripts/tk_start_copilot.sh	pending
-scripts/tk_start_gemini.sh	pending
+scripts/t26/swarm.js	tests/real-run-judges.mmd
+scripts/t26/syncmatica_probe.js	tests/real-run-probes.mmd
+scripts/t26/trace_fail.js	tests/real-run-probes.mmd
+scripts/t26/under_probe.js	tests/real-run-probes.mmd
+scripts/t26/up.sh	tests/real-run.mmd,tests/test-worlds.mmd
+scripts/t26/vacuum.sh	excluded	frozen: the 26.x profile is frozen (docs/implemented/MIGRATION-1.21.1.md)
+scripts/t26/validity.js	tests/real-run.mmd
+scripts/t26/version_probe.js	tests/test-worlds.mmd
+scripts/t26/view_probe.js	tests/real-run-probes.mmd
+scripts/t26/view_probe2.js	tests/real-run-probes.mmd
+scripts/t26/walk_probe.js	tests/real-run-probes.mmd
+scripts/t26/water_probe.js	tests/real-run-probes.mmd
+scripts/t26/worlds.sh	tests/test-worlds.mmd
+scripts/tk_common.sh	excluded	discarded: superseded starters of the first bot (docs/archive/README.md)
+scripts/tk_ensure_docker.sh	excluded	discarded: superseded starters of the first bot (docs/archive/README.md)
+scripts/tk_start_ai_session.sh	excluded	discarded: superseded starters of the first bot (docs/archive/README.md)
+scripts/tk_start_claude.sh	excluded	discarded: superseded starters of the first bot (docs/archive/README.md)
+scripts/tk_start_copilot.sh	excluded	discarded: superseded starters of the first bot (docs/archive/README.md)
+scripts/tk_start_gemini.sh	excluded	discarded: superseded starters of the first bot (docs/archive/README.md)
 scripts/train/candidates.sh	bot/training-ppo.mmd
 scripts/train/down.sh	bot/training-ppo.mmd
 scripts/train/hold.sh	bot/training-ppo.mmd
@@ -494,53 +494,53 @@ scripts/train/tb.sh	bot/training-ppo.mmd
 scripts/train/up.sh	bot/training-ppo.mmd
 scripts/train/validate-sim.sh	bot/training-ppo.mmd
 scripts/train/window.sh	bot/training-ppo.mmd
-scripts/wg/oracle.sh	pending
-scripts/wg/region_compare.py	pending
-scripts/wg/spawn_oracle.sh	pending
-scripts/work/browser_check_t077.js	pending
-scripts/work/browser_test.sh	pending
-scripts/work/demo_show.py	pending
-scripts/work/desync_live.js	pending
-scripts/work/display_live.js	pending
-scripts/work/display_watch_live.js	pending
-scripts/work/ender_live.js	pending
-scripts/work/eval_order.js	pending
-scripts/work/expert_live.js	pending
-scripts/work/flicker_live.js	pending
-scripts/work/live-demo.sh	pending
-scripts/work/login_check.js	pending
-scripts/work/move3_live.js	pending
-scripts/work/movement_report.py	pending
-scripts/work/pit_live.js	pending
-scripts/work/portal_live.js	pending
-scripts/work/reflex_live.js	pending
-scripts/work/route_live.js	pending
-scripts/work/routine_live.js	pending
-scripts/work/sim_plan.js	pending
-scripts/work/spawn_live.js	pending
-scripts/work/stack_live.js	pending
-scripts/work/temps_live.js	pending
-scripts/work/todo_live.js	pending
-scripts/work/tools_live.js	pending
-scripts/work/train_order.js	pending
-scripts/work/travel_live.js	pending
-scripts/work/ui_check.js	pending
-scripts/world/bot-down.sh	pending
-scripts/world/bot-up.sh	pending
-scripts/world/down.sh	pending
-scripts/world/install-timer.sh	pending
-scripts/world/lib.sh	pending
-scripts/world/op.sh	pending
-scripts/world/registry-dump.sh	pending
-scripts/world/reset.sh	pending
-scripts/world/restart.sh	pending
-scripts/world/restore.sh	pending
-scripts/world/snapshot.sh	pending
-scripts/world/systemd/forgeaip-world-snapshot.service	pending
-scripts/world/systemd/forgeaip-world-snapshot.timer	pending
-scripts/world/test-down.sh	pending
-scripts/world/test-up.sh	pending
-scripts/world/up.sh	pending
+scripts/wg/oracle.sh	tests/worldgen-oracle.mmd
+scripts/wg/region_compare.py	tests/worldgen-oracle.mmd
+scripts/wg/spawn_oracle.sh	tests/worldgen-oracle.mmd
+scripts/work/browser_check_t077.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/browser_test.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/demo_show.py	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/desync_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/display_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/display_watch_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/ender_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/eval_order.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/work/expert_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/flicker_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/live-demo.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/login_check.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/move3_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/movement_report.py	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/pit_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/portal_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/reflex_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/route_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/routine_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/sim_plan.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/work/spawn_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/stack_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/temps_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/todo_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/tools_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/train_order.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/work/travel_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/ui_check.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/bot-down.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/bot-up.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/down.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/install-timer.sh	ops/standing-worlds-backups.mmd
+scripts/world/lib.sh	ops/standing-worlds-backups.mmd
+scripts/world/op.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/registry-dump.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/reset.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/restart.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/restore.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/snapshot.sh	ops/standing-worlds-backups.mmd
+scripts/world/systemd/forgeaip-world-snapshot.service	ops/standing-worlds-backups.mmd
+scripts/world/systemd/forgeaip-world-snapshot.timer	ops/standing-worlds-backups.mmd
+scripts/world/test-down.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/test-up.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/world/up.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 src/work/bot/	excluded	frozen: bot logic of the JS bot body, JavaScript is frozen since 2026-12-03 (CLAUDE.md "JavaScript is frozen")
 src/work/builder/	excluded	frozen: bot logic of the JS bot body, JavaScript is frozen since 2026-12-03 (CLAUDE.md "JavaScript is frozen")
 src/work/console.js	bot/js-fallback.mmd
@@ -557,9 +557,9 @@ src/work/web/routes/	bot/request-path.mmd,bot/console-pages.mmd,bot/world-reads.
 src/work/world/	bot/js-fallback.mmd
 tools/aipserver-mod/	sim/aipserver.mmd
 tools/dt-mod/	sim/known-differences.mmd
-tools/order-ml/	pending
-tools/registry-dump/	pending
-tools/route/	pending
+tools/order-ml/	ops/learning-tools.mmd
+tools/registry-dump/	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+tools/route/	ops/learning-tools.mmd
 tools/sim/	sim/start-modes.mmd,sim/tick.mmd
 tools/sim/src/anvil.rs	sim/open-world.mmd,sim/replay-export.mmd
 tools/sim/src/anvil_save.rs	sim/save-load.mmd
@@ -619,8 +619,8 @@ tools/sim/src/weather.rs	sim/light.mmd,sim/scheduled-random-ticks.mmd,sim/tick.m
 tools/sim/src/wg/	sim/block-rules.mmd,sim/fast-mode-cache.mmd,sim/worldgen-features.mmd,sim/worldgen-serve.mmd,sim/worldgen-stages.mmd,sim/worldgen-structures.mmd
 tools/sim/src/wg/feature/	sim/block-rules.mmd,sim/worldgen-features.mmd,sim/worldgen-serve.mmd,sim/worldgen-stages.mmd
 tools/sim/src/wg/structure/	sim/worldgen-features.mmd,sim/worldgen-stages.mmd,sim/worldgen-structures.mmd
-tools/site-finder/	pending
-tools/tblog/	pending
-tools/tickrate/	pending
-tools/train-dash/	pending
-tools/wg-oracle-mod/	pending
+tools/site-finder/	ops/learning-tools.mmd
+tools/tblog/	ops/learning-tools.mmd
+tools/tickrate/	ops/wrapped-server.mmd
+tools/train-dash/	ops/learning-tools.mmd
+tools/wg-oracle-mod/	tests/worldgen-oracle.mmd

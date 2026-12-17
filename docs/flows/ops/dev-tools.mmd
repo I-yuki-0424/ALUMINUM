@@ -1,0 +1,18 @@
+%% root: scripts
+%% root: .
+flowchart TB
+  D["dev.sh build, test, sim, shell"] --> DI["image made from the development Dockerfile<br/>dev.sh npm_ci()"]
+  EN["env.sh: paths of the data root"] --> D
+  DI --> D1["build: bot/build.sh"]
+  DI --> D2["test: npm test, bot/test.sh"]
+  DI --> D3["sim: bots on the Rust server"]
+  DS["dev-selftest.sh<br/>fresh clone: build, then sim move_a"]:::off -.-> D
+  CU["docker/compose.yaml, service dev<br/>CUDA shell for training"]:::off
+  BB["bot/ensure.sh current()<br/>bot/stamp.sh: hash of the sources"] -->|"stale"| B2["bot/build.sh<br/>binary and its stamp"]
+  RT["bot/runtime.sh: rust or js"] --> BB
+  CO["core/build.sh<br/>planner as WebAssembly for the JS side"] --> CS["core/stamp.sh"]
+  CS --> CT["core/test.sh"]
+  FL["flows/render.sh"] --> FM["flows/render.mjs, flows/mermaid.json<br/>pinned browser image"]
+  FM --> FC["flows/check.py inventory(), check_diagram()"]
+  PB["by hand: print_banner.sh, set-remotes.ps1, endgatewayportallocation.py<br/>the list of the scripts: README.md"]:::off
+classDef off stroke-dasharray:5 4,fill:#fff

@@ -1,0 +1,28 @@
+%% root: scripts
+%% root: scripts/sim
+flowchart TB
+  A["msbench.sh main()"] --> K{"same run going?"}
+  K -->|yes| X75["exit 75"]:::rep
+  K -->|no| S["snapshot of the working tree as a commit"]
+  S -->|"cannot build or no blueprint"| X2["exit 2"]:::rep
+  S --> H{"host"}
+  H -->|VPS| C["ci.sh with its own data folder"]
+  H -->|PC| P["msbench-pc.sh<br/>line-pc.sh"]
+  C & P --> T["t26/build_t.js on a flat site<br/>crew, chests or given items"]
+  T --> M["every game minute: placed by the bots' own count,<br/>right cells by the server"]:::data
+  M --> GO{"GOAL_MIN out of reach,<br/>or no progress?"}
+  GO -->|yes| ST["state below or stalled: stopped"]
+  GO -->|no| M
+  M --> CK["saved points: RESUME=run id goes on"]:::off
+  M --> J["t26/judge.js judge(), judgeContainers()"]
+  ST --> J
+  J --> R["msbench.sh<br/>MSBENCH line, then RESULT line"]
+  R --> E0["exit 0: valid, finished, all right"]:::rep
+  R --> E3["exit 3: valid, not finished or wrong"]:::rep
+  R --> E5["exit 5: INVALID, no rate"]:::rep
+  R --> E1["exit 1: the run did not start"]:::rep
+  M -.-> L["JUDGE=0: the builder's own count only.<br/>One seed is no comparison"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

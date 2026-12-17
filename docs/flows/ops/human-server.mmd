@@ -1,0 +1,18 @@
+%% root: scripts
+flowchart TB
+  U["sim/human.sh up"] --> B["bot/ensure.sh: binary up to date"]
+  B --> C["container aipsim-human:<br/>aipbot sim serve, speed 1, SIM_HUMAN=1"]
+  W["cached world of one seed"]:::data --> C
+  O["operators file on the host"]:::data --> C
+  C --> P["port on the tailnet address only"]
+  P --> K["the owner's own Minecraft client"]
+  S["sim/human.sh status: ping()"] --> P
+  R["sim/human.sh rcon"] --> C
+  D["sim/human.sh down"] --> C
+  Q["sim/human_check.py chunk(), nbt(), container()<br/>strict packet reader, by hand"]:::off -.-> P
+  M["sim/human_probe.js<br/>a mineflayer bot looks around, by hand"]:::off -.-> P
+  G["sim/gen_sounds.py<br/>sound table of the Rust server, by hand"]:::off -.-> C
+  Q -.-> L["does not draw anything:<br/>what the client shows is judged by the owner"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

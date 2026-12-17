@@ -7,8 +7,8 @@ They show what the code does, not what other documents say about it.
 | :-- | :-- | :-- |
 | the Rust server (`tools/sim`) and the launcher `rust/aipserver` | `sim/` | drawn |
 | the bot (`rust/aipbot`, `rust/aipcore`), the hub and the consoles (`src/work`, `public/work`), training | `bot/` | drawn |
-| the test harness and the evaluation | `tests/` | pending |
-| operations: gate, deploy, consoles, worlds, tools | `ops/` | pending |
+| the test harness and the evaluation; per test: [TEST-COVERAGE.md](TEST-COVERAGE.md) | `tests/` | drawn |
+| operations: gate, deploy, consoles, worlds, tools | `ops/` | drawn |
 
 ## How to read a diagram
 
@@ -17,17 +17,19 @@ They show what the code does, not what other documents say about it.
 - An arrow is a call or the next step in time. Numbers in boxes or on arrows give the order. A dotted arrow is an input or an optional path.
 - A box with a dashed border is **a switch, or off by default**; a blue box is stored data.
 - In `bot/`, an orange box is where an error is **detected** and a green box where it is **reported** (or a result is shown). A red box is an error path that **ends nowhere**: see "Open ends".
+- In `tests/` and `ops/`, a violet box says where the proof of a test ends: what it does not see.
 
 ## How to change one
 
 1. Edit the `.mmd`. One flow per file, about 40 boxes at most (the check refuses more than 45): split it when it grows. No line numbers.
 2. `scripts/flows/render.sh` renders what changed (docker, pinned mermaid-cli; `--png DIR` also writes images to look at).
 3. A new diagram also gets a heading, one sentence, its image and its link in this file, and its name in [coverage.tsv](coverage.tsv).
-4. `python3 scripts/flows/check.py` and `scripts/flows/render.sh --check` must pass. `npm test` runs both (`tests/test_flows_pure.js`); without python3,
-   as in the gate's `node:20-slim`, it runs only the second and prints SKIP for the rest, so run `check.py` yourself.
+4. `python3 scripts/flows/check.py --strict` and `scripts/flows/render.sh --check` must pass. `npm test` runs both (`tests/test_flows_pure.js`); without python3,
+   as in the gate's `node:20-slim`, it runs only the second and prints SKIP for the rest (GitHub CI runs all of it), so run `check.py` yourself.
+5. A new or changed test also changes its row in [TEST-COVERAGE.md](TEST-COVERAGE.md).
 
 **Added, renamed or removed a file or directory?** `check.py` fails until [coverage.tsv](coverage.tsv) has its row. Name the diagram that shows it, or run
-`python3 scripts/flows/check.py --add-pending` to add `pending` rows. Delete the row of a file that is gone. The inventory is every directory and top-level file of `tools/sim/src`,
+`python3 scripts/flows/check.py --add-pending` to add `pending` rows, then draw them: `npm test` refuses `pending`. Delete the row of a file that is gone. The inventory is every directory and top-level file of `tools/sim/src`,
 `rust/aipbot/src`, `rust/aipcore/src`, `rust/aipserver/src` and `src/work`, every file in `scripts/`, the units in `deploy/systemd`, every docker compose service and every directory of `tools/`.
 A row is `item<TAB>diagrams`, `item<TAB>pending` or `item<TAB>excluded<TAB>frozen: ...` (or `discarded: ...`) with the document that decides it.
 `check.py --strict [PREFIX...]` also refuses `pending`.
@@ -48,6 +50,10 @@ Found while drawing (2026-12-16); the diagrams follow the code.
 | `serve/mod.rs`, header: only moving pistons, furnaces and hoppers do something in the ticker list | Brewing stands, campfires, jukeboxes, crafters, bee hives, sculk catalysts and gateways tick too. |
 | `poi.rs`, header: the `poi` region files are neither read nor written | `serve/save.rs` writes them; `serve/save_more.rs` reads the tickets. |
 | `wg/structure/place.rs`, header: the pieces' blocks are not ported yet | `wg/structure/post.rs` and the piece files place them. |
+| `CLAUDE.md`: a world with a running job is updated when the job ends, at most 6 h later | `ops/deploy.sh` waits 1 h, or 30 min for a job without progress. |
+| `tests/test_work_update_pure.js`, header: runs `gate.sh --selftest` | It runs the selftests of `update-request.sh` and `deploy.sh` only. |
+| `scripts/sim/wallclock_lint.sh` as a standing rule | No test and no gate check calls it. |
+| `scripts/world/systemd`: hourly snapshot of the world | The old Forge world is gone: `snapshot.sh` leaves with exit 0 and saves nothing. |
 
 Three behaviours differ from vanilla and no differential scenario shows them:
 
@@ -69,6 +75,10 @@ A red box in a diagram: an error path that ends without telling anybody who coul
 | [death-reconnect](bot/death-reconnect.mmd) | The items of a dead pit bot stay where they fell; no line names the place. |
 | [construct-job](bot/construct-job.mmd) | A bot whose drive ended while it is online (it died in the pit phase, or the drive ended with `error`) gets no new drive; the job goes on showing `running`. |
 | [experts](bot/experts.mmd) | A missing or bad `models/experts/pit.json`: the pit goes on with the greedy rule and no log line says so. |
+| [standing-worlds-backups](ops/standing-worlds-backups.mmd) | The creative and the survival world have no backup: no script, timer or unit copies their volumes. |
+| [standing-worlds-backups](ops/standing-worlds-backups.mmd) | The hourly snapshot timer runs and saves nothing; two more units (`forgeaip-scn-resume`, `forgeaip-train-hold`) point to a path that no longer exists. |
+| [host-sim](tests/host-sim.mmd), [bot-test](tests/bot-test.mmd) | Without the cached world or the corpus, tests return early and count as passed; `validate.sh` reads `3 passed` all the same. |
+| [sim-worlds](tests/sim-worlds.mmd) | Nothing runs the search for wall time on the simulated path. |
 
 ## The Rust server (`sim/`)
 
@@ -515,3 +525,225 @@ The bodies of the frozen JavaScript bots are not drawn (CLAUDE.md, "JavaScript i
 **replay tests** ([source](bot/replay-tests.mmd)): Replays of recorded games that compare the Rust bot with the frozen JavaScript bot (tests only).
 
 ![replay tests](bot/replay-tests.svg)
+
+## The tests (`tests/`)
+
+What each test proves, who judges it and what it does not see: [TEST-COVERAGE.md](TEST-COVERAGE.md). In these diagrams and in `ops/`, a violet box says **where the proof of a test ends**.
+
+### `npm test`
+
+**npm-test** ([source](tests/npm-test.mmd)): The unit tests in JavaScript, and what is skipped without python3, git and jq.
+
+![npm-test](tests/npm-test.svg)
+
+### GitHub CI
+
+**github-ci** ([source](tests/github-ci.mmd)): Two jobs that mark a commit but do not stop it.
+
+![github-ci](tests/github-ci.svg)
+
+### `scripts/bot/test.sh`
+
+**bot-test** ([source](tests/bot-test.mmd)): Format, lints and every Rust test of the bot.
+
+![bot-test](tests/bot-test.svg)
+
+### `scripts/pc/validate.sh`
+
+**validate** ([source](tests/validate.mmd)): The check of the Rust server: tests, oracles, host_sim, differential test.
+
+![validate](tests/validate.svg)
+
+### Differential test against the real server
+
+**differential** ([source](tests/differential.mmd)): The same steps on a real Fabric server and on the Rust server, compared after each one.
+
+![differential](tests/differential.svg)
+
+### World generation oracle
+
+**worldgen-oracle** ([source](tests/worldgen-oracle.mmd)): Chunks written by the real server, compared with the generated ones.
+
+![worldgen-oracle](tests/worldgen-oracle.svg)
+
+### host_sim
+
+**host-sim** ([source](tests/host-sim.mmd)): Four bots on the Rust server, byte for byte the same in every run.
+
+![host-sim](tests/host-sim.svg)
+
+### The simulated CI
+
+**simulated-ci** ([source](tests/simulated-ci.mmd)): The lines of `scripts/ci/plan.txt` on the Rust server, five seeds each.
+
+![simulated-ci](tests/simulated-ci.svg)
+
+### How the simulated CI is judged
+
+**ci-judge** ([source](tests/ci-judge.mmd)): The pass rule, the known failures and their limits.
+
+![ci-judge](tests/ci-judge.svg)
+
+### Seed sweeps
+
+**sweep** ([source](tests/sweep.mmd)): One test on many seeds on both machines, with a rate and its interval.
+
+![sweep](tests/sweep.svg)
+
+### The builder benchmark
+
+**msbench** ([source](tests/msbench.mmd)): One build of a large blueprint, its result line and its exit codes.
+
+![msbench](tests/msbench.svg)
+
+### Regions, comparison and analysis of the benchmark
+
+**msbench-compare** ([source](tests/msbench-compare.mmd)): The six fixed regions, and what the comparison refuses.
+
+![msbench-compare](tests/msbench-compare.svg)
+
+### The evaluation runner
+
+**evaluation** ([source](tests/evaluation.mmd)): The only place where a conclusion about a difference is made.
+
+![evaluation](tests/evaluation.svg)
+
+### Worlds of the simulated tests
+
+**sim-worlds** ([source](tests/sim-worlds.mmd)): Where the cached worlds and the captured login come from.
+
+![sim-worlds](tests/sim-worlds.svg)
+
+### Test worlds
+
+**test-worlds** ([source](tests/test-worlds.mmd)): A real Fabric server per slot, with its console and the `/dev` command.
+
+![test-worlds](tests/test-worlds.svg)
+
+### A test run on real worlds
+
+**real-run** ([source](tests/real-run.mmd)): Set-up, preconditions, watch, grading, verdict, replay.
+
+![real-run](tests/real-run.svg)
+
+### What each test script grades
+
+**real-run-judges** ([source](tests/real-run-judges.mmd)): The quantity read from the server, per script.
+
+![real-run-judges](tests/real-run-judges.svg)
+
+### Probes and speed measurements
+
+**real-run-probes** ([source](tests/real-run-probes.mmd)): Single questions asked by hand; they give no verdict.
+
+![real-run-probes](tests/real-run-probes.svg)
+
+### The regression run on a real server
+
+**live-regression** ([source](tests/live-regression.mmd)): Switched off since 2026-11-28, can be started by hand.
+
+![live-regression](tests/live-regression.svg)
+
+### Parity with the old bot: fixtures
+
+**parity-fixtures** ([source](tests/parity-fixtures.mmd)): Answers of the frozen JS bot that the Rust tests compare with.
+
+![parity-fixtures](tests/parity-fixtures.svg)
+
+### Parity with the old bot: recordings
+
+**parity-replay** ([source](tests/parity-replay.mmd)): Recorded runs replayed packet by packet.
+
+![parity-replay](tests/parity-replay.svg)
+
+### Containers and the old native physics
+
+**native-probes** ([source](tests/native-probes.mmd)): The container test, its control, and probes of single clicks.
+
+![native-probes](tests/native-probes.svg)
+
+## Operations (`ops/`)
+
+### From a push to `main-stage` to the running worlds
+
+**main-to-live** ([source](ops/main-to-live.mmd)): The whole way: gate, protection of `main`, deploy, smoke test, rollback, status.
+
+![main-to-live](ops/main-to-live.svg)
+
+### How the gate judges a commit
+
+**gate-run** ([source](ops/gate-run.mmd)): Its lock, what it decides first, and the five checks in order.
+
+![gate-run](ops/gate-run.svg)
+
+### The three outcomes of the gate
+
+**gate-outcomes** ([source](ops/gate-outcomes.mmd)): PASS, FAIL and ERROR, what GitHub sees, and what is tried again.
+
+![gate-outcomes](ops/gate-outcomes.svg)
+
+### Which commit is installed, and when
+
+**deploy-pick** ([source](ops/deploy-pick.mmd)): Only a commit the gate passed; a working job holds it back for at most one hour.
+
+![deploy-pick](ops/deploy-pick.svg)
+
+### Installing a release, checking it, going back
+
+**deploy-install** ([source](ops/deploy-install.mmd)): Release, smoke test, restart, checks, rollback.
+
+![deploy-install](ops/deploy-install.svg)
+
+### The Update page
+
+**update-page** ([source](ops/update-page.mmd)): Button, request file, host unit, gate or deploy, and the result back on the page, with every refusal.
+
+![update-page](ops/update-page.svg)
+
+### The smoke test of a release
+
+**smoke-test** ([source](ops/smoke-test.mmd)): A bot is moved, stopped and removed through the real console on a throwaway Rust server.
+
+![smoke-test](ops/smoke-test.svg)
+
+### VPS or PC
+
+**machine-choice** ([source](ops/machine-choice.mmd)): A heavy job goes to the machine with the larger free share; on the PC all kinds share one budget.
+
+![machine-choice](ops/machine-choice.svg)
+
+### The Rust server for the owner's own client
+
+**human-server** ([source](ops/human-server.mmd)): One container at normal speed on the tailnet, and the tools that look at it.
+
+![human-server](ops/human-server.svg)
+
+### Standing worlds, snapshots and units that still run
+
+**standing-worlds-backups** ([source](ops/standing-worlds-backups.mmd)): What is stored, what the hourly timer really does, and what no one copies.
+
+![standing-worlds-backups](ops/standing-worlds-backups.svg)
+
+### Building and the development container
+
+**dev-tools** ([source](ops/dev-tools.mmd)): How the bot binary and the planner are built, and the by-hand helpers.
+
+![dev-tools](ops/dev-tools.svg)
+
+### Teacher samples for circuit classes
+
+**circuits-label** ([source](ops/circuits-label.mmd)): The label world, the samples and the two classifiers.
+
+![circuits-label](ops/circuits-label.svg)
+
+### The wrapped Fabric server
+
+**wrapped-server** ([source](ops/wrapped-server.mmd)): A test-world slot served by the launcher `rust/aipserver`.
+
+![wrapped-server](ops/wrapped-server.svg)
+
+### Tools around the training
+
+**learning-tools** ([source](ops/learning-tools.mmd)): TensorBoard, start places, the order ranker and the route trainer; the training itself is in `bot/`.
+
+![learning-tools](ops/learning-tools.svg)

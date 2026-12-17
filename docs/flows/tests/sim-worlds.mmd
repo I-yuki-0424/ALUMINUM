@@ -1,0 +1,17 @@
+%% root: scripts
+%% root: scripts/sim
+%% root: .
+flowchart TB
+  A["seed of a plan line"] --> G["mkworld.py layer(), tag()<br/>flat or generated world of the Rust server"]
+  G --> W["cached world"]:::data
+  SP["seed_probe.js: wraps a test unchanged,<br/>adds positions and mob counts to the log"] --> U
+  R["regions.sh rc(): pristine files<br/>of a real server, by hand"]:::off --> W
+  C["capture.js: login packets of a real server, by hand"]:::off --> K["login capture"]:::data
+  W --> U["simulated CI, sweep, host_sim, smoke test"]
+  K --> U
+  N["natural-seeds.txt<br/>natural-world.py main()"] --> F["natural terrain for builds"]
+  F --> U
+  LI["wallclock_lint.sh<br/>no wall time on the simulated path"]:::off --> NT["by hand: no test and no gate check calls it"]:::bad
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef bad fill:#fde3e3,stroke:#b03030

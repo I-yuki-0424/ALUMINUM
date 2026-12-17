@@ -1,0 +1,19 @@
+%% root: scripts
+%% root: scripts/bot
+%% root: rust/aipbot/tests
+flowchart TB
+  R["corpus/record.js, corpus/run.sh<br/>recordings of the JS bots on real worlds"]:::off --> C["corpus outside the repository"]:::data
+  RT["corpus/test_record.js, corpus/stats.py,<br/>corpus/cpu.js, corpus/crew_dump.js, corpus/bench_enc.js"]:::off --> C
+  C --> L2["level 2: bot_l2.sh, act_l2.sh, inv_l2.sh<br/>client_l2.rs, bot_l2.rs, act_l2.rs, inv_l2.rs"]
+  C --> L3["level 3: experts_l3.sh"]
+  C --> L4["level 4: nav_l4.sh, skills_l4.sh, pit_l4.sh,<br/>work_bot_l4.sh, work_reflex_l4.sh<br/>nav_l4.rs, skills_l4.rs, pit_l4.rs, work_bot_l4.rs"]
+  PR["pit_record.sh, pit_scripts.js"]:::off --> C
+  L2 & L3 & L4 --> E["equal per packet, state or command,<br/>listed exceptions only"]:::rep
+  E -.-> SK["without the corpus on the host:<br/>skipped, counts as passed"]:::lim
+  LV["rust host tried alone, by hand:<br/>live.sh, pit_sim.sh, service_e2e.js, sim_clock.js,<br/>builder_sim.sh, builder_real.sh, fallthrough_live.sh, fallthrough_replay.js"]:::off
+  AB["two runtimes side by side, by hand:<br/>work_ab.sh, work_simci.sh"]:::off
+  RL["rl_episode.sh run()<br/>rl_policy.py, rl_compare.py"]:::off
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

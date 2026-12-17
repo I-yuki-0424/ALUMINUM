@@ -1,0 +1,21 @@
+%% root: scripts
+%% root: scripts/sim
+%% root: tools
+flowchart TB
+  B["blueprint of the owner, not in the repository"]:::data --> CR["msb_crop.js<br/>msb_regions.py stats(), depth_below()"]
+  CR --> RG["six fixed regions"]:::data
+  RG --> S["msbench-set.sh run_one(), have()<br/>every region and crew size"]
+  S --> M["msbench.sh"]
+  M --> SU["msbench-set.sh summarize()"]
+  SU --> C["msbench-set.sh --compare A B: compare()"]
+  C -->|"invalid run, or place against supply"| RF["refused"]:::rep
+  C --> T["table with ratios"]:::rep
+  M --> SR["stall_report.py shares(), show()<br/>where the time went"]:::rep
+  M --> SW["sweep_wrong.py main()<br/>wrong cells by cause"]:::rep
+  BS["bpsurvey.sh worker(), survey_one()<br/>every blueprint of the owner, by hand"]:::off --> M
+  BS --> BV["bp_stats.py items_of(), vec()<br/>bp_verdict.py bucket(), first()"]:::off
+  C -.-> L["one seed per region: not an evaluation"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

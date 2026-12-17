@@ -1,0 +1,24 @@
+%% root: scripts
+%% root: .
+flowchart TB
+  U["t26/up.sh N --new"] --> P["t26/ports.sh: port 25620 to 25639"]
+  P --> PR["t26/profile.sh tw_names(), tw_speed()<br/>docker/tw/PROFILE"]
+  PR --> M{"5.6 GB free?"}
+  M -->|no| MX["refused"]:::rep
+  M -->|yes| MO["t26/mods.sh: the profile's mods, by hash"]
+  MO --> LI["t26/limits.sh: memory and CPU for the crew"]
+  LI --> C["docker/tw/compose.yaml, service mc<br/>Fabric 1.21.1, new random seed"]
+  C --> H["healthy: t26/rule.sh, t26/speed.sh, dev script of the world"]
+  H --> LO["t26/login_probe.js: one login"]
+  LO --> CO["t26/console.sh test N: console of this world"]
+  CO --> RG["t26/worlds.sh reg(): the hub's world list"]
+  H --> DV["t26/dev.sh, t26/dev_watch.js start(), handle()<br/>/dev run TEST from inside the game"]
+  DV --> RN["t26/run.sh"]
+  RC["t26/rcon.sh"] --> C
+  DN["t26/down.sh N, --purge"] --> C
+  DN --> RG
+  DP["ops/deploy.sh tend_test_worlds()<br/>stops one unused for 2 h"] --> DN
+  DI["t26/lock-difficulty.js<br/>locks Hard on the survival world"] --> SW["see bot/console-start"]
+  VP["t26/version_probe.js: versions a server accepts"]:::off -.-> C
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef rep fill:#e3f4e1,stroke:#3a7d34

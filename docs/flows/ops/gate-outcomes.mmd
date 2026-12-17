@@ -1,0 +1,22 @@
+%% root: scripts
+flowchart TB
+  A["ops/gate.sh st_judge(), check_done()<br/>results of the checks"] --> D{"outcome"}
+  D -->|"every check ok"| P["PASS"]
+  D -->|"a check failed"| F["FAIL"]
+  D -->|"a check could not run:<br/>no report, no network, no disk"| E["ERROR"]
+  P --> S1["ops/gate.sh publish_pass(), gh_status()<br/>success, with the score"]
+  S1 --> MV{"main moved meanwhile?"}
+  MV -->|yes| RB["status failure: rebase on main"]:::rep
+  MV -->|no| PS["fast-forward push of main"]
+  PS -->|ok| OK["main = the judged commit"]:::rep
+  PS -->|refused| UN["unpublished: pushed again at the next tick,<br/>without a new run"]:::rep
+  F --> S2["status failure with the check's name<br/>this commit is never judged again"]:::rep
+  E --> E1["ops/gate.sh one_error()"]
+  E1 -->|"first time"| RT["judged again at the next tick"]
+  E1 -->|"second in a row"| S3["status error, still tried again"]:::rep
+  P & F & E --> W["ops/gate.sh summary()<br/>run record, log and last result on the host"]:::data
+  W --> H["ops/status.sh<br/>Update page and world picker"]:::rep
+  SF["ops/gate.sh selftest(), selftest_rules()<br/>every rule shown failing, on stubs"]:::off -.-> A
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

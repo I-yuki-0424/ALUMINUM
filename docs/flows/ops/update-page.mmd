@@ -1,0 +1,28 @@
+%% root: scripts
+%% root: src/work
+%% root: public/work
+flowchart TB
+  B["page_update.js: check, or update one service or all"] --> H["hub/update.js createUpdate(), requestOf()<br/>X-Work header, Origin, proxy assertion"]
+  H -->|"not set up, one waiting, too often"| HX["503, 409 or 429"]:::rep
+  H --> F["request file in the shared folder, with the user"]:::data
+  F --> U["deploy/systemd/aip-update.path<br/>deploy/systemd/aip-update.service"]
+  U --> S["ops/update-request.sh serve()<br/>moves the file out first"]
+  S --> J["ops/update-request.sh judge_request(), up_jq()"]
+  J -->|"a link, over 1 kB, unknown key or service,<br/>older than 10 min, seen before, under 30 s"| JX["refused, logged with the user"]:::rep
+  J -->|check| C["ops/update-request.sh do_check()<br/>starts deploy/systemd/aip-gate.service"]
+  C --> CG["ops/update-request.sh gate_line(), checking()"]
+  J -->|update| D["ops/update-request.sh do_update(), held()"]
+  D -->|"another update runs"| DX["busy"]:::rep
+  D --> DE["ops/deploy.sh update() --update SERVICE<br/>only the newest gated commit, waits for no job"]
+  DE --> SM["ops/deploy.sh smoke_release(), checks()"]
+  SM -->|"smoke failed"| N["not installed"]:::rep
+  SM -->|"check failed"| R["ops/deploy.sh rollback_target()"]:::rep
+  SM -->|ok| I["installed"]:::rep
+  CG & JX & DX & N & R & I --> W["ops/update-request.sh done_with(), write_summary(), summary_json()<br/>paths and secrets taken out"]
+  W --> P["summary file"]:::data
+  P --> B
+  IN["ops/update-request.sh install_all(), user_units()<br/>sets the units up, by hand"]:::off -.-> U
+  E["ops/update-e2e.sh<br/>the whole way on stand-ins, by hand"]:::off -.-> H
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

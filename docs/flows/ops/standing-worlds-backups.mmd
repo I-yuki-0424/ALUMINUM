@@ -1,0 +1,20 @@
+%% root: scripts
+%% root: scripts/world
+%% no functions: systemd units and short scripts without functions
+flowchart TB
+  CR["t26/creative.sh<br/>creative world, see bot/console-start"] --> CV["its volume"]:::data
+  SU["t26/survival.sh<br/>survival world, Hard"] --> SV["its volume"]:::data
+  CV --> NB["no script, timer or unit copies them"]:::bad
+  SV --> NB
+  T["systemd/forgeaip-world-snapshot.timer<br/>every hour, installed by install-timer.sh"] --> S["systemd/forgeaip-world-snapshot.service"]
+  S --> SN["snapshot.sh auto, from the developer checkout<br/>lib.sh"]
+  SN --> D{"old Forge build world running?"}
+  D -->|"no: since its end, always"| N["leaves with exit 0, saves nothing"]:::bad
+  D -->|yes| OK["snapshot.sh: archive and its description,<br/>the newest 24 kept"]:::off
+  R1["boot unit forgeaip-scn-resume"]:::off --> G["point to a checkout path that no longer exists:<br/>they fail to load"]:::bad
+  R2["timer forgeaip-train-hold"]:::off --> G
+  DP["ops/deploy.sh<br/>replaces program files, not the worlds"] -.-> CV
+  DP -.-> SV
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef bad fill:#fde3e3,stroke:#b03030
