@@ -132,7 +132,7 @@ Per standing world (creative, survival):
 
 On a failed check the service is restarted on the `/app` source it had before: the previous release, or the developer checkout at the first cut-over. This is recorded in `state.json` (`services.<w>.rollback`: when, where to, why, and the checks after the rollback), and that sha is not tried again for that service (`services.<w>.failed`).
 
-**Smoke test.** Before anything moves to a new release, `scripts/ops/smoke.sh <release>` of that release runs, once per release (the verdict stays in `state.json`, `releases.<sha>.smoke`). Exit 0: installed. Exit 1, last line `SMOKE FAIL <step>: <why>`: the release is not installed and `current` does not move. Exit 2, a time-out or no such file: installed as `untested`, and the Update page says "not tested".
+**Smoke test.** Before anything moves to a new release, `scripts/ops/smoke.sh <release>` of that release runs, once per release (the verdict stays in `state.json`, `releases.<sha>.smoke`). Exit 0: installed. Exit 1, last line `SMOKE FAIL <step>: <why>`: the release is not installed and `current` does not move. Exit 2, a time-out, or a release from before 2026-12-17 that has no such file: installed as `untested`, and the Update page says "not tested". What it tests: `WORK-CONSOLE-v1.md`, v30 "Smoke test".
 
 Pruning keeps the newest 3 releases (`DEPLOY_KEEP`), plus every release that a container mounts or that a rollback needs.
 
