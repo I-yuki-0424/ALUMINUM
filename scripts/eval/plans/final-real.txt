@@ -2,8 +2,9 @@
 # one condition at a time. It replaces the test worlds EVAL_FIRST_WORLD (1) .. +2 (up.sh --new).
 # condition | tool | arguments | seeds or worlds | n          `group/arm`: two arms of one comparison (second minus first, same worlds)
 # Set first (files of the owner's, never in the repository): EVAL_MAIN_STORAGE, EVAL_IRONFARM (easy-ironfarm-lowcost)
-# region (a) on a superflat site, 4 bots, 30 game minutes
-a/old     | suite | LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 FLAT=1 LIMIT_MIN=30 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=10 SPEED=1               | world:1601,1602,1603 | 3
-a/sweep   | suite | LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 FLAT=1 LIMIT_MIN=30 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=10 SPEED=1 BUILD_SWEEP=1 | world:1601,1602,1603 | 3
+# The same arguments as scripts/sim/msbench.sh gives its runs (view distance, budget, progress lines), so that a condition can be set beside the simulated one of final-sim.txt.
+# region (a) on a superflat site, 4 bots, 30 game minutes: the sweep builder first, the old one last (the one to leave out when time runs out)
+a/sweep   | suite | LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 FLAT=1 LIMIT_MIN=30 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 BUDGET_WALL_X=20 PROGRESS_MS=30000 REPLAY_PIN=eval101 SPEED=1 MEM=5g BUILD_SWEEP=1 | world:1601,1602,1603 | 3
 # (c) on three new natural worlds, 4 bots, 60 game minutes, the default builder
-c         | suite | LITEMATIC=${EVAL_IRONFARM} BOTS=4 SEED_SITE=1 LIMIT_MIN=60 WRAP_MIN=0 EARLY=0 TOOL_VOL=2000 SPEED=1                                                                  | world:new | 3
+c/old     | suite | LITEMATIC=${EVAL_IRONFARM} BOTS=4 SEED_SITE=1 LIMIT_MIN=60 TOOL_VOL=2000 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 BUDGET_WALL_X=20 PROGRESS_MS=30000 REPLAY_PIN=eval101 SPEED=1 MEM=5g | world:new | 3
+a/old     | suite | LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 FLAT=1 LIMIT_MIN=30 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 BUDGET_WALL_X=20 PROGRESS_MS=30000 REPLAY_PIN=eval101 SPEED=1 MEM=5g | world:1601,1602,1603 | 3

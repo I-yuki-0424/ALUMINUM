@@ -172,7 +172,7 @@ def classes(v):
 
 def classify(run_dir, meta):
     """meta + the run's outputs -> meta with valid, why, rate (crew cells per game minute) and the numbers of the report (None = the line has none)."""
-    f, bench, why, rc = {}, {}, None, meta.get('rc')
+    f, bench, server, why, rc = {}, {}, {}, None, meta.get('rc')
     if meta['tool'] == 'msbench':
         text = read_text(os.path.join(run_dir, 'stdout'))
         ms, res = last(r'^MSBENCH (.*)$', text), last(r'^RESULT (.*)$', text)
@@ -200,6 +200,17 @@ def classify(run_dir, meta):
                 why = str(result.get('invalid_why') or 'invalid_world')
             elif not bench.get('valid'):
                 why = str(bench.get('why') or 'no_bench_line')
+        # the sweep builder's counters stand in the last [progress] line only; a sweep run without `sweepGivenUp` gave none up
+        prog = last(r'^\[progress .*$', text) or ''
+        if '"sweepCells":' in prog:
+            stall, given = last(r'"longestStallS":([\d.]+)', prog), last(r'"sweepGivenUp":\{([^}]*)\}', prog)
+            bench = {'longest_stall_s': stall, 'sweepGivenUp': sum(int(x) for x in re.findall(r':(\d+)', given or '')), **bench}
+        # what was sampled beside the run (optional server.json: tick times, position corrections); `invalid` = the server itself was too slow
+        try:
+            server = json.loads(read_text(os.path.join(run_dir, 'server.json')) or '{}')
+        except ValueError:
+            server = {'invalid': 'unreadable_server_json'}
+        why = why or server.get('invalid')
     verdict = f.get('validity', '')
     if why is None and verdict != 'VALID':
         why = verdict.partition(':')[2] or 'no_validity_verdict'
@@ -209,7 +220,7 @@ def classify(run_dir, meta):
         why = 'no_rate'
     extra = {**{k: v for k, v in bench.items() if k in ('longest_stall_s', 'sweepGivenUp')}, **f}
     wrong_of = f.get('containers_wrong', '').split('/')[0]
-    return {**meta, 'valid': why is None, 'why': why, 'rate': per_bot * bots if why is None else None,
+    return {**meta, 'server': server, 'valid': why is None, 'why': why, 'rate': per_bot * bots if why is None else None,
             'wrong': number(f.get('wrong')), 'unbuilt': number(f.get('unbuilt')), 'misplaced': number(f.get('misplaced')), 'extra': number(f.get('extra')),
             'containers_wrong': number(wrong_of), 'containers': f.get('containers_wrong'), 'classes': classes(f.get('containers')), 'longest_stall_s': number(extra.get('longest_stall_s')),
             'sweepGivenUp': number(extra.get('sweepGivenUp')), 'state': f.get('state') or f.get('progress'), 'mode': f.get('mode') or meta.get('mode') or 'supply',
@@ -337,6 +348,13 @@ def build(plan, runs):
     if kinds:
         out += ['', '## Wrong containers by class (median (min..max))', '', '| condition | ' + ' | '.join(kinds) + ' |', '|---' * (len(kinds) + 1) + '|']
         out += [f'| {c["name"]} | ' + ' | '.join(shown([r['classes'].get(k) for r in res[c['name']]['good']]) for k in kinds) + ' |' for c in plan]
+    srv = [r for r in runs if r['server']]
+    if srv:
+        keys = (('tps_mean', 'ticks/s mean'), ('tps_low', 'lowest over 10 s'), ('mspt_median', 'ms per tick median'), ('mspt_max', 'ms per tick highest'), ('p99_max', 'p99 ms highest'),
+                ('corrections', 'position corrections'), ('correction_bursts', 'bursts'))
+        out += ['', '## The real servers during the runs', '', '| condition | seed | attempt | ' + ' | '.join(t for _, t in keys) + ' | longest stall s | strokes given up |', '|---' * (len(keys) + 5) + '|']
+        out += [f'| {r["condition"]} | {r["seed"]} | {r["attempt"]} | ' + ' | '.join(str(r['server'].get(k, 'n/a')) for k, _ in keys)
+                + ''.join(f' | {"n/a" if r[k] is None else format(r[k], ".0f")}' for k in ('longest_stall_s', 'sweepGivenUp')) + ' |' for r in srv]
     out += ['', '## Runs', '', '| condition | seed | role | attempt | valid | value | state | containers | [det] |', '|---|---|---|---|---|---|---|---|---|']
     for r in runs:
         more = ''.join(f' {k}={v}' for k, v in sorted(r['container_fields'].items()))
