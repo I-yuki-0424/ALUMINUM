@@ -20,7 +20,7 @@ This page answers the owner's six questions of 2026-12-16 and the later report t
 2. **Does not work:** no large build was finished. All 48 simulated and all 9 real evaluation runs ended at their time limit with wrong cells (SIM, REAL). `place_c` and `build_ci` fail on 5 of 5 seeds.
 3. **The sweep builder is faster, not correct:** whole blueprint, 12 bots, median 817.0 new right cells per crew game minute against 146.5 (SIM); 1,121 of 1,121 containers wrong. The 1,002 needed for 5 hours was not reached on any seed. It stays off by default.
 4. **Commit:** these are results of `bc1a8377`. `main` and the live worlds are on `9cfc8da1`, which passed the same gate.
-5. **Live:** creative, survival and the hub run the newest gated commit (`status.sh`, 03:39) with the old builder, so the sweep builder's speed is not what a build on the live worlds gets.
+5. **Live:** creative, survival and the hub run the newest gated commit (`status.sh`, 03:39). The default builder is the old one, so the sweep builder's speed is not what a build on the live worlds gets.
 
 ## 2. The six questions
 
@@ -68,7 +68,7 @@ This page answers the owner's six questions of 2026-12-16 and the later report t
 | seed 4 (`msbench-pc/1217-220942-b12`) | 5 / 104 | 2 | 0 | 0 |
 | seed 5 (`simci-1217-2238-...-msbb12-s-e5ouj`) | **684 / 803** | 46 | **366** | **144,307** |
 
-- In seed 5 one bot caused 679 of the 684: it was shut in with 165 cells to move in and no climbing block, and took one stroke after another. In seeds 3 and 5 most strokes were given up as `noItem`. **Cause not looked for** in either.
+- In seed 5 one bot caused 679 of the 684: its searches end at `no more cells, 165 cells` with `0 null` climbing blocks (678 of 679), and it took one stroke after another. SWEEP names the same fault as still open after PR 142 (a bot at the end of a lane without climbing blocks; same log pattern). That is the **likely cause, not proven**. In seeds 3 and 5 most strokes were given up as `noItem`; that cause was not looked for.
 - Seed 5 has the **highest** rate of the five (890.9). The rate does not show this fault, and SIM shows `n/a` for strokes given up. In the 30 minutes measured it cost little; what it costs later is not measured.
 - Searches still end at 40,001 cells in every seed.
 
@@ -104,7 +104,7 @@ This page answers the owner's six questions of 2026-12-16 and the later report t
 **Still open.**
 - **No build on natural ground was finished**, simulated or real.
 - The sweep builder has no real run on natural ground.
-- Sweep builder, five seeds: 177, 68, **1,543**, 139 and 709 game seconds without a new cell (`OUT/eval/eval-101-sim/runs/c-sweep/*/stdout`). The 1,543 s is the hill, where all four bots dig ([unit-101-natural.md](../proposed/sim-real/unit-101-natural.md)); the 709 s was not looked into.
+- Sweep builder, five seeds: 177, 68, **1,543**, 139 and 709 game seconds without a new cell (`OUT/eval/eval-101-sim/runs/c-sweep/*/stdout`). The 1,543 s is the hill (`natural-seeds.txt`), where all four bots dig ([unit-101-natural.md](../proposed/sim-real/unit-101-natural.md)); the 709 s was not looked into.
 - The main storage was never built on natural ground.
 
 ### Question 5: why the live worlds were not kept up to date
@@ -158,7 +158,7 @@ Cause, fix and proof per complaint. The proofs are walks and page checks on the 
 
 A smoke test now runs before a release is installed: add a bot, walk, return, change the command, stop, log, map, players, remove. The old `main` `badd8314` fails it (PR 144). It runs by day, without mobs, on the Rust server. On Hard at night a bot without armour still dies on some 60-block walks: 4 of 6 arrived within 60 s (PR 144).
 
-**The Update page:** It shows which version each world and the console run, and what is waiting. "Check now" has the waiting changes tested, which takes about one and a half hours and changes nothing on the worlds. "Update now" installs the newest version that passed the tests, restarts that world's bots and console, and goes back to the old version by itself when a check after the restart fails.
+**The Update page:** It shows which version each world and the console run, and what is waiting. "Check now" has the waiting changes tested, which takes about one and a half hours; a version that passes is then installed by itself, after at most one hour of waiting for a running job. "Update now" installs the newest version that has already passed at once, restarts that world's bots and console, and goes back to the old version by itself when a check after the restart fails.
 
 ## 4. How errors passed
 
@@ -177,10 +177,10 @@ Two bench runs with exactly 126 wrong cells are known. **Which one the owner saw
 
 | Run (`OUT/msbench-pc/`) | What ended it | What it printed | Exit | Judged again by today's rule |
 | :-- | :-- | :-- | :-- | :-- |
-| `1214-131322-b4` | time up after 60 game minutes | `state=done`, no count of wrong cells | 0 | `correct=no`, 126 wrong, exit 3 |
-| `1214-131513-b1` | stalled after 57 game minutes | `state=stalled`, no count of wrong cells | 0 | `correct=no`, 126 wrong, exit 3 |
+| `1214-131322-b4` | time up after 60 game minutes | result line `MSBENCH ... state=done`, no count of wrong cells; only the log further up had `FAIL`, `timeout`, `"wrong":126` | 0 | `correct=no`, 126 wrong, exit 3 |
+| `1214-131513-b1` | stalled after 57 game minutes | `MSBENCH ... state=stalled`, no count of wrong cells; the log had `FAIL`, `stalled`, `"wrong":126` | 0 | `correct=no`, 126 wrong, exit 3 |
 
-Neither of the two can have said `finished`; the first said `done`. Now the last line is `RESULT validity= progress= correct= wrong= ...`, the exit code agrees with it (PR 131; both runs are cases in `tests/test_t26_validity_pure.js`), and a job with a wrong or parked cell ends `incomplete` (PR 133).
+Neither log has the state `finished`; the first run's result line said `done`. Now the last line is `RESULT validity= progress= correct= wrong= ...`, the exit code agrees with it (PR 131; both runs are cases in `tests/test_t26_validity_pure.js`), and a job with a wrong or parked cell ends `incomplete` (PR 133).
 
 **Still weak** (COV):
 - Tests that need python3, a browser or git are skipped in the gate's image and the file counts as passed.
@@ -193,7 +193,7 @@ Neither of the two can have said `finished`; the first said `done`. Now the last
 
 ### 5.1 The gate's simulated CI
 
-5 seeds per test (listed in `scripts/ci/baseline.json`), Rust server. "Limit" is what the gate demands. Baseline = `1bc71210`, run `1216-1544-5142b8f4-gate` (`baseline.json`); now = `9cfc8da1`, run `1218-0052-9cfc8da1-gate` (`OPS/gate/simci/runs/`, summed up with `scripts/ci/judge.py measure`). The fixed seed was run twice for every test in the newer run: 11 of 11 hashes equal.
+n = 5 for every test and column: one seed is fixed, four were drawn once; all are listed per test in `scripts/ci/baseline.json` (`seeds`). Rust server. "Limit" is what the gate demands. Baseline = `1bc71210`, run `1216-1544-5142b8f4-gate` (`baseline.json`); now = `9cfc8da1`, run `1218-0052-9cfc8da1-gate` (`OPS/gate/simci/runs/`, summed up with `scripts/ci/judge.py measure`). The fixed seed was run twice for every test in the newer run: 11 of 11 hashes equal.
 
 | Test | Seeds passed, baseline | now | Limit | Game s, baseline (min / median / max) | now |
 | :-- | --: | --: | :-- | :-- | :-- |
@@ -256,6 +256,8 @@ CONCLUSION overall: INCONCLUSIVE: 2 of 12 conclusions have no number
 
 ## 6. Can any of the other numbers be trusted?
 
+("HANDOFF" here is its version of 2026-12-16; the new one no longer has these figures.)
+
 Not without looking at how each was taken. The bench figures before 2026-12-16 have one or more of these faults: one run, the builder's own count (`JUDGE=0`), a plan that ended by wall time, and a bench folder shared by all runs. In that folder a run labelled with one commit was once seen to execute another task's code (PR 138). For older runs this can no longer be checked.
 
 | Document | Figure | Status |
@@ -266,7 +268,7 @@ Not without looking at how each was taken. The bench figures before 2026-12-16 h
 | SWEEP, HANDOFF, README | finished after 28 h, 9.0 h and 6.5 h | **Withdrawn.** Projected from the first 30 minutes of one run, without the cells outside the strokes |
 | every sweep run of condition b | `projected_min` 7,509 to 11,665 in the MSBENCH line | **Unusable.** Calculated with 0 right cells of 7,761,177 (the line says `right=0`). A fault of the bench, not repaired |
 | SWEEP "Real server", HANDOFF | region, 4 bots: 404.8 simulated, 383.8 real, "confirmed, 5.2 % less" | **Withdrawn.** One run each on older code. Replaced by 800.8 and 790.3 |
-| SIM, table of earlier figures | 404.8 came "from other settings" | **Wrong in part:** region, bots, minutes and supply were the same (SWEEP, "Real server"). The code and the start seed differ |
+| SIM, table of earlier figures | 404.8 came "from other settings" | **Wrong in part:** region, bots, minutes and supply were the same (SWEEP, "Real server"). The code, the start seed and the view distance (10 then, 32 now) differ |
 | SWEEP "The standstill", PR 143 | region: 72, 201, 201 and 200 "cells per game minute" | **Wrong unit:** these are per **bot** minute (24,497 cells in 30 minutes by 4 bots). Per crew about four times as much, which agrees with 800.8 |
 | SWEEP, README | `build_ci`: sweep 919 to 1,078 wrong against 921 | **Withdrawn as a comparison:** one seed, a plan ended by wall time. Condition d is no replacement (30 instead of 15 minutes). Whether the sweep is worse in the 15-minute test is not measured on 5 seeds |
 | SWEEP | `NoWay` 45 of 121 | Describes the old code only. See question 2 |
@@ -293,7 +295,7 @@ Not without looking at how each was taken. The bench figures before 2026-12-16 h
 | Item | Reason | Evidence | What it would need |
 | :-- | :-- | :-- | :-- |
 | A finished large build | Strokes given up, blocks outside the strokes, containers that wait for a lock | section 5.2 | REMAINING-WORK A5 |
-| Cause of the shut-in bot and the 366 strokes given up in seed 5, and of the 72 in seed 3 | Found only while writing this page | question 2 | trace of those two seeds; they repeat exactly |
+| The shut-in bot of seed 5, and the 366 and 72 strokes given up in seeds 5 and 3 | The fault was known and open since PR 142; its size was seen only while writing this page | question 2 | trace of those two seeds; they repeat exactly |
 | Cause of the two hashes of `d/old` | Outcome equal, time used for the evaluations | SIM, finding 1 | the same seed several times with full logs |
 | Cause of the observers pushed away on the real server | Simulated runs keep no replay | REAL, finding 2 | a differential scenario of observer and sticky piston |
 | Containers: more time or a fault? | No run was longer than 30 minutes | REAL, finding 4 | one longer run of the region on 5 seeds |
@@ -310,7 +312,15 @@ Not without looking at how each was taken. The bench figures before 2026-12-16 h
 | The 12 open ends of the diagrams | Drawn, not repaired | same page | one fix each |
 | `README.md`, `PLAN-20261212.md`, `CLAUDE.md` | Outside this task's files. README and the plan still show the withdrawn 522 and the projected hours; CLAUDE.md still says "at most 6 h later" and "the one real run" | section 6 | a small documents change |
 
+| 90 GB free disk | 77 GB reached; the rest lay outside the folders that could be cleaned | PR 136 | a decision about old results and caches |
+| What held strokes 21 and 64 in the real run of 2026-12-16 | A likely reading (each behind a body that could not go on), not proven; the run was not repeated | PR 142, SWEEP | nothing more unless it comes back |
+| Stroke 65 (region) ends without a floor and is given up in 6 of 8 sweep runs, on both sides | Found at the end | REAL, finding 5 | trace of that stroke |
+| A bot's burst of 476 position corrections in 24 s, real natural world 1 | Looked for, not found | REAL, finding 6 | the replay of that minute |
+| CI-build really plans for about 61 s and is charged 0.6 s, so the simulated sweep crew starts too early in condition d | Known limit | PR 134 | a charge measured per blueprint |
+| Stopping an unused test world, and a restart under the new rule for busy jobs | Never run when PR 130 was written; not checked since | PR 130 | one supervised case each |
+
 **Mistakes of this plan itself**
+- PR 142 left a known fault open (a bot shut in without climbing blocks) and was merged; in the evaluation the same pattern ended 679 stroke runs of one seed. That is the fault of question 2 again. The evaluation page did not mention it either.
 - It was set up with `main` as target, against its own rule (question 6).
 - A build beside the gate filled the disk and caused a wrong refusal (section 4).
 - The first trial of the real-server evaluation was 9 times INVALID, because the new checkout lacked the folder `node_modules`; it was put right before the measured runs (REAL, "Plumbing checks").
