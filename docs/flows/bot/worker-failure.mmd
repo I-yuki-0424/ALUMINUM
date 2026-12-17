@@ -1,0 +1,14 @@
+%% root: rust/aipbot/src
+flowchart TB
+  F["work/jobs/crew.rs fail(), failure_sig()"]:::err --> PA{"same failure again?"}
+  PA -->|yes| PK["unit parked: 'stuck' in the job view"]:::rep
+  PA -->|no| R1{"reason"}
+  PK --> R1
+  R1 -->|"died, disconnected"| EN["the service reads the end: see worker-ends"]
+  R1 -->|"12 failures in a row"| BB["work/bot/worker.rs bring_back()<br/>ended: unhealthy"]:::err --> EN
+  R1 -->|"missing tool or item"| R2["work/bot/worker.rs recover()<br/>a script fetches or makes it"]
+  R2 -->|no| WT["ended: unhealthy, waits for it"]:::err --> EN
+  R2 -->|ok| W["next round: see worker-loop"]
+  R1 -->|other| R3["rescue, work/bot/env.rs recover(),<br/>growing pause: see stuck-ways-out"] --> W
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

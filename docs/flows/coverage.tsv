@@ -43,7 +43,7 @@ rust/aipbot/src/build/	bot/order-planner.mmd,bot/construct-bot.mmd,bot/sweep-pla
 rust/aipbot/src/build/drive/	bot/construct-bot.mmd,bot/construct-work.mmd,bot/construct-supply.mmd,bot/construct-stages.mmd
 rust/aipbot/src/build/job/	bot/construct-claim.mmd,bot/construct-stages.mmd,bot/construct-bot.mmd,bot/construct-work.mmd
 rust/aipbot/src/build/line/	bot/line-executor.mmd,bot/order-planner.mmd
-rust/aipbot/src/build/mover/	bot/mover.mmd,bot/construct-work.mmd,bot/nav-plan.mmd,bot/aipcore.mmd
+rust/aipbot/src/build/mover/	bot/mover.mmd,bot/construct-work.mmd,bot/search-views.mmd,bot/aipcore.mmd
 rust/aipbot/src/build/sequence/	bot/order-planner.mmd,bot/sweep-plan.mmd
 rust/aipbot/src/build/sweep/	bot/sweep-plan.mmd,bot/sweep-turn.mmd,bot/sweep-handover.mmd,bot/construct-bot.mmd
 rust/aipbot/src/build/sweep/order/	bot/sweep-plan.mmd
@@ -60,7 +60,7 @@ rust/aipbot/src/host/	bot/command-path.mmd,bot/sim-host.mmd,bot/world-reads.mmd,
 rust/aipbot/src/host/service/	bot/command-path.mmd,bot/world-reads.mmd,bot/state-restore.mmd,bot/death-reconnect.mmd
 rust/aipbot/src/lib.rs	bot/host-process.mmd
 rust/aipbot/src/main.rs	bot/console-start.mmd,bot/host-process.mmd,bot/rl-runner.mmd,bot/live-checks.mmd
-rust/aipbot/src/nav/	bot/nav-walk.mmd,bot/nav-plan.mmd,bot/stuck-ways-out.mmd,bot/reflexes.mmd
+rust/aipbot/src/nav/	bot/nav-walk.mmd,bot/nav-plan.mmd,bot/nav-steps.mmd,bot/stuck-ways-out.mmd
 rust/aipbot/src/net/	bot/login-protocol.mmd,bot/host-process.mmd,bot/death-reconnect.mmd,bot/litematic.mmd
 rust/aipbot/src/proto/	bot/login-protocol.mmd,bot/rules-data.mmd
 rust/aipbot/src/proto/v767/	bot/login-protocol.mmd
@@ -69,7 +69,7 @@ rust/aipbot/src/rl/	bot/rl-runner.mmd
 rust/aipbot/src/rl/data/	bot/rl-runner.mmd
 rust/aipbot/src/skills/	bot/instruction.mmd,bot/command-path.mmd,bot/router.mmd,bot/upkeep.mmd
 rust/aipbot/src/skills/commands/	bot/instruction.mmd,bot/reflexes.mmd,bot/upkeep.mmd,bot/chest-visit.mmd
-rust/aipbot/src/stack/	bot/gather.mmd,bot/router.mmd,bot/nav-plan.mmd,bot/stuck-ways-out.mmd
+rust/aipbot/src/stack/	bot/gather.mmd,bot/router.mmd,bot/search-views.mmd,bot/stuck-ways-out.mmd
 rust/aipbot/src/work/	bot/station-builder.mmd,bot/travel-dimensions.mmd,bot/stuck-ways-out.mmd,bot/upkeep.mmd
 rust/aipbot/src/work/bot/	bot/travel-dimensions.mmd,bot/reflexes.mmd,bot/stuck-ways-out.mmd,bot/worker-loop.mmd
 rust/aipbot/src/work/builder/	bot/station-builder.mmd,bot/replay-tests.mmd
@@ -78,7 +78,7 @@ rust/aipbot/src/work/world/	bot/travel-dimensions.mmd
 rust/aipbot/src/world/	bot/play-packets.mmd,bot/overview.mmd,bot/death-reconnect.mmd
 rust/aipbot/src/zlib.rs	bot/login-protocol.mmd,bot/rules-data.mmd
 rust/aipcore/src/abi.rs	bot/aipcore.mmd
-rust/aipcore/src/crew.rs	bot/nav-plan.mmd,bot/aipcore.mmd,bot/mover.mmd
+rust/aipcore/src/crew.rs	bot/search-views.mmd,bot/aipcore.mmd,bot/mover.mmd
 rust/aipcore/src/crew/	bot/aipcore.mmd
 rust/aipcore/src/dig.rs	bot/aipcore.mmd
 rust/aipcore/src/flags.rs	bot/nav-plan.mmd,bot/aipcore.mmd
@@ -92,10 +92,10 @@ rust/aipcore/src/physics.rs	bot/bot-tick.mmd,bot/aipcore.mmd
 rust/aipcore/src/physics/	bot/aipcore.mmd
 rust/aipcore/src/prof.rs	bot/aipcore.mmd
 rust/aipcore/src/route.rs	bot/aipcore.mmd
-rust/aipcore/src/stack.rs	bot/router.mmd,bot/nav-plan.mmd,bot/aipcore.mmd
+rust/aipcore/src/stack.rs	bot/router.mmd,bot/search-views.mmd,bot/aipcore.mmd
 rust/aipcore/src/table.rs	bot/nav-plan.mmd,bot/aipcore.mmd
-rust/aipcore/src/walk.rs	bot/instruction.mmd,bot/nav-plan.mmd,bot/aipcore.mmd
-rust/aipcore/src/work.rs	bot/nav-plan.mmd,bot/aipcore.mmd
+rust/aipcore/src/walk.rs	bot/instruction.mmd,bot/search-views.mmd,bot/aipcore.mmd
+rust/aipcore/src/work.rs	bot/search-views.mmd,bot/aipcore.mmd
 rust/aipcore/src/world.rs	bot/aipcore.mmd
 rust/aipserver/src/main.rs	sim/aipserver.mmd
 scripts/BlockDumper.java	pending

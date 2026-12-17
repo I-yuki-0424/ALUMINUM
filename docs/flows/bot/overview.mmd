@@ -1,7 +1,7 @@
 %% root: src/work
 %% root: rust/aipbot/src
 %% root: public/work
-flowchart LR
+flowchart TB
   B["browser: index.html, work.js boot()<br/>polls the state every 2 s"] -->|"HTTP, header X-Work"| HB["hub: hub/server.js createHub(), route()<br/>port 3034 on the tailnet, 3020 behind Cloudflare Access"]
   HB -->|"/w/WORLD/api/..., the hub's own session and CSRF value"| WC["console of one world: web/server.js createConsole()<br/>creative, survival, test 1 to 9, no published port"]
   HB --> SH["shared folders, read only: worlds registry,<br/>CI history, snapshots, update summary"]:::data

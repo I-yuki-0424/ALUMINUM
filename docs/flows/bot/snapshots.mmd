@@ -3,7 +3,7 @@
 %% root: public/work
 %% root: src/debug
 %% root: rust/aipbot/src
-flowchart LR
+flowchart TB
   H["host log line: stalled, no way, died,<br/>host/service/mod.rs note()"] --> O["service/remote.js _stuck()<br/>src/debug/stuck.js observe()"]
   C["failed command:<br/>service/remote.js _event()"] --> O
   O -->|"no output folder: every standing console"| N["no picture is taken there;<br/>the log line is all there is"]:::rep

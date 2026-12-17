@@ -312,13 +312,21 @@ The bodies of the frozen JavaScript bots are not drawn (CLAUDE.md, "JavaScript i
 
 ![router](bot/router.svg)
 
-**nav walk** ([source](bot/nav-walk.mmd)): The walker: plan a piece, carry it out, look again, until the goal holds.
+**nav walk** ([source](bot/nav-walk.mmd)): The walker, part 1: look at the state, plan a piece, again until the goal holds.
 
 ![nav walk](bot/nav-walk.svg)
 
-**nav plan** ([source](bot/nav-plan.mmd)): The path search behind the walker and the other searches over the same world view.
+**nav steps** ([source](bot/nav-steps.mmd)): The walker, part 2: the steps of one piece, and when it gives up.
+
+![nav steps](bot/nav-steps.svg)
+
+**nav plan** ([source](bot/nav-plan.mmd)): The path search of the walker. The other searches: see search-views.
 
 ![nav plan](bot/nav-plan.svg)
+
+**search views** ([source](bot/search-views.mmd)): The searches beside the walker's: who asks, and which search of the shared core answers.
+
+![search views](bot/search-views.svg)
 
 **stuck ways out** ([source](bot/stuck-ways-out.mmd)): Being stuck: where it is noticed and the ways out, from the body's reflex to the parked unit.
 
@@ -334,9 +342,13 @@ The bodies of the frozen JavaScript bots are not drawn (CLAUDE.md, "JavaScript i
 
 ### Jobs: the worker loop, pits, gathering
 
-**worker loop** ([source](bot/worker-loop.mmd)): The loop of a bot on a pit or build job: claim, run, report, recover.
+**worker loop** ([source](bot/worker-loop.mmd)): The loop of a bot on a pit or build job: what it looks at, claims and runs.
 
 ![worker loop](bot/worker-loop.svg)
+
+**worker failure** ([source](bot/worker-failure.mmd)): What a worker does after a failed unit: park the unit, fetch what is missing, get free, or stop.
+
+![worker failure](bot/worker-failure.svg)
 
 **worker ends** ([source](bot/worker-ends.mmd)): What the service does when a pit worker ends: death, waiting, cooling down, repair, finish.
 

@@ -1,6 +1,6 @@
 %% root: rust/aipcore/src
 %% root: rust/aipbot/src
-flowchart TB
+flowchart LR
   N["nav/mod.rs walks and journeys"] --> NV["nav.rs swap(), base_dig_cost()<br/>search with digging and bridging"]
   S["skills/planner.rs"] --> WK["walk.rs swap(), neighbours()<br/>search on foot and what can be reached"]
   B["build/mover/plan.rs"] --> CR["crew.rs leave_column(), rule()<br/>crew/tests.rs: its tests"]

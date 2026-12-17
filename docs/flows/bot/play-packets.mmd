@@ -1,5 +1,5 @@
 %% root: rust/aipbot/src
-flowchart LR
+flowchart TB
   P["bot.rs poll(), feed()"] --> S["client/session.rs feed_with(), play()"] --> R{"client/hooks.rs route()"}
   R -->|"chunks, block changes"| W1["world/decode.rs map_chunk(), column(), block_change()"]
   W1 --> W2{"world/store.rs load(), set()<br/>is this bot the column's first tracker?"}
