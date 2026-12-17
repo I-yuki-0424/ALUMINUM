@@ -69,7 +69,14 @@ impl BuildJob {
         need.into_iter()
             .map(|(it, c)| {
                 let part = (c / n * 1.5).ceil().max(4.0);
-                (it, c.min(part))
+                if c <= part {
+                    return (it, c);
+                }
+                // (a container's goal is one bot's: two with 7 of its 9 items each never fill it)
+                let goals = self.t.contents.iter().filter(|g| g.item == it);
+                let open = goals.filter(|g| !self.contents_done.contains(&g.k));
+                let one = open.map(|g| g.count).fold(0.0, f64::max);
+                (it, c.min(part.max(one)))
             })
             .collect()
     }
@@ -291,7 +298,9 @@ impl BuildJob {
                 if box_dist(eye, tk_c(tk)) > 4.2 {
                     return None;
                 }
-                bot.clickable(over, tk_c(tk), f, false).map(Way::Contents)
+                bot.clickable(over, tk_c(tk), f, false)
+                    .or_else(|| bot.blind_click(tk_c(tk)))
+                    .map(Way::Contents)
             }
         }
     }
@@ -576,35 +585,43 @@ impl BuildJob {
         keys.sort_by(|a, b| js_cmp(a.1 - b.1));
         drop(ph);
         let ph = aipcore::prof::span(aipcore::prof::CLAIM_UNTEMP);
-        for tr in self.untemps.list() {
-            if !self.live(&tr) {
-                self.untemps.delete(&tr);
-                continue;
+        for wide in [false, true] {
+            // the strokes of a sweep leave columns along their whole length: with nothing to do near by a bot goes to the far ones, too
+            if wide && !(self.far_temps && ready.is_empty()) {
+                break;
             }
-            let tk = tr.snap();
-            let far =
-                if self.wrapping || self.f.ledger.get(tk_c(&tk)).is_some_and(|e| &*e.by == name) {
+            for tr in self.untemps.list() {
+                if !self.live(&tr) {
+                    self.untemps.delete(&tr);
+                    continue;
+                }
+                let tk = tr.snap();
+                let far = if wide
+                    || self.wrapping
+                    || self.f.ledger.get(tk_c(&tk)).is_some_and(|e| &*e.by == name)
+                {
                     200.0
                 } else {
                     24.0
                 };
-            if self.claims.has(&tk.k)
-                || js::hypot3(
-                    (tk.x - me.0) as f64,
-                    (tk.y - me.1) as f64,
-                    (tk.z - me.2) as f64,
-                ) > far
-            {
-                continue;
-            }
-            if self.already(&tk, bot) {
-                self.del_task(&tk.k);
-                self.untemps.delete(&tr);
-                self.f.ledger.check(tk_c(&tk), "air");
-                continue;
-            }
-            if self.ready(&tr, bot, now, None, false) {
-                ready.push(tr);
+                if self.claims.has(&tk.k)
+                    || js::hypot3(
+                        (tk.x - me.0) as f64,
+                        (tk.y - me.1) as f64,
+                        (tk.z - me.2) as f64,
+                    ) > far
+                {
+                    continue;
+                }
+                if self.already(&tk, bot) {
+                    self.del_task(&tk.k);
+                    self.untemps.delete(&tr);
+                    self.f.ledger.check(tk_c(&tk), "air");
+                    continue;
+                }
+                if self.ready(&tr, bot, now, None, false) {
+                    ready.push(tr);
+                }
             }
         }
         if self.stage == Stage::Place && !self.wrapping {
@@ -622,6 +639,20 @@ impl BuildJob {
                 let k = tr.get().k.clone();
                 if self.live(&tr) && !self.claims.has(&k) && self.ready(&tr, bot, now, None, false)
                 {
+                    ready.push(tr);
+                }
+            }
+        }
+        // the containers to fill, at any height: what is placed early (a stroke's hopper) stands above the window below
+        let fills = self.stage == Stage::Place && !self.wrapping;
+        if fills {
+            for gi in 0..self.t.contents.len() {
+                let k = self.t.contents[gi].k.clone();
+                if self.claims.has(&k) || self.contents_done.contains(&k) {
+                    continue;
+                }
+                let Some(tr) = self.task(&k) else { continue };
+                if self.live(&tr) && self.ready(&tr, bot, now, None, false) {
                     ready.push(tr);
                 }
             }
@@ -657,7 +688,10 @@ impl BuildJob {
             self.buckets.set(k.clone(), live.clone());
             for tr in &live {
                 let tk = tr.snap();
-                if self.claims.has(&tk.k) || tk.kind == Kind::Untemp {
+                if self.claims.has(&tk.k)
+                    || tk.kind == Kind::Untemp
+                    || fills && tk.kind == Kind::Contents
+                {
                     continue;
                 }
                 if !in_sec(tk.x, tk.z) {
@@ -1925,6 +1959,26 @@ impl BuildJob {
                     .collect();
                 self.say(&format!("lowest cells left: {}", parts.join(" | ")));
             }
+            let open: Vec<String> = (0..self.t.contents.len())
+                .filter(|&gi| !self.contents_done.contains(&self.t.contents[gi].k))
+                .take(8)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|gi| {
+                    let k = self.t.contents[gi].k.clone();
+                    let w = match self.task(&k) {
+                        _ if self.parked.has(&k) => "parked".into(),
+                        Some(t) => self.why_not(&t, bot, now),
+                        None => "no task: not placed yet".into(),
+                    };
+                    let n = self.fails.get(&k).copied().unwrap_or(0.0);
+                    let by = if self.claims.has(&k) { ", claimed" } else { "" };
+                    format!("{k} ({w}{by}, x{})", js::num_str(n))
+                })
+                .collect();
+            if !open.is_empty() {
+                self.say(&format!("containers to fill: {}", open.join(" | ")));
+            }
             let first: Vec<String> = doable
                 .iter()
                 .take(3)
@@ -2218,7 +2272,11 @@ impl BuildJob {
             self.fails.set(tk.k.clone(), n);
             self.inc("failed");
             self.cool.set(tk.k.clone(), now + 2000.0 * n.min(5.0));
-            if n >= MAX_FAILS && matches!(tk.kind, Kind::Fill | Kind::Seal) {
+            // (a container's goal is kept as long as something is built: what is in the way now may not be later)
+            if n >= MAX_FAILS
+                && (matches!(tk.kind, Kind::Fill | Kind::Seal)
+                    || tk.kind == Kind::Contents && self.still_building())
+            {
                 self.fails.set(tk.k.clone(), 0.0);
                 self.cool.set(tk.k.clone(), now + 60000.0);
                 continue;

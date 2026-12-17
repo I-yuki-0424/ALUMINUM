@@ -32,9 +32,10 @@
 #                 placed, game_min and the time counters go on from the checkpoint's. The run is a checkpoint of its own (its id in the line: ckpt=)
 #   MS_TAG=       (the blueprint survey, scripts/sim/bpsurvey.sh) a tag [a-z0-9]{1,8} in the run's key and its blueprint copy (bp/main-<tag>-<content hash>.litematic): runs of other blueprints with the same BOTS
 #                 may go side by side without overwriting each other's file; unset = as before
-#   JUDGE=cells   (default) build_t.js's server judge before and after the build: every cell of the box, asked of the server (boxes it finds all air in one command; more than 900,000 cells left:
-#                 whole sample columns, their share in judged_share=; JUDGE_MAX_CELLS in BENCH_ENV changes it); JUDGE=1: the containers' contents too (the survey's verdict); JUDGE=0: no judge,
-#                 hence no rate (valid=no why=not_judged)
+#   JUDGE=1       (default) build_t.js's server judge: every cell of the box before and after the build, asked of the server (boxes it finds all air in one command; more than 900,000 cells left:
+#                 whole sample columns, their share in judged_share=; JUDGE_MAX_CELLS in BENCH_ENV changes it), and after it every container the blueprint fills (slot, item, count, custom
+#                 name; above CONTENTS_JUDGE_S=60 wall seconds a fixed choice of containers, their share in containers_share=); JUDGE=cells: the cells only (RESULT judged=cells);
+#                 JUDGE=0: no judge, hence no rate (valid=no why=not_judged)
 #   BENCH_MODE=supply  (default) the normal build, trips to the chests included | place: materials are not what is measured: the flat site is checked clear and the host gets BUILD_KIT=given (read
 #                 by the sweep builder only: BUILD_SWEEP=1). The two are never compared with each other (msbench-set.sh --compare refuses). Goes to the PC inside BENCH_ENV
 #   MS_TOOL_VOL=300650 the
@@ -43,20 +44,31 @@
 #                 whole main storage runs out of before its first progress line: bp-survey harness_error, bp-sizes whole12); raise CI_MEM with it; unset = node's default, as before
 #   MS_SEED=      (TASK-099) a NATURAL world instead of the superflat one: the seed of a world in $AIP_DATA/sim/worlds/<seed> (level.dat + meta.json; the Rust server
 #                 generates its terrain), e.g. MS_SEED=1910909542698516191 (build_t's CI world); the site is drawn as build_t.js draws it on natural terrain (dry land,
-#                 seeded draws, the same site run to run); no FLAT=1. Unset = the superflat world 88088, as before. Part of the run's key (-n<4 hex>)
+#                 seeded draws, the same site run to run); no FLAT=1. Unset = the superflat world 88088, as before. Part of the run's key (-n<4 hex>).
+#                 Five seeds with different ground: scripts/sim/natural-seeds.txt; a world from its seed alone: scripts/sim/natural-world.py <seed>
+#   MS_START_SEED=n  (TASK-20261216-101, flat site only) another sample of the same build: the world (random) seed of the simulated server is one of its own, its Level.random is moved on,
+#                 and the crew starts on other cells beside the chests in another order (scripts/t26/build_t.js START_SEED; scripts/eval/run.sh, docs/implemented/EVALUATION-v1.md). Unset = as before
+#   BENCH_ENV=MS_OWN_SRC=1   the bench's clone is this tree's own ($AIP_DATA/simci/repo-eval-<tree>; unused ones go after 7 days; MS_SRC wins). The shared clone repo-msbench can be checked out by
+#                 the next bench while a run that is starting still loads its code from it, so that the run executes another tree: scripts/eval/run.sh sets this
 #   BENCH_ENV="A=b C=d"   more NAME=value settings for build_t.js (e.g. SIM_FAST=1; PROGRESS_MS=15000 samples the progress lines more often)
-# Output: ONE last line
+# Output: TWO lines. First the numbers:
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<cells the server confirms per bot-minute | none> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
 #       steady=<blocks per bot-minute after the first placement> startup_s=<game s to the first placement, to the sample> temps_per_block=<temporaries placed / placed>   (appended: the start-up is the read and the survey, not builder speed)
 #       right_server=<non-air cells right at the end> wrong_server=<the others> right_start=<right before the first block> judged_share=<of the non-air cells> valid=yes|no [why=<reason>] mode=supply|place
 #       (valid=no: rate=none steady=none, exit 5. right= and placed= are the builder's own numbers)
-#       sweep_cells=<cells the strokes build> rest_cells=<the others> run_share=<of the crew's time since the strokes began: running them>   (BUILD_SWEEP=1 only; the builder's own count)
-#       projected_min=<game minutes at which the build would be done at the steady rate since its first placement, `none` before one> [ckpt=<run id>]   (states: done, finished, capped, ended, stalled, below)
+#       sweep_cells=<cells the strokes build> rest_cells=<the others> run_share=<of the crew's time since the strokes began: running them> longest_stall_s=<game s: the longest time without a new cell between
+#       the first one and the end of the strokes; scripts/sim/stall_report.py says what the crew did>   (BUILD_SWEEP=1 only; the builder's own count)
+#       projected_min=<game minutes at which the build would be done at the steady rate since its first placement, `none` before one> [ckpt=<run id>]   (states: time_up (the game minutes are up: it says
+#       nothing of the build; `done` in runs before TASK-20261216-101), finished, incomplete, capped, ended, stalled, below)
+# then the verdict, ALWAYS the last line (scripts/t26/validity.js result; build_t.js prints it, this script overrides its validity with its own reason):
+#   RESULT validity=VALID|INVALID:<reason> progress=complete|incomplete|timeout|stalled|below|crashed correct=yes|no|unjudged wrong=<n> unbuilt=<n> misplaced=<n> extra=<n>
+#          containers_wrong=<a>/<b> judged=cells+contents|cells|none        (unbuilt: still what was there before; extra: should be empty; unbuilt + misplaced + extra = wrong)
 # taken from the run's last [progress] line (build_t.js prints one when the time is up: MSBENCH=1). *_s are bot-seconds summed over the crew (walk = level + downhill, climb = uphill).
 # Runs with different BOTS or REGION may go side by side (own lock, CI home, run id); a second run with the same BOTS and REGION exits 75. (They share one clone and one tree: do not edit the tree
 # between their starts; the clone is prepared by one run at a time.)
-# Exit: 0 = a valid run that reached GAME_MIN (or the job finished, or stopped early: stalled, below) | 1 = the run did not start (build failure) | 2 = bad setup | 5 = valid=no: no measurement
-# (a disturbance, a crash, out of memory, the wall cap, no judge; why= names it) | 75 = a run with this BOTS and REGION is going.
+# Exit, agreeing with the RESULT line: 0 = VALID, complete and correct | 3 = VALID measurement, the build is not complete or not correct (a speed measurement over GAME_MIN ends so: its callers
+# accept 0 and 3) | 5 = INVALID: no measurement (a disturbance, a crash, out of memory, the wall cap, no judge; why= names it) | 1 = the run did not start (build failure) | 2 = bad setup
+# | 75 = a run with this BOTS and REGION is going.
 set -uo pipefail
 # the whole script is one function, called last: bash reads a script while it runs, so an edit of this file during a run (a second checkout, a new snapshot) cannot break a run that is going
 main() {
@@ -67,6 +79,11 @@ BENCH_ENV=${BENCH_ENV:-}; case " $BENCH_ENV " in *" BENCH_MODE="*) ;; *) BENCH_E
 BENCH_MODE=$(sed -n 's/.* BENCH_MODE=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV "); 
 # the sweep builder's switches travel the same way
 for k in BUILD_SWEEP BUILD_KIT; do case " $BENCH_ENV " in *" $k="*) ;; *) [ -z "${!k:-}" ] || BENCH_ENV="$BENCH_ENV $k=${!k}" ;; esac; done; export BENCH_ENV BENCH_MODE
+# the start seed travels in BENCH_ENV too (the PC side reads it from there)
+[[ ${MS_START_SEED:-} =~ ^([0-9]{1,9})?$ ]] || { echo "msbench: MS_START_SEED must be a number (at most 9 digits)" >&2; exit 2; }
+[ -z "${MS_START_SEED:-}" ] || case " $BENCH_ENV " in *" START_SEED="*) ;; *) BENCH_ENV="$BENCH_ENV START_SEED=$MS_START_SEED" ;; esac
+START_SEED=$(sed -n 's/.* START_SEED=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV ")
+[[ $START_SEED =~ ^([0-9]{1,9})?$ ]] && { [ -z "$START_SEED" ] || [ -z "${MS_SEED:-}" ]; } || { echo "msbench: MS_START_SEED is for the flat site (no MS_SEED), a number" >&2; exit 2; }
 SWEEP=$(sed -n 's/.* BUILD_SWEEP=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV "); KITV=$(sed -n 's/.* BUILD_KIT=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV ")
 [[ $SWEEP =~ ^[01]?$ && $KITV =~ ^(boxes|given)?$ ]] || { echo "msbench: BUILD_SWEEP must be 0 or 1, BUILD_KIT boxes or given" >&2; exit 2; }
 [ "$BENCH_MODE" = place ] && [ "$KITV" = boxes ] && { echo "msbench: BENCH_MODE=place gives the kit: no BUILD_KIT=boxes" >&2; exit 2; }
@@ -77,7 +94,6 @@ if [ -n "${BUILD_SWEEP_PLAN:-}" ]; then
 fi
 [[ $BENCH_MODE =~ ^(place|supply)$ ]] || { echo "msbench: BENCH_MODE must be place or supply" >&2; exit 2; }
 [ "$BENCH_MODE" = place ] && [ -n "${MS_SEED:-}" ] && { echo "msbench: BENCH_MODE=place needs the flat clear site: no MS_SEED" >&2; exit 2; }
-[ "${JUDGE:-}" = cells ] && unset JUDGE      # the default on both hosts (msbench-pc.sh passes 0 and 1 only)
 . "$HERE/scripts/pc/host.sh"; HEAVY_CLASS=bench; HEAVY_THREADS=${CI_CPUS:-2}; HEAVY_MEM_GB=$(( 4 + ${BOTS:-12} / 4 + 1 )); pc_pick "${MSBENCH_ON:-auto}" || exit 2; [ "$PICK" = pc ] && exec "$HERE/scripts/sim/msbench-pc.sh" "$@"     # the same bench on the owner's PC (see docs/proposed/sim-real/unit-msbench.md)
 . "$HERE/scripts/env.sh"    # AIP_DATA: the VPS's /mnt/data/forgeaip-play, the PC's /root/aip/data
 [ -n "${MS_LITEMATIC:-}" ] || { echo "msbench: MS_LITEMATIC is not set: it must be the host path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
@@ -86,11 +102,12 @@ BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; 
 [[ $BOTS =~ ^[0-9]{1,2}$ && $BOTS -ge 1 && $BOTS -le 64 ]] || { echo "msbench: BOTS must be 1..64" >&2; exit 2; }
 [[ $GAME_MIN =~ ^[0-9]{1,4}$ && $GAME_MIN -ge 1 && $CAP =~ ^[0-9]{1,4}$ && $CAP -ge 1 ]] || { echo "msbench: bad GAME_MIN or CAP" >&2; exit 2; }
 [[ $REGION =~ ^([0-9]+(,[0-9]+){5})?$ ]] || { echo "msbench: REGION must be x0,y0,z0,x1,y1,z1" >&2; exit 2; }
-MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-cells}; MS_TOOL_VOL=${MS_TOOL_VOL:-300650}
+MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-1}; MS_TOOL_VOL=${MS_TOOL_VOL:-300650}
 [[ $MS_TAG =~ ^[a-z0-9]{0,8}$ && $JUDGE =~ ^([01]|cells)$ && $MS_TOOL_VOL =~ ^[0-9]{1,8}$ ]] || { echo "msbench: bad MS_TAG, JUDGE or MS_TOOL_VOL" >&2; exit 2; }
 for a in $BENCH_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._/,:-]{0,100}$ ]] || { echo "msbench: bad BENCH_ENV entry $a" >&2; exit 2; }; done
 MS_SEED=${MS_SEED:-}; [[ $MS_SEED =~ ^(-?[0-9]{1,20})?$ ]] || { echo "msbench: MS_SEED must be a world seed" >&2; exit 2; }
 OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=${MS_SEED:-88088}; FLATW=$AIP_DATA/sim/worlds/$SEED
+[ -z "$START_SEED" ] || SEED=$(( 88088000000000 + START_SEED ))          # (the flat world's level.dat stays FLATW's: the seed the server takes is the plan line's, SIM_SEED)
 [ -f "$FLATW/level.dat" ] || { echo "msbench: no level.dat at $FLATW (the superflat build_ci world of scripts/ci/plan.txt, or MS_SEED's world)" >&2; exit 2; }
   KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}$([ "$SWEEP" = 1 ] && echo -s)${MS_PLAN:+-p}${MS_TAG:+-$MS_TAG}${MS_SEED:+-n$(printf %s "$MS_SEED" | md5sum | cut -c1-4)}          # one run per (BOTS, REGION, line or old) at a time
   mkdir -p "$BENCH/bp" "$BENCH/worlds/$SEED/region" "$BENCH/ci-$KEY"
@@ -112,6 +129,9 @@ rm -f "$TMPIDX"
 if [ "$TREE" = "$(git -C "$HERE" rev-parse 'HEAD^{tree}')" ]; then SNAP=$(git -C "$HERE" rev-parse HEAD); else SNAP=$(git -C "$HERE" commit-tree "$TREE" -p HEAD -m "msbench snapshot of the working tree") || exit 2; fi
 git -C "$HERE" update-ref "refs/msbench/$TAG" "$SNAP" || exit 2
 export GIT_LFS_SKIP_SMUDGE=1; SRC=${MS_SRC:-$AIP_DATA/simci/repo-msbench}
+if [ -z "${MS_SRC:-}" ]; then case " $BENCH_ENV " in *" MS_OWN_SRC=1 "*)          # this tree's own clone: nobody else's tree is ever checked out under a run
+  SRC=$AIP_DATA/simci/repo-eval-${TREE:0:12}; mkdir -p "$SRC"; touch "$SRC"
+  find "$AIP_DATA/simci" -mindepth 1 -maxdepth 1 -type d -name 'repo-eval-*' -mtime +7 -exec rm -rf {} + 2>/dev/null ;; esac; fi
 # the bench's clone is shared by runs with different BOTS: one run at a time prepares it (ci.sh fetches, checks out and builds in it, up to its "simulated CI run" line), then the next one may
 exec 6>"$BENCH/src.lock"; flock 6
 [ -d "$SRC/.git" ] || git clone -q --no-checkout "$COMMON" "$SRC" || exit 2
@@ -191,8 +211,14 @@ def why_not(capped):
     if not re.search(r'^\[validity\] VALID$', text, re.M): return 'no_verdict'
     if bench.get('valid'): return None
     return bench.get('why') or 'no_bench_line'
+def result_line(res, why):
+    if res is None:
+        return f'RESULT validity=INVALID:{why} progress=crashed correct=unjudged wrong=- unbuilt=- misplaced=- extra=- containers_wrong=-/- judged=none'
+    return 'RESULT ' + (re.sub(r'^validity=\S+', lambda _: 'validity=INVALID:' + why, res) if why else res)
 if not lines:
-    print(f"MSBENCH bots={bots} game_min=0.0 placed=0 right=0 rate=none steady=none wall_s={wall} state=crashed valid=no why={why_not(trc in (124, 137) and wall >= 60)} mode={mode}")
+    why = why_not(trc in (124, 137) and wall >= 60)
+    print(f"MSBENCH bots={bots} game_min=0.0 placed=0 right=0 rate=none steady=none wall_s={wall} state=crashed valid=no why={why} mode={mode}")
+    print(result_line(None, why))
     print('msbench: no [progress] line in the log' + (f' ({crash.group(0)[:160]})' if crash else ''), file=sys.stderr); sys.exit(5)
 l = lines[-1]
 m = re.search(r' right (\d+)/(\d+) ', l); right = int(m.group(1)) if m else 0
@@ -202,7 +228,7 @@ placed = int(st.get('placed', 0)); gmin = gms / 60000.0 if gms else 0.0
 final = gms >= game_min * 60000 - 4000
 ts = re.search(r'^\[build_(?:t|ci)[^\]]*\] (?:PASS|FAIL) \S+ .*?"state":"(\w+)"', text, re.M)
 tstate = ts.group(1) if ts else 'none'
-finished = tstate == 'finished'
+finished = tstate in ('finished', 'incomplete')
 # start-up and steady state (the whole-run rate averages the survey and the supply read, with no placement, into the builder's speed): the samples are
 # [progress] lines (PROGRESS_MS apart, some printed twice); the first with placed > 0 ends the start-up, the steady rate counts what was placed after it
 samples = sorted({int(g.group(1)): int(js(x, 'stats').get('placed', 0)) for x in lines for g in [re.search(r' gameMs (\d+)', x)] if g}.items())
@@ -215,11 +241,17 @@ startup_s = first[0] / 1000.0 if first else gms / 1000.0
 temps_pb = int(js(l, 'temps').get('placed', 0)) / placed if placed else 0.0
 capped = trc in (124, 137) and not final
 em = re.search(r'^\[early\] state=(\w+)', text, re.M); early = em.group(1) if em else None          # build_t.js EARLY: stalled | below
-why = why_not(capped); num = lambda k: f"{bench[k]:.2f}" if why is None and bench.get(k) is not None else 'none'
+why = why_not(capped)
+# build_t.js's RESULT line (its last; the wall cap, a kill or out of memory leave none). A run it calls INVALID is no measurement here either, nor is one that ended without it.
+found = re.findall(r'^RESULT (validity=\S+ .*)$', text, re.M); res = found[-1] if found else None
+if why is None:
+    iv = re.match(r'validity=INVALID:(\S+)', res or '')
+    why = 'no_result_line' if res is None else iv.group(1) if iv else None
+num = lambda k: f"{bench[k]:.2f}" if why is None and bench.get(k) is not None else 'none'
 pm = re.search(r' projected ([\d.]+)$', l); projected = pm.group(1) if pm else 'none'
 line = (f"MSBENCH bots={bots} game_min={gmin:.1f} placed={placed} right={right} rate={num('rate')} trip_s={tm.get('trip', 0):.0f} idle_s={tm.get('idle', 0):.0f} "
         f"walk_s={tm.get('walk', 0) + tm.get('walk_down', 0):.0f} climb_s={tm.get('walk_up', 0):.0f} place_s={tm.get('place', 0):.0f} wall_s={wall} "
-        f"speed={((gms - g0) / 60000.0 / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'done' if final else 'finished' if finished else early if early else 'ended'} "
+        f"speed={((gms - g0) / 60000.0 / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'time_up' if final else tstate if finished else early if early else 'ended'} "
         f"steady={num('steady')} startup_s={startup_s:.0f} temps_per_block={temps_pb:.2f} projected_min={projected}" + (f" ckpt={rid}" if rid else ""))
 cell = lambda k: '-' if bench.get(k) is None else bench[k]
 line += (f" right_server={cell('right_server')} wrong_server={cell('wrong_server')} right_start={cell('right_start')} judged_share={bench.get('judged_share', 0):.3f} "
@@ -236,9 +268,10 @@ if mv('Goals'):
 if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={int(st.get('lineNoWay', 0)) + int(st.get('lineNoStock', 0))}"   # the line executor (MS_PLAN): temporary blocks set, steps skipped
 if 'sweepCells' in st:   # the sweep builder (BUILD_SWEEP=1): the run's share of the crew's time since the strokes began
     sw = {k: float(tm.get('sweep' + k, 0)) for k in ('Run', 'Wait', 'Fetch', 'Refill', 'Between', 'Rest')}
-    line += f" sweep_cells={int(st['sweepCells'])} rest_cells={int(st.get('restCells', 0))} run_share={sw['Run'] / sum(sw.values()) if sum(sw.values()) else 0:.3f}"
+    line += f" sweep_cells={int(st['sweepCells'])} rest_cells={int(st.get('restCells', 0))} run_share={sw['Run'] / sum(sw.values()) if sum(sw.values()) else 0:.3f} longest_stall_s={int(st.get('longestStallS', 0))}"
 print(line)
-sys.exit(5 if why else 0)
+last = result_line(res, why); print(last)
+sys.exit(5 if why else 0 if ' progress=complete correct=yes ' in last and ' own_deaths=' not in last else 3)
 PY
 }
 main "$@"

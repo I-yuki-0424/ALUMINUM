@@ -5,6 +5,7 @@
 //   new Watch(...).start / end          lib.js and the tests: what happens between the first and the last moment of the measured run, as events
 //   verdict(events, {test, subject})    the rules: VALID, or INVALID with the first unrelated disturbance; deaths by the thing under test are FAILs and stay in the rate
 //   benchRate(...)                      the builder bench's numbers from cells the SERVER confirms (scripts/t26/judge.js), never from the builder's own clicks
+//   result(...) / breakdown(...)        the RESULT line of every build_t and msbench run and the exit code that agrees with it (TASK-20261216-101)
 // Subjects: 'work' (build_t, mine_a, mine_b, pit_f, place_a, place_b): nothing in the world may disturb the bots. 'survival' (move_a, move_b, move_n): Normal, a death IS the result.
 const fs = require('fs');
 
@@ -106,6 +107,61 @@ function neverStocked(byWhy, stocked, wanted) {
     return [...out].map((what) => ({ kind: 'no_stock', what }));
 }
 
+/** What the stock lacks for the blueprint at the start: [[item, has, need]]. `need`, `has`: Map or object item -> count (has: over all chests, boxes' contents included). */
+function stockLacks(need, has) {
+    const of = (m, k) => (m instanceof Map ? m.get(k) : m[k]) || 0;
+    return (need instanceof Map ? [...need] : Object.entries(need)).filter(([k, n]) => of(has, k) < n).map(([k, n]) => [k, of(has, k), n]);
+}
+
+// ---- the result line ----------------------------------------------------------------------------------------------------------------
+// Three things that were mixed (TASK-20261216-101): was the measurement valid, how far did the build get, is what stands there correct. One line, and an exit code that agrees with it:
+//   RESULT validity=VALID|INVALID:<reason> progress=complete|incomplete|timeout|stalled|below|crashed correct=yes|no|unjudged wrong=<n> unbuilt=<n> misplaced=<n> extra=<n>
+//          containers_wrong=<a>/<b> judged=cells+contents|cells|none      (`-`: not judged; appended only when they apply: judged_share= containers=not_placed:<n>,wrong_block:<n>,empty:<n>,wrong_items:<n>,named:<n> containers_share= unread= own_deaths=)
+// 0 = VALID, complete and correct | 3 = VALID, the build is not complete or not (known to be) correct | 5 = INVALID. (1, 2, 75: a failed, broken or busy run, as before.)
+/** A job state or a run's end (build_t.js, msbench.sh) -> progress. A state that is not in the table is no completion. */
+const PROGRESS = { finished: 'complete', incomplete: 'incomplete', cancelled: 'incomplete', control: 'incomplete', timeout: 'timeout', stalled: 'stalled', below: 'below', error: 'crashed', crashed: 'crashed' };
+/** A reason as one word of the line: "lost_tool diamond_pickaxe", bot Pit1, 6.0 -> lost_tool_diamond_pickaxe:Pit1@6.0min */
+function reasonWord(why, bot = null, at = null) {
+    const w = String(why || 'unknown').trim().replace(/\s+/g, '_').replace(/[^\w.,:/()+-]/g, '').slice(0, 100);
+    return `${w}${bot && bot !== '-' ? `:${bot}` : ''}${at === null || at === undefined || at === '-' ? '' : `@${Number(at).toFixed(1)}min`}`;
+}
+/**
+ * The wrong cells by what happened to them, over EVERY wrong cell (judge.js `bad`: 1 = should be empty and is not, 2 = a block belongs there; the judge's list of cells is capped):
+ * unbuilt = the cell holds what was there before (or nothing), misplaced = another block or state, extra = should be empty and is not. unbuilt + misplaced + extra = wrong.
+ * `has(i)` / `before(i)`: the block name at cell i now / before the build (null = not read; a cell not read now counts as misplaced and in `unread`).
+ */
+function breakdown(bad, has, before = () => null) {
+    const out = { wrong: 0, unbuilt: 0, misplaced: 0, extra: 0, unread: 0 }, AIR = /^(minecraft:)?(cave_|void_)?air$/;
+    for (let i = 0; i < bad.length; i++) {
+        if (!bad[i]) continue;
+        out.wrong++;
+        if (bad[i] === 1) { out.extra++; continue; }
+        const h = has(i);
+        if (h === null || h === undefined) { out.unread++; out.misplaced++; } else if (AIR.test(h) || h === before(i)) out.unbuilt++; else out.misplaced++;
+    }
+    return out;
+}
+/**
+ * The line and the exit code. o: { valid, why, bot, at (the verdict's), state, cells: breakdown() | null (not judged), cellsShare (of the columns judged),
+ * containers: {wrong, checked, total, kinds} | null (contents not judged), hasContainers (the blueprint fills a container), ownDeaths }.
+ * correct=yes only when every cell and every container was judged and none is wrong: a sample, or containers that were not asked, say `unjudged` (a wrong one says `no`).
+ */
+function result({ valid, why = null, bot = null, at = null, state, cells = null, cellsShare = 1, containers = null, hasContainers = false, ownDeaths = 0 }) {
+    const progress = PROGRESS[state] || 'incomplete', judged = !cells ? 'none' : containers ? 'cells+contents' : 'cells';
+    const some = !!containers && containers.checked < containers.total;
+    const correct = (cells && cells.wrong > 0) || (containers && containers.wrong > 0) ? 'no' : !cells || cellsShare < 1 || some || (!containers && hasContainers) ? 'unjudged' : 'yes';
+    const n = (k) => (cells ? cells[k] : '-'), extra = [];
+    if (cells && cellsShare < 1) extra.push(`judged_share=${cellsShare.toFixed(3)}`);
+    if (containers && containers.wrong && containers.kinds) extra.push(`containers=${Object.entries(containers.kinds).map(([k, n]) => `${k}:${n}`).join(',')}`);
+    if (some) extra.push(`containers_share=${(containers.checked / containers.total).toFixed(3)}`);
+    if (cells && cells.unread) extra.push(`unread=${cells.unread}`);
+    if (ownDeaths) extra.push(`own_deaths=${ownDeaths}`);
+    const validity = valid ? 'VALID' : `INVALID:${reasonWord(why, bot, at)}`;
+    const line = [`RESULT validity=${validity} progress=${progress} correct=${correct} wrong=${n('wrong')} unbuilt=${n('unbuilt')} misplaced=${n('misplaced')} extra=${n('extra')}`,
+        `containers_wrong=${containers ? `${containers.wrong}/${containers.checked}` : '-/-'} judged=${judged}`, ...extra].join(' ');
+    return { line, validity, progress, correct, judged, code: !valid ? 5 : progress === 'complete' && correct === 'yes' && !ownDeaths ? 0 : 3 };
+}
+
 // ---- the world's preconditions -------------------------------------------------------------------------------------------------------
 class PreconditionError extends Error { constructor(m) { super(`precondition: ${m}`); this.name = 'PreconditionError'; this.code = 2; } }
 
@@ -183,9 +239,9 @@ async function preconditions(S, names, { subject = 'work', weather = true, sleep
 
 /**
  * The bots' and chests' preconditions, read from the server: every bot online (the service's state), alive, at its start, with every item of its kit; every tagged chest holds what was
- * put in. `bots`: {name: {at?: {x, y?, z}, tol? (blocks, default 4), kit?: [[item, count]]}}, `chests`: [{x, y, z, double?, pre?, items: Map|object}], `online`: (name) -> boolean.
+ * put in; `walk`: () -> the chests the crew cannot walk to, or not from there to the site ([{x, y, z, why}], reach.js): a place the harness chose badly. `bots`: {name: {at?: {x, y?, z}, tol? (blocks, default 4), kit?: [[item, count]]}}, `chests`: [{x, y, z, double?, pre?, items: Map|object}], `online`: (name) -> boolean.
  */
-async function checkStart(S, { bots = {}, chests = [], online = () => true } = {}) {
+async function checkStart(S, { bots = {}, chests = [], online = () => true, walk = null } = {}) {
     for (const [n, b] of Object.entries(bots)) {
         if (!online(n)) throw new PreconditionError(`${n} is not online`);
         const hp = Number((/data: (-?[\d.]+)/.exec(strip(await S.cmd(`data get entity ${n} Health`))) || [, 0])[1]);
@@ -200,6 +256,7 @@ async function checkStart(S, { bots = {}, chests = [], online = () => true } = {
         const has = await chestItems(S, c);
         for (const [it, want] of c.items instanceof Map ? c.items : Object.entries(c.items || {})) if ((has.get(it) || 0) < want) throw new PreconditionError(`chest ${i} holds ${has.get(it) || 0} of ${want} ${it}`);
     }
+    if (walk) for (const c of await walk()) throw new PreconditionError(`bad_placement: chest ${c.x},${c.y},${c.z}${c.why ? ` (${c.why})` : ''}`);
 }
 /** `give` arguments ("minecraft:diamond_pickaxe[...] 1") -> [[item, count]], equal items added up. */
 function kitList(args) { const m = new Map(); for (const a of args) { const x = /^(?:minecraft:)?([a-z0-9_]+)(?:\[.*\])?(?: (\d+))?$/.exec(a); if (x) m.set(x[1], (m.get(x[1]) || 0) + Number(x[2] || 1)); } return [...m]; }
@@ -234,7 +291,7 @@ class Watch {
         const { S, svc, names } = this.o;
         const online = (n) => { const b = svc.status().bots.find((r) => r.name === n); return !!b && b.state === 'online'; };
         const bots = Object.fromEntries(names.map((n) => [n, (x.bots || {})[n] || {}]));
-        await checkStart(S, { bots, chests: x.chests || [], online });
+        await checkStart(S, { bots, chests: x.chests || [], online, walk: x.walk || null });
         this.allow = x.allow || []; this.toolChests = x.toolChests || [];
         for (const n of names) this.tools[n] = (bots[n].kit || []).map(([it]) => it).filter((it) => WORK_TOOL.test(it));
         await S.cmd('scoreboard objectives add t26valid deathCount').catch(() => {});
@@ -326,4 +383,4 @@ function benchRate({ start, end, bots, gameMs, first = null, mode = 'supply', ve
     return out;
 }
 
-module.exports = { HOSTILE, DAYTIME, OWN_CAUSES, deathCause, deathsInLog, verdict, line, fields, rateOf, neverStocked, PreconditionError, holds, countItems, chestItems, preconditions, checkStart, kitList, isEdit, Watch, benchRate };
+module.exports = { HOSTILE, DAYTIME, OWN_CAUSES, deathCause, deathsInLog, verdict, line, fields, rateOf, neverStocked, stockLacks, PreconditionError, holds, countItems, chestItems, preconditions, checkStart, kitList, isEdit, Watch, benchRate, PROGRESS, reasonWord, breakdown, result };

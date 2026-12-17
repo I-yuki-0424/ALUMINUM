@@ -77,7 +77,7 @@ Run with the owner's setting (`sweep-p099before`): see Results.
    - The layer check (`cell_state`) and the leftover pass (`leftover_targets`) ignore canopy cells.
    - The region's tree pass still fells what it reaches from the ground, and the job's end pass (`clean_trees`) takes what hangs.
    - Trunks and bushes within 3 blocks of the ground are dug as before.
-2. `pit::station_floor`: a station's floor is solid or partial and not a tree block. It is used by `run_expert`'s `floor_ok` and by `footing_station`.
+2. `pit::station_floor`: a station's floor is solid or partial and not a tree block. It is used by `run_expert`'s `floor_ok` and by `footing_station`. `PIT_CANOPY=0` restores the old floors too (2026-12-16); `tests/pit_runs.rs` replays the JS recordings that way.
 3. A station walk whose rise fails with `missing_item` returns `unreachable` with `stage: rise`.
    - The unit is parked (the repair pass retries it) and the bot takes the next unit.
    - Other `missing_item` results, such as seals and fills, still make the job keep more stone and the bot wait. That is mine_b's water rule and is unchanged.

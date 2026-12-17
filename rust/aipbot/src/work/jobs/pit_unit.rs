@@ -245,11 +245,34 @@ pub async fn run_unit(
         steps: Obj::default(),
         fill_dim,
     };
-    let res = ur.run(env).await;
-    if ok_of(&res) {
-        lk(st).dug = true;
+    let t0 = env.now();
+    let res = worn_out(ur.run(env).await);
+    {
+        let mut s = lk(st);
+        s.dug |= ok_of(&res);
+        s.spend("ALL units", env.now() - t0);
+        if !ok_of(&res) {
+            s.spend("FAILED units", env.now() - t0);
+        }
     }
     live_objects(res, &ur.r)
+}
+
+/// TASK-20261216-101: a unit that failed because the tool it needs cannot be held (the only one left is worn out: the body keeps it from
+/// breaking) is short of a tool. As `stuck` nobody fetched one and the unit was parked after two tries: on a stony hill the crew's last
+/// cells were never dug.
+fn worn_out(r: Json) -> Json {
+    let tool = matches!(reason_of(&r), Some("stuck" | "precondition_failed"))
+        && r.get("detail")
+            .get("unmet")
+            .items()
+            .iter()
+            .any(|u| u.get("need").str() == Some("tool_held"));
+    if tool {
+        j::merge(r, j::o(vec![("reason", j::s("missing_tool"))]))
+    } else {
+        r
+    }
 }
 
 /// The JS spreads `r` into a result's detail (`{...r}`) when it fails: a shallow copy, so the objects inside it (`r.lake`, `r.expert`,
@@ -275,6 +298,11 @@ fn live_objects(res: Json, r: &Obj) -> Json {
     Json::Obj(top)
 }
 
+/// Unit 099-pit: the canopy rules of a unit (cells and station floors) are on unless `PIT_CANOPY=0`.
+fn canopy_on(env: &dyn PitEnv) -> bool {
+    env.flag("PIT_CANOPY").as_deref() != Some("0")
+}
+
 impl<'p> UnitRun<'p> {
     fn st(&self) -> std::sync::MutexGuard<'_, PitState> {
         lk(self.st)
@@ -293,7 +321,15 @@ impl<'p> UnitRun<'p> {
     }
     /// Unit 099-pit: a canopy cell ([`super::pit::high_tree`]) the unit leaves to the tree passes (`PIT_CANOPY=0`: dug as before).
     fn canopy_skip(&self, env: &dyn PitEnv, c: C3) -> bool {
-        env.flag("PIT_CANOPY").as_deref() != Some("0") && super::pit::high_tree(wv(env), c)
+        canopy_on(env) && super::pit::high_tree(wv(env), c)
+    }
+    /// Unit 099-pit: may a station stand on this cell ([`super::pit::station_floor`]; `PIT_CANOPY=0`: on leaves and logs too, as before)?
+    fn floor_at(&self, env: &dyn PitEnv, x: i32, y: i32, z: i32) -> bool {
+        if canopy_on(env) {
+            super::pit::station_floor(wv(env), x, y, z)
+        } else {
+            matches!(env.kind(x, y, z), K::Solid | K::Partial)
+        }
     }
     fn plant_at(&self, env: &dyn PitEnv, c: C3) -> bool {
         self.clear_plants && passable(env.kind(c[0], c[1], c[2])) && not_air(wv(env), c)
@@ -365,8 +401,11 @@ impl<'p> UnitRun<'p> {
             self.st().short = true;
         }
     }
-    fn timed<T>(&mut self, env: &dyn PitEnv, k: &str, t0: f64, v: T) -> T {
+    fn timed<T>(&mut self, env: &dyn PitEnv, k: &'static str, t0: f64, v: T) -> T {
         let dt = env.now() - t0;
+        if dt > 0.0 {
+            self.st().spend(k, dt);
+        }
         self.steps.add(k, dt);
         v
     }
@@ -432,7 +471,9 @@ impl<'p> UnitRun<'p> {
                     top: m.top,
                     bottom: m.bottom,
                 };
+                let t = env.now();
                 let tr = trees::clear_trees(env, &b, &mut Trees(b), &TreeOpts::default()).await;
+                self.timed(env, "trees", t, ());
                 for f in tr.get("failed").items() {
                     self.st().tree_failed.insert(c3(f));
                 }
@@ -481,7 +522,10 @@ impl<'p> UnitRun<'p> {
         }
         if self.sweep {
             if let Some(s) = self.cells.station {
-                if let Some(g) = self.go_to_station(env, s).await {
+                let t = env.now();
+                let g = self.go_to_station(env, s).await;
+                self.timed(env, "station", t, ());
+                if let Some(g) = g {
                     return g;
                 }
             }
@@ -520,7 +564,9 @@ impl<'p> UnitRun<'p> {
                         }
                         let h = env.here();
                         if h != c {
+                            let t = env.now();
                             let _ = env.exec("move_to", j::cell(c), ExecOpt::default()).await;
+                            self.timed(env, "step", t, ());
                             self.r.add("stepped", 1.0);
                         }
                     }
@@ -558,7 +604,9 @@ impl<'p> UnitRun<'p> {
             let s = self.cells.station.or_else(|| cells.first().copied());
             if let Some(s) = s {
                 let short = self.st().short;
+                let t = env.now();
                 let sd = sweep_drops(env, s, short).await;
+                self.timed(env, "drops", t, ());
                 self.r.set("picked", sd.get("picked").clone());
                 self.r.set("seen", sd.get("seen").clone());
                 if sd.has("fail") {
@@ -804,7 +852,7 @@ impl<'p> UnitRun<'p> {
                 let t = env.now();
                 let a = self.mine_args(env, c);
                 let m2 = env.exec("mine", a, ExecOpt::deadline(c0 + CELL_MS)).await;
-                m = self.timed(env, "mine", t, m2);
+                m = worn_out(self.timed(env, "mine", t, m2));
             }
             if !ok_of(&m)
                 && reason_of(&m) == Some("precondition_failed")
@@ -816,6 +864,10 @@ impl<'p> UnitRun<'p> {
             {
                 self.r.add("playerOn", 1.0);
                 return CellRes::Fail(self.fail(env, &m, c, "player_on_it"));
+            }
+            // no tool for it: nothing below (other places to stand, lifts, bridges) brings one
+            if reason_of(&m) == Some("missing_tool") && !self.open(env, c) {
+                return CellRes::Fail(self.fail(env, &m, c, "mine"));
             }
             if !ok_of(&m) && !self.open(env, c) && reach_fail(&m) {
                 let t = env.now();
@@ -851,7 +903,7 @@ impl<'p> UnitRun<'p> {
                 let a = self.mine_args(env, c);
                 let d = (c0 + CELL_MS).max(env.now() + 15000.0);
                 let m2 = env.exec("mine", a, ExecOpt::deadline(d)).await;
-                m = self.timed(env, "retry", t, m2);
+                m = worn_out(self.timed(env, "retry", t, m2));
                 tries += 1;
             }
             if !ok_of(&m) && !self.open(env, c) && reason_of(&m) == Some("unreachable") {
@@ -957,7 +1009,9 @@ impl<'p> UnitRun<'p> {
             }
             self.r.add("mined", 1.0);
             for _round in 0..3 {
+                let t = env.now();
                 let s = self.seal(env, c, false).await;
+                let s = self.timed(env, "sealAfter", t, s);
                 self.note_short(&s);
                 if !ok_of(&s) {
                     return if reason_of(&s) == Some("missing_item") && !last {
@@ -2273,8 +2327,8 @@ impl<'p> UnitRun<'p> {
             let mut floor_ok = [[false; M::N]; M::N];
             for (x, row) in floor_ok.iter_mut().enumerate() {
                 for (z, v) in row.iter_mut().enumerate() {
-                    *v = super::pit::station_floor(
-                        wv(env),
+                    *v = self.floor_at(
+                        env,
                         ox + x as i32,
                         yb + i32::from(feet[x][z]) - 1,
                         oz + z as i32,
@@ -2309,7 +2363,8 @@ impl<'p> UnitRun<'p> {
                 }
             }
             if q.is_none() {
-                q = PE::footing_station(&m, wv(env), ox, oz, yb, &|x, z| {
+                let floor = |x: i32, y: i32, z: i32| self.floor_at(env, x, y, z);
+                q = PE::footing_station(&m, wv(env), ox, oz, yb, &floor, &|x, z| {
                     failed_cols.contains(&(x as i32, z as i32))
                 });
                 if q.is_some() {
@@ -2654,4 +2709,20 @@ pub async fn sweep_drops(env: &mut dyn PitEnv, s: C3, short: bool) -> Json {
         o.push(("fail", f));
     }
     j::o(o)
+}
+
+#[cfg(test)]
+mod worn_tests {
+    use super::*;
+
+    /// TASK-20261216-101: a worn-out pickaxe is a missing tool (it is fetched), any other stuck unit stays what it is.
+    #[test]
+    fn natural_a_worn_out_tool_is_a_missing_tool() {
+        let r = |need: &str| {
+            let u = j::o(vec![("need", j::s(need))]);
+            worn_out(failed("stuck", j::o(vec![("unmet", j::a(vec![u]))])))
+        };
+        assert_eq!(reason_of(&r("tool_held")), Some("missing_tool"));
+        assert_eq!(reason_of(&r("in_reach")), Some("stuck"));
+    }
 }

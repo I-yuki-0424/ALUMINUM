@@ -116,13 +116,14 @@ pub fn hop_station(m: &Grid, bot: [usize; 2], skip: &dyn Fn(usize, usize) -> boo
     best
 }
 
-/// pit_expert.js `footingStation(m, w, ox, oz, yb, skip)`.
+/// pit_expert.js `footingStation(m, w, ox, oz, yb, skip)`; `floor`: may a station stand on this cell ([`super::pit::station_floor`])?
 pub fn footing_station(
     m: &Grid,
     w: &dyn PitWorld,
     ox: i32,
     oz: i32,
     yb: i32,
+    floor: &dyn Fn(i32, i32, i32) -> bool,
     skip: &dyn Fn(usize, usize) -> bool,
 ) -> Option<Pick> {
     let mut starts: Vec<[i32; 3]> = Vec::new();
@@ -130,7 +131,7 @@ pub fn footing_station(
         for z in 0..N as i32 {
             for y in -1..H as i32 {
                 let (wx, wy, wz) = (ox + x, yb + y, oz + z);
-                if super::pit::station_floor(w, wx, wy - 1, wz)
+                if floor(wx, wy - 1, wz)
                     && w.kind(wx, wy, wz) == K::Air
                     && w.kind(wx, wy + 1, wz) == K::Air
                 {

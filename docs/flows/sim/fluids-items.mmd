@@ -1,0 +1,25 @@
+%% root: tools/sim/src
+flowchart TB
+  N["a block beside a fluid changes"] --> SC["fluid.rs<br/>liquid_neighbor_changed(),<br/>schedule()<br/>water 5 ticks, lava 30 or 10"]
+  SC --> TS["fluid.rs tick_scheduled(),<br/>tick()<br/>FluidTicks phase"]
+  TS --> NL["fluid.rs new_liquid()<br/>level from the neighbours, new<br/>sources"]
+  NL --> LB["fluid.rs legacy_block()<br/>redstone.rs set_block()"]
+  TS --> SP["fluid.rs spread()"]
+  SP -->|down| ST["fluid.rs spread_to()<br/>drops what it washes away"]
+  SP -->|sideways| SD["fluid.rs spread_sides(),<br/>spread_dirs(), slope()<br/>shortest way to a hole"] --> ST
+  SS["fluid.rs should_spread()<br/>lava and water: obsidian, stone,<br/>basalt"] --> SC
+  ST --> SC
+  B["fluid.rs use_bucket()"] -->|full| EM["fluid.rs empty_into()"] --> SC
+  B -->|empty| FI["source taken, or the waterlogged<br/>state cleared"] --> N
+  DS["dispenser, sponge: fluid.rs<br/>fill_bucket()"] --> N
+  subgraph items["item entities, Items phase"]
+    I0["fluid.rs spawn(), toss(),<br/>pop_resource()"] --> I1["fluid.rs items_begin(),<br/>items_next()"]
+    I1 --> I2["fluid.rs tick_a()<br/>gravity, fluid push, collide,<br/>fire"]
+    I2 -->|hopper, plate, wire under it| IN["Step::Inside to the server"]
+    I2 --> I3["fluid.rs tick_b(), merge_near()<br/>age 6000: gone"]
+  end
+  PU["fluid.rs entity_push(),<br/>fluid_height()"] --> I2
+  PI["fluid.rs pickups()<br/>serve/entities.rs pick_up()"] --> PK["the player's pack"]
+  I3 --> PI
+  OF["SIM_FLUIDS=0 turns it off"]:::off -.-> TS
+classDef off stroke-dasharray:5 4,fill:#fff

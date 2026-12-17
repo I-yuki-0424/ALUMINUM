@@ -80,6 +80,23 @@ pub fn is_container(n: &str) -> bool {
     ) || shulker(n)
 }
 
+/// Blocks a hopper pushes into or pulls out of.
+pub fn has_inventory(n: &str) -> bool {
+    is_container(n)
+        || matches!(
+            n,
+            "furnace"
+                | "blast_furnace"
+                | "smoker"
+                | "brewing_stand"
+                | "crafter"
+                | "composter"
+                | "chiseled_bookshelf"
+                | "decorated_pot"
+                | "jukebox"
+        )
+}
+
 fn step(d: &str) -> Option<(i32, i32)> {
     Some(match d {
         "north" => (0, -1),
@@ -109,6 +126,20 @@ fn chest_half(
     };
     let (dx, dz) = step(turn?)?;
     Some((t == "right", (b.x + dx, b.y, b.z + dz)))
+}
+
+/// The containers of a blueprint (world cells) with stacks `from_block_entity` skips. The halves of a double chest count apart.
+pub fn unset_containers(bp: &Blueprint, origin: [i32; 3]) -> Vec<(i32, i32, i32)> {
+    bp.blocks
+        .iter()
+        .filter(|b| {
+            bp.palette
+                .get(b.s as usize)
+                .is_some_and(|p| is_container(bare(&p.name)))
+                && b.nbt.as_ref().is_some_and(|n| from_block_entity(n).1 > 0)
+        })
+        .map(|b| (origin[0] + b.x, origin[1] + b.y, origin[2] + b.z))
+        .collect()
 }
 
 /// A container goal of a blueprint, in world cells.

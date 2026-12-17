@@ -17,9 +17,42 @@ const NOT_STARTED: i32 = i32::MIN;
 const TRIES: u32 = 3;
 /// Cells a start in the direction the bot ran last counts as farther away (it comes back along the next lane).
 const SAME_DIR: f64 = 12.0;
+/// Cells a stroke must be able to go on by behind one that nobody runs.
+const WORTH: i32 = 8;
+/// How the reason of a stroke begins that is given up because no way leads to it ([`Board::give_up`]).
+pub const NO_WAY: &str = "no way: ";
 
 pub(crate) fn add(a: &AtomicU64, n: u64) {
     a.fetch_add(n, Relaxed);
+}
+
+/// A time without a new cell that the log names (ms).
+pub const STALL_MS: f64 = 60000.0;
+
+/// When the crew last got a new cell right, and the longest time it did not (ms of the bots' clock).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Flow {
+    cells: u64,
+    /// the last new cell (0: none yet)
+    pub at: f64,
+    pub longest: f64,
+    /// the last stretch over [`STALL_MS`] that ended
+    pub ended: (f64, f64),
+}
+impl Flow {
+    /// `cells` are right at `ms`.
+    fn see(&mut self, cells: u64, ms: f64) {
+        if self.at > 0.0 {
+            self.longest = self.longest.max(ms - self.at);
+        }
+        if cells > self.cells {
+            if self.at > 0.0 && ms - self.at > STALL_MS {
+                self.ended = (self.at, ms);
+            }
+            self.cells = cells;
+            self.at = ms;
+        }
+    }
 }
 
 /// The job's counters (cells, ticks of all bots together).
@@ -47,6 +80,9 @@ pub struct Stats {
     /// the bots' wall clock (ms) of the first and the last click
     pub first_ms: AtomicU64,
     pub last_ms: AtomicU64,
+    /// cells the ordinary builder placed meanwhile
+    pub other: AtomicU64,
+    flow: Mutex<Flow>,
 }
 
 impl Default for Stats {
@@ -65,6 +101,8 @@ impl Default for Stats {
             between_ticks: z(),
             first_ms: AtomicU64::new(u64::MAX),
             last_ms: z(),
+            other: z(),
+            flow: Mutex::default(),
         }
     }
 }
@@ -73,6 +111,18 @@ impl Stats {
     pub(crate) fn clicked(&self, ms: f64) {
         self.first_ms.fetch_min(ms as u64, Relaxed);
         self.last_ms.fetch_max(ms as u64, Relaxed);
+        self.flow(ms);
+    }
+    /// The longest time without a new cell so far (ms).
+    pub fn longest(&self) -> f64 {
+        self.flow.lock().unwrap_or_else(|e| e.into_inner()).longest
+    }
+    /// The crew's flow of new cells, as of `ms`.
+    pub fn flow(&self, ms: f64) -> Flow {
+        let cells = self.placed.load(Relaxed) + self.other.load(Relaxed);
+        let mut f = self.flow.lock().unwrap_or_else(|e| e.into_inner());
+        f.see(cells, ms);
+        *f
     }
     /// For the job's stats: (name, value).
     pub fn all(&self) -> Vec<(&'static str, u64)> {
@@ -116,6 +166,41 @@ struct Inner {
     gone: Vec<bool>,
     /// not handed out for now (no way to it was found)
     parked: Vec<bool>,
+    /// the strokes a bot's last trip was for
+    kits: HashMap<String, Vec<usize>>,
+    /// strokes given back because the body in front did not come on: the step they could go to then
+    behind: Vec<Option<i32>>,
+    given: Vec<Given>,
+}
+
+/// A stroke that was closed with cells left to the ordinary builder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Given {
+    pub stroke: u32,
+    /// `noWay`, `noItem`, `blocked`, `fell`, `plan`, or `closed` (the strokes were over)
+    pub class: &'static str,
+    pub why: String,
+    /// how many cells, and the corners of the box around them (blueprint)
+    pub cells: usize,
+    pub lo: [i32; 3],
+    pub hi: [i32; 3],
+}
+impl Given {
+    fn new(stroke: u32, class: &'static str, why: &str, left: &[([i32; 3], String)]) -> Given {
+        let end = |f: fn(i32, i32) -> i32| {
+            let all = left.iter().map(|c| c.0);
+            all.reduce(|a, b| [0, 1, 2].map(|k| f(a[k], b[k])))
+                .unwrap_or_default()
+        };
+        Given {
+            stroke,
+            class,
+            why: why.to_string(),
+            cells: left.len(),
+            lo: end(i32::min),
+            hi: end(i32::max),
+        }
+    }
 }
 
 /// What [`Board::take`] gives.
@@ -213,6 +298,9 @@ impl Board {
                 rest: Vec::new(),
                 gone: vec![false; n],
                 parked: vec![false; n],
+                kits: HashMap::new(),
+                behind: vec![None; n],
+                given: Vec::new(),
             }),
             plan,
             off,
@@ -279,6 +367,9 @@ impl Board {
     /// May stroke `i` start at `from` now?
     fn ready(&self, h: &Inner, i: usize) -> bool {
         let s = &self.plan.strokes[i];
+        // this one was given back behind a body in front that has not moved since: whoever took it would stand there again, perhaps on the very
+        // lane that the stroke in front needs for its second run
+        let stood = h.behind[i].is_some_and(|l| self.limit(i) == Some(l));
         let rules = self.after[i].iter().all(|&(o, gap)| {
             if h.hold[o] == Hold::Done {
                 return true;
@@ -286,7 +377,11 @@ impl Board {
             let other = &self.plan.strokes[o];
             match (gap, self.at(o)) {
                 (Some(g), Some(p)) if other.axis == s.axis => {
-                    (p - h.from[i]) * i32::from(other.dir) >= i32::from(g)
+                    // nobody runs the one in front: it does not come on, and whoever is at the gap behind it stands there until he gives up
+                    // (nor does it while the bot that has it is still on its way to the place where the last one stopped)
+                    let idle = stood || !matches!(h.hold[o], Hold::Taken(_)) || p == h.from[o];
+                    (p - h.from[i]) * i32::from(other.dir)
+                        >= i32::from(g) + if idle { WORTH } else { 0 }
                 }
                 _ => false,
             }
@@ -314,7 +409,7 @@ impl Board {
             return Take::Run { i, from: h.from[i] };
         }
         let last = h.last.get(name).copied();
-        type Key = (bool, bool, u16, bool, f64, u32);
+        type Key = (bool, bool, u8, u16, bool, f64, u32);
         let mut best: Option<(Key, usize)> = None;
         let waits = self.gone_below(&h);
         for (i, s) in self.plan.strokes.iter().enumerate() {
@@ -333,10 +428,15 @@ impl Board {
                 } else {
                     0.0
                 };
-            // begun ones first: others wait behind them
+            // begun ones first: others wait behind them; then what its pack is for, and last what another bot carries the items of
             let key = (
                 waits[i],
                 h.from[i] == s.from,
+                match h.kits.iter().find(|k| k.1.contains(&i)) {
+                    _ if h.kits.get(name).is_some_and(|k| k.contains(&i)) => 0,
+                    None => 1,
+                    Some(_) => 2,
+                },
                 s.level,
                 last.is_some_and(|l| l.0 != s.bundle),
                 d,
@@ -415,6 +515,11 @@ impl Board {
             }
             // not the stroke's fault: the next run goes on from there
             Stop::Missing(_) | Stop::Food | Stop::Shared | Stop::Died | Stop::Cancelled => {
+                let s = &self.plan.strokes[i];
+                let step = (r.at - s.from) * i32::from(s.dir);
+                h.behind[i] = self
+                    .limit(i)
+                    .filter(|l| r.stop == Stop::Cancelled && step >= *l);
                 h.hold[i] = Hold::Open;
                 h.from[i] = r.at;
                 self.count_lanes(&h);
@@ -431,6 +536,14 @@ impl Board {
             }
             let left = self.open_cells(i, r);
             h.gone[i] = true;
+            let class = match &r.stop {
+                Stop::NoWay(_) => "noWay",
+                Stop::Plan(_) => "plan",
+                Stop::Fell => "fell",
+                _ => "blocked",
+            };
+            h.given
+                .push(Given::new(self.plan.strokes[i].id, class, &why, &left));
             h.rest
                 .extend(left.into_iter().map(|(c, w)| (c, format!("{why}: {w}"))));
         } else {
@@ -475,18 +588,63 @@ impl Board {
             }
         }
         h.last.remove(name);
+        h.kits.remove(name);
         self.count_lanes(&h);
     }
 
     // ---- for the build job (drive.rs)
 
+    /// The last trip of `name` was for these strokes (none: it has put everything away).
+    pub fn fetched(&self, name: &str, strokes: Vec<usize>) {
+        self.lock().kits.insert(name.to_string(), strokes);
+    }
+    /// The free strokes and what keeps them, for the log: ids of the strokes each waits for, `parked`, or `ready`.
+    pub fn waiting(&self) -> String {
+        let h = self.lock();
+        let id = |i: usize| self.plan.strokes[i].id;
+        let mut out: Vec<String> = Vec::new();
+        for i in (0..h.hold.len()).filter(|&i| h.hold[i] == Hold::Open) {
+            let on: Vec<String> = self.after[i]
+                .iter()
+                .filter(|r| h.hold[r.0] != Hold::Done)
+                .map(|r| id(r.0).to_string())
+                .collect();
+            let why = if h.parked[i] {
+                "parked".into()
+            } else if self.ready(&h, i) {
+                "ready".into()
+            } else if on.is_empty() {
+                "its lane is taken".into()
+            } else {
+                format!("after {}", on.join("+"))
+            };
+            out.push(format!("{}: {why}", id(i)));
+        }
+        let n = out.len();
+        out.truncate(12);
+        format!("{n} free strokes ({})", out.join(", "))
+    }
     /// Stroke `i` is not handed out (`on`), or is again.
     pub fn park(&self, i: usize, on: bool) {
         self.lock().parked[i] = on;
     }
+    pub fn is_parked(&self, i: usize) -> bool {
+        self.lock().parked[i]
+    }
+    /// Has `name` a stroke (one it goes on with after a trip)?
+    pub fn holds(&self, name: &str) -> bool {
+        let h = self.lock();
+        h.hold
+            .iter()
+            .any(|x| matches!(x, Hold::Taken(n) if n == name))
+    }
     /// Is stroke `i` handed out to a bot? No lock.
     pub fn is_taken(&self, i: usize) -> bool {
         self.taken[i].load(SeqCst)
+    }
+    /// Was stroke `i` begun (its next position is not its first)?
+    pub fn begun(&self, i: usize) -> bool {
+        self.lock().from[i] != self.plan.strokes[i].from
     }
     /// Is stroke `i` finished (or given up)? No lock.
     pub fn is_done(&self, i: usize) -> bool {
@@ -515,11 +673,24 @@ impl Board {
             left: Vec::new(),
         };
         let left = self.open_cells(i, &r);
+        let class = if why.starts_with(NO_WAY) {
+            "noWay"
+        } else if why.starts_with("no ") && why.split(' ').count() == 2 {
+            "noItem"
+        } else {
+            "closed"
+        };
+        h.given
+            .push(Given::new(self.plan.strokes[i].id, class, why, &left));
         h.rest
             .extend(left.into_iter().map(|(c, _)| (c, why.to_string())));
         h.hold[i] = Hold::Done;
         self.done[i].store(true, SeqCst);
         self.count_lanes(&h);
+    }
+    /// The strokes given up so far, without the first `n`.
+    pub fn given(&self, n: usize) -> Vec<Given> {
+        self.lock().given.iter().skip(n).cloned().collect()
     }
     /// What a restart needs: the finished strokes' ids, and (id, position) of those begun.
     pub fn progress(&self) -> (Vec<u32>, Vec<(u32, i32)>) {
@@ -711,6 +882,110 @@ mod tests {
             assert_eq!(t == Take::Done, k == 2, "{t:?}");
         }
         assert_eq!(b.stats.strokes.load(Relaxed), 1);
+    }
+
+    /// The crew's standstill of 2026-12-16: stroke 10 stood 20 s behind stroke 9, which nobody could get back to, gave up and was handed out again,
+    /// for the rest of the run.
+    #[test]
+    fn nobody_waits_behind_a_stroke_that_nobody_runs() {
+        let b = board(&[
+            (9, 0, 0, 1, 0, 63, 1, &[]),
+            (10, 0, 1, 1, 0, 63, 1, &["9 6"]),
+            (11, 1, 2, 1, 0, 63, 5, &[]),
+        ]);
+        assert_eq!(got(b.take("a", AT0)), (0, 0));
+        b.moved(0, 33, 64);
+        b.ended(0, &ran(Stop::Missing("hopper".into()), 33));
+        b.leave("a");
+        b.park(0, true);
+        // 27 cells are free behind it: worth a run
+        assert_eq!(got(b.take("b", AT0)), (1, 0));
+        b.ended(1, &ran(Stop::Cancelled, 27));
+        // at the gap: something else instead
+        assert_eq!(got(b.take("b", AT0)), (2, 0));
+        b.ended(2, &ran(Stop::Done, 63));
+        b.park(0, false);
+        assert_eq!(got(b.take("a", AT0)), (0, 33));
+        // "a" has it but is still on its way to cell 33: the one at the gap would only stand there
+        assert_eq!(b.take("b", AT0), Take::Wait);
+        b.moved(0, 34, 64);
+        assert_eq!(got(b.take("b", AT0)), (1, 27));
+    }
+
+    #[test]
+    fn a_bot_goes_on_with_what_it_has_fetched() {
+        let b = board(&[
+            (1, 0, 0, 1, 0, 63, 1, &[]),
+            (2, 0, 0, 1, 0, 63, 3, &[]),
+            (3, 0, 0, 1, 0, 63, 5, &[]),
+        ]);
+        b.fetched("a", vec![1]);
+        assert_eq!(got(b.take("b", AT0)).0, 0);
+        assert_eq!(got(b.take("a", AT0)).0, 1);
+    }
+
+    #[test]
+    fn the_longest_time_without_a_new_cell() {
+        let s = Stats::default();
+        s.clicked(1000.0);
+        add(&s.placed, 5);
+        assert_eq!(s.flow(2000.0).longest, 0.0);
+        add(&s.other, 1);
+        s.clicked(50000.0);
+        // clicks that bring nothing are no progress
+        s.clicked(90000.0);
+        assert_eq!(s.flow(120000.0).longest, 70000.0);
+        add(&s.placed, 1);
+        assert_eq!(s.flow(121000.0).ended, (50000.0, 121000.0));
+        // the next cells do not hide it from who looks later
+        add(&s.placed, 1);
+        assert_eq!(s.flow(125000.0).ended, (50000.0, 121000.0));
+    }
+
+    /// Stroke 64 of the real run (TASK-20261216-101): it stood 30 times behind stroke 24, whose second run needed the lane it stood on.
+    #[test]
+    fn a_held_up_stroke_comes_back_when_the_one_in_front_has_moved() {
+        let b = board(&[
+            (24, 0, 0, -1, 63, 0, 1, &[]),
+            (64, 0, 0, -1, 63, 0, 1, &["24 6"]),
+        ]);
+        assert_eq!(got(b.take("a", AT0)), (0, 63));
+        b.moved(0, 63, 64);
+        // the other one has come up behind the end of the first, whose body stands there
+        {
+            let mut h = b.lock();
+            h.from[1] = 6;
+        }
+        assert_eq!(got(b.take("b", AT0)), (1, 6));
+        b.ended(1, &ran(Stop::Cancelled, 6));
+        assert_eq!(b.take("b", AT0), Take::Wait);
+        // the first stroke is to be run again from its start: that comes first, and nobody stands in its lane meanwhile
+        b.ended(0, &ran(Stop::Shared, 63));
+        assert_eq!(got(b.take("b", AT0)), (0, 63));
+        assert_eq!(b.take("a", AT0), Take::Wait);
+        b.ended(0, &ran(Stop::Done, 0));
+        assert_eq!(got(b.take("a", AT0)), (1, 6));
+    }
+
+    #[test]
+    fn what_is_given_up_is_listed_with_its_reason() {
+        let b = board(&[
+            (1, 0, 0, 1, 0, 9, 1, &[]),
+            (2, 0, 0, 1, 0, 9, 2, &[]),
+            (3, 0, 0, 1, 0, 9, 3, &[]),
+            (4, 0, 0, 1, 0, 9, 4, &[]),
+        ]);
+        b.give_up(0, &format!("{NO_WAY}no plan"));
+        b.give_up(1, "no stone");
+        b.give_up(2, "no stroke is left");
+        for _ in 0..TRIES {
+            b.take("a", AT0);
+            b.ended(3, &ran(Stop::Fell, 0));
+        }
+        let v = b.given(0);
+        let v: Vec<_> = v.iter().map(|g| (g.stroke, g.class)).collect();
+        assert_eq!(v, [(1, "noWay"), (2, "noItem"), (3, "closed"), (4, "fell")]);
+        assert_eq!(b.given(3).len(), 1);
     }
 
     #[test]

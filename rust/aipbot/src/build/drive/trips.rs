@@ -29,7 +29,9 @@ pub fn keep_rubble(dx: &Dx) -> KeepRubble {
         .as_ref()
         .map(|a| a.keys().cloned().collect())
         .unwrap_or_default();
-    KeepRubble::new(dx.crew.temp_kinds(), dx.crew.items.clone(), available)
+    let mut k = KeepRubble::new(dx.crew.temp_kinds(), dx.crew.items.clone(), available);
+    k.left = dx.crew.job().t.items.iter().cloned().collect();
+    k
 }
 
 /// `needsFor(job, bot, need)` now.
@@ -128,8 +130,30 @@ pub async fn goto_near(
     c: Cell,
     cancel: &Tok,
 ) -> crate::build::mover::GotoResult {
+    goto_from(mv, c, cancel, &[]).await
+}
+/// The goal of a walk to container `c`: beside it ([`near_container`]) with the container in sight. Without the sight a cell behind a wall
+/// counted as there, and a chest walled in as reached (TASK-20261216-101).
+pub fn at_container(c: Cell) -> Box<crate::build::mover::plan::Goal> {
     let nc = near_container(c);
-    let mut g = Box::new(move |_: &mut GoalCx<'_>, x, y, z| nc(x, y, z));
+    Box::new(move |cx: &mut GoalCx<'_>, x, y, z| {
+        nc(x, y, z) && {
+            let (mut w, reg) = cx.world();
+            crate::build::mover::sight::sees(&mut *w, reg, [x, y, z], [c.0, c.1, c.2])
+        }
+    })
+}
+/// [`goto_near`] to another cell than those of `not` (the container did not open from there).
+pub async fn goto_from(
+    mv: &mut Mover<DriveHooks>,
+    c: Cell,
+    cancel: &Tok,
+    not: &[Cell],
+) -> crate::build::mover::GotoResult {
+    let mut at = at_container(c);
+    let not = not.to_vec();
+    let mut g =
+        Box::new(move |cx: &mut GoalCx<'_>, x, y, z| !not.contains(&(x, y, z)) && at(cx, x, y, z));
     mv.goto(
         [c.0, c.1, c.2],
         GotoOpts {
@@ -278,9 +302,11 @@ fn pick_site(dx: &Dx, wants: &Counts, skip: &[Cell]) -> Option<Cell> {
     let from = super::bot::pos(&dx.io.bot());
     let temp = dx.crew.job().temp_item.clone();
     let held = index_of(dx);
+    // (a chest left out is `chests::retry`'s, not a trip's)
+    let out = super::chests::out(dx);
     let open: Vec<(Cell, Option<&Counts>)> = held
         .iter()
-        .filter(|s| !skip.contains(&s.0))
+        .filter(|s| !skip.contains(&s.0) && !out.contains(&s.0))
         .map(|s| (s.0, s.1.as_ref()))
         .collect();
     if !supply::spread_on() {
@@ -388,8 +414,10 @@ fn holds_wanted_at(dx: &Dx, wants: &Counts, skip: &[Cell]) -> bool {
 }
 /// The stock index says `it` is in no chest and no depot box (a chest not read yet: unknown, not out).
 fn none_left(dx: &Dx, it: &str) -> bool {
+    let out = super::chests::out(dx);
     let ds = dx.crew.ds();
-    ds.sites.iter().all(|s| {
+    let mut sites = ds.sites.iter().filter(|s| !out.contains(&(s.x, s.y, s.z)));
+    sites.all(|s| {
         s.holds_all
             .as_ref()
             .is_some_and(|h| !(pure::get_count(h, it) > 0.0))
@@ -419,6 +447,9 @@ fn site_back(dx: &Dx, s: &supply::Site) {
         x.holds_all = s.holds_all.clone();
         x.holds_at = s.holds_at;
     }
+    if let Some(sw) = dx.crew.sweep.get() {
+        sw.touched((s.x, s.y, s.z));
+    }
 }
 
 /// The pack slots a trip leaves free beside its bill: `fetch` stops at one free slot for loose stacks and opens a box only with three
@@ -447,7 +478,7 @@ fn trip_bill(dx: &Dx, need: &Counts) -> Counts {
     let first: Vec<(String, f64)> = need.to_vec();
     let up: Vec<(String, f64)> = {
         let mut job = dx.crew.job();
-        if job.pit_phase.as_ref().is_some_and(|p| !p.done) {
+        if job.pit_phase.as_ref().is_some_and(|p| !p.done) && !job.builds_meanwhile(&name) {
             Vec::new()
         } else {
             job.upcoming(&name, from, 4096)
@@ -481,6 +512,10 @@ async fn supply_trip_in(
             "{name}: no way to the materials at {} {} {} ({why}){edge}",
             sc.0, sc.1, sc.2
         ));
+        // (a bot with no start, or called off, says nothing about the chest)
+        if !cancel.c.is_set() && r.nodes.is_some_and(|n| n > 2.0) {
+            super::chests::trip_lost(dx, sc, &why);
+        }
         if r.nodes.is_some_and(|n| n <= 2.0) {
             unwedge(dx, mv).await;
             escape(dx, mv, cancel, None).await;
@@ -496,6 +531,7 @@ async fn supply_trip_in(
         }
         return Ok(false);
     }
+    super::chests::trip_there(dx, sc);
     let build = dx.crew.items.clone();
     if !supply::supply_boxes(&dx.hands.pack(), Some(&build)).is_empty() {
         let mut s = site_of(dx, sc);
@@ -507,33 +543,20 @@ async fn supply_trip_in(
         let mut kr = keep_rubble(dx);
         supply::drop_rubble(&dx.hands, &mut |n, c| kr.keep(n, c), 12.0).await;
     }
-    // a pack full of what the strokes left over holds nothing more: that goes into the chest, or every trip comes back empty
-    if dx.hands.free_slots() <= FETCH_SLACK && dx.crew.job().f.hold.is_some() {
-        let temp = dx.crew.job().temp_item.clone();
-        let mut names: Vec<String> = dx
-            .hands
-            .pack()
-            .iter()
-            .filter(|i| {
-                !supply::is_shulker(&i.name)
-                    && !crate::build::sweep::kit::own(&i.name, temp.as_deref())
-                    && !need.iter().any(|(n, _)| *n == i.name)
-            })
-            .map(|i| i.name.clone())
-            .collect();
-        names.sort();
-        names.dedup();
-        let mut s = site_of(dx, sc);
-        let r = supply::deposit(&dx.hands, &mut s, &names).await;
-        site_back(dx, &s);
-        let r = r?;
-        dx.say(&format!(
-            "{name}: the pack is full: puts {} back at {},{},{}",
-            super::work::head(&pure::counts_str(&r), 160),
-            sc.0,
-            sc.1,
-            sc.2
-        ));
+    // (the sweep builder) a pack full of what the strokes left over holds nothing more: back into the stock, or every trip comes back empty
+    if let Some(sw) = dx.crew.sweep.get().cloned() {
+        if dx.hands.free_slots() <= FETCH_SLACK {
+            let was = dx.hands.free_slots();
+            sw.stow(dx, mv, need).await;
+            dx.say(&format!(
+                "{name}: the pack is full: puts leftovers away, {} free slots, {} after it",
+                js::num_str(was),
+                js::num_str(dx.hands.free_slots())
+            ));
+            if !goto_near(mv, sc, cancel).await.ok {
+                return Ok(false);
+            }
+        }
     }
     let wants = needs_for(dx, &trip_bill(dx, need));
     {

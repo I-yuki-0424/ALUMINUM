@@ -200,6 +200,8 @@ struct Planner<'a> {
     ls: Vec<L>,
     gs: Vec<G>,
     temp: String,
+    /// how many threads look at the groups ([`Planner::look_all`])
+    threads: usize,
     /// per grid cell: placed
     placed: Vec<bool>,
     /// per grid cell: a temporary block; `temps` has all of them
@@ -244,7 +246,14 @@ fn lcm(a: i32, b: i32) -> i32 {
 }
 
 impl<'a> Planner<'a> {
-    fn new(w: &'a World, f: &Features, lanes: &Lanes, temp: &str, ban: &[bool]) -> Planner<'a> {
+    fn new(
+        w: &'a World,
+        f: &Features,
+        lanes: &Lanes,
+        temp: &str,
+        ban: &[bool],
+        threads: usize,
+    ) -> Planner<'a> {
         let mut ls: Vec<L> = Vec::new();
         let mut gs: Vec<G> = Vec::new();
         let mut index: BTreeMap<(u8, i32, i32), usize> = BTreeMap::new();
@@ -383,6 +392,7 @@ impl<'a> Planner<'a> {
             ls,
             gs,
             temp: temp.to_string(),
+            threads,
             placed: vec![false; w.g.ids.len()],
             tmp: vec![false; w.g.ids.len()],
             temps: BTreeSet::new(),
@@ -1834,9 +1844,7 @@ impl<'a> Planner<'a> {
 
     /// [`Planner::look`] at several groups, on several threads; the result does not depend on their number.
     fn look_all(&self, todo: &[usize], stage: usize) -> Vec<(usize, Option<Pass>)> {
-        let n = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .clamp(1, 8);
+        let n = self.threads.max(1);
         let next = std::sync::atomic::AtomicUsize::new(0);
         let me: &Planner = self;
         let mut out: Vec<(usize, Option<Pass>)> = std::thread::scope(|s| {
@@ -1854,7 +1862,8 @@ impl<'a> Planner<'a> {
                 .collect();
             hands
                 .into_iter()
-                .flat_map(|h| h.join().unwrap_or_default())
+                // (a panic is the whole plan's: which groups this thread had depends on the others)
+                .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
                 .collect()
         });
         out.sort_by_key(|x| x.0);
@@ -2100,8 +2109,20 @@ pub struct Planned {
     pub rounds: usize,
 }
 
-/// Plans and checks; a lane with a fault goes to the rest, and the plan is made again.
+/// [`planned_on`] as many threads as there are cpus, 8 at most.
 pub fn planned(bp: &Blueprint, f: &Features, bots: usize, temp: &str) -> Result<Planned, String> {
+    let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+    planned_on(bp, f, bots, temp, n.min(8))
+}
+
+/// Plans and checks; a lane with a fault goes to the rest, and the plan is made again. The plan does not depend on `threads`.
+pub fn planned_on(
+    bp: &Blueprint,
+    f: &Features,
+    bots: usize,
+    temp: &str,
+    threads: usize,
+) -> Result<Planned, String> {
     if f.bundles.is_empty() {
         return Err("no lanes".into());
     }
@@ -2112,7 +2133,7 @@ pub fn planned(bp: &Blueprint, f: &Features, bots: usize, temp: &str) -> Result<
     let mut before: Vec<Pass> = Vec::new();
     for round in 1.. {
         let t = std::time::Instant::now();
-        let mut pl = Planner::new(&w, f, &lanes, temp, &ban);
+        let mut pl = Planner::new(&w, f, &lanes, temp, &ban, threads);
         let strokes;
         (strokes, before) = pl.run(std::mem::take(&mut before));
         let ran = t.elapsed().as_secs_f64();

@@ -76,6 +76,18 @@ class RemoteTemps {
     async refresh() { const r = await this.svc._call('temps', {}); this.rows = r.list; this._size = r.size; this.converted = r.converted; }
 }
 
+/**
+ * A job as the page expects it: always a `progress`, and a `box` whenever the place is known. The host sends a construct job without its box and a job it only keeps
+ * from state.json without box and progress; one such open job stopped the drawing of every map (2026-12-16). The box of a construct job: its lowest corner
+ * (spec.origin) and its size (summary.size).
+ */
+function jobForPage(j) {
+    const o = j.spec && j.spec.origin, s = j.summary && j.summary.size, progress = j.progress || { total: 0, done: 0, stuck: 0 };
+    let box = j.box || (j.spec && j.spec.box) || null;
+    if (!box && o && Array.isArray(s) && [o.x, o.y, o.z, ...s].every(Number.isFinite)) box = { x0: o.x, x1: o.x + s[0] - 1, z0: o.z, z1: o.z + s[2] - 1, y0: o.y, y1: o.y + s[1] - 1 };
+    return { ...j, progress, box };
+}
+
 class RemoteWorkService extends EventEmitter {
     /** The options of WorkService (dataDir, host, port, maxBots, reconnectMs, rcon, kit, known, harness) plus `socket`, `bin`. */
     constructor(opts) {
@@ -273,7 +285,7 @@ class RemoteWorkService extends EventEmitter {
         } else if (ev === 'removed') {
             this.bots.delete(d.name);
         } else if (ev === 'job') {
-            this.jobs.set(d.id, d);                                   // a build job's state changed (host builder.rs)
+            this.jobs.set(d.id, d);                                   // a build or construct job's state changed (host builder.rs, construct.rs)
         } else if (ev === 'moved') {
             this._moved(d.name, d.m);
         }
@@ -317,9 +329,9 @@ class RemoteWorkService extends EventEmitter {
     status() {
         return {
             now: Date.now(), uptime: Date.now() - this.started, server: { host: this.o.host, port: this.o.port }, settings: { ...this._settings }, rcon: !!this.o.rcon,
-            temps: this.temps.counts(), kit: this.o.kit, maxBots: this.o.maxBots, map: false, problems: 0, runtime: 'rust',
+            temps: this.temps.counts(), kit: this.o.kit, maxBots: this.o.maxBots, ...this.mapState(), problems: 0, runtime: 'rust',
             bots: [...this.bots.values()].filter((b) => !b.removed).map((b) => this._localView(b)),
-            jobs: [...this.jobs.values()], harness: this.harnessBots(), log: this.log.filter((e) => e.level !== 'debug').slice(-60),
+            jobs: [...this.jobs.values()].map(jobForPage), harness: this.harnessBots(), log: this.log.filter((e) => e.level !== 'debug').slice(-60),
         };
     }
     harnessBots() { return this.harness ? this.harness.bots(Date.now(), new Set(this.bots.keys())) : []; }
@@ -432,7 +444,7 @@ class RemoteWorkService extends EventEmitter {
     async cancelJob(id) { const r = await this._call('cancel_job', { id: String(id) }); const j = this.jobs.get(id); if (j && j.state === 'running') j.state = 'cancelled'; return r; }
     /** jobs.js `deleteJob(id)` of a build job (host: service::build_admin): not while running or paused; the bots are freed, the job's blueprint copy removed. */
     async deleteJob(id) { const r = await this._call('delete_job', { id: String(id) }); this.jobs.delete(String(id)); return r; }
-    /** jobs.js `repairJob(id)` of a build job: every stuck unit requeued, a finished job runs again. {requeued, job} */
+    /** jobs.js `repairJob(id)` of a build job (every stuck unit requeued, a finished or incomplete job runs again) or of an incomplete construct job (started again, from a survey). {requeued, job} */
     async repairJob(id) { const r = await this._call('repair_job', { id: String(id) }); if (r.job && r.job.id) this.jobs.set(r.job.id, r.job); return r; }
     /** index.js `_dirty()` for the parts run on this side (the structure library): the console refreshes; nothing of theirs is in state.json. */
     _dirty() { this.emit('change'); }
@@ -485,11 +497,16 @@ class RemoteWorkService extends EventEmitter {
     async restore() {
         await this.ready;
         this._restored = true;
-        try { return await this._call('restore', {}); } catch (e) {
+        try { const r = await this._call('restore', {}); await this._pullJobs(); return r; } catch (e) {
             // a shared host that already runs (the console restarted, the host container did not): its roster and jobs stand, the views come at its next pass
-            if (this.shared && e.code === 'conflict') { this.note('info', 'attached to the running bot host: its bots and jobs are kept'); return { attached: true }; }
+            if (this.shared && e.code === 'conflict') { this.note('info', 'attached to the running bot host: its bots and jobs are kept'); await this._pullJobs(); return { attached: true }; }
             throw e;
         }
+    }
+    /** The host's jobs into the mirror (its `status` holds every kind; build and construct jobs are pushed only when their state changes). */
+    async _pullJobs() {
+        try { const s = await this._call('status', {}); for (const v of (s && Array.isArray(s.jobs) ? s.jobs : [])) if (v && v.id) this.jobs.set(v.id, v); } catch (e) { this.note('debug', `jobs not read from the host: ${e.message}`); }
+        this.emit('change');
     }
     /** After a reconnect the mirror of the jobs may be stale (2026-12-13: a job shown as cancelled was running in the restarted host, so it could be neither deleted nor
      *  replaced): every mirrored job is asked for again; one the host no longer has is dropped. */

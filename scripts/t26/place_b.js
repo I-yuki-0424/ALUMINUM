@@ -59,7 +59,7 @@ function cottage() {
         // early stop (T.EARLY): a death fails the trial and ends it; the stall rule (STALL_MIN, 30 game minutes) watches the job's progress and the bot's position
         const watch = T.stallWatch(T.stallMin(30));
         for (const limit = T.budget(() => (svc.bots.get(name) || {}).bot, LIMIT_MIN); !limit.over();) {
-            const j = svc.jobs.get(job.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; }
+            const j = svc.jobs.get(job.id); if (!j || T.isTerminal(j.state)) { state = j ? j.state : 'gone'; break; }
             if (T.EARLY && deaths[name] > 0) { state = 'died'; break; }
             const b = (svc.bots.get(name) || {}).bot; watch.moved('pos', b && b.entity && b.entity.position); watch.same('job', (svc._jobView(j) || {}).progress || null);
             if (watch.stalled()) { state = 'stalled'; break; }

@@ -1,0 +1,27 @@
+%% root: tools/sim/src
+%% root: rust/aipbot/src
+flowchart TB
+  X["host/sim_tcp.rs start(), bridge()<br/>outside client, SIM_GAME_PORT, loopback"]:::off --> M
+  BOT["net/mem.rs connect()<br/>a bot in the same process"] --> M["net/mem.rs listen()<br/>in-memory connection"]
+  M --> EX["host/sim_front.rs exchange()<br/>accept, take frames, decode"]
+  LA["host/sim_lat.rs push(), due()<br/>latency and thinking time"] -.-> EX
+  EX --> CP["host/sim_front.rs client_packet()"]
+  CP -->|handshake| HS["state Login or Status"]
+  HS -->|status| PI["server list answer"]
+  HS -->|login start| LS["Login Success"]
+  LS -->|login acknowledged| CF["captured registry data, flags and tags<br/>host/sim_front.rs Capture load()"]
+  CF -->|finish configuration| JO["host/sim_front.rs join()"]
+  JO --> SJ["serve/mod.rs handle() op join"]
+  CP -->|chunk batch received| CB["serve/chunk_send.rs on_batch_received()"]
+  CP -->|syncmatica payload| SY["host/sim_sync.rs receive(), handle()"]
+  CP -->|chat command, SIM_HUMAN| RC["host/sim_front.rs rcon_as()"]:::off
+  CP -->|play packet| PP["host/sim_front.rs play_packet()<br/>packet to JSON request"]
+  PP --> SH["serve/mod.rs handle()"]
+  SJ --> DE["host/sim_front.rs deliver()"]
+  SH --> DE
+  RC --> DE
+  DE --> DC["host/sim_front.rs deliver_changes()<br/>block changes first, per section"]
+  DE --> D1["host/sim_front.rs deliver_one(), shape()<br/>JSON to 1.21.1 packet, sounds.rs sound_id()"]
+  DC & D1 --> SE["host/sim_front.rs send_enc(), put()"]
+  SE --> PU["host/sim_front.rs pump()"] --> M
+classDef off stroke-dasharray:5 4,fill:#fff

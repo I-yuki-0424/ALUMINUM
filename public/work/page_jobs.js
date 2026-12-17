@@ -1,5 +1,11 @@
 'use strict';
 // Jobs page.
+/** What an incomplete job left wrong: [the counts, the reasons] as plain text (shown with textContent). */
+function jobResultText(r) {
+    const n = (v) => (Number.isFinite(v) ? v : 0), s = (v, one) => `${fmt(n(v))} ${one}${n(v) === 1 ? '' : 's'}`;
+    const why = (Array.isArray(r && r.reasons) ? r.reasons : []).slice(0, 10).map((x) => `${x[0]} (${fmt(n(x[1]))})`);
+    return [r ? `${s(r.wrong, 'cell')} wrong, ${s(r.contents_wrong, 'container')} wrong${n(r.parked) ? `, ${fmt(n(r.parked))} parked` : ''}` : 'ended with parts missing', why.length ? `why: ${why.join('; ')}` : ''];
+}
 function jobsPage() {
     const box = h('div'); let open = Keep.get('jobs.open'), detail = null; const jobRange = {};          // the job whose details were open is opened again
     async function loadDetail() { if (!open) return; try { detail = await api('GET', `/api/jobs/${open}`); } catch (_) { detail = null; } }
@@ -11,7 +17,7 @@ function jobsPage() {
         if (!S.jobs.length) box.append(panel('Jobs', h('p', { class: 'muted', text: 'No jobs. Select an area in Pits or build a structure.' })));
         for (const j of [...S.jobs].reverse()) {
             const p = j.progress, row = h('div', { class: 'row' });
-            if (['ready', 'paused'].includes(j.state)) row.append(h('button', { class: 'btn primary small', onclick: act(() => api('POST', `/api/jobs/${j.id}/start`, {}), 'started') }, icon('play', 12), ' Start'));
+            if (['ready', 'paused', 'incomplete'].includes(j.state)) row.append(h('button', { class: 'btn primary small', onclick: act(() => api('POST', `/api/jobs/${j.id}/start`, {}), 'started') }, icon('play', 12), j.state === 'incomplete' ? ' Start again' : ' Start'));
             if (j.state === 'running') row.append(h('button', { class: 'btn small', onclick: act(() => api('POST', `/api/jobs/${j.id}/pause`, {}), 'paused') }, icon('pause', 12), ' Pause'));
             if (ACTIVE.includes(j.state)) {
                 row.append(h('button', { class: 'btn small', onclick: act(() => api('POST', `/api/jobs/${j.id}/assign`, { bots: S.bots.filter((b) => b.state === 'online' && !b.job).map((b) => b.name) }), 'assigned') }, 'Add idle bots'));
@@ -27,10 +33,12 @@ function jobsPage() {
             if (j.kind === 'build' && S.rcon && ACTIVE.includes(j.state)) row.append(h('button', { class: 'btn small', title: 'give the bots the blocks this build needs', onclick: act(() => api('POST', `/api/jobs/${j.id}/supply`, {}), 'materials given') }, 'Give materials'));
             row.append(h('button', { class: 'btn small ghost', onclick: async () => { open = open === j.id ? null : j.id; Keep.set('jobs.open', open); detail = null; await loadDetail(); render(); } }, 'Details'));
             if (!['running', 'paused'].includes(j.state)) row.append(h('button', { class: 'btn small ghost danger', onclick: act(() => api('DELETE', `/api/jobs/${j.id}`), 'deleted') }, 'Delete'));
-            const body = [jobRow(j), h('div', { class: 'muted small', text: `bots: ${j.bots.join(', ') || 'none'}${j.diff !== null && j.diff !== undefined ? ` · missing blocks after the run: ${j.diff}` : ''} · box ${j.box.x0},${j.box.z0} → ${j.box.x1},${j.box.z1} y ${j.box.y0}..${j.box.y1}` }),
+            const body = [jobRow(j), h('div', { class: 'muted small', text: `bots: ${j.bots.join(', ') || 'none'}${j.diff !== null && j.diff !== undefined ? ` · missing blocks after the run: ${j.diff}` : ''}${j.box ? ` · box ${j.box.x0},${j.box.z0} → ${j.box.x1},${j.box.z1} y ${j.box.y0}..${j.box.y1}` : ''}` }),
+                j.state === 'incomplete' ? h('div', { class: 'warn small' }, ...jobResultText(j.result).filter(Boolean).map((t) => h('div', { text: t }))) : null,
+                ...chestLines((open === j.id && detail && detail.chests) || j.chests_out).map((t) => h('div', { class: 'warn small', text: t })),
                 j.summary && j.summary.unsupported && j.summary.unsupported.length ? h('div', { class: 'warn small', text: `not placeable (not in the bots' registry): ${j.summary.unsupported.join(', ')}` }) : null,
                 j.kind === 'build' && j.summary && j.summary.materials ? h('div', { class: 'small muted', text: 'needs: ' + Object.entries(j.summary.materials).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => `${k} ${fmt(v)}`).join(', ') }) : null, row];
-            if (open === j.id && detail) { body.push(h('div', { class: 'small' }, 'Per bot: ' + Object.entries(detail.report.bots).map(([n, b]) => `${n} ${b.done} done / ${b.failed} failed / ${b.faults} own faults${b.alive ? '' : ' (left)'}`).join(' · '))); if (detail.report.stuck.length) body.push(h('div', { class: 'warn small', text: 'Stuck: ' + detail.report.stuck.slice(0, 12).map((s) => `${s.region} layer ${s.layer} row ${s.row} (${s.reason})`).join('; ') })); }
+            if (open === j.id && detail && detail.report) { body.push(h('div', { class: 'small' }, 'Per bot: ' + Object.entries(detail.report.bots).map(([n, b]) => `${n} ${b.done} done / ${b.failed} failed / ${b.faults} own faults${b.alive ? '' : ' (left)'}`).join(' · '))); if (detail.report.stuck.length) body.push(h('div', { class: 'warn small', text: 'Stuck: ' + detail.report.stuck.slice(0, 12).map((s) => `${s.region} layer ${s.layer} row ${s.row} (${s.reason})`).join('; ') })); }
             box.append(panel(`${j.id} · ${j.kind}`, body, { actions: h('span', { class: `pill ${j.state}`, text: j.state }) }));
         }
     }

@@ -10,6 +10,7 @@
 const fs = require('fs');
 const Vec3 = require('vec3');
 const L = require('../real/lib');
+const { isTerminal } = require('../../src/work/service/common');
 
 const W = Number(process.env.W || 16), DEPTH = Number(process.env.DEPTH || 0), BOTS = Number(process.env.BOTS || 4), LIMIT_MIN = Number(process.env.LIMIT_MIN || 120), names = Array.from({ length: BOTS }, (_, i) => `Acc${i + 1}`);
 const results = [];
@@ -82,7 +83,7 @@ async function main() {
     const waitJob = async (id, what) => {
         const t0 = Date.now(); let last = 0;
         while (Date.now() - t0 < LIMIT_MIN * 60000) {
-            const j = svc.jobs.get(id); if (!j || j.state === 'finished' || j.state === 'cancelled') return { state: j && j.state, sec: Math.round((Date.now() - t0) / 1000) };
+            const j = svc.jobs.get(id); if (!j || isTerminal(j.state)) return { state: j && j.state, sec: Math.round((Date.now() - t0) / 1000) };
             if (Date.now() - last > 60000) { last = Date.now(); const v = svc._jobView(j); console.log(`[accept-t1] ${what} ${j.state} ${Math.round((Date.now() - t0) / 60000)} min ${JSON.stringify(v.progress || v.summary || {}).slice(0, 200)}`); }
             await L.sleep(2000);
         }

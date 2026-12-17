@@ -11,6 +11,13 @@ impl BuildJob {
     /// second bot await the running survey, which is what the lock's caller sees too: it surveys only when the stage is still exhausted.)
     pub fn resurvey<B: JobBot>(&mut self, bot: &mut B, why: &str) {
         let mut sv = bot.survey(&self.t);
+        // (only a survey of the settle stage can end the build) the cells it still has work for, whatever becomes of their tasks below
+        let wrong: Vec<String> = if self.stage == Stage::Settle {
+            let cells = sv.tasks.iter().filter(|tk| tk.i >= 0);
+            cells.map(|tk| tk.k.clone()).collect()
+        } else {
+            Vec::new()
+        };
         self.inc("surveys");
         self.survey_at = self.ms();
         if sv.unknown > 0 {
@@ -20,6 +27,9 @@ impl BuildJob {
                 bot.username()
             ));
         }
+        // (TASK-20261216-101) what stands in a part of the site that is not clear yet is no work now
+        sv.tasks = self.ground_survey(std::mem::take(&mut sv.tasks), sv.unknown);
+        let partial = self.ground.partial() && !self.wrapping;
         let stage_in =
             |ts: &[Task], st: &[Stage]| ts.iter().any(|tk| st.contains(&tk.kind.stage()));
         let pp = [Stage::Prepare, Stage::Place];
@@ -30,8 +40,9 @@ impl BuildJob {
         }
         // (BUILD_SWEEP) strokes are left: nothing of this survey means the end of the build
         let hold = self.f.hold.clone().filter(|h| h.on() && !self.wrapping);
-        self.endgame = hold.is_none() && !stage_in(&sv.tasks, &ppl);
-        if self.wrapping || hold.is_none() && !stage_in(&sv.tasks, &ppl) {
+        let more = hold.is_some() || partial;
+        self.endgame = !more && !stage_in(&sv.tasks, &ppl);
+        if self.wrapping || !more && !stage_in(&sv.tasks, &ppl) {
             let cells: Vec<Cell> = self
                 .f
                 .ledger
@@ -78,7 +89,7 @@ impl BuildJob {
             }
             sv.tasks.push(Task::at(Kind::Untemp, -1, [c.0, c.1, c.2]));
         }
-        if self.wrapping || hold.is_none() && !stage_in(&sv.tasks, &ppl) {
+        if self.wrapping || !more && !stage_in(&sv.tasks, &ppl) {
             let cells: Vec<Cell> = self
                 .f
                 .ledger
@@ -127,7 +138,8 @@ impl BuildJob {
         for gi in 0..self.t.contents.len() {
             let g = &self.t.contents[gi];
             let h = sv.have.get(g.i).cloned();
-            if !self.contents_done.contains(&g.k)
+            if !partial
+                && !self.contents_done.contains(&g.k)
                 && h.as_ref()
                     .is_some_and(|h| S::matches(self.t.state_of(g.i), h))
             {
@@ -155,11 +167,11 @@ impl BuildJob {
                 let it = self.item_of(&tk).unwrap_or_else(|| "undefined".into());
                 if self.out_of_stock.as_ref().is_some_and(|o| o.has(&it)) {
                     let tr = TaskRef::new(tk);
-                    self.park(&tr, &format!("out of stock: {it}"));
+                    self.park(&tr, &self.no_item_why(&it, "out of stock: "));
                 } else {
                     // (TASK-099) kept with its task, so that stock coming back brings it back (`stock`), not only the next survey
                     let tr = TaskRef::new(tk);
-                    self.park(&tr, &format!("missing_item {it}"));
+                    self.park(&tr, &self.no_item_why(&it, "missing_item "));
                 }
                 continue;
             }
@@ -194,7 +206,7 @@ impl BuildJob {
             .any(|t| matches!(t.get().kind, Kind::Fill | Kind::Seal));
         self.break_cycles(bot);
         let pit_running = self.pit_phase.as_ref().is_some_and(|p| !p.done);
-        if self.pit_rounds >= PIT_ROUNDS && !pit_running {
+        if self.ground.mixed() || !partial && self.pit_rounds >= PIT_ROUNDS && !pit_running {
             let (mut n, mut adopted) = (0usize, 0usize);
             let mut ex: Vec<String> = Vec::new();
             let mut by = Counts::new();
@@ -294,8 +306,13 @@ impl BuildJob {
                 stage
             };
         }
-        if hold.is_some() && stage == Stage::Settle {
-            stage = Stage::Survey;
+        if more && stage == Stage::Settle {
+            // (parts of the site left to dig: the pit's work)
+            stage = if partial && !self.ground.later.is_empty() {
+                Stage::Prepare
+            } else {
+                Stage::Survey
+            };
         }
         let t_now = self.ms();
         self.history.push(Hist {
@@ -351,7 +368,7 @@ impl BuildJob {
         }
         if stage == Stage::Settle {
             if self.stage == Stage::Settle && sv.unknown == 0 {
-                self.finish(&sv);
+                self.finish(&sv, &wrong);
             }
             // (JS: whatever _finish set, the stage is 'settle' again here and the next survey comes after settleAt)
             self.stage = Stage::Settle;
@@ -369,8 +386,51 @@ impl BuildJob {
         self.frontier_now();
     }
 
-    /// `_finish(sv)`.
-    pub fn finish(&mut self, sv: &SurveyOut) {
+    /// What is not as the blueprint has it when the build ends: containers with wrong contents, and the reasons by count. `wrong`: the
+    /// cells the last survey had work for.
+    pub fn end_reasons(&self, wrong: &[String]) -> (usize, Vec<(String, usize)>) {
+        let mut by = Counts::new();
+        for (_, why) in self.parked.iter() {
+            let mut w = hash_digits(why);
+            if let Some(p) = w.find(" (has ") {
+                w.truncate(p);
+            }
+            bump(&mut by, &head(&w, 70), 1.0);
+        }
+        let no_task = if self.wrapping {
+            "wrapped up before it was right"
+        } else {
+            "wrong at the last survey, not parked"
+        };
+        for _ in wrong.iter().filter(|k| !self.parked.has(k)) {
+            bump(&mut by, no_task, 1.0);
+        }
+        let mut cells: HashSet<Cell> = self.t.contents_unset.iter().copied().collect();
+        if !cells.is_empty() {
+            bump(
+                &mut by,
+                "container with renamed or filled stacks: the builder has no such item",
+                cells.len() as f64,
+            );
+        }
+        for g in &self.t.contents {
+            if self.contents_done.contains(&g.k) {
+                continue;
+            }
+            cells.insert((g.x, g.y, g.z));
+            if !self.parked.has(&g.k) {
+                bump(&mut by, "container contents not set", 1.0);
+            }
+        }
+        let mut reasons: Vec<(String, usize)> =
+            by.iter().map(|(k, n)| (k.clone(), *n as usize)).collect();
+        reasons.sort_by_key(|r| std::cmp::Reverse(r.1));
+        reasons.truncate(REASONS);
+        (cells.len(), reasons)
+    }
+
+    /// `_finish(sv)`. `wrong`: the cells the survey had work for.
+    pub fn finish(&mut self, sv: &SurveyOut, wrong: &[String]) {
         if self.wrapping && !self.f.ledger.list(|e| e.keep.is_none()).is_empty() {
             self.parked.clear();
             self.fails.clear();
@@ -449,8 +509,13 @@ impl BuildJob {
             .collect();
         let minutes = js_round((self.ms() - self.started) / 6000.0) / 10.0;
         let stats = self.stats.clone();
+        let (contents_wrong, reasons) = self.end_reasons(wrong);
+        let ok = parked.is_empty() && wrong.is_empty() && contents_wrong == 0;
         self.result = Some(BuildResult {
-            ok: parked.is_empty(),
+            ok,
+            wrong: wrong.len(),
+            contents_wrong,
+            reasons,
             right: sv.right,
             dynamic: sv.dynamic,
             parked: parked.clone(),
@@ -459,10 +524,14 @@ impl BuildJob {
         });
         self.say(&format!(
             "build finished: {} after {} min",
-            if parked.is_empty() {
+            if ok {
                 "every cell right".to_string()
             } else {
-                format!("{} cells parked", parked.len())
+                format!(
+                    "{} cells parked, {} wrong, {contents_wrong} containers wrong",
+                    parked.len(),
+                    wrong.len()
+                )
             },
             js::num_str(minutes)
         ));
@@ -711,10 +780,13 @@ impl BuildJob {
             return None;
         }
         self.pit_for = Some(self.gen);
-        if self.pit_rounds >= PIT_ROUNDS {
+        let partial = self.ground.partial();
+        if !partial && self.pit_rounds >= PIT_ROUNDS {
             return None;
         }
-        if self.pit_phase.as_ref().is_some_and(|p| p.stalled) || self.stat("placed") > 0.0 {
+        if !partial
+            && (self.pit_phase.as_ref().is_some_and(|p| p.stalled) || self.stat("placed") > 0.0)
+        {
             if self
                 .tasks
                 .values()
@@ -725,38 +797,18 @@ impl BuildJob {
             self.pit_rounds = PIT_ROUNDS;
             return None;
         }
-        let (mut top, mut bottom, mut n) = (i32::MIN, i32::MAX, 0usize);
-        let (mut x0, mut x1, mut z0, mut z1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
-        for t in self.tasks.values() {
-            let tk = t.get();
-            if !(matches!(tk.kind, Kind::Clear | Kind::Fill)
-                || (tk.kind == Kind::Place && tk.wrong))
-            {
-                continue;
-            }
-            if !self.t.inside(tk.x, tk.y, tk.z) {
-                continue;
-            }
-            n += 1;
-            top = top.max(tk.y);
-            bottom = bottom.min(tk.y);
-            x0 = x0.min(tk.x);
-            x1 = x1.max(tk.x);
-            z0 = z0.min(tk.z);
-            z1 = z1.max(tk.z);
-        }
-        if n == 0 {
-            return None;
-        }
+        let dig = self.ground_dig();
+        let n = dig.len();
+        let bx = Self::box_of(&dig)?;
         self.pit_rounds += 1;
-        let bx = PitBox {
+        let PitBox {
             x0,
             x1,
             z0,
             z1,
             top,
             bottom,
-        };
+        } = bx;
         let cols = ((x1 - x0 + 1) as f64 * (z1 - z0 + 1) as f64 / 25.0).floor() as usize;
         let lanes = 1usize.max((self.bots.len().max(1)).min(cols));
         let method = if std::env::var("BUILD_PIT_METHOD").ok().as_deref() == Some("rows") {
@@ -1163,7 +1215,7 @@ impl BuildJob {
             if !self.out_of_stock.as_ref().is_some_and(|o| o.has(&it)) {
                 continue;
             }
-            self.park(&tr, &format!("out of stock: {it}"));
+            self.park(&tr, &self.no_item_why(&it, "out of stock: "));
             self.del_task(&k);
             parked += 1;
         }
@@ -1699,7 +1751,9 @@ pub fn repair_wanted(old: &str, new: &str, want: &str) -> bool {
 /// (TASK-099) A cell parked for want of its item (none in any chest, or never in the supply): it comes back when the stock does
 /// (`stock`), never by the revive timer or a quiet round, which would only park it again.
 pub(crate) fn stock_park(why: &str) -> bool {
-    why.starts_with("out of stock: ") || why.starts_with("missing_item ")
+    why.starts_with("out of stock: ")
+        || why.starts_with("missing_item ")
+        || why.starts_with("unreachable stock: ")
 }
 
 /// (TASK-099) How long a failed water refill (no infinite source within reach) keeps the water cells to the chest's filled buckets:
@@ -1707,6 +1761,15 @@ pub(crate) fn stock_park(why: &str) -> bool {
 pub const REFILL_RETRY_MS: f64 = 120_000.0;
 
 impl BuildJob {
+    /// Why a cell is parked for want of `it`: `unreachable stock` when a chest the crew cannot get at holds it, or was never read and may
+    /// hold it, else `word` and the item.
+    pub(crate) fn no_item_why(&self, it: &str, word: &str) -> String {
+        match &self.behind {
+            Some(b) if b.items.contains(it) => format!("unreachable stock: {it}"),
+            Some(b) if b.unread => format!("unreachable stock: {it} (or none: a chest is unread)"),
+            _ => format!("{word}{it}"),
+        }
+    }
     /// (TASK-099) Whether water may be poured from a bucket filled at a water source: no refill failed in the last [`REFILL_RETRY_MS`].
     pub fn refill_ok(&self) -> bool {
         let t = self.stat("refillFailAt");

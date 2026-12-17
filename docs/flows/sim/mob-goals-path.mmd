@@ -1,0 +1,26 @@
+%% root: tools/sim/src
+flowchart TB
+  R["serve/mob/goals.rs register()<br/>goals per mob kind, with<br/>priorities"] --> S["serve/mob/goals.rs select()<br/>every second tick"]
+  S -->|running| CC["serve/mob/goals.rs<br/>can_continue(), goal_continue()"]
+  CC -->|no| ST["serve/mob/goals.rs stop(),<br/>goal_stop()"]
+  S -->|not running, flags free or lower priority| CU["serve/mob/goals.rs can_use(),<br/>goal_can_use()"]
+  CU -->|yes| SG["serve/mob/goals.rs start(),<br/>goal_start()"]
+  S --> TR["serve/mob/goals.rs<br/>tick_running(), goal_tick()"]
+  CU --> TG["targets: serve/mob/mod.rs<br/>nearest_player(), cond_test(),<br/>sees()"]
+  CU --> RP["serve/mob/goals.rs<br/>default_random_pos(),<br/>land_random_pos()<br/>stroll positions"]
+  SG & TR --> MV["serve/mob/goals.rs<br/>move_to_pos(), move_to_entity()"]
+  MV --> CP["serve/mob/goals.rs<br/>create_path(), create_path_raw()"]
+  CP -->|walks| FP["serve/mob/path.rs find_path(),<br/>find_path_multi()<br/>A-star with a binary heap"]
+  CP -->|flies| FL["serve/mob/pet/fly.rs<br/>fly_create_path()"]
+  CP -->|swims| WA["serve/mob/water/swim.rs<br/>water_create_path()<br/>serve/mob/amphib/mod.rs<br/>amph_create_path()"]
+  FP --> NE["serve/mob/path.rs neighbors(),<br/>accepted(), try_jump_on()"]
+  NE --> PT["serve/mob/path.rs path_type(),<br/>by_mob()<br/>serve/mob/blocks.rs malus()"]
+  MV --> TP["serve/mob/goals.rs<br/>move_to_path(), trim_path()"]
+  TP --> NT["serve/mob/goals.rs nav_tick(),<br/>follow_path()"]
+  NT -->|stuck or old| RC["serve/mob/goals.rs<br/>recompute_path()"] --> CP
+  NT --> MC["serve/mob/goals.rs<br/>move_control(), set_wanted()"]
+  TR --> AT["serve/mob/goals.rs<br/>do_hurt_target(), swing()"]
+  TR --> RA["serve/mob/arrow.rs<br/>perform_ranged_attack()"]
+  TR --> LK["serve/mob/goals.rs<br/>set_look_at_entity(),<br/>look_control()"]
+  DB["serve/mob/navtrace.rs<br/>path trace for debugging"]:::off -.-> NT
+classDef off stroke-dasharray:5 4,fill:#fff

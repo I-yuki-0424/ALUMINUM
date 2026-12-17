@@ -7,6 +7,7 @@ use super::pure::{self, get_count, MatRow, StockIn};
 use super::{lk, Dx, Tok};
 use crate::build::mover::plan::GoalCx;
 use crate::build::mover::{GotoOpts, Mover};
+use crate::build::supply::TEMPS;
 use crate::build::task::Kind;
 use crate::work::js;
 use crate::work::ordmap::Counts;
@@ -148,6 +149,11 @@ pub async fn recover_ground(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -
         return false;
     }
     let now = dx.now();
+    // (TASK-20261216-101) rubble a bot threw out to have room (`KeepRubble`) is not the build's: picked up again it is thrown out again, and on
+    // natural ground that went on for a third of the crew's time
+    // (the operator's temporaries alone are not enough: a blueprint with some dirt on a site of dirt)
+    let surplus =
+        |cause: &str, item: &str| matches!(cause, "toss" | "unknown") && TEMPS.contains(&item);
     let best = {
         let bot = dx.io.bot();
         let p = B::pos(&bot);
@@ -159,6 +165,7 @@ pub async fn recover_ground(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -
             let Some(item) = &r.item else { continue };
             if r.fate.is_some()
                 || !dx.crew.builds_with(item)
+                || surplus(r.cause.cause, item)
                 || now - r.at < 15000.0
                 || now - r.at > 270000.0
                 || ds.ground_tries.get(&r.id).copied().unwrap_or(0.0) >= 3.0
@@ -291,9 +298,10 @@ fn with_stock<T>(dx: &Dx, f: impl FnOnce(&StockIn<'_>) -> T) -> T {
             left_items.push(it);
         }
     }
+    let out = super::chests::out(dx);
     let ds = dx.crew.ds();
     let packs: Vec<Counts> = ds.packs.values().cloned().collect();
-    let site_holds: Vec<Option<Counts>> = ds.sites.iter().map(|s| s.holds_all.clone()).collect();
+    let site_holds: Vec<Option<Counts>> = in_use(&ds.sites, &out);
     let depot_holds: Vec<Counts> = lk(&dx.crew.depot)
         .iter()
         .filter_map(|b| lk(b).holds.clone())
@@ -322,16 +330,21 @@ fn with_stock<T>(dx: &Dx, f: impl FnOnce(&StockIn<'_>) -> T) -> T {
     f(&i)
 }
 
+/// What the chests hold without those left out ([`super::chests`]): nobody gets at their stock, and one never read must not keep the index
+/// from saying what is out.
+fn in_use(
+    sites: &[crate::build::supply::Site],
+    out: &[crate::build::ledger::Cell],
+) -> Vec<Option<Counts>> {
+    let l = sites.iter().filter(|s| !out.contains(&(s.x, s.y, s.z)));
+    l.map(|s| s.holds_all.clone()).collect()
+}
+
 /// What the stock index holds now: every item in some chest or depot box (None: no chest, or one not read yet). An item of the build
 /// that is not in it is out of stock ([`pure::stocked`]); the claim, the trips and the quarry ask this, never a timer.
 pub fn stocked(dx: &Dx) -> Option<std::collections::HashSet<String>> {
-    let sites: Vec<Option<Counts>> = dx
-        .crew
-        .ds()
-        .sites
-        .iter()
-        .map(|s| s.holds_all.clone())
-        .collect();
+    let out = super::chests::out(dx);
+    let sites = in_use(&dx.crew.ds().sites, &out);
     let depot: Vec<Counts> = lk(&dx.crew.depot)
         .iter()
         .filter_map(|b| lk(b).holds.clone())

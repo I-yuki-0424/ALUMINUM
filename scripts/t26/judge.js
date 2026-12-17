@@ -17,7 +17,8 @@ async function each(list, f) { for (let k = 0; k < list.length; k += 64) await P
  * Judge `target` (src/build/target.js) through `srv.cmd`. o: { sky: the world is 320 high and empty near its top (the Overworld): boxes the server finds all air are judged in one command
  * each (`execute if blocks <box> <as much sky> masked`: passes only when no cell of the box holds a block), maxCells, sleep, strip }.
  * Returns { wrong: [{at, want, phase?}], dynamic, phase, checked, phasedPistons,
- *   map: per cell of target 0 not judged | 1 right | 2 wrong for the blueprint's non-air cells, solid: {total, right, wrong}, airWrong (cells to stay empty that hold something), sampled (share of columns) }.
+ *   map: per cell of target 0 not judged | 1 right | 2 wrong for the blueprint's non-air cells, solid: {total, right, wrong}, airWrong (cells to stay empty that hold something), sampled (share of columns),
+ *   bad: per cell of target 0 not wrong | 1 wrong where the cell should be empty | 2 wrong where a block belongs (every wrong cell: `wrong` keeps at most KEEP of them) }.
  */
 async function judge(srv, target, o = {}) {
     // the box's chunks loaded for the whole judge: after a finished build the crew walks off, and cells of unloaded chunks failed every test ('That position is not loaded') while
@@ -72,11 +73,12 @@ async function judgeLoaded(srv, target, { sky = false, maxCells = MAX_CELLS, str
     // 3. the cells left, one by one; too many: whole sample columns
     let left = 0; for (let i = 0; i < target.n; i++) if (!empty[i]) left++;
     const sampled = left > maxCells ? maxCells / left : 1, inCol = (i) => sampled === 1 || colHash(i % b.sx, Math.floor(i / b.sx) % b.sz) < sampled;
-    const map = new Uint8Array(target.n), solid = { total: 0, right: 0, wrong: 0 }; let airWrong = 0, checked = 0;
+    const map = new Uint8Array(target.n), bad = new Uint8Array(target.n), solid = { total: 0, right: 0, wrong: 0 }; let airWrong = 0, checked = 0;
     const keep = (list, k, e) => { nWrong[k]++; if (list.length < KEEP) list.push(e); };
     const note = (i, ok, exact) => {
         const bp = target.stateOf(i), want = over.has(i) ? over.get(i) : bp, x = i % b.sx, z = Math.floor(i / b.sx) % b.sz, y = Math.floor(i / (b.sx * b.sz)); checked++;
         if (S.AIR.has(bp.name)) { if (!ok) airWrong++; } else { map[i] = ok ? 1 : 2; solid[ok ? 'right' : 'wrong']++; }
+        if (!ok) bad[i] = S.AIR.has(want.name) ? 1 : 2;
         if (ok && exact && !over.has(i)) return;
         const e = { at: [x, y, z], want: S.str(want.name, want.props) };
         if (!ok) keep(wrong, 'wrong', over.has(i) ? { ...e, phase: true } : e); else keep(over.has(i) ? phase : dynamic, over.has(i) ? 'phase' : 'dynamic', e);
@@ -102,7 +104,85 @@ async function judgeLoaded(srv, target, { sky = false, maxCells = MAX_CELLS, str
         batch.push(i); if (batch.length === 64) { await Promise.all(batch.map(one)); batch = []; }
     }
     await Promise.all(batch.map(one));
-    return { wrong, dynamic, phase, counts: nWrong, checked, phasedPistons: over.size, map, solid, airWrong, sampled };
+    return { wrong, dynamic, phase, counts: nWrong, checked, phasedPistons: over.size, map, bad, solid, airWrong, sampled };
 }
 
-module.exports = { judge, judgeLoaded, MAX_CELLS };
+// ---- the containers ------------------------------------------------------------------------------------------------------------------
+/** The text of a custom name as a blueprint or the server stores it: a JSON text component (string, {text, extra}) or a bare string. */
+function nameText(v) {
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'object') return (v.text !== undefined ? String(v.text) : '') + (Array.isArray(v.extra) ? v.extra.map(nameText).join('') : '');
+    const t = String(v); try { return nameText(JSON.parse(t)); } catch { return t; }
+}
+/** The top-level compounds of an SNBT list `[{..}, {..}]` (nested braces and quoted strings kept whole). */
+function snbtItems(o) {
+    const out = []; let depth = 0, q = null, start = -1;
+    for (let i = o.indexOf('['); i >= 0 && i < o.length; i++) {
+        const ch = o[i];
+        if (q) { if (ch === '\\') i++; else if (ch === q) q = null; continue; }
+        if (ch === '"' || ch === "'") q = ch;
+        else if (ch === '{') { if (depth++ === 0) start = i; }
+        else if (ch === '}') { if (--depth === 0) out.push(o.slice(start, i + 1)); }
+        else if (ch === ']' && depth === 0) break;
+    }
+    return out;
+}
+/** One server item compound: slot, item, count (top level, outside its components) and the custom name's text. */
+function snbtStack(c) {
+    let top = '', d = 0; for (const ch of c) { if (ch === '{') d++; if (d <= 1) top += ch; if (ch === '}') d--; }
+    const slot = /Slot: ?(-?\d+)b/.exec(top), id = /id: ?"(?:minecraft:)?([^"]+)"/.exec(top), n = /count: ?(\d+)/.exec(top);
+    const nm = /"minecraft:custom_name": ?(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(c);
+    const raw = nm ? (nm[1] !== undefined ? nm[1] : nm[2]).replace(/\\(.)/g, '$1') : null;
+    return slot && id ? { slot: Number(slot[1]), item: id[1], count: n ? Number(n[1]) : 1, name: raw === null ? '' : nameText(raw) } : null;
+}
+/** The placed blueprint's containers that hold something: [{ x, y, z (in the box), block (its name), items: [{ slot, item, count, name }] }]. */
+function containerCells(bp) {
+    const out = [];
+    for (const b of bp.blocks || []) {
+        if (!b.nbt) continue;
+        const be = b.nbt.type ? require('prismarine-nbt').simplify(b.nbt) : b.nbt, items = [];
+        for (const it of Array.isArray(be.Items) ? be.Items : []) {
+            if (!it || !it.id) continue;
+            const comp = it.components || {}, tag = it.tag || {};
+            items.push({ slot: Number(it.Slot), item: String(it.id).replace(/^minecraft:/, ''), count: Number(it.count ?? it.Count ?? 1), name: nameText(comp['minecraft:custom_name'] ?? (tag.display ? tag.display.Name : undefined)) });
+        }
+        const p = bp.palette && bp.palette[b.s];
+        if (items.length) out.push({ x: b.x, y: b.y, z: b.z, block: p ? String(p.name).replace(/^minecraft:/, '') : null, items });
+    }
+    return out;
+}
+/**
+ * The contents verdict: each container the placed blueprint fills, against the server's `data get block` (box corner M). A container is wrong when a stack differs (slot, item, count, custom
+ * name; renamed items included) or a slot the blueprint leaves empty holds something. `budgetMs` (wall): above it only the containers asked by then count, taken in an order fixed by their
+ * place (the same ones every time, spread over the box); `checked` of `total` says the share.
+ * A wrong container is of one `kind` of CONTENT_KINDS: not_placed (the cell holds air), wrong_block, empty, wrong_items; `named` = wrong only in renamed stacks (the supply holds none), which
+ * `kinds.named` counts beside the kinds.
+ * Returns { total, checked, kinds: {not_placed, wrong_block, empty, wrong_items, named}, wrong: [{at, kind, named, want, has}], stacks: {total, right, renamed, renamedRight, wrong: [{at, slot, want, has}]} }.
+ */
+const CONTENT_KINDS = ['not_placed', 'wrong_block', 'empty', 'wrong_items'];
+async function judgeContainers(srv, bp, M, { budgetMs = 60000, wall = Date.now, strip = String } = {}) {
+    const all = containerCells(bp), stacks = { total: 0, right: 0, renamed: 0, renamedRight: 0, wrong: [] }, wrong = [], kinds = { not_placed: 0, wrong_block: 0, empty: 0, wrong_items: 0, named: 0 };
+    const order = all.map((c) => ({ c, k: colHash(c.x * 397 + c.y, c.z) })).sort((a, b) => a.k - b.k).map((o) => o.c);
+    const fmt = (s) => `${s.item}x${s.count}${s.name ? ` "${s.name}"` : ''}`, list = (l) => [...l].sort((a, b) => a.slot - b.slot).map((s) => `${s.slot}:${fmt(s)}`).join(' ') || '-';
+    let checked = 0;
+    const one = async (cell) => {
+        const x = M.x + cell.x, y = M.y + cell.y, z = M.z + cell.z, at = `${x},${y},${z}`;
+        const has = new Map(), yes = async (b) => /^Test passed/.test(strip(await srv.cmd(`execute if block ${x} ${y} ${z} minecraft:${b}`)));
+        for (const c of snbtItems(strip(await srv.cmd(`data get block ${x} ${y} ${z} Items`)))) { const s = snbtStack(c); if (s) has.set(s.slot, s); }
+        let ok = [...has.keys()].every((slot) => cell.items.some((s) => s.slot === slot)), named = ok;
+        for (const want of cell.items) {
+            const h = has.get(want.slot), same = !!h && h.item === want.item && h.count === want.count && h.name === want.name;
+            stacks.total++; if (want.name) stacks.renamed++;
+            if (same) { stacks.right++; if (want.name) stacks.renamedRight++; } else { ok = false; if (!want.name) named = false; if (stacks.wrong.length < KEEP) stacks.wrong.push({ at, slot: want.slot, want: fmt(want), has: h ? fmt(h) : '-' }); }
+        }
+        checked++; if (ok) return;
+        const kind = cell.block && !(await yes(cell.block)) ? ((await yes('air')) ? 'not_placed' : 'wrong_block') : has.size ? 'wrong_items' : 'empty';
+        named = named && (kind === 'empty' || kind === 'wrong_items'); kinds[kind]++; if (named) kinds.named++;
+        if (wrong.length < KEEP) wrong.push({ at, kind, named, want: list(cell.items), has: list(has.values()) });
+    };
+    const t0 = wall();
+    for (let k = 0; k < order.length && (k === 0 || wall() - t0 < budgetMs); k += 64) await Promise.all(order.slice(k, k + 64).map(one));
+    return { total: all.length, checked, kinds, wrong, stacks };
+}
+
+module.exports = { judge, judgeLoaded, judgeContainers, containerCells, CONTENT_KINDS, MAX_CELLS };

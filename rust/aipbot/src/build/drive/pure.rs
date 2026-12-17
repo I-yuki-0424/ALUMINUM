@@ -363,6 +363,10 @@ pub struct KeepRubble {
     pub kinds: Vec<String>,
     pub build: std::collections::HashSet<String>,
     pub available: std::collections::HashSet<String>,
+    /// (TASK-20261216-101) how many of a blueprint's item are still worth keeping: its count in the whole blueprint. A crew that clears a stony
+    /// hill digs thousands of cobblestone: with every one of a 364-cobblestone blueprint kept the pack was full for good and no trip brought a
+    /// new pickaxe.
+    pub left: std::collections::HashMap<String, f64>,
 }
 impl KeepRubble {
     pub fn new(
@@ -375,6 +379,7 @@ impl KeepRubble {
             kinds,
             build,
             available,
+            left: std::collections::HashMap::new(),
         }
     }
     pub fn keep(&mut self, n: &str, count: f64) -> bool {
@@ -384,6 +389,12 @@ impl KeepRubble {
             }
             self.temps -= count;
             return true;
+        }
+        if self.build.contains(n) {
+            if let Some(left) = self.left.get_mut(n) {
+                *left -= count;
+                return *left + count > 0.0;
+            }
         }
         self.build.contains(n) || self.available.contains(n)
     }
@@ -873,4 +884,19 @@ pub fn counts_has(o: &Counts, k: &str) -> bool {
 /// `toFixed(1)` of a number (the logs).
 pub fn fx1(v: f64) -> String {
     crate::build::mover::to_fixed(v, 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// TASK-20261216-101: the cobblestone of a stony site does not fill the pack for good: as much as the blueprint has is kept.
+    #[test]
+    fn natural_rubble_the_blueprint_uses_is_kept_up_to_its_count() {
+        let build = ["cobblestone".to_string()].into_iter().collect();
+        let mut k = KeepRubble::new(Vec::new(), build, Default::default());
+        k.left.insert("cobblestone".into(), 100.0);
+        assert!(k.keep("cobblestone", 64.0) && k.keep("cobblestone", 64.0));
+        assert!(!k.keep("cobblestone", 64.0) && !k.keep("dirt", 64.0));
+    }
 }

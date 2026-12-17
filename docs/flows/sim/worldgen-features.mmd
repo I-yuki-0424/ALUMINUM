@@ -1,0 +1,22 @@
+%% root: tools/sim/src
+flowchart TB
+  D["wg/feature/mod.rs decorate()"] --> E["wg/feature/mod.rs ensure()<br/>3 x 3 chunks at CARVERS"]
+  E --> H["wg/feature/region.rs prime()<br/>four height maps"]
+  H --> B["biomes of the nine chunks"]
+  B --> F["wg/feature/mod.rs features_per_step()<br/>vanilla's sorted feature list"]
+  F --> L["for each of the 11 steps"]
+  L --> S1["1 wg/structure/place.rs place_structures()"]
+  S1 --> S2["2 each feature: random seeded with<br/>decoration seed, index, step"]
+  S2 --> PP["wg/feature/features.rs place_placed()"]
+  PP --> PM["wg/feature/place.rs<br/>placement modifiers: count, height, biome, chance"]
+  PM --> CF["configured feature at each position"]
+  CF --> A["wg/feature/features.rs<br/>ores, lakes, springs, patches, vegetation"]
+  CF --> A2["wg/feature/features2.rs<br/>geode, dungeon, dripstone, bamboo, spikes"]
+  CF --> T["wg/feature/tree.rs<br/>trunks, foliage, roots, decorators"]
+  CF --> W["wg/feature/w3b.rs<br/>huge mushroom and fungus, sculk, End"]
+  CF --> FO["wg/feature/fossil.rs"]
+  SU["wg/feature/survive.rs, bs.rs<br/>can it stand there: asked by all but fossil.rs"] -.-> CF
+  JH["wg/feature/jhash.rs<br/>Java's HashSet order"] -.-> CF
+  A & A2 & T & W & FO --> R["wg/feature/region.rs set(), can_write()<br/>3 x 3 chunks only, height maps updated"]
+  R --> MK["wg/feature/region.rs mark_post(), schedule_fluid()"]
+  R --> DN["chunk marked decorated"]

@@ -372,6 +372,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 let log = dx.crew.log.clone();
                 let s = if let Some(sw) = &shared {
                     let s = sw.read_supply(dx, mv).await;
+                    super::chests::note(dx, &s);
                     if dx.crew.job().available.is_some() {
                         dx.time_since("supply_read", t0);
                         continue;
@@ -382,7 +383,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                         mv,
                         cancel: dx.cancel.clone(),
                     };
-                    supply::read_supply(&dx.hands, &sites, &mut rm, &*log).await
+                    let s = supply::read_supply(&dx.hands, &sites, &mut rm, &*log).await;
+                    super::chests::note(dx, &s);
+                    s
                 };
                 if s.read.is_empty() {
                     let failed: Vec<Json> = s
@@ -555,7 +558,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
         {
             let now = dx.now();
             let ga = dx.crew.ds().ground_at.get(&name).copied().unwrap_or(0.0);
-            if dx.crew.job().stage != Stage::Survey && now - ga > 10000.0 {
+            // (not while a part of the site is dug: the ground there is full of the pit's rubble)
+            let dug = dx.crew.job().ground.mixed();
+            if !dug && dx.crew.job().stage != Stage::Survey && now - ga > 10000.0 {
                 dx.crew.ds().ground_at.set(name.clone(), now);
                 let t0 = dx.now();
                 let r = super::ground::recover_ground(dx, mv, &dx.cancel).await;
@@ -565,6 +570,14 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 }
             }
         }
+        // a chest the crew could not read is tried again
+        {
+            let t0 = dx.now();
+            if super::chests::retry(dx, mv).await {
+                dx.time_since("supply_read", t0);
+                continue;
+            }
+        }
         // (BUILD_SWEEP) the sweep builder first: a stroke run, or waited for; false = nothing for this bot now, the drive goes on
         if let Some(sw) = dx.crew.sweep.get().cloned() {
             if sw.turn(dx, mv).await {
@@ -572,7 +585,8 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 continue;
             }
         }
-        if dx.crew.job().exhausted() {
+        let digs = o.pit_work.is_some() && dx.crew.job().digs_meanwhile(&name);
+        if !digs && dx.crew.job().exhausted() {
             // one survey per job every 5 s while it waits in Survey: every bot sees the stage exhausted, and a big site's survey is long
             let recent = {
                 let job = dx.crew.job();
@@ -604,6 +618,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 job.stage != Stage::Survey
                     && !job.wrapping
                     && job.plan_pit().is_some_and(|p| !p.done)
+                    && !job.builds_meanwhile(&name)
             };
             if go {
                 let kit = needs_for(dx, &Counts::new());
@@ -802,7 +817,11 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 continue;
             }
         }
-        if dx.crew.job().pit_phase.as_ref().is_some_and(|p| !p.done) {
+        let waits = {
+            let job = dx.crew.job();
+            job.pit_phase.as_ref().is_some_and(|p| !p.done) && !job.builds_meanwhile(&name)
+        };
+        if waits {
             let t0 = dx.now();
             dx.sleep(2000.0, "wait: the pit clears the site").await;
             dx.time_since("pit", t0);
@@ -883,6 +902,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             ));
         }
         claim_stats(dx, &cl);
+        dx.crew.job().ground_claimed(&name, cl.is_some());
         let (next, label) = match &cl {
             Some(Claim::Work { station, .. }) => (Some(*station), "claim"),
             Some(Claim::Need(_)) => (None, "supply"),
@@ -1120,6 +1140,13 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 bench(dx, mv, &dx.cancel).await;
                 dx.pz_end(w);
                 dx.crew.job().floods.delete(&name);
+            } else if idle % 5 == 1
+                && !wrapping
+                && stage == Stage::Cleanup
+                && dx.crew.job().far_temps
+                && super::temps::fell(dx, mv, &dx.cancel).await > 0
+            {
+                // (BUILD_SWEEP) the columns the bots came up to the lanes on
             } else if idle % 5 == 1 && !wrapping {
                 let w = dx.pz_begin("wait: step aside");
                 let c = crew_now(dx);
@@ -1478,9 +1505,11 @@ async fn clear_by_pit(dx: &Dx, pw: &dyn PitWork) -> Option<String> {
     if same && ended == "finished" {
         dx.crew.job().pit_done(&format!("{name}: {ended}"));
     } else if !["died", "disconnected", "cancelled", "wrong_dimension"].contains(&ended.as_str()) {
+        // (a worker that ended for want of a tool the chests hold gets it with the next trip: no reason to give the pit up)
+        let cured = !needs_for(dx, &Counts::new()).is_empty();
         let (n, bots) = {
             let mut ds = dx.crew.ds();
-            ds.pit.ends += 1.0;
+            ds.pit.ends += if cured { 0.0 } else { 1.0 };
             (ds.pit.ends, dx.crew.job().bots.len().max(1))
         };
         dx.say(&format!("{name}: pit worker ended {ended}"));

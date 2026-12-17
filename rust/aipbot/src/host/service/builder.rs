@@ -76,6 +76,38 @@ pub struct BJob {
     pub recent: Arc<Mutex<VecDeque<Json>>>,
     /// the state last pushed to the clients (event `job`)
     pub pushed: String,
+    /// of an incomplete job: `{right, wrong, parked, contents_wrong, reasons}` (cells; `parked` = the stuck units), else null
+    pub result: Json,
+}
+
+impl BJob {
+    /// Every stuck unit is tried again, with the quick repairs from the start: how many there were.
+    pub fn again(&mut self, now: f64) -> usize {
+        let n = crate::work::builder::job::lk(&self.sh.ledger).requeue_stuck(now, &mut |_| true);
+        if n > 0 || self.state == "incomplete" {
+            self.repairs = 0;
+            self.repair_at = None;
+            self.result = Json::Null;
+        }
+        n
+    }
+    /// What the stuck units leave wrong.
+    fn stuck_result(&self) -> Json {
+        let plan = &self.sh.core.plan;
+        let l = crate::work::builder::job::lk(&self.sh.ledger);
+        let mut by = crate::work::ordmap::Counts::new();
+        let mut wrong = 0;
+        for s in &l.stuck {
+            wrong += plan.units.get(s.unit).map_or(0, Vec::len);
+            crate::work::ordmap::bump(&mut by, &s.reason, 1.0);
+        }
+        let mut why: Vec<(String, usize)> =
+            by.iter().map(|(k, n)| (k.clone(), *n as usize)).collect();
+        why.sort_by_key(|r| std::cmp::Reverse(r.1));
+        why.truncate(crate::build::job::REASONS);
+        let right = plan.count.saturating_sub(wrong);
+        super::construct::summary_json([right, wrong, l.stuck.len(), 0], &why)
+    }
 }
 
 /// The host's build jobs.
@@ -532,6 +564,7 @@ impl super::Service {
             dim: spec.dim.clone(),
             recent: Arc::new(Mutex::new(VecDeque::new())),
             pushed: "running".into(),
+            result: Json::Null,
         };
         let _ = now;
         {
@@ -830,7 +863,8 @@ impl super::Service {
     }
 }
 
-/// workers.js `_maybeFinish(job)`: when no worker runs, a quick repair pass for the stuck units (six at most), else the job is finished.
+/// workers.js `_maybeFinish(job)`: when no worker runs, a quick repair pass for the stuck units (six at most), else the job is finished,
+/// or incomplete when units stay stuck.
 fn maybe_finish(jb: &mut BJob, g: &mut Inner, now: f64) -> Option<String> {
     if jb.bots.iter().any(|b| b.running) {
         return None;
@@ -850,7 +884,12 @@ fn maybe_finish(jb: &mut BJob, g: &mut Inner, now: f64) -> Option<String> {
             (wait / 1000.0).round()
         ));
     }
-    jb.state = "finished".into();
+    if stuck_n > 0 {
+        jb.state = "incomplete".into();
+        jb.result = jb.stuck_result();
+    } else {
+        jb.state = "finished".into();
+    }
     jb.ended = Some(super::wall());
     for b in &jb.bots {
         if let Some(r) = g.bots.get_mut(&b.name) {
@@ -862,8 +901,9 @@ fn maybe_finish(jb: &mut BJob, g: &mut Inner, now: f64) -> Option<String> {
     super::Service::dirty(g);
     let p = crate::work::builder::job::lk(&jb.sh.ledger).progress();
     Some(format!(
-        "job {} finished: {}{}",
+        "job {} {}: {}{}",
         jb.id,
+        jb.state,
         p.to_json(),
         jb.diff.map_or(String::new(), |d| format!(" diff {d}"))
     ))
@@ -880,6 +920,7 @@ pub fn build_view(jb: &BJob, full: bool) -> Json {
         ("kind", j::s("build")),
         ("name", j::s(&jb.name)),
         ("state", j::s(&jb.state)),
+        ("result", jb.result.clone()),
         ("spec", jb.spec.clone()),
         ("progress", p.to_json()),
         (
