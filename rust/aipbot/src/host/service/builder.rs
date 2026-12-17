@@ -376,7 +376,7 @@ impl super::Service {
         let Some(r) = g.bots.get_mut(&name) else {
             return false;
         };
-        if r.state != "online" {
+        if r.state != "online" || r.away(&jb.id) {
             return false;
         }
         g.cmd_seq = seq;

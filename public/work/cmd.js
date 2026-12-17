@@ -140,7 +140,7 @@ function CommandPanel(o) {
             if (mine !== undefined && mine !== c.id) { sent.rows.set(n, { done: true, ok: false, text: `${sent.command.replace(/_/g, ' ')}: ended, another command followed (see History)` }); sent.open.delete(n); continue; }
             sent.ids.set(n, c.id); const r = commandText(c); sent.rows.set(n, r); if (r.done) sent.open.delete(n);
         }
-        result.replaceChildren(...[...sent.rows].map(([n, r]) => row(n, r)));
+        result.replaceChildren(...[...sent.rows].map(([n, r]) => row(n, r)), ...sent.notes.map((t) => h('div', { class: 'muted', text: t })));          // notes: what the command replaced
     }
     async function run(command, args) {
         const t = o.targets().find((x) => x.value === targetSel.value) || o.targets()[0];
@@ -149,7 +149,7 @@ function CommandPanel(o) {
         let r;
         try { r = await api('POST', '/api/commands', { bots: t.value === 'all' ? 'all' : t.names, command, args }); }
         catch (e) { sent = null; result.replaceChildren(h('div', { class: 'err-line', text: `Not sent: ${e.message}` })); throw e; }
-        sent = { command, open: new Map(), ids: new Map(), rows: new Map() };
+        sent = { command, open: new Map(), ids: new Map(), rows: new Map(), notes: r.notes || [] };
         for (const n of r.started) { if (command !== 'stop') sent.open.set(n, ids.get(n) ?? null); sent.rows.set(n, { ok: true, done: command === 'stop', text: command === 'stop' ? 'stop sent' : `${command.replace(/_/g, ' ')}: started` }); }
         for (const x of r.refused) sent.rows.set(x.name, { ok: false, done: true, text: `not started, ${refusedText(x.why)}` });
         renderSent();

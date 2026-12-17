@@ -77,14 +77,52 @@ pub fn drive(
             if let Some(p) = &dx.crew.pauses {
                 lk(p).attach(&dx.name);
             }
-            let r = drive0(&dx, o).await;
-            if let Some(p) = &dx.crew.pauses {
-                lk(p).detach(&dx.name);
-            }
-            dx.crew.ds().toks.delete(&dx.name);
-            r
+            let _gone = Gone {
+                crew: dx.crew.clone(),
+                name: dx.name.clone(),
+            };
+            drive0(&dx, o).await
         }),
         pump,
+    }
+}
+
+/// What the crew keeps in a bot's name ends with its drive, also when the drive's future is dropped half way (the bot was removed, lost its
+/// connection, or an operator's command took it). Before, the mark `supply_reading` of such a bot stayed and the whole job, the same bot
+/// after it came back included, waited for that read for ever (the survival world, 2026-12-16); its open pause counted on while it was away.
+struct Gone {
+    crew: Arc<Crew>,
+    name: String,
+}
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let (crew, name) = (&self.crew, &self.name);
+        if let Some(p) = &crew.pauses {
+            lk(p).detach(name);
+        }
+        {
+            let mut ds = crew.ds();
+            let ds = &mut *ds;
+            ds.toks.delete(name);
+            for h in [
+                &mut ds.supply_reading,
+                &mut ds.anchor_busy,
+                &mut ds.repacking,
+                &mut ds.column_by,
+            ] {
+                if h.as_ref() == Some(name) {
+                    *h = None;
+                }
+            }
+        }
+        {
+            let mut job = crew.job();
+            job.orphan_of(name, "left the crew");
+            job.leave(name);
+        }
+        if let Some(p) = &crew.pool {
+            lk(p).leave(name, &CrewJob { crew: crew.clone() });
+        }
     }
 }
 
@@ -187,15 +225,7 @@ async fn drive0(dx: &Dx, o: DriveOpts) -> String {
             "cancelled".into()
         }
     };
-    // the finally
-    dx.crew.job().orphan_of(&name, "left the crew");
-    dx.crew.job().leave(&name);
-    if let Some(p) = &dx.crew.pool {
-        let cj = CrewJob {
-            crew: dx.crew.clone(),
-        };
-        lk(p).leave(&name, &cj);
-    }
+    // the finally (what the crew keeps in its name: [`Gone`])
     {
         let mut bot = dx.io.bot();
         for k in crate::act::physics::KEYS {
@@ -1521,3 +1551,54 @@ fn _send_check(crew: Arc<Crew>, io: Arc<Io>, rules: Arc<Rules>) {
 
 #[allow(dead_code)]
 type Unused = (Arc<Mutex<FeedState>>, Option<Vec<Done>>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::job::BuildJob;
+    use crate::build::pauses::Pauses;
+    use crate::build::recover::Recover;
+    use crate::build::target::Target;
+    use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
+
+    /// A drive that is dropped half way leaves no mark of its bot in the crew (the supply read was waited for for ever), another bot's marks
+    /// stay, and its pause record ends with it.
+    #[test]
+    fn a_dropped_drive_leaves_no_marks() {
+        let state = |n: &str| PState {
+            name: n.into(),
+            props: Default::default(),
+        };
+        let bp = Blueprint {
+            size: [1, 1, 1],
+            palette: vec![state("minecraft:air"), state("minecraft:stone")],
+            blocks: vec![BpBlock {
+                x: 0,
+                y: 0,
+                z: 0,
+                s: 1,
+                nbt: None,
+            }],
+            entities: Vec::new(),
+            data_version: 0,
+            offset: None,
+        };
+        let t = Arc::new(Target::new(&bp, [0, 64, 0]).expect("target"));
+        let job = BuildJob::new(t, Arc::new(|| 0.0), Arc::new(|_: &str| {}));
+        let pauses = Arc::new(Mutex::new(Pauses::new(Arc::new(|| 0.0), Arc::new(|| 0.0))));
+        let crew = Crew::new(job, Some(pauses.clone()), Arc::new(Recover::new()));
+        assert!(lk(&pauses).attach("a"));
+        {
+            let mut ds = crew.ds();
+            ds.supply_reading = Some("a".into());
+            ds.repacking = Some("b".into());
+        }
+        drop(Gone {
+            crew: crew.clone(),
+            name: "a".into(),
+        });
+        assert_eq!(crew.ds().supply_reading, None);
+        assert_eq!(crew.ds().repacking.as_deref(), Some("b"));
+        assert!(lk(&pauses).attach("a"), "its record was closed");
+    }
+}

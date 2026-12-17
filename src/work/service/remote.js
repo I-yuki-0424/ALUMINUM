@@ -314,7 +314,9 @@ class RemoteWorkService extends EventEmitter {
         need([...this.bots.values()].filter((b) => !b.removed).length < this.o.maxBots, `at most ${this.o.maxBots} bots`, 409);
         const rec = this._rec(name); rec.job = job;
         this._call('add_bot', job ? { name, job } : { name }).catch((e) => { this.note('warn', `bot ${name}: ${e.message}`); if (this.bots.get(name) === rec && !rec.view) this.bots.delete(name); });
-        return this._localView(rec);
+        // a running job whose crew names this bot takes it as soon as it is online (host construct_resume): the page says so in its answer
+        const j = job ? null : [...this.jobs.values()].find((v) => v.kind === 'construct' && v.state === 'running' && (v.bots || []).includes(name));
+        return j ? { ...this._localView(rec), claimed: { id: j.id, name: j.name } } : this._localView(rec);
     }
 
     removeBot(name) {
@@ -457,7 +459,7 @@ class RemoteWorkService extends EventEmitter {
         await this.ready;
         const r = await this._call('run_command', { bots, command, args });
         for (const [name, c] of Object.entries(r.cmds || {})) { const rec = this.bots.get(name); if (rec) { this._cmd(rec, { ...c, args }); } }
-        const out = { started: r.started, refused: r.refused }; if (r.via) out.via = r.via;
+        const out = { started: r.started, refused: r.refused }; if (r.via) out.via = r.via; if (r.notes) out.notes = r.notes;
         return out;
     }
 

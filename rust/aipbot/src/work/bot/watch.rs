@@ -1419,7 +1419,14 @@ pub struct Watcher {
     pub last_fired: Option<&'static str>,
     /// until then no flee from a shooter fires (the last one found no cover, unit B2FIGHT)
     pub quiet_until: f64,
+    /// the foe of the last fights that landed no blow: (entity id, such fights in a row, when the last one ended)
+    vain: (i32, u32, f64),
 }
+
+/// Fights in a row against one foe without a blow landed or taken before it is left alone ([`VAIN_MS`]): it cannot be reached (behind a
+/// fence, across a gap, a ledge between). Each one stopped the walk and had it planned again: 37 in one minute on the survival terrain.
+const VAIN_MAX: u32 = 2;
+const VAIN_MS: f64 = 10000.0;
 
 /// How long a flee from a shooter that found no cover keeps the reflex out of the walk's way (unit B2FIGHT).
 const QUIET_MS: f64 = 3000.0;
@@ -1442,6 +1449,7 @@ impl Watcher {
             enabled: true,
             last_fired: None,
             quiet_until: 0.0,
+            vain: (0, 0, 0.0),
         }
     }
 
@@ -1463,6 +1471,7 @@ impl Watcher {
             enabled: true,
             last_fired: None,
             quiet_until: 0.0,
+            vain: (0, 0, 0.0),
         }
     }
 
@@ -1506,6 +1515,14 @@ impl Watcher {
         if w == Wait::Done {
             if matches!(&run, Run::Fight(f) if f.cornered) {
                 self.quiet_until = cx.now + QUIET_MS;
+            }
+            if let Run::Fight(f) = &run {
+                let again = self.vain.0 == f.first.id && cx.now - self.vain.2 < VAIN_MS;
+                self.vain = if f.hits > 0 || f.hurt_at >= f.t0 {
+                    (0, 0, 0.0)
+                } else {
+                    (f.first.id, if again { self.vain.1 + 1 } else { 1 }, cx.now)
+                };
             }
             self.run = None;
             self.micro_due = false;
@@ -1601,7 +1618,11 @@ impl Watcher {
             self.fight_tick.is_multiple_of(4)
         } {
             let hurt = cx.now - self.hurt_at < 2500.0;
-            if let Some(f) = foe(cx, hurt, cx.now >= self.quiet_until) {
+            let (id, n, at) = self.vain;
+            let vain = !hurt && n >= VAIN_MAX && cx.now - at < VAIN_MS;
+            if let Some(f) =
+                foe(cx, hurt, cx.now >= self.quiet_until).filter(|f| !(vain && f.id == id))
+            {
                 self.fire(
                     cx,
                     Run::Fight(Fight {
@@ -2173,6 +2194,38 @@ mod tests {
         );
         assert_eq!(w.kind(), Some("fight"), "an archer within a dash");
         assert!(b2_ahead(&b)[0] > 0.9, "towards it: {:?}", b2_ahead(&b));
+    }
+
+    /// After two fights in a row against the same foe without a blow landed or taken the walk goes on: that foe is left alone for a while. A
+    /// blow taken ends that at once, and so does the time.
+    #[test]
+    fn a_foe_fought_in_vain_is_left_alone() {
+        let seen = [("zombie", [3.5, 1.0, 0.5], None)];
+        let k = kit();
+        let (stone, air) = (sid(&k, "stone"), sid(&k, "air"));
+        let v = world(move |_, y, _| Some(if y <= 0 { stone } else { air }));
+        let r = Rules::default();
+        let fights = |vain: (i32, u32, f64), hurt: bool| {
+            let (_, mut b) = b2_run(20.0, false, &seen, None, 0);
+            let mut w = Watcher::attach(&b, &r);
+            w.vain = vain;
+            if hurt {
+                b.session.state.health = Some(17.0);
+                w.health(&b, 20000.0);
+            }
+            let mut ev = Vec::new();
+            for t in 0..8 {
+                let now = 20000.0 + 50.0 * f64::from(t);
+                step(&mut w, &mut b, &r, &v, now, true, &mut ev);
+            }
+            w.kind() == Some("fight")
+        };
+        assert!(fights((0, 0, 0.0), false), "a foe in reach is fought");
+        assert!(fights((50, 1, 19000.0), false), "once in vain: again");
+        assert!(!fights((50, 2, 19000.0), false), "twice: left alone");
+        assert!(fights((51, 2, 19000.0), false), "another foe is fought");
+        assert!(fights((50, 2, 9000.0), false), "later it is tried again");
+        assert!(fights((50, 2, 19000.0), true), "a blow taken is answered");
     }
 
     /// Unit B2FIGHT: low and being shot, the bot runs to cover from the archer (a wall piece beside it); on open ground there is none and the

@@ -1030,7 +1030,7 @@ impl Service {
     ) {
         let Some(r) = g.bots.get(name) else { return };
         let (online, job_running) = (
-            r.state == "online",
+            r.state == "online" && !r.away(id),
             p.get(id).is_some_and(|j| j.state == "running"),
         );
         let pb = p.bot(name);
@@ -2227,6 +2227,7 @@ impl Service {
                 || pb.replace.is_some()
                 || has_script
                 || busy_cmd
+                || r.hold.is_some()
             {
                 pb.idle_since = 0.0;
                 continue;

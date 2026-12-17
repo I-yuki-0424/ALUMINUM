@@ -293,6 +293,8 @@ scripts/native/probe_click_wire.js	pending
 scripts/native/replay_report.js	pending
 scripts/ops/deploy.sh	pending
 scripts/ops/gate.sh	pending
+scripts/ops/smoke.js	pending
+scripts/ops/smoke.sh	pending
 scripts/ops/status.sh	pending
 scripts/pc/compress-x.sh	pending
 scripts/pc/gate.sh	pending
