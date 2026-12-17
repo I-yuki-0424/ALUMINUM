@@ -76,6 +76,18 @@ class RemoteTemps {
     async refresh() { const r = await this.svc._call('temps', {}); this.rows = r.list; this._size = r.size; this.converted = r.converted; }
 }
 
+/**
+ * A job as the page expects it: always a `progress`, and a `box` whenever the place is known. The host sends a construct job without its box and a job it only keeps
+ * from state.json without box and progress; one such open job stopped the drawing of every map (2026-12-16). The box of a construct job: its lowest corner
+ * (spec.origin) and its size (summary.size).
+ */
+function jobForPage(j) {
+    const o = j.spec && j.spec.origin, s = j.summary && j.summary.size, progress = j.progress || { total: 0, done: 0, stuck: 0 };
+    let box = j.box || (j.spec && j.spec.box) || null;
+    if (!box && o && Array.isArray(s) && [o.x, o.y, o.z, ...s].every(Number.isFinite)) box = { x0: o.x, x1: o.x + s[0] - 1, z0: o.z, z1: o.z + s[2] - 1, y0: o.y, y1: o.y + s[1] - 1 };
+    return { ...j, progress, box };
+}
+
 class RemoteWorkService extends EventEmitter {
     /** The options of WorkService (dataDir, host, port, maxBots, reconnectMs, rcon, kit, known, harness) plus `socket`, `bin`. */
     constructor(opts) {
@@ -302,7 +314,9 @@ class RemoteWorkService extends EventEmitter {
         need([...this.bots.values()].filter((b) => !b.removed).length < this.o.maxBots, `at most ${this.o.maxBots} bots`, 409);
         const rec = this._rec(name); rec.job = job;
         this._call('add_bot', job ? { name, job } : { name }).catch((e) => { this.note('warn', `bot ${name}: ${e.message}`); if (this.bots.get(name) === rec && !rec.view) this.bots.delete(name); });
-        return this._localView(rec);
+        // a running job whose crew names this bot takes it as soon as it is online (host construct_resume): the page says so in its answer
+        const j = job ? null : [...this.jobs.values()].find((v) => v.kind === 'construct' && v.state === 'running' && (v.bots || []).includes(name));
+        return j ? { ...this._localView(rec), claimed: { id: j.id, name: j.name } } : this._localView(rec);
     }
 
     removeBot(name) {
@@ -315,9 +329,9 @@ class RemoteWorkService extends EventEmitter {
     status() {
         return {
             now: Date.now(), uptime: Date.now() - this.started, server: { host: this.o.host, port: this.o.port }, settings: { ...this._settings }, rcon: !!this.o.rcon,
-            temps: this.temps.counts(), kit: this.o.kit, maxBots: this.o.maxBots, map: false, problems: 0, runtime: 'rust',
+            temps: this.temps.counts(), kit: this.o.kit, maxBots: this.o.maxBots, ...this.mapState(), problems: 0, runtime: 'rust',
             bots: [...this.bots.values()].filter((b) => !b.removed).map((b) => this._localView(b)),
-            jobs: [...this.jobs.values()], harness: this.harnessBots(), log: this.log.filter((e) => e.level !== 'debug').slice(-60),
+            jobs: [...this.jobs.values()].map(jobForPage), harness: this.harnessBots(), log: this.log.filter((e) => e.level !== 'debug').slice(-60),
         };
     }
     harnessBots() { return this.harness ? this.harness.bots(Date.now(), new Set(this.bots.keys())) : []; }
@@ -445,7 +459,7 @@ class RemoteWorkService extends EventEmitter {
         await this.ready;
         const r = await this._call('run_command', { bots, command, args });
         for (const [name, c] of Object.entries(r.cmds || {})) { const rec = this.bots.get(name); if (rec) { this._cmd(rec, { ...c, args }); } }
-        const out = { started: r.started, refused: r.refused }; if (r.via) out.via = r.via;
+        const out = { started: r.started, refused: r.refused }; if (r.via) out.via = r.via; if (r.notes) out.notes = r.notes;
         return out;
     }
 

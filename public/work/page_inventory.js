@@ -7,9 +7,9 @@ function inventoryPage() {
         onShow() {
             if (!inv) {
                 inv = InventoryPage(getS, getPlayers, 'inventory'); host.append(inv.el);
-                const first = players.find((p) => !p.bot), bot = S && S.bots.find((b) => b.state === 'online');
+                const me = OperatorPick.myName(), bot = S && S.bots.find((b) => b.state === 'online');
                 if (!inv.a.restore() && bot) inv.a.setTarget('bot', bot.name);
-                if (!inv.b.restore() && first) inv.b.setTarget('operator', first.name);
+                if (!inv.b.restore() && me) inv.b.setTarget('operator', me);
             }
             inv.tick();
         },

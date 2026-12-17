@@ -262,9 +262,12 @@ impl super::Service {
         let Some(r) = g.bots.get_mut(n) else {
             return false;
         };
+        r.job = j::s(&jb.id);
+        if r.away(&jb.id) {
+            return false;
+        }
         g.cmd_seq = seq;
         let cancel = Cancel::default();
-        r.job = j::s(&jb.id);
         // the line executor (BUILD_PLAN, build/line): the crew's members and its .litematic for the plan
         if crate::build::line::selected().is_some() {
             let f = self
@@ -1027,6 +1030,7 @@ pub fn build_detail(crew: &Arc<Crew>, o: &DetailOpts) -> Json {
                 ("stuck", g.get("stuck").clone()),
                 ("leased", g.get("leased").clone()),
                 ("regionsDone", g.get("regionsDone").clone()),
+                ("spent", g.get("spent").clone()),
             ])
         }
         _ => Json::Null,
@@ -1548,6 +1552,7 @@ mod unit099_tests {
                 snap: Snap::default(),
                 script: None,
                 per_bot: PerBot::default(),
+                hold: None,
             },
         );
     }
@@ -1680,6 +1685,32 @@ mod unit099_tests {
         online(&s, "Work1");
         s.construct_resume(&["Work1".to_string()]);
         assert_eq!(lock(&s.inner).bots["Work1"].job.str(), Some("j2"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The operator's word: a bot held by Stop, or with a command running, is not taken back by its job; let go, it is.
+    #[test]
+    fn a_held_bot_goes_back_to_its_job_only_when_let_go() {
+        let (s, d) = svc("hold");
+        let st = format!(
+            r#"{{"settings":{{}},"seq":2,"sites":[],"placed":[],"temps":[],"bots":[],"jobs":[{}]}}"#,
+            job("j2", 1.0)
+        );
+        std::fs::write(d.join("state.json"), st).expect("state");
+        s.restore().expect("restore");
+        online(&s, "Work1");
+        // works: the job gave it a drive
+        let works = |s: &Service| {
+            let c = lock(&s.constructs);
+            let mut bots = c.jobs[0].bots.iter();
+            bots.any(|b| b.name == "Work1" && b.ended.is_none())
+        };
+        lock(&s.inner).bots.get_mut("Work1").expect("bot").hold = Some("j2".into());
+        s.construct_resume(&["Work1".to_string()]);
+        assert!(!works(&s), "held");
+        s.unhold(|r| r.name == "Work1");
+        s.construct_resume(&["Work1".to_string()]);
+        assert!(works(&s), "let go");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

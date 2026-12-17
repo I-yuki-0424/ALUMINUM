@@ -7,6 +7,7 @@ use super::pure::{self, get_count, MatRow, StockIn};
 use super::{lk, Dx, Tok};
 use crate::build::mover::plan::GoalCx;
 use crate::build::mover::{GotoOpts, Mover};
+use crate::build::supply::TEMPS;
 use crate::build::task::Kind;
 use crate::work::js;
 use crate::work::ordmap::Counts;
@@ -148,6 +149,11 @@ pub async fn recover_ground(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -
         return false;
     }
     let now = dx.now();
+    // (TASK-20261216-101) rubble a bot threw out to have room (`KeepRubble`) is not the build's: picked up again it is thrown out again, and on
+    // natural ground that went on for a third of the crew's time
+    // (the operator's temporaries alone are not enough: a blueprint with some dirt on a site of dirt)
+    let surplus =
+        |cause: &str, item: &str| matches!(cause, "toss" | "unknown") && TEMPS.contains(&item);
     let best = {
         let bot = dx.io.bot();
         let p = B::pos(&bot);
@@ -159,6 +165,7 @@ pub async fn recover_ground(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -
             let Some(item) = &r.item else { continue };
             if r.fate.is_some()
                 || !dx.crew.builds_with(item)
+                || surplus(r.cause.cause, item)
                 || now - r.at < 15000.0
                 || now - r.at > 270000.0
                 || ds.ground_tries.get(&r.id).copied().unwrap_or(0.0) >= 3.0

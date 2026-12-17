@@ -29,7 +29,9 @@ pub fn keep_rubble(dx: &Dx) -> KeepRubble {
         .as_ref()
         .map(|a| a.keys().cloned().collect())
         .unwrap_or_default();
-    KeepRubble::new(dx.crew.temp_kinds(), dx.crew.items.clone(), available)
+    let mut k = KeepRubble::new(dx.crew.temp_kinds(), dx.crew.items.clone(), available);
+    k.left = dx.crew.job().t.items.iter().cloned().collect();
+    k
 }
 
 /// `needsFor(job, bot, need)` now.
@@ -445,6 +447,9 @@ fn site_back(dx: &Dx, s: &supply::Site) {
         x.holds_all = s.holds_all.clone();
         x.holds_at = s.holds_at;
     }
+    if let Some(sw) = dx.crew.sweep.get() {
+        sw.touched((s.x, s.y, s.z));
+    }
 }
 
 /// The pack slots a trip leaves free beside its bill: `fetch` stops at one free slot for loose stacks and opens a box only with three
@@ -473,7 +478,7 @@ fn trip_bill(dx: &Dx, need: &Counts) -> Counts {
     let first: Vec<(String, f64)> = need.to_vec();
     let up: Vec<(String, f64)> = {
         let mut job = dx.crew.job();
-        if job.pit_phase.as_ref().is_some_and(|p| !p.done) {
+        if job.pit_phase.as_ref().is_some_and(|p| !p.done) && !job.builds_meanwhile(&name) {
             Vec::new()
         } else {
             job.upcoming(&name, from, 4096)
@@ -538,33 +543,20 @@ async fn supply_trip_in(
         let mut kr = keep_rubble(dx);
         supply::drop_rubble(&dx.hands, &mut |n, c| kr.keep(n, c), 12.0).await;
     }
-    // a pack full of what the strokes left over holds nothing more: that goes into the chest, or every trip comes back empty
-    if dx.hands.free_slots() <= FETCH_SLACK && dx.crew.job().f.hold.is_some() {
-        let temp = dx.crew.job().temp_item.clone();
-        let mut names: Vec<String> = dx
-            .hands
-            .pack()
-            .iter()
-            .filter(|i| {
-                !supply::is_shulker(&i.name)
-                    && !crate::build::sweep::kit::own(&i.name, temp.as_deref())
-                    && !need.iter().any(|(n, _)| *n == i.name)
-            })
-            .map(|i| i.name.clone())
-            .collect();
-        names.sort();
-        names.dedup();
-        let mut s = site_of(dx, sc);
-        let r = supply::deposit(&dx.hands, &mut s, &names).await;
-        site_back(dx, &s);
-        let r = r?;
-        dx.say(&format!(
-            "{name}: the pack is full: puts {} back at {},{},{}",
-            super::work::head(&pure::counts_str(&r), 160),
-            sc.0,
-            sc.1,
-            sc.2
-        ));
+    // (the sweep builder) a pack full of what the strokes left over holds nothing more: back into the stock, or every trip comes back empty
+    if let Some(sw) = dx.crew.sweep.get().cloned() {
+        if dx.hands.free_slots() <= FETCH_SLACK {
+            let was = dx.hands.free_slots();
+            sw.stow(dx, mv, need).await;
+            dx.say(&format!(
+                "{name}: the pack is full: puts leftovers away, {} free slots, {} after it",
+                js::num_str(was),
+                js::num_str(dx.hands.free_slots())
+            ));
+            if !goto_near(mv, sc, cancel).await.ok {
+                return Ok(false);
+            }
+        }
     }
     let wants = needs_for(dx, &trip_bill(dx, need));
     {

@@ -203,7 +203,7 @@ fn meta_entry(name: &str, group: &str) -> Json {
     };
     let (doc, args, extra): (&str, Vec<Json>, Vec<(&str, Json)>) = match name {
         "go" => (
-            "Go to a block (x, y, z), or to a player: the one chosen, else the operator (the first player on the server who is not a bot). Far targets are walked in legs; a target in another dimension (dim, or the player's) is reached through a tagged gate (portal) that leads there, never by a server move. Following a player, the bot walks again when the player has moved on (up to 5 rounds) and stops within 3 blocks.",
+            "Go to a block (x, y, z), or to a player: the one chosen, else the only player on the server who is not a bot (with several, say which one). Far targets are walked in legs; a target in another dimension (dim, or the player's) is reached through a tagged gate (portal) that leads there, never by a server move. Following a player, the bot walks again when the player has moved on (up to 5 rounds) and stops within 3 blocks.",
             {
                 let mut v = xyz_opt();
                 v.push(arg("player", "player", true, "player (default: the operator)"));

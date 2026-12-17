@@ -5,7 +5,7 @@
 //! comes back on one, so a bot's task waits for it tick by tick without blocking the worker that drives the other bots. Only the command
 //! forms the work env writes are sent (closed validation: `tp <bot> <x> <y> <z>`, the `execute in <dim> if block ... run tp ...` of rejoin,
 //! the `execute in <dim> run tp ...` of the server jump, `clear <bot> <item>[{Damage:N}] <n>`; the console's `list`, `data get entity <name> Pos|Dimension`
-//! and `save-all flush`); anything else is refused before it reaches the server. The password comes from the environment
+//! and `save-all [flush]`); anything else is refused before it reaches the server. The password comes from the environment
 //! (`AIPBOT_RCON_PASSWORD`), never from the command line.
 
 use crate::rl::rcon::Rcon;
@@ -85,7 +85,7 @@ pub fn allowed(cmd: &str) -> bool {
             bot_name(b) && matches!(*k, "SpawnX" | "SpawnY" | "SpawnZ" | "Pos" | "Dimension")
         }
         // the console's player list and map refresh (players.rs, world_view.rs: operator.js `players`, world.js `mapRefresh`)
-        ["list"] | ["save-all", "flush"] => true,
+        ["list"] | ["save-all"] | ["save-all", "flush"] => true,
         ["clear", b, it, n] => {
             let it_ok = match it.split_once('{') {
                 Some((i, rest)) => {
@@ -219,7 +219,6 @@ mod tests {
             "tick query now",
             "data get entity @a Pos",
             "list uuids",
-            "save-all",
             "save-off",
             "",
         ] {
@@ -259,6 +258,7 @@ mod tests {
             "list",
             "data get entity A_b Pos",
             "data get entity A_b Dimension",
+            "save-all",
             "save-all flush",
         ] {
             assert!(allowed(ok), "{ok}");

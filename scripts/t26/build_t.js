@@ -317,6 +317,14 @@ async function main() {
     scan0.reg = null;
     // the run counts from here (validity.js): every bot online, alive, beside the chest, every chest with what was put in; a resumed run goes on as its checkpoint left it
     const perChest = (c) => { const m = {}; for (const sl of c) for (const st of sl.loose ? [sl.loose] : sl.box) m[st.it] = (m[st.it] || 0) + st.n; return m; };
+    // what the blueprint needs is in the stock (V.start reads every chest back against what was put in): an item missing here is the harness's fault, no measurement of the builder
+    if (!RES) {
+        const has = new Map(), need = new Map(target.items);
+        for (const [k, n] of plainTagged(placedBp)) need.set(k, (need.get(k) || 0) + n);
+        for (const sl of chestSlots) for (const [k, n] of Object.entries(perChest(sl))) has.set(k, (has.get(k) || 0) + n);
+        const lacks = V8.stockLacks(need, has);
+        if (lacks.length) throw new V8.PreconditionError(`the stock lacks ${lacks.map(([k, h, n]) => `${k} (${h} of ${n})`).join(', ')}`);
+    }
     await V.start(RES ? {} : { bots: Object.fromEntries(names.map((n) => [n, { at: process.env.START_SEED && FLAT ? startAt[n] : { x: C.x + 0.5, y: C.y + 1, z: C.z + 0.5 } }])), chests: chests.map((c, i) => ({ ...c, double: true, pre: NETHER ? 'execute in minecraft:the_nether run ' : '', items: perChest(chestSlots[i]) })),
         // the real world now: what cannot be read is said, not judged
         walk: async () => { let r; for (let i = 0; i < 4; i++) { r = await ways(C, false); if (!r.unknown) return r.bad; await T.clock.sleep(3000); } console.log(`[build_t] the ways to the chests could not be judged: cells not loaded (chest ${r.bad[0].x},${r.bad[0].y},${r.bad[0].z})`); return []; } });
@@ -338,7 +346,10 @@ async function main() {
             const progress = async () => { const b = await B({ reset: true, sinceMs: 60000 }), s0 = b.status, gNow = G0 + Date.now() - t0;
                 const s = { ...s0, stats: addNum(RES && RES.stats, s0.stats), time: addNum(RES && RES.time, s0.time) }, placed = Number(s.stats.placed || 0);
                 if (!first && placed > 0) first = { gameMs: gNow, placed };
-                if (!moved || placed !== moved.placed) moved = { gameMs: gNow, placed, real: placed > 0 };          // (a resumed build has had its first placement: its stall clock runs from the resume)
+                // (a site cleared in parts, build/job/ground.rs: units the pit digs while nothing is placed are progress too)
+                const dug = b.pit ? b.pit.round * 1e6 + b.pit.done : 0;
+                if (moved && dug !== moved.dug && placed === moved.placed) { moved.gameMs = gNow; moved.dug = dug; }
+                if (!moved || placed !== moved.placed) moved = { gameMs: gNow, placed, dug, real: placed > 0 };          // (a resumed build has had its first placement: its stall clock runs from the resume)
                 // the blocks still to place: `right` is the last survey's count (the job surveys at its start), so what was placed since that survey comes off it
                 if (!seen || s.right !== seen.right) seen = { right: s.right, placed };
                 const rate = first && gNow > first.gameMs ? (placed - first.placed) / ((gNow - first.gameMs) / 60000) : 0, todo = Math.max(0, s.total - s.right - (placed - seen.placed));

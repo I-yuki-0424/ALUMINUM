@@ -27,6 +27,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// How often a bot's snapshot is refreshed (real ms): the first part of the mirror's staleness bound.
 pub const SNAP_MS: f64 = 50.0;
 
+/// How long a task that the operator ended may take to leave by itself (bot's wall clock, ms): a walk ends at its next step, a job takes
+/// away what it just put down; a wait that does not look at its cancel (a night shelter's 2 s naps) is cut short.
+pub const EVICT_MS: f64 = 2000.0;
+
 /// A command for the bot's brain.
 pub struct Order {
     pub id: u64,
@@ -126,6 +130,9 @@ pub(super) fn op_sites(env: &BotEnv) -> crate::work::sites::Sites {
 
 /// commands.js `_exec` for the operator commands the work env carries out ([`Kind::Op`]).
 pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
+    // the operator sends the bot somewhere now: it goes by night too (a longer walk dug in and waited for the morning, up to 12 minutes,
+    // without a word: on the survival world the bots "did not move", 2026-12-16). Jobs, journey and surface keep the night rule.
+    env.by_night = matches!(name, "go" | "move_to");
     match name {
         // another dimension (the operator's `dim`): the same route as journey, through a tagged gate; never a server move
         "move_to"
@@ -257,7 +264,28 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
 
 /// The operator's walk to a cell in this dimension (commands.js move_to): legs past [`TRAVEL_FAR`] (env.travel), then the last step
 /// by climb.js `climbTo`. move_to's cell arm and `go` both walk this way.
+/// A reflex (a fight, a fall, air) takes the body from the walk: the walk goes on after it. Before, the short walk ended `cancelled` there,
+/// though nobody had cancelled it.
 pub async fn walk_to(env: &mut BotEnv, t: [i32; 3]) -> Json {
+    use crate::nav::env::Env;
+    for _ in 0..WALK_AGAIN {
+        let r = walk_once(env, t).await;
+        if r.get("reason").str() != Some("cancelled") || env.cancel.is_set() {
+            return r;
+        }
+        let mut i = 0;
+        while i < 200 && env.rules.preempted() && !env.cancel.is_set() {
+            env.sleep(100.0).await;
+            i += 1;
+        }
+    }
+    walk_once(env, t).await
+}
+
+/// How often a walk that a reflex ended starts again.
+const WALK_AGAIN: u32 = 20;
+
+async fn walk_once(env: &mut BotEnv, t: [i32; 3]) -> Json {
     let h = env.feet();
     if aipcore::jsmath::hypot2(f64::from(h[0] - t[0]), f64::from(h[2] - t[2])) > TRAVEL_FAR {
         let r = env
@@ -359,6 +387,8 @@ pub struct Ctl {
     pub gone: AtomicBool,
     /// the service asks the brain to close the bot
     pub quit: AtomicBool,
+    /// the operator's command or Stop wants the body: the running task (cancelled by the service) has [`EVICT_MS`] to end, then it is dropped
+    pub evict: AtomicBool,
     /// the world the bot is in (the shared store), for the service's block reads
     world: Mutex<Option<Arc<World>>>,
     /// notes for the service's log (level, text): the reflexes' (bots.js `_reflexEvent`)
@@ -385,6 +415,7 @@ impl Ctl {
             done: Mutex::new(Vec::new()),
             gone: AtomicBool::new(false),
             quit: AtomicBool::new(false),
+            evict: AtomicBool::new(false),
             world: Mutex::new(None),
             notes: Mutex::new(Vec::new()),
             moves: Mutex::new(Vec::new()),
@@ -543,6 +574,10 @@ pub struct SvcBrain {
     /// the work layer (None: the action layer and the plain router only, as before the work port)
     pub work: Option<WorkCtx>,
     task: Option<(u64, Task<Outcome>)>,
+    /// orders not started yet: the operator's wait for the task they end
+    pending: std::collections::VecDeque<Order>,
+    /// when the running task is dropped (the bot's wall clock)
+    evict_at: Option<f64>,
     /// the running job task's per-tick hook
     pulse: Option<Pulse>,
     seen_steps: u64,
@@ -564,6 +599,8 @@ impl SvcBrain {
             rules,
             work: None,
             task: None,
+            pending: Default::default(),
+            evict_at: None,
             pulse: None,
             seen_steps: 0,
             last_snap: f64::NEG_INFINITY,
@@ -648,7 +685,13 @@ impl SvcBrain {
                     let b = bot_state_line(d);
                     eprintln!("[night] {me} reflex {kind}{b}");
                 }
-                ("warn", format!("{me}: reflex {kind}{drop}{bucket}{at}"))
+                let mob = d.get("mob").str().map_or(String::new(), |m| {
+                    format!(" ({m} at {:.1})", d.get("dist").num().unwrap_or(0.0))
+                });
+                (
+                    "warn",
+                    format!("{me}: reflex {kind}{mob}{drop}{bucket}{at}"),
+                )
             }
             "reflex_end" => (
                 "info",
@@ -765,12 +808,54 @@ impl SvcBrain {
         self.task = Some((o.id, task));
     }
 
+    /// The running task is dropped and its inputs let go.
+    fn evict(&mut self, bot: &mut Bot) {
+        self.evict_at = None;
+        self.pulse = None;
+        let Some((id, task)) = self.task.take() else {
+            return;
+        };
+        drop(task);
+        for k in crate::act::physics::KEYS {
+            bot.set_control(k, false);
+        }
+        bot.stop_digging();
+        bot.deactivate_item();
+        if bot.inv.window().is_some() {
+            crate::skills::commands::gui::close_window(bot);
+        }
+        lock(&self.ctl.done).push((
+            id,
+            Outcome::failed(Reason::Cancelled, j::o(vec![("why", j::s("cut short"))])),
+        ));
+    }
+
+    /// Starts the orders that came, in their order. An operator's command waits for the task it ends ([`Ctl::evict`]).
+    fn take_orders(&mut self, bot: &mut Bot, at: At) {
+        let orders = std::mem::take(&mut *lock(&self.ctl.orders));
+        self.pending.extend(orders);
+        if self.ctl.evict.swap(false, Ordering::SeqCst) && self.task.is_some() {
+            self.evict_at.get_or_insert(at.wall + EVICT_MS);
+        }
+        while let Some(o) = self.pending.pop_front() {
+            if self.task.is_some()
+                && self.evict_at.is_some()
+                && matches!(o.kind, Kind::Op | Kind::Instr)
+            {
+                self.pending.push_front(o);
+                return;
+            }
+            self.start(bot, o);
+        }
+    }
+
     fn finish_if_done(&mut self) {
         if let Some((id, t)) = self.task.as_mut() {
             if let Some(o) = t.take() {
                 lock(&self.ctl.done).push((*id, o));
                 self.task = None;
                 self.pulse = None;
+                self.evict_at = None;
             }
         }
     }
@@ -850,6 +935,10 @@ impl SvcBrain {
         if let Some((id, _)) = self.task.take() {
             lock(&self.ctl.done).push((id, Outcome::failed(Reason::Disconnected, j::o(vec![]))));
         }
+        let queued = std::mem::take(&mut *lock(&self.ctl.orders));
+        for o in self.pending.drain(..).chain(queued) {
+            lock(&self.ctl.done).push((o.id, Outcome::failed(Reason::Disconnected, j::o(vec![]))));
+        }
         let mut s = lock(&self.ctl.snap);
         s.online = false;
         drop(s);
@@ -902,10 +991,7 @@ impl Brain for SvcBrain {
         if self.reflex.active() {
             self.reflex_step(bot, at, |w, cx| w.after(cx));
         }
-        let orders = std::mem::take(&mut *lock(&self.ctl.orders));
-        for o in orders {
-            self.start(bot, o);
-        }
+        self.take_orders(bot, at);
         let probes = std::mem::take(&mut *lock(&self.ctl.probes));
         if !probes.is_empty() {
             let rules = lock(&self.rules).clone();
@@ -920,6 +1006,9 @@ impl Brain for SvcBrain {
             t.run_turns(bot, 64);
         }
         self.finish_if_done();
+        if self.evict_at.is_some_and(|t| at.wall >= t) {
+            self.evict(bot);
+        }
         let _p = aipcore::prof::span(aipcore::prof::SNAPSHOT);
         self.snapshot(bot, at);
     }

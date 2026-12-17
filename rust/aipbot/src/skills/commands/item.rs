@@ -242,12 +242,23 @@ fn fits(dest: &str, item: &str) -> bool {
     }
 }
 
+/// Which stack `equip` puts into the hand: one that is not worn while the pack has one, else any. `tool_held` refuses a worn tool, so a worn
+/// one in the hand with a new one of the same name in the pack must not count as "equipped" (the router would ask for it for ever).
+fn hand_pick(bot: &Bot, rules: &crate::skills::options::Rules, name: &str) -> Pick {
+    if slot_of(bot, rules, name, Pick::NotWorn) >= 0 {
+        Pick::NotWorn
+    } else {
+        Pick::Any
+    }
+}
+
 /// equip {item, dest}
 pub async fn equip(cx: &mut Ctx, a: &Json) -> R<Json> {
     let item = a.get("item").str().unwrap_or("").to_string();
     let dest = a.get("dest").str().unwrap_or("hand").to_string();
     if dest == "hand" {
-        hold_item(cx, &item, Pick::Any).await?;
+        let ok = hand_pick(&cx.bot(), &cx.rules, &item);
+        hold_item(cx, &item, ok).await?;
         let q = cx.bot().inv.quick_bar;
         return Ok(j::o(vec![(
             "slot",
@@ -466,4 +477,68 @@ pub async fn toss(cx: &mut Ctx, a: &Json) -> R<Json> {
     }
     let left = count(&cx.bot(), &item);
     Ok(j::o(vec![("item", j::s(&item)), ("left", j::i(left))]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bot::{Kit, Options};
+    use crate::client::Shared;
+    use crate::data::Registry;
+    use crate::proto::v767::types::{
+        SlotAnon, SlotComponent, SlotComponentData, SlotComponentType,
+    };
+    use crate::skills::options::{Opts, Rules};
+    use std::sync::Arc;
+
+    #[test]
+    fn the_hand_gets_the_new_tool_not_the_worn_one_it_holds() {
+        let kit = Arc::new(Kit::new(Arc::new(Registry::vanilla())).expect("kit"));
+        let mut b = Bot::offline(
+            Arc::new(Shared::with_vanilla(kit.reg.clone())),
+            kit.clone(),
+            1,
+            "T",
+            Options::default(),
+            0.0,
+        );
+        let rules = Rules {
+            opts: Opts {
+                retire_worn: true,
+                ..Opts::default()
+            },
+            ..Rules::default()
+        };
+        let name = "diamond_pickaxe";
+        let def = kit.reg.item_by_name(name).expect("item");
+        let max = def.max_durability.expect("a tool") as i32;
+        let pick = |damage: i32| {
+            let wire = SlotAnon {
+                item_id: def.id as i32,
+                added_component_count: 1,
+                components: vec![SlotComponent {
+                    type_: SlotComponentType::DAMAGE,
+                    data: SlotComponentData::MaxStackSize(damage),
+                }],
+                ..SlotAnon::default()
+            };
+            Item {
+                id: def.id as i32,
+                count: 1,
+                name: Arc::from(name),
+                wire: Arc::new(wire),
+                comp: Arc::from(""),
+            }
+        };
+        b.inv.quick_bar = Some(0);
+        b.inv.inventory.update_slot(HOTBAR0, Some(pick(max - 2)));
+        // the only one: worn or not, it is the one
+        assert_eq!(hand_pick(&b, &rules, name), Pick::Any);
+        assert_eq!(slot_of(&b, &rules, name, Pick::Any), HOTBAR0);
+        // a new one in the pack goes before the worn one in the hand
+        b.inv.inventory.update_slot(20, Some(pick(0)));
+        let ok = hand_pick(&b, &rules, name);
+        assert_eq!(ok, Pick::NotWorn);
+        assert_eq!(slot_of(&b, &rules, name, ok), 20);
+    }
 }

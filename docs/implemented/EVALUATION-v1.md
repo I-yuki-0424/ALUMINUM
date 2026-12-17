@@ -22,7 +22,7 @@ One line per condition: `condition | tool | arguments | seeds or worlds | n`; `#
 - `condition`: `name`, or `group/arm`. The two arms of a group are compared (second minus first) and must have the same tool and seeds.
 - `tool`: `msbench` (simulated, `scripts/sim/msbench.sh`) or `suite` (real test worlds, `scripts/t26/suite.sh`, `TEST=build_t` by default).
 - `arguments`: `NAME=value` words for the tool; `${VAR}` is read from the environment (`${REPO}` = this checkout). `MS_TAG`, `MS_SEED`, `MS_START_SEED`, `RUN`, `SEEDS`, `FIRST` are the runner's.
-- `seeds or worlds`: `start:1-5` (flat site, msbench: `MS_START_SEED`), `world:11,12,13`, `world:file:PATH` (the first field of each line, `#` comments; the first n), `world:new` (n seeds drawn
+- `seeds or worlds`: `start:1-5` (flat site, msbench: `MS_START_SEED`), `world:11,12,13`, `world:file:PATH` (the first field of each line, `#` comments; the first n; the line's `NAME=value` fields go to that seed's `BENCH_ENV`, as `SITE_BOX` of the shore in `scripts/sim/natural-seeds.txt`), `world:new` (n seeds drawn
   from the label, so a second start keeps them).
 
 ## What runs

@@ -79,6 +79,7 @@ function sample() {
     if (HIST.t.length > 90) for (const k of Object.keys(HIST)) HIST[k].shift();
 }
 function renderChrome() {
+    OperatorPick.sync(players);                             // "I am" in the header (operator_pick.js)
     if (!S) { $('#srv').textContent = ''; $('#chips').replaceChildren(h('span', { class: 'chip-stat warn' }, 'world not reachable')); return; }
     const on = S.bots.filter((b) => b.state === 'online').length, run = S.jobs.filter((j) => j.state === 'running').length;
     $('#srv').textContent = `${S.server.host}:${S.server.port}`;

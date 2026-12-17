@@ -8,10 +8,12 @@ function botsPage() {
     const tableBox = h('div', { class: 'table-wrap' }), bulk = h('span', { class: 'row tight' }), detail = h('div', { class: 'detail-pane' });
     const filter = h('input', { class: 'search', placeholder: 'Filter bots', oninput: (e) => { filterText = e.target.value.toLowerCase(); render(); } });
     const stateSel = h('select', { class: 'sel', onchange: (e) => { stateFilter = e.target.value; render(); } }, [['', 'All states'], ['online', 'online'], ['offline', 'offline'], ['connecting', 'connecting']].map(([v, t]) => h('option', { value: v, text: t })));
+    /** Which of the added bots a running job takes at once (its crew names them). */
+    const claimed = (r) => r.added.filter((b) => b.claimed).map((b) => `; ${b.name} works on the running job ${b.claimed.id} (${b.claimed.name})`).join('');
     const addBots = () => {
         const name = h('input', { placeholder: 'Work1', maxlength: 16 }), prefix = h('input', { value: 'Work', maxlength: 13 }), count = h('input', { type: 'number', class: 'num', value: 4, min: 1, max: 24 });
-        const m = modal('Add bots', [h('div', { class: 'row' }, field('One bot', name), h('button', { class: 'btn primary', onclick: act(async () => { await api('POST', '/api/bots', { name: name.value.trim() }); m.close(); }, 'bot added') }, 'Add')), h('div', { class: 'sep' }),
-            h('div', { class: 'row' }, field('Name prefix', prefix), field('How many', count), h('button', { class: 'btn primary', onclick: act(async () => { const r = await api('POST', '/api/bots', { prefix: prefix.value.trim(), count: num(count.value) }); m.close(); return r; }, (r) => `${r.added.length} bots added`) }, 'Add batch')),
+        const m = modal('Add bots', [h('div', { class: 'row' }, field('One bot', name), h('button', { class: 'btn primary', onclick: act(async () => { const r = await api('POST', '/api/bots', { name: name.value.trim() }); m.close(); return r; }, (r) => `bot added${claimed(r)}`) }, 'Add')), h('div', { class: 'sep' }),
+            h('div', { class: 'row' }, field('Name prefix', prefix), field('How many', count), h('button', { class: 'btn primary', onclick: act(async () => { const r = await api('POST', '/api/bots', { prefix: prefix.value.trim(), count: num(count.value) }); m.close(); return r; }, (r) => `${r.added.length} bots added${claimed(r)}`) }, 'Add batch')),
             h('p', { class: 'muted small', text: 'Bots log in under their own name (offline mode: the network is the access control) and start in survival with an empty inventory.' })]);
     };
     Keep.fields('bots', { filter, state: stateSel }); filterText = filter.value.toLowerCase(); stateFilter = stateSel.value;
@@ -31,13 +33,13 @@ function botsPage() {
         if (!focus) { tabBody.append(h('p', { class: 'muted', text: 'Click a bot in the table to see its details here.' })); return; }
         const b = S && S.bots.find((x) => x.name === focus); if (!b) { tabBody.append(h('p', { class: 'muted', text: `${focus} is gone.` })); return; }
         if (tab === 'summary') tabBody.append(summary(b));
-        if (tab === 'inventory') { invPage = InventoryPage(getS, getPlayers); invPage.a.setTarget('bot', focus); const first = players.find((p) => !p.bot); invPage.b.setTarget('operator', first ? first.name : ''); tabBody.append(invPage.el); }
+        if (tab === 'inventory') { invPage = InventoryPage(getS, getPlayers); invPage.a.setTarget('bot', focus); invPage.b.setTarget('operator', OperatorPick.myName() || ''); tabBody.append(invPage.el); }
         if (tab === 'history') tabBody.append(historyView(b));
     }
     function statusTable() {
         const t = cmdPanel.el.querySelector('select') ? targets().find((x) => x.value === ($$('select', cmdPanel.el)[0] || {}).value) : null;
         const names = (t && t.names.length ? t.names : S ? S.bots.map((b) => b.name) : []).slice(0, 24);
-        return h('div', { class: 'cmd-status' }, h('div', { class: 'inv-section', text: 'Latest command per bot' }), h('table', { class: 'tbl' }, h('tbody', {}, names.map((n) => { const b = S && S.bots.find((x) => x.name === n); const c = b && b.cmd; return h('tr', {}, h('td', { text: n }), h('td', {}, c ? [stateDot(c.status === 'running' ? 'running' : c.status === 'ok' ? 'online' : 'offline'), ` ${c.name} · ${c.status}${c.progress ? ` ${progText(c.progress)}` : ''}${c.result && c.result.reason ? ' (' + c.result.reason + ')' : ''}`] : h('span', { class: 'muted', text: 'none yet' })), h('td', { class: 'muted small', text: c && c.result && c.result.detail ? c.result.detail.slice(0, 110) : '' })); }))));
+        return h('div', { class: 'cmd-status' }, h('div', { class: 'inv-section', text: 'Latest command per bot' }), h('table', { class: 'tbl' }, h('tbody', {}, names.map((n) => { const b = S && S.bots.find((x) => x.name === n); const c = b && b.cmd; return h('tr', {}, h('td', { text: n }), h('td', {}, c ? [stateDot(c.status === 'running' ? 'running' : c.status === 'ok' ? 'online' : 'offline'), ` ${commandText(c).text}`] : h('span', { class: 'muted', text: 'none yet' }))); }))));
     }
     function summary(b) {
         const kv = (k, v) => [h('dt', { text: k }), h('dd', {}, v)];
@@ -76,7 +78,7 @@ function botsPage() {
         update(s) {
             render();
             const key = tab + focus + s.bots.map((b) => b.name + b.state).join(',');                     // rebuild the command form only when the roster changed
-            if (tab === 'commands') { cmdPanel.syncTargets(); const st = $('.cmd-status', tabBody); if (st) st.replaceWith(statusTable()); }
+            if (tab === 'commands') { cmdPanel.syncTargets(); cmdPanel.update(); const st = $('.cmd-status', tabBody); if (st) st.replaceWith(statusTable()); }
             if (key !== lastKey && tab !== 'commands' && tab !== 'inventory') { lastKey = key; renderTabs(); } else lastKey = key;
             if (tab === 'inventory' && invPage) invPage.tick();
         },
