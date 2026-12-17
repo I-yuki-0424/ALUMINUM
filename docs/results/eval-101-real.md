@@ -46,6 +46,8 @@ A plumbing check with 2 game minutes under another label (`t101-smoke`) comes be
 Run on 2026-12-18, 01:10 to 03:22 (batch A 01:10 to 01:42, B 01:43 to 02:46, C 02:50 to 03:22), on worlds 1, 2 and 3 of the VPS at the same time. **All 9 measured runs were valid on the first attempt** (no INVALID world, so none was repeated);
 the tick rule holds for each of them (lowest window over 10 s: 19.63 ticks/s, in batch B). Nothing was left out. The gate was idle before and after every batch.
 
+The report names commit `3f6bfa5b` for every run: that is the gated `bc1a8377` plus the rules commit. The two differ only in this page, `scripts/eval/plans/final-real.txt`, `scripts/eval/report.py` and its test; no bot, server or harness code.
+
 ### Verdict by the committed rule
 
 | condition | valid worlds | real min / median / max | widened simulated range | verdict (rate only) |
@@ -89,7 +91,7 @@ The differences of `c/old` and `a/old` are small against their spread, and no ca
 `build_t-wN.log` below means `/mnt/data/forgeaip-play/t26/out/eval-eval-101-real-a-sweep-1218-011001/build_t-wN.log`; "t" in a stroke line is the moment the bot took the stroke on, counted from the start of the sweep's work, about
 2 minutes after the start of the run.
 
-1. **`a/sweep` seed 1603 (world 3), 677.0 against about 790: one blocked stroke held up the plan for about seven minutes.**
+1. **`a/sweep` seed 1603 (world 3), 677.0 against about 790: for about seven minutes no stroke was begun, until the blocked stroke 10 was given up.**
    - What the log shows: stroke 10 ended `Blocked("Wall at 31.66,-53.00,5.48 ... packed_mud ...")` at t 777 s, with a temporary block of the crew in its lane (line 511). It was given up (`no chest`, 1,760 cells) only at about minute 28.5 of 30
      (lines 843 and 844). No stroke was begun between t 1,150 s (stroke 66) and t 1,575 s (stroke 26); in that time the crew did rest work (`sweepRest` from 336 to 1,616 bot-seconds, `sweepRun` unchanged at 746), and `placed` rose only from 19,807 to
      19,945 between minutes 22 and 29. Strokes 20, 24 and 26 started as soon as stroke 10 was given up; line 857 then counts 13 free strokes and names 12, each "after" another one (32 after 26, 41 after 20, 43 after 41 ...).
@@ -106,19 +108,20 @@ The differences of `c/old` and `a/old` are small against their spread, and no ca
    - Mechanism, from the block packets in the replays (column x 42 of worlds 1, 2 and 3): the sticky piston behind the observer gets block event 0 (extend) and 0.1 s later event 2 (retract and drop the block); the observer is then one cell
      further and stays there. World 1: local y 5, z 4 to 5 at 1,025 s, and the mirrored row z 20 to 19 at 1,138 s. World 2: z 4 to 5 at 1,306 s. World 3: z 20 to 19 at 1,042 s. A short pulse that makes a sticky piston leave its block is vanilla behaviour.
    - World 3 has half as many because stroke 33 (the pistons and observers of the first row) never ran there; stroke 39 (the other row) did.
-   - Why the simulator does not show it: **cause not found.** Checked: strokes 33 and 39 ended `Done` in simulated run 1 and still only 1 observer is displaced; the simulator's code has the same block event 2 (`tools/sim/src/redstone.rs`, `check_extend`).
+   - Why the simulator does not show it: **cause not found.** Checked: strokes 33 and 39 ended `Done` in simulated run 1 and still only 1 observer is displaced; the simulator's code has the same block event 2 (`tools/sim/src/redstone.rs`, `check_extend`);
+     the hosts' `[machine] extended/retracted` lines stop after 40 per run in all eight logs and name none of these pistons.
      The simulated runs keep no replay, so it is not known whether the pulse is missing or ends differently. A differential scenario of observer, sticky piston and observer would decide it.
    - Effect: it explains most of the higher `extra` (540 and 608 against 355 to 421 in worlds 1 and 2) and half to three quarters of the higher `unbuilt` there.
 3. **The sweep's planning takes about eight times as long as the simulator charges.** Real: the four bots wait together 507 to 512 s for `wait: the sweep's plan`, about 127 s each. Simulated: 20 to 26 s together. The simulator charges a fixed time per cell
    (`PLAN_MS` in `rust/aipbot/src/build/sweep/drive.rs`, taken from the whole blueprint on 8 threads), which is 16 s for these 48,000 cells. So a real run begins its strokes nearly two minutes later in a run of 30. Three worlds planned
    at the same moment here; how long one alone takes was not measured.
-4. **Containers: 39 of the 69 are not filled on either side, because of the state of the build and not because of a lack of minutes; the rest of the difference is reach and the delay of finding 1.** Wrong are 41 to 63 on the real
-   servers and 39 to 52 in the simulator; nearly all are `empty`, that is placed and not filled.
-   - The common 39: world 2 and simulated runs 1, 2 and 4 all end with exactly 39 empty ones. Filling comes in one burst and then nearly stops: simulated run 4 stays at 29 filled from minute 22 to 30, world 2 at 29 from minute 26 to 30. Simulated run 1
-     writes the reason: `contents@33,-40,18:redstone (its items would not stay: it is not locked yet, x0)` and so on. The builder leaves a container that would lose its items until the circuit that locks it works, and that part is not built yet.
-     World 2 wrote no such reason line; that it waits for the same thing is inferred from the equal number. Whether a longer run gets there was not measured.
+4. **Containers: whether the limit of 30 minutes or a fault leaves them empty is not decided for the 39 that are common to both sides; the empty ones above that are reach (world 1) and unfinished strokes (world 3).** Wrong are 41 to 63 on the
+   real servers and 39 to 52 in the simulator; nearly all are `empty`, that is placed and not filled.
+   - The common 39: world 2 and simulated runs 1, 2 and 4 all end with exactly 39 empty ones. Filling comes in one burst and then nearly stops: the counter of fill tasks done stays at 29 from minute 22 to 30 in simulated run 4 and from minute 26 to 30 in world 2.
+     Simulated run 1 writes the reason: `contents@33,-40,18:redstone (its items would not stay: it is not locked yet, x0)` and so on. So these wait for a lock, and more minutes alone do not fill them. Not known: whether the lock would come as the build goes on
+     (then the limit is the cause) or never (then it is a fault); no run was longer. World 2 wrote no reason line; that it waits for the same thing is inferred from the equal number.
    - World 1, 12 more empty ones (51): bots found no way to 15 containers (33 lines `finds no way to fill contents@...`, 25 of them `no plan`). Simulated run 3 has the same fault (17 lines, 8 containers, 44 empty).
-   - World 3, 22 more (61): only 6 containers were filled, all in the last minutes or the first strokes; the strokes never ended (finding 1).
+   - World 3, 22 more (61): only 6 fill tasks were done; the strokes never ended (finding 1).
    - Simulated run 5 has 49 empty ones; its cause was not looked for.
 5. **Stroke 65 is given up in 6 of the 8 `a/sweep` runs, on both sides:** `NoFloor at 32.04,-47.00,18.5` in real worlds 1 and 3 and in simulated runs 1, 2, 3 and 5 (313 cells each). Simulated run 4 never ran it. World 2 was still at it when the time ended and gave up stroke 52 instead (`Wall at 112.30,-52.00,22.50`, again
    `packed_mud` in the lane, 475 cells). The simulator shows this fault as the real server does.
