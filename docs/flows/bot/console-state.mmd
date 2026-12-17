@@ -1,0 +1,21 @@
+%% root: src/work
+%% root: src/work/service
+%% root: public/work
+%% root: rust/aipbot/src
+flowchart TB
+  H["host/service/mod.rs pass(), broadcast()"] -->|"events: views, note, cmd, sites, settings"| E["service/remote.js _event()"]
+  E --> M["mirror of bots, jobs, sites, log, last 400 lines"]:::data
+  M --> R["web/routes/state.js"]
+  P["work.js refreshState()<br/>every 2 s"] --> R
+  P -->|"console not reachable"| PX["banner: world not reachable"]:::rep
+  E --> S["service/remote.js _stuck()<br/>see snapshots"]
+  C["socket closed: service/remote.js _retry(), _open(), _connect()"] -->|"tries again"| H
+  C --> CX["error line in the log, actions answer 503;<br/>the bots keep their last known state on the page"]:::rep
+  C -->|"back"| RS["service/remote.js _pullJobs(), _refreshJobs()"]
+  RS --> M
+  A["an action: service/remote.js _call(), addBot(), createPit(), createConstruct()"] --> H
+  A -->|"host refuses"| AX["its text and code to the page, or a warning in the log"]:::rep
+  W["service/watchdog.js start(), watch()<br/>the console's own loop hangs"] --> WX["line in the container log, the process ends,<br/>docker starts it again"]:::rep
+  O["operator_pick.js: who the person at the page is"] --> P
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

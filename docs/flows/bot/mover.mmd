@@ -1,0 +1,20 @@
+%% root: rust/aipbot/src
+%% root: rust/aipcore/src
+flowchart TB
+  G["build/mover/moves.rs goto()<br/>build/mover.rs: the rules it asks for"] --> RU["build/drive/hooks.rs rules(), snapshot()<br/>build/facts.rs for_search(): may dig, may stand, crew, routes"]
+  RU --> PL["build/mover/plan.rs<br/>crew.rs: walk, step, drop, pillar, bridge, dig, swim"]
+  PL -->|"no way"| NP["no plan, with the closest cell and the cause"]:::err
+  NP --> CA["back to the caller: the place is avoided,<br/>the stroke is parked, the chest is unreachable"]:::rep
+  PL --> MV["build/mover/moves.rs<br/>keys per tick, blocks placed and dug on the way"]
+  MV --> LG["build/ledger.rs intend(): every block it places"]:::data
+  MV --> TK["build/mover/track.rs: what the walk cost"]
+  MV -->|"a move did not arrive"| RE["build/mover/moves.rs goto() plans again from here,<br/>a limited number of tries"]:::err
+  RE --> PL
+  RE -->|"tries used up"| CA
+  MV -->|there| OK["next step of the caller"]
+  SI["build/mover/sight.rs<br/>which face the eye sees first"] --> MV
+  ST["no action for 60 s: build/drive/feed.rs before()<br/>log: stalled, with keys and last moves"]:::rep
+  MV -.-> ST
+classDef data fill:#eef6ff,stroke:#557
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

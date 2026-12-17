@@ -1,0 +1,23 @@
+%% root: rust/aipbot/src
+%% root: tools/order-ml
+flowchart TB
+  A["aipbot sequence plan, static, verify, eval, repair:<br/>build/sequence/mod.rs main()"]:::off --> R["build/sequence/mod.rs read_bp(), make2(), run_static(), make()"]
+  BA["BUILD_PLAN=auto: build/line/mod.rs line_of()"]:::off --> R
+  R --> M["build/sequence/edges.rs: cells and steps<br/>build/sequence/graph.rs preds(): what must stand first"]
+  M --> ED["build/sequence/basins.rs add_edges()<br/>build/sequence/machine_edges.rs add_machines(), add_rails()<br/>water, machines, rails"]
+  ED --> DI["build/sequence/difficulty.rs cell_secs()"]
+  DI --> AR["build/sequence/areas_deep.rs deep(), connect()<br/>build/sequence/areas.rs cut(), seams()<br/>one area per bot"]
+  AR --> OR["build/sequence/static_order.rs order(), temp_chain(), pillar()"]
+  OR --> ST["build/sequence/stance.rs: where the bot stands for each step<br/>build/sequence/access.rs columns()"]
+  ST --> SC["build/sequence/schedule.rs simulate(), prioritise(), list_sched()<br/>waits at the seams between areas"]
+  SC -->|"next round: build/sequence/mod.rs round2(), mitigate()"| AR
+  SC --> VE["build/sequence/verify.rs interleave(), replay()<br/>build/sequence/dry.rs: the Rust server in memory"]
+  VE -->|"a block changed or the end differs"| FA["fault list in the report of the command"]:::rep
+  VE --> PF["build/sequence/planfile.rs write()"]:::data
+  PF --> LI["see line-executor"]:::off
+  OL["older path: build/sequence/plan.rs rollout()<br/>build/sequence/solve.rs solve(), build/sequence/train.rs run_all()"]:::off --> OJ["order file for BUILD_ORDER:<br/>build/job/order.rs from_env()"]:::data
+  OJ -->|"unreadable"| OE["log line, the job runs without the order"]:::rep
+  PR["built, called by tests and commands only:<br/>build/sequence/procs.rs canonical(), build/sequence/repair.rs analyse(), build/sequence/mlrank.rs pair_features()<br/>weights trained in tools/order-ml"]:::off -.-> OR
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

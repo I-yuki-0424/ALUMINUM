@@ -1,0 +1,33 @@
+%% root: rust/aipbot/src
+%% root: src/work
+%% root: public/work
+flowchart TB
+  A["tagged chests of the job's dimension"] --> R["first read: build/supply.rs read_supply()<br/>one bot walks to all; the others wait"]
+  R --> N["build/drive/chests.rs note()"]
+  N -->|read| IX["stock index: what each chest holds"]:::data
+  N -->|"no way, lid blocked, not loaded"| U["build/drive/chests.rs line(), state unreachable, blocked or not_loaded<br/>with the nearest cell the search reached"]:::err
+  U --> UL["log line once, list in the job view,<br/>problem entry: host/service/construct.rs chest_problems()"]:::rep
+  UL --> PG["public/work/chests.js, page_jobs.js<br/>shows the chest, the reason and the cell"]:::rep
+  U -->|"blocks round it changed, another bot,<br/>or after 2 min: build/drive/chests.rs due(), retry()"| R
+  R -->|"not one could be read"| NR["log: could not read any container, with the reasons<br/>every bot tries again, without an end"]:::rep
+  NR --> R
+  IX --> TI["temporary block: build/supply.rs temp_from()<br/>NONE is said in the log"]
+  ND["a bot needs items, tools or food:<br/>build/drive/trips.rs needs_for(), trip_bill()"] --> PS["build/drive/trips.rs pick_site(), reserve()<br/>nearest chest that holds it"]
+  IX --> PS
+  PS -->|"in no chest"| OS["build/drive/ground.rs out_of_stock()<br/>build/job/stage.rs no_item_why(), stock()"]:::err
+  OS --> OP["cells parked: out of stock, or unreachable stock<br/>log line, job view, result"]:::rep
+  PS --> GO["build/drive/trips.rs goto_near(), enter_supply()<br/>a turn at the chest, 60 s at most"]
+  GO -->|"no turn, no way"| GE["log line; build/drive/chests.rs trip_lost()<br/>second bot that fails: the chest is out"]:::rep
+  GE --> U
+  GO --> FE["build/supply.rs open(), take(), fetch()<br/>loose stacks first"]
+  FE -->|"only in a shulker box"| BX["build/drive/trips.rs box_spot(), pick_box_spot()<br/>the box is put down, emptied, dug, put back"]
+  BX -->|"not picked up"| BL["stays in the depot list:<br/>build/supply.rs repack() at the end, log line"]:::rep
+  FE --> UP["the chest's new contents into the index"]
+  BX --> UP
+  UP --> IX
+  TM["temporary blocks are out everywhere"] --> QU["build/drive/trips.rs quarry_cells(), quarry()<br/>natural ground in a ring round the site"]
+  PL["a colleague has it nearer: build/pool.rs offers(), ask(), serve()"] -.-> ND
+  LO["dropped items: build/items.rs near(), tossed(), dug()<br/>build/drive/ground.rs materials(), recover_ground()"] -->|"what is not got back"| LG["[materials] line every 5 min:<br/>supplied, placed, packs, store, unaccounted"]:::rep
+classDef data fill:#eef6ff,stroke:#557
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

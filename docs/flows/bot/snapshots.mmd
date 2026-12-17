@@ -1,0 +1,17 @@
+%% root: src/work
+%% root: src/work/service
+%% root: public/work
+%% root: src/debug
+%% root: rust/aipbot/src
+flowchart LR
+  H["host log line: stalled, no way, died,<br/>host/service/mod.rs note()"] --> O["service/remote.js _stuck()<br/>src/debug/stuck.js observe()"]
+  C["failed command:<br/>service/remote.js _event()"] --> O
+  O -->|"no output folder: every standing console"| N["no picture is taken there;<br/>the log line is all there is"]:::rep
+  O -->|"test harness"| D["src/debug/stuck.js: three views of the blocks,<br/>facts of the event"]
+  D -->|"an error while drawing"| DX["the event is kept with the error text<br/>instead of pictures"]:::rep
+  D --> F["snapshot folder with a size limit"]:::data
+  F --> R["web/routes/stuck.js du()<br/>read only, paths checked"]
+  R --> P["page_stuck.js: runs, causes, pictures"]:::rep
+  R -->|"not there"| E["404"]:::rep
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

@@ -1,0 +1,20 @@
+%% root: rust/aipbot/src
+flowchart LR
+  P["bot.rs poll(), feed()"] --> S["client/session.rs feed_with(), play()"] --> R{"client/hooks.rs route()"}
+  R -->|"chunks, block changes"| W1["world/decode.rs map_chunk(), column(), block_change()"]
+  W1 --> W2{"world/store.rs load(), set()<br/>is this bot the column's first tracker?"}
+  W2 -->|yes| W3["world/store.rs write_chunk(), write_cell()<br/>sections copied on write, new version"]:::data
+  W2 -->|no| W4["world/store.rs log(), shadow_chunk()<br/>kept 5 s for a handover"]
+  UL["unload, leave, other dimension"] --> W5["world/store.rs untrack(), promote()<br/>the next tracker's log is replayed"]
+  W5 --> W3
+  W1 -->|"bad chunk data"| WE["the column stays as it was, counted"]:::err
+  R -->|"entities, time, health, chat"| T["client/state.rs apply()"]
+  R -->|"windows, slots"| I["client/inv/mod.rs packet()<br/>client/inv/native.rs, window.rs, item.rs"]
+  R -->|"teleport, own velocity, health, respawn"| B["act/body.rs packet(), teleport()"]
+  R -->|"block updates too"| OV["act/overlay.rs server_cell(), server_column(), answer()<br/>the server's word replaces the bot's guess"]
+  DG["act/digger.rs, act/rush.rs<br/>a dug or placed cell"] --> OP["act/overlay.rs predict(), predict_held()<br/>this bot's guess, never in the shared store"]
+  OP --> VW["act/overlay.rs over()<br/>what planners and physics read"]
+  OV --> VW
+  W3 --> SN["world/read.rs snapshot_for()<br/>read without a lock"]:::data --> VW
+classDef data fill:#eef6ff,stroke:#557
+classDef err fill:#fff3d6,stroke:#b57500

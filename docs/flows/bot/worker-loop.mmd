@@ -1,0 +1,33 @@
+%% root: rust/aipbot/src
+flowchart TB
+  W["work/bot/worker.rs run_worker()"] --> C{"cancelled, or in another<br/>dimension than the job?"}
+  C -->|yes| L0["work/jobs/crew.rs leave()<br/>its units are free at once"] --> EN
+  C -->|no| A["work/bot/worker.rs audit()<br/>every few units: finished ones looked at again"]
+  A --> N["work/bot/env.rs night_guard()"]
+  N --> CL["work/jobs/crew.rs claim()"]
+  CL -->|nothing| NC{"why nothing?"}
+  NC -->|"layer above not read yet"| CK["work/jobs/crew.rs need_check(), check_done()<br/>the job reads the layer"] --> W
+  NC -->|"all settled"| SW["sweep or full audit, then<br/>work/bot/worker.rs end_pass()"] --> FI["ended: finished"] --> EN
+  NC -->|"in a comrade's way"| YI["work/bot/env.rs step_aside()"] --> W
+  NC -->|"others still work"| ID["job's idle step, pause"] --> W
+  NC -->|"nothing open 20 times"| SD["ended: stalled"]:::err --> EN
+  CL -->|units| B1["breath low: the job's rescue"]
+  B1 --> B2["work/bot/guard.rs threat(), defend()"]
+  B2 --> B3["work/bot/upkeep.rs maintain(): see upkeep"]
+  B3 --> U["the job runs the unit: see pit-unit"]
+  U -->|ok| D["work/jobs/crew.rs done()"] --> CL
+  U -->|"part of it"| RE["work/jobs/crew.rs release()"] --> CL
+  U -->|failed| F["work/jobs/crew.rs fail(), failure_sig()"]:::err
+  F --> PA{"same failure again?"}
+  PA -->|yes| PK["unit parked: 'stuck' in the job view"]:::rep
+  PA --> R1
+  PK --> R1{"reason"}
+  R1 -->|"died, disconnected"| EN
+  R1 -->|"missing tool or item"| R2["work/bot/worker.rs recover()<br/>a script fetches or makes it"]
+  R2 -->|ok| W
+  R2 -->|no| WT["ended: unhealthy, waits for it"]:::err --> EN
+  R1 -->|"12 failures in a row"| BB["work/bot/worker.rs bring_back()<br/>ended: unhealthy"]:::err --> EN
+  R1 -->|other| R3["rescue, work/bot/env.rs recover(),<br/>growing pause: see stuck-ways-out"] --> W
+  EN["the service reads the end: see worker-ends"]
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

@@ -1,0 +1,23 @@
+%% root: src/work
+%% root: src/work/service
+%% root: rust/aipbot/src
+%% root: public/work
+flowchart TB
+  P["page_map.js, page_inventory.js, page_tags.js, cmd.js"] --> RT["web/routes/state.js, inventory.js, bots.js"]
+  RT --> WH["service/remote_where.js players(), surface(), mapRegion()"]
+  RT --> IN["service/remote_inventory.js inventory(), moveStack(), kitBot()"]
+  RT --> RD["service/remote_reads.js containersNear(), survey(), checkRange()<br/>service/region.js checkBox()"]
+  WH --> HO["host/service/world_view.rs, host/service/players.rs<br/>region files, RCON"]
+  IN --> HI["host/service/inventory.rs, host/service/rcon_link.rs"]
+  RD --> HR["host/service/reads.rs"]
+  HO --> MC["world folder and server"]:::data
+  HI --> MC
+  HR --> LO["what the bots have loaded, else the region files"]:::data
+  HI -->|"no RCON"| E["503 with the cause"]:::rep
+  HR -->|"range too large or not loaded"| E2["400 or an answer that says unknown"]:::rep
+  HO -->|"no world folder"| E
+  IC["icons.js asks web/routes/assets.js"] --> AS["web/assets/store.js icons(), texture(), fetchVersion()<br/>web/assets/models.js itemSpec(), web/assets/zip.js entries()"]
+  AF["web/assets/fetch.js, at a deploy: client file of the version<br/>from Mojang, checked by its SHA-1"] --> AS
+  AS -->|"not to be had"| AE["plain coloured tile instead of the picture"]:::rep
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

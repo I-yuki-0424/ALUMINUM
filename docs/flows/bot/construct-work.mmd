@@ -1,0 +1,31 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["build/drive/work.rs work()"] --> W["walk: build/mover/moves.rs goto()<br/>build/mover/plan.rs<br/>crew search in rust/aipcore"]
+  OW["build/drive/onway.rs arm()<br/>places what comes in reach while walking, BUILD_ONWAY=0 is off"] -.-> W
+  W -->|"no way or stopped"| WE["log and stats: the reason; place avoided 3 min:<br/>build/job/stage.rs avoid()"]:::rep
+  WE --> BK["claim given back, see construct-claim"]
+  W -->|there| L["for each task"]
+  L --> K{"kind"}
+  K -->|"clear, untemp"| DG["build/mover/moves.rs dig()<br/>build/drive/work.rs note_clear()"]
+  K -->|"place, seal, fill"| H["item in hand, then build/drive/work.rs way_now(), click()"]
+  K -->|"fix"| FX["build/drive/work.rs fix_opts()<br/>uses of the block: delay, open, mode"]
+  K -->|"unblock"| UB["build/drive/work.rs unblock_dig()<br/>build/recover.rs gives(): only if the item comes back"]
+  K -->|"pour"| PO["build/drive/work.rs pour()<br/>build/drive/refill.rs: an empty bucket is filled first"]
+  K -->|"contents"| CO["build/drive/work.rs set_contents()<br/>skills/commands set_contents"]
+  DG --> CHK
+  H --> CHK
+  FX --> CHK
+  UB --> CHK
+  PO --> CHK
+  CO --> CHK["build/drive/work.rs holds()<br/>reads the cell back from the server's answer"]
+  CHK -->|right| OK["right: counted"]
+  CHK -->|"wrong state or still empty"| BAD["result with its reason"]:::err
+  H -->|"would close a body in, crew in the way"| SK["build/drive/work.rs under_crew(), closes_in()<br/>skipped with its reason"]:::err
+  OK --> N["next task"]
+  N --> L
+  BAD --> RP["build/job/claim.rs report()<br/>reason counted, after enough failures parked<br/>see construct-claim"]:::rep
+  SK --> RP
+  OK --> RP
+  EV["block updates of the server: build/drive/feed.rs died(), before()<br/>build/job/stage.rs repair(), reopen()"] -->|"a built cell lost its block"| RP
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

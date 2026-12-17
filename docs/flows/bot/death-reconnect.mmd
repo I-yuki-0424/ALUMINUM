@@ -1,0 +1,22 @@
+%% root: rust/aipbot/src
+flowchart TB
+  H["health 0: act/body.rs health()"]:::err --> R["act/body.rs respawn()<br/>at once"]
+  H --> K["skills/runner.rs tick(): the command ends as died"]
+  K --> K1["pit or build worker: see worker-ends"]
+  K --> K2["construct: see construct-bot"]
+  K --> K3["one-off command: failed, with reason died"]:::rep
+  R --> RP["client/state.rs respawn_data()<br/>world/store.rs enter(): the new dimension"]
+  RP --> SP["body waits for the server's teleport:<br/>act/body.rs teleport()"]
+  K1 --> LOST["items of the dead bot stay where they fell:<br/>nothing fetches them, no line names the place"]:::open
+  CL["connection ends: net/mod.rs finish()"]:::err --> B["host/service/brain.rs leave()<br/>command ends as disconnected"]
+  B --> S["host/service/mod.rs pass()<br/>state offline, 'bot NAME disconnected'"]:::rep
+  S --> BO["host/service/mod.rs backoff_due()<br/>3 s, doubles, at most 60 s, for ever"]
+  BO --> CN["host/service/mod.rs connect()"]
+  CN -->|fails| S
+  CN -->|joined| ON["state online, attempts 0"]
+  ON --> J["host/service/construct.rs construct_resume()<br/>host/service/resume.rs jobs_resume()"]
+  J --> W["back to its job"]
+  QU["bot removed on the page"] --> QX["told to quit, not connected again"]
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef open fill:#ffd9d6,stroke:#c00,stroke-width:3px

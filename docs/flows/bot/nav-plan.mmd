@@ -1,0 +1,25 @@
+%% root: rust/aipbot/src
+%% root: rust/aipcore/src
+flowchart LR
+  W["nav/go.rs walk()"] --> N["nav/plan.rs opts_of(), slice()<br/>world view, pack's dig costs, protected cells,<br/>own temporary blocks, other bots"]
+  N --> A{"first search:<br/>on foot only"}
+  A -->|"reaches the goal"| P["path"]
+  A -->|no| B["second search: every move,<br/>digging and placing cost extra"]
+  B -->|goal| P
+  B -->|"limit of nodes or nothing left"| C["part of the way to the best cell,<br/>or none"]:::err
+  N --> K["nav.rs step(), moves(), compute_dig_cost()<br/>A* in slices, one slice per pass of the bot"]
+  K --> A
+  K --> B
+  V["act/overlay.rs over()<br/>the bot's view of the shared world"]:::data --> N
+  S["skills/planner.rs plan(), reachable()"] --> S1["walk.rs<br/>short walks of one instruction"]
+  V --> S
+  R["stack/router.rs stand_cells_in()"] --> R1["stack.rs stand_cells()"]
+  V --> R
+  M["build/mover/plan.rs<br/>builders with temporary blocks"] --> M1["crew.rs"]
+  V --> M
+  T["table.rs, flags.rs<br/>per block state: shape, hardness, rules"]:::data --> K
+  T --> S1
+  T --> M1
+  Z["work.rs node()<br/>nodes counted, turned into thinking time<br/>on the Rust server"] --- K
+classDef data fill:#eef6ff,stroke:#557
+classDef err fill:#fff3d6,stroke:#b57500

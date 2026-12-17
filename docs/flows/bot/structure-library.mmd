@@ -1,0 +1,19 @@
+%% root: src/work
+%% root: src/work/service
+%% root: public/work
+%% root: rust/aipbot/src
+flowchart TB
+  P["page_structures.js, page_place.js, page_pits.js"] --> R["web/routes/structures.js, jobs.js"]
+  R --> S["service/structures.js putStructure(), editStructure(), generate()"]
+  S -->|"too large, unknown block, bad name"| E["400 with the cause"]:::rep
+  S --> F["structure files in the data folder"]:::data
+  F --> V["service/structures.js structureDetail(), structureLayer()"]
+  V --> P
+  R --> B["service/jobs.js createBuild(), previewLayout(), createLayout()<br/>run on the mirror of service/remote.js"]
+  B --> BF["service/remote.js _buildFrom()<br/>blueprint file for the host"]
+  BF --> SB["see station-builder"]
+  R --> PI["service/remote.js createPit()"]
+  PI -->|"another pit overlaps, bot busy"| PX["409 with the cause"]:::rep
+  PI --> PJ["see pit-job"]
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

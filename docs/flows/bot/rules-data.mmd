@@ -1,0 +1,18 @@
+%% root: rust/aipbot/src
+%% root: scripts/bot
+flowchart TB
+  G["scripts/bot/gen_data.js<br/>from minecraft-data 1.21.1"]:::off --> B["data/gen/blocks.bin, items.bin, entities.bin,<br/>recipes.bin, misc.bin, embedded"]:::data
+  B --> R["data/reader.rs strings()<br/>data/registry.rs vanilla(), try_vanilla()<br/>data/defs.rs"]
+  R -->|"damaged table"| RX["panic at the start of the host, message on stderr"]:::rep
+  R --> T["data/table.rs table_rows()<br/>data/rules.rs kind_of(), crew_placeable()<br/>flags and boxes per block state for the planners"]
+  SV["the server's configuration phase"] --> DY["data/dynamic.rs from_nbt(), members()<br/>data/registry.rs apply_registry_data(), apply_tags()"]
+  DY --> R
+  R --> DG["data/dig.rs dig_time()"]
+  P["proto/codec.rs, proto/nbt.rs, proto/json.rs<br/>proto/v767: one struct per packet"] --> SV
+  Z["zlib.rs: compressed packets, region files,<br/>litematic files"] --> P
+  R --> U["client, skills, build and nav read it"]
+  C["circuits/rules.rs detect()<br/>sorters of the owner's rule, read from a blueprint"] --> CB["build/target.rs: a sorter's lower hopper<br/>is filled before its filter"]
+  CS["aipbot circuits: circuits/mod.rs main(), circuits/sample.rs read_world(), sample_of()<br/>circuits/matcher.rs find(), near(); circuits/wild.rs wild_of(); circuits/cells.rs cells()"]:::off --> CO["JSON lines for circuits_ml, matches on stdout"]:::rep
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

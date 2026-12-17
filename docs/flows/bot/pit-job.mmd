@@ -1,0 +1,28 @@
+%% root: rust/aipbot/src
+%% root: public/work
+flowchart TB
+  U["page_pits.js: box, depot, keep rank, bots"] --> C["host/service/pit.rs create_pit(), overlap()"]
+  C -->|"bad box, other job there"| CE["refused with the text"]:::rep
+  C --> PL["work/jobs/pit.rs plan_pit()<br/>regions, layers, lanes, method"]
+  PL --> CJ["work/jobs/pit_job.rs create_pit_job(), pit_ledger()"]
+  CJ --> ST["state file: host/service/pit.rs pit_saved()"]:::data
+  CJ --> SW["host/service/pit.rs start_job(), pit_start_worker()<br/>one worker per bot"]
+  SW --> TL["a script takes tools from the tagged chests first"]
+  TL --> WL["see worker-loop"]
+  WL --> UN["work/jobs/pit_unit.rs run_unit(): see pit-unit"]
+  UN --> TD["work/jobs/pit_job.rs unit_tidy()<br/>own bridges and pillars go"]
+  TD --> LG{"layer settled?"}
+  LG -->|no| WL
+  LG -->|yes| CL["work/jobs/pit_job.rs check_layer_at()<br/>a bot reads the layer, leftovers go back"]
+  CL --> WL
+  CL -->|"last layer clean"| SP["work/jobs/pit_job.rs sweep_at()<br/>every chunk from the top"]
+  SP -->|"blocks left"| WL
+  SP --> E["work/jobs/pit_job.rs end()"]
+  WR["button or time limit: host/service/pit.rs pit_wrap()<br/>nothing new is claimed"] --> E
+  E --> E1["1 work/jobs/pit_job.rs clean_trees(),<br/>clean_temps(), clean_hanging()"]
+  E1 --> E2["2 work/jobs/pit_job.rs clean_lake_blocks(),<br/>seals broken, reseal(), seal_inflow()"]
+  E2 --> E3["3 work/jobs/pit_job.rs box_left(), leftover_at(), to_terrain()"]
+  E3 --> RP["end report in the job's detail:<br/>host/service/pit.rs pit_detail()"]:::rep
+  E3 --> WE["see worker-ends"]
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

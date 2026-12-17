@@ -1,0 +1,14 @@
+%% root: rust/aipbot/src
+flowchart LR
+  M["main.rs main()"] --> P["main.rs probe()<br/>plain connections, packets counted"]
+  M --> L["main.rs live(), host/live.rs live()<br/>one bot through a fixed list of steps"]
+  M --> S["main.rs swarm(), host/live.rs swarm()<br/>N bots walking or idle"]
+  P --> PN["net/mod.rs: packets, bytes,<br/>what was not understood"]
+  L --> H["host/sched.rs new(), add()"]
+  S --> H
+  L --> R["host/rcon.rs cmd(), numbers()<br/>asks the server, never the bot"]
+  R -->|"differs"| X["FAIL with step and values, exit code 1"]:::rep
+  R -->|"as expected"| OK["ok per step"]:::rep
+  S --> U["host/live.rs usage()<br/>memory, CPU, server tick times"]:::rep
+  PN --> PO["table on stdout"]:::rep
+classDef rep fill:#e3f4e1,stroke:#3a7d34

@@ -1,0 +1,17 @@
+%% root: src/work
+%% root: src/work/service
+%% root: src/work/display
+%% root: src/work/world
+%% root: scripts/bot
+flowchart TB
+  R["service/runtime.js runtime()<br/>scripts/bot/runtime.sh, one list for both"] -->|"rust: Fabric 1.21.1"| RU["service/remote.js: see overview"]
+  R -->|"js"| J["service/index.js WorkService"]:::off
+  J --> B["service/bots.js, commands.js, workers.js, jobs.js,<br/>construct.js, litematic.js, operator.js, inventories.js"]:::off
+  J --> M["service/health.js, views.js, display.js, force.js,<br/>links.js, ender.js, world.js, diagnostics.js"]:::off
+  M --> D["display/overlay.js, display/paths.js, display/shapes.js"]:::off
+  J --> W["world/maps.js, mapworker.js, mca.js, column.js,<br/>snbt.js, dimensions.js, enderstorage.js"]:::off
+  B --> C["the bots of src/work/bot, frozen"]:::off
+  B -->|"used by both runtimes"| S["service/common.js, structures.js, library.js, region.js,<br/>operator/catalog.js, inventory.js, kits.js, stock.js"]
+  RU --> S
+  K["console.js starts web/main.js main()"] --> R
+classDef off stroke-dasharray:5 4,fill:#fff

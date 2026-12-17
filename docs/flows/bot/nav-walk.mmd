@@ -1,0 +1,34 @@
+%% root: rust/aipbot/src
+flowchart TB
+  G["work/bot/env.rs travel(), nav_go()"] --> W["nav/go.rs go(), walk()<br/>at most 80 pieces"]
+  W --> C{"cancelled, other dimension,<br/>deadline passed?"}
+  C -->|yes| F["fails with that reason"]:::err
+  C --> A{"at the goal?"}
+  A -->|yes| A1["nav/go.rs tidy(), sweep()<br/>own temporary blocks within 48 blocks are taken away"] --> OK["ok, with what had to stay (left)"]
+  A -->|no| N{"night, open sky?"}
+  N -->|yes| N1["nav/shelter.rs shelter()<br/>3 blocks down, lid, wait up to 12 min"] --> W
+  N -->|no| H["nav/go.rs head_under(): swims up first"]
+  H --> P["nav/plan.rs slice()<br/>see nav-plan"]
+  P -->|"the bot stands on no node"| P1["waits 0.4 s, more than 20 times: stuck"]:::err
+  P -->|"no way, edge of the loaded chunks"| P2["nav/go.rs wait_chunks()"] --> W
+  P -->|"no way"| P3["unreachable"]:::err
+  P -->|"a path, or part of one"| S["nav/go.rs steps(): walk, dig, digdown,<br/>pillar, bridge, swim"]
+  S --> S1["nav/go.rs feed(): eats between steps"]
+  S1 --> S2["nav/go.rs perform()<br/>instructions and work/bot/moves.rs"]
+  S2 -->|ok| S1
+  S2 -->|"reflex took over"| R1["waits until it lets go, plans again"] --> W
+  S2 -->|"block protected"| R2["cell refused from now on"] --> R3
+  S2 -->|failed| R3["pause of 0.25 to 4 s, plans again"]
+  S2 -->|"died, disconnected"| F
+  R3 --> R4{"same step failed 4 times<br/>here for over 60 s?"}
+  R4 -->|yes| F4["that reason, with the step"]:::err
+  R4 -->|no| B{"8 pieces without getting<br/>2 blocks closer?"}
+  S1 -->|"path used up"| B
+  B -->|yes| F5["stuck, with the blocks left"]:::err
+  B -->|no| W
+  F --> RR["the caller decides: router, job unit<br/>or the command's result"]
+  F4 --> RR
+  F5 --> RR
+  P1 --> RR
+  P3 --> RR
+classDef err fill:#fff3d6,stroke:#b57500

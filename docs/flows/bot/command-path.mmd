@@ -1,0 +1,31 @@
+%% root: src/work
+%% root: rust/aipbot/src
+%% root: public/work
+flowchart TB
+  U["cmd.js: form made from the catalog<br/>rust/aipbot/src/host/service/catalog.rs catalog()"] --> A["ui.js api()<br/>POST /api/commands"]
+  A --> HW["hub and console checks: see request-path"]
+  HW --> R["web/routes/bots.js"] --> RC["service/remote.js runCommand(), _call()"]
+  RC --> D["host/service/socket.rs dispatch()"] --> PA["host/service/proto.rs parse_line(), parse()<br/>closed methods, keys and types"]
+  PA -->|bad| PE["answer with code and text"]:::rep
+  PA --> H["host/service/mod.rs handle(), run_command()"]
+  H --> CK["host/service/catalog.rs canonical(), removed()<br/>host/service/operator.rs check_args()"]
+  CK -->|bad| PE
+  CK --> LN["host/service/mod.rs link()<br/>a tag's name becomes its coordinates"]
+  LN --> ON{"bot online?"}
+  ON -->|no| RF["named in the answer's list 'refused'"]:::rep
+  ON -->|stop| STP["everything of the bot is cancelled,<br/>it stands until Resume"]
+  ON -->|yes| OJ["host/service/operate.rs off_job()<br/>the bot leaves its job for the command,<br/>an older command is replaced"]
+  OJ --> Q["order in the bot's box<br/>host/service/brain.rs order()"]
+  Q --> ST["host/service/brain.rs take_orders(), start()"]
+  ST -->|"instruction"| RT["work/bot/env.rs command() to the router:<br/>see router"]
+  ST -->|"walk, work move, kit, bed"| OPR["host/service/brain.rs run_op(), walk_to()<br/>host/service/go.rs go(), operator.rs run()"]
+  ST -->|script| SC["see scripts"]
+  RT --> EX["skills/mod.rs execute()"]
+  OPR --> EX
+  EX --> FR["act/inputs.rs apply(): packets"]
+  EX --> OUT["skills/runner.rs finish()<br/>ok, or a reason of the closed list"]
+  OUT --> FN["host/service/mod.rs pass(), finished()<br/>host/service/operate.rs end_line()"]
+  FN -->|"event cmd, note, views"| EV["service/remote.js _event()"]
+  EV --> PG["cmd.js and page_log.js show result and log line"]:::rep
+  FN --> BK["the bot goes back to its job<br/>host/service/resume.rs jobs_resume()"]
+classDef rep fill:#e3f4e1,stroke:#3a7d34

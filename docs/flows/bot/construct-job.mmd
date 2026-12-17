@@ -1,0 +1,37 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["create_construct with file, position, turn, mirror, bots:<br/>host/service/construct.rs create_construct()"] --> C1{"every bot known, online and free?"}
+  C1 -->|no| E1["not_found or conflict back to the page"]:::rep
+  C1 -->|yes| C2{"a running job has one of the bots,<br/>or the same placement?"}
+  C2 -->|yes| E1
+  C2 -->|no| T["host/service/construct.rs target_of()<br/>work/jobs/litematic.rs, build/target.rs new(), build/contents.rs blueprint_containers()"]
+  T -->|"file unreadable or too large"| E2["invalid: the text goes to the page"]:::rep
+  T --> CR["host/service/construct.rs crew_for(), supply_sites()<br/>one BuildJob, tagged chests of purpose materials, tools or free"]
+  CR --> O["host/service/construct.rs order_drive(), run_of()<br/>one drive order per bot"]
+  O --> RUN(["running"])
+  RUN --> D["every bot: see construct-bot"]
+  D -->|"the drive ends with a word"| EN["host/service/construct.rs ended()"]
+  EN --> Q1{"has every bot's drive ended?"}
+  Q1 -->|no| RUN
+  Q1 -->|yes| Q2{"did one end with finished?"}
+  Q2 -->|"yes, and nothing wrong, parked<br/>or missing in a container"| F(["finished"]):::rep
+  Q2 -->|"yes, but something is left"| I(["incomplete: right, wrong, parked,<br/>containers wrong, reasons with counts"]):::rep
+  Q2 -->|"no, all left for good: wrong_mode,<br/>wrong_dimension, too_far, no_plan"| I
+  Q2 -->|"no: disconnected, died, error"| W["stays running without a working bot"]
+  W -->|"a bot comes online again"| RS["host/service/construct.rs construct_resume()"]
+  RS --> O
+  W -->|"its bot is still online: it died in the pit phase<br/>and respawned, or the drive ended with error"| X["only a log line; the job goes on showing running, and the bot<br/>gets no drive until it reconnects or a person pauses and resumes the job"]:::open
+  RUN -->|"pause: host/service/construct.rs pause_job()"| P(["paused"])
+  P -->|resume| RS
+  RUN -->|"cancel: host/service/construct.rs cancel_job()"| CA(["cancelled"]):::rep
+  RUN -->|"wrap up: host/service/construct.rs wrap_job()"| WR["only the temporary blocks are work from now on:<br/>build/job/stage.rs wrap_up()"]
+  WR --> D
+  I -->|"repair: host/service/construct.rs construct_repair(), construct_again()"| CR
+  EN --> SA["host/service/construct.rs construct_saved()<br/>state file: placement, state, result, sweep progress"]:::data
+  SA -->|"host start"| RE["host/service/construct.rs construct_restore()"]
+  RE -->|running| CR
+  RE -->|"file gone or bad"| E3["warning in the console log:<br/>job not restored, with the reason"]:::rep
+  I -->|"delete: host/service/construct.rs construct_delete()"| DEL["job and its copy of the file are removed"]
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef open fill:#ffd9d6,stroke:#c00,stroke-width:3px

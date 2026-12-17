@@ -1,0 +1,24 @@
+%% root: src/work
+%% root: rust/aipbot/src
+%% root: public/work
+flowchart LR
+  B["browser: index.html, work.js boot()<br/>polls the state every 2 s"] -->|"HTTP, header X-Work"| HB["hub: hub/server.js createHub(), route()<br/>port 3034 on the tailnet, 3020 behind Cloudflare Access"]
+  HB -->|"/w/WORLD/api/..., the hub's own session and CSRF value"| WC["console of one world: web/server.js createConsole()<br/>creative, survival, test 1 to 9, no published port"]
+  HB --> SH["shared folders, read only: worlds registry,<br/>CI history, snapshots, update summary"]:::data
+  WC --> RS["service/remote.js _call(), _event()<br/>mirror of the host's bots, jobs, sites, log"]
+  RS <-->|"JSON lines over the unix socket aipbot.sock, mode 0600"| SK["host/service/socket.rs accept(), dispatch()"]
+  subgraph BH["bot host: one process per world"]
+    SK --> SV["host/service/mod.rs handle(), pass()"]
+    SV --> SC["host/sched.rs run()<br/>worker threads, all bots of the world"]
+    SC --> BT["bot.rs poll(), step(), update()<br/>one bot"]
+    BT --> WS["world/store.rs<br/>one world store per dimension, shared"]:::data
+    SV --> ST["host/service/state.rs save()<br/>state file"]:::data
+  end
+  BT <-->|"Minecraft protocol 767, one connection per bot"| MC["Minecraft server<br/>Fabric 1.21.1, or the Rust server in tests"]
+  SV <-->|"RCON: kits, players, server moves"| MC
+  RS <-->|"RCON: helper chests, materials, stock"| MC
+  SV -.->|"reads the region files for the map"| WF["world folder"]:::data
+  MC --> WF
+  TH["test harness<br/>starts its own host through the same service/remote.js"]:::off -.-> SK
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557

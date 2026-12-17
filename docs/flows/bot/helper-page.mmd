@@ -1,0 +1,24 @@
+%% root: src/work
+%% root: src/work/service
+%% root: public/work
+flowchart TB
+  P["page_helper.js"] --> R["web/routes/helper.js"]
+  R --> C{"cheats allowed in this world and<br/>helper on? service/helper.js helperConfig()"}
+  C -->|no| E403["403: switched off"]:::rep
+  C -->|yes| Q{"RCON there, nothing else running?"}
+  Q -->|no| E503["503 or 409 with the cause"]:::rep
+  Q -->|yes| A["service/helper.js helperPlace()"]
+  A --> PL["service/helper.js _helperPlan()<br/>operator/kits.js, operator/stock.js, operator/catalog.js:<br/>materials in shulker boxes, mining kit, travel kit"]
+  PL --> F["service/helper.js _helperFind(), _helperClash(), _helperGround()<br/>a free place near the person"]
+  F -->|"none found"| E409["text with the cause"]:::rep
+  F --> FL["service/helper.js _helperFlatten()"]
+  FL --> RU["service/helper.js _helperRun(), _hrcon()<br/>setblock, item replace"]
+  RU --> TG["service/library.js addSite()<br/>the chest becomes a tagged chest"]
+  A --> CL["clear a blueprint's site:<br/>service/helper.js _helperClearPlan(), _helperClearRun()<br/>fill with air in boxes of 32 blocks"]
+  RU --> EN["service/helper.js _helperEnd()"]
+  CL --> EN
+  RU -->|"the server refuses a command"| EN
+  EN --> NO["last result on the page, log line with the error"]:::rep
+  ST["service/helper.js _helperCfg(), _helperSave()"] --> FI["state file of the helper"]:::data
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

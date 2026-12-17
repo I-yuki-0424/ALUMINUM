@@ -1,0 +1,25 @@
+%% root: src/work
+%% root: src/work/hub
+%% root: public/work
+%% root: src/debug
+flowchart TB
+  W["work.js: world picker, every 6 s"] --> L["hub/server.js createHub(), scan(), fromEntry(), json()"]
+  RG["worlds registry"]:::data --> L
+  L -->|"asks each console"| M["web/routes/state.js: metrics"]
+  L -->|"no answer"| LX["world shown as down, with the error"]:::rep
+  L --> PM["/metrics for Prometheus"]:::rep
+  U["page_update.js"] --> C["hub/update.js createUpdate(), requestOf()"]
+  SU["summary written by the host"]:::data --> C
+  C -->|"not set up, one waiting, too often"| CX["503, 409 or 429 with the cause"]:::rep
+  C --> RQ["request file"]:::data
+  RQ --> UP["scripts/ops/update-request.sh on the host<br/>checks again, installs"]
+  UP --> SU
+  UP -->|"refused or failed"| SX["state and text on the Update page"]:::rep
+  SU -->|"missing or not readable"| NX["page says that no summary is there"]:::rep
+  CI["page_ci.js"] --> RC["web/routes/ci.js"]
+  CH["CI history"]:::data --> RC
+  B["page_brain.js"] --> RB["web/routes/brain.js<br/>src/debug/brain.js"]
+  RB --> BX["process load, router choices, expert calls"]:::rep
+  MN["hub.js, hub/main.js main(), worldsOf()"] --> L
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

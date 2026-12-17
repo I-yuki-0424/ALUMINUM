@@ -1,0 +1,22 @@
+%% root: rust/aipbot/src
+flowchart TB
+  P["a pillar, a bridge, a scaffold, a seal or a shulker box is needed:<br/>build/mover/moves.rs, build/job/work.rs scaffold_for_task()"] --> I["build/ledger.rs intend()<br/>written down before the click, with the step and the bot"]
+  I --> O["build/ledger.rs observe(), check()<br/>the server's answer: stands, or never came"]
+  O --> L["ledger"]:::data
+  L --> K{"who still needs it?"}
+  K -->|"the step, the way up, a seal:<br/>build/ledger.rs keep()"| L
+  K -->|"step over: build/ledger.rs release()"| RL["build/drive/temps.rs release()<br/>the bot takes its own blocks away before it goes on"]
+  K -->|"placer dead or gone: build/ledger.rs orphan()"| OF
+  RL -->|"out of reach or under somebody"| OF["build/job/stage.rs offerable(), offer_temps()<br/>a task for anybody"]
+  OF --> DG["dug, build/ledger.rs removed()"]
+  RL --> DG
+  OF -->|"failed: build/ledger.rs fail()"| FA["fail count and reason in the ledger"]:::err
+  FA --> OF
+  E["end of the build: build/job/stage.rs wet_around(), floods_into()"] -->|"nothing would run in"| OF
+  E -->|"a fluid would flow into the box"| CV["build/drive/temps.rs to_terrain()<br/>the seal becomes ordinary ground"]
+  SW["build/drive/temps.rs sweep(), fell(), adopt_strays()<br/>near blocks and whole columns, also unknown ones in the box"] --> DG
+  WP["blocks the pit phase left: build/drive/temps.rs adopt_work_temps()"] --> L
+  FA -->|"rounds used up"| RS["parked with its reason and counted in the job's result<br/>build/ledger.rs status(), classify()"]:::rep
+classDef data fill:#eef6ff,stroke:#557
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

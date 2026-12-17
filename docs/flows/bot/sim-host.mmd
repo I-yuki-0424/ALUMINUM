@@ -1,0 +1,24 @@
+%% root: rust/aipbot/src
+%% root: scripts/sim
+%% root: tools/sim/src
+flowchart TB
+  A["scripts/sim/ci.sh, human.sh and the test harness"]:::off --> S["host/sim.rs serve_sim(), run(), open()<br/>aipbot sim serve, aipbot sim run"]
+  S -->|"world or option refused"| SE["message on stderr, exit code"]:::rep
+  S --> W["the server as a library: serve/mod.rs<br/>host/sim_front.rs load(): captured login packets"]
+  S --> SV["the same service as a live host: host/service/mod.rs<br/>bots handed over by host/sched.rs external()"]
+  W --> L["host/sim.rs step(): one game tick of 50 ms virtual time"]
+  SV --> L
+  L --> P["host/sim.rs passes(), pass(), turn()<br/>every bot in turn, or on AIPBOT_WORKERS threads"]
+  P --> F["host/sim_front.rs: the bots' packets into requests,<br/>answers back into packets, chunks before the position"]
+  F --> T["server tick"]
+  T --> P
+  LA["host/sim_lat.rs push(), due(), think_ticks()<br/>latency and thinking time in ticks: SIM_PROFILE"] --> P
+  LA --> F
+  N["the core library counts the search nodes:<br/>see aipcore"] --> LA
+  F --- SY["host/sim_sync.rs join(), receive(), publish()<br/>Syncmatica's server side"]
+  R["test harness over RCON: host/sim_rcon.rs start()<br/>loopback only, with password"] --> L
+  G["a real client: host/sim_tcp.rs start(), whole_frames()"]:::off -.-> F
+  L --> D["[det] hash of everything sent, [prof] times<br/>host/sim.rs json()"]:::rep
+  P -->|"panic in a bot's pass"| PX["host/sim.rs turn() on a worker passes it on:<br/>the run ends with the message on stderr"]:::rep
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef rep fill:#e3f4e1,stroke:#3a7d34

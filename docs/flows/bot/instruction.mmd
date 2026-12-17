@@ -1,0 +1,34 @@
+%% root: rust/aipbot/src
+flowchart TB
+  E["skills/mod.rs execute()"] --> V["skills/mod.rs validate_args()"]
+  V -->|bad| F0["invalid_args"]:::err
+  V --> P{"atomic? skills/preconditions.rs unmet()<br/>chunk loaded, in reach, in view, tool held,<br/>item held, item in pack, cell free"}
+  P -->|"something is missing"| F1["precondition_failed with the measured value<br/>the router decides: see router"]:::err
+  P -->|all hold| B["skills/mod.rs budget(), run()<br/>a limit in ticks"]
+  B --> C{"skills/mod.rs dispatch()"}
+  C --> C1["skills/commands/block.rs move_to(), mine(), place(), pour(), activate(), tunnel()"]
+  C --> C2["skills/commands/item.rs equip(), eat(), toss()"]
+  C --> C3["skills/commands/gui.rs craft(), smelt(), deposit(), withdraw()"]
+  C --> C4["skills/commands/container.rs set_contents()"]
+  C --> C5["skills/commands/entity.rs pickup(), attack()"]
+  C1 --> M["skills/motion.rs: approach, walk, aim<br/>skills/planner.rs plan(), skills/geometry.rs"]
+  M --> AC["rust/aipcore/src/walk.rs<br/>path over body cells"]
+  C1 --> T
+  C2 --> T
+  C3 --> T
+  C4 --> T
+  C5 --> T
+  M --> T["skills/runner.rs tick(), until()<br/>one input frame per tick"]
+  OP["skills/options.rs: protected blocks, temporary blocks,<br/>no-go floors, the reflex's right of way"] --> T
+  T --> T1{"dead, disconnected, cancelled, reflex,<br/>or budget used up?"}
+  T1 -->|yes| F2["died, disconnected, cancelled, timeout"]:::err
+  T1 -->|no| SV{"did the server send the change?"}
+  SV -->|not yet| T
+  SV -->|yes| OK["ok"]
+  SV -->|"never"| F3["not_confirmed"]:::err
+  F0 --> FI
+  F2 --> FI
+  F3 --> FI
+  F1 --> FI
+  OK --> FI["skills/runner.rs finish()<br/>keys released, window closed,<br/>reason, detail and phases to the caller"]
+classDef err fill:#fff3d6,stroke:#b57500

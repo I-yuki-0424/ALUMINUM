@@ -1,0 +1,19 @@
+%% root: rust/aipbot/src
+flowchart TB
+  F["models/experts: one JSON file per network"]:::data --> L["experts/mod.rs pit(), move3(), route(), skill()<br/>loaded at the first use, AIPBOT_MODELS"]
+  L -->|"pit file missing or bad: the cause is thrown away"| E["the pit goes on with a fixed rule, greedy;<br/>no log line says that the network is not used"]:::open
+  L --> P["pit network: experts/pit/model.rs, experts/pit/policy.rs"]
+  P --> PJ["work/jobs/pit_expert.rs, work/jobs/pit_unit.rs run_expert()<br/>chooses the next standing place and depth"]
+  PJ --> B["Brain page: calls and time, see world-pages"]:::rep
+  L -.-> W["learned walk: experts/move3/walk.rs, spec.rs, rules.rs,<br/>obs.rs, policy.rs, view.rs, stats.rs"]:::off
+  L -.-> R["chunk exits: experts/route/router.rs,<br/>policy.rs, stats.rs"]:::off
+  L -.-> S["skill experts: experts/runner.rs run()<br/>experts/policy.rs forward(), choose(), experts/features.rs, experts/space.rs"]:::off
+  W --> N["no live caller: replays and tests only"]:::off
+  R --> N
+  S --> N
+  M["walks of a live bot"] --> NV["always the navigator, see nav-walk"]
+  G["experts/ground.rs ground_above()<br/>experts/jsx.rs exp()"] --> S
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef open fill:#ffd9d6,stroke:#c00,stroke-width:3px

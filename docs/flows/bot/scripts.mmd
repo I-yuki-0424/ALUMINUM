@@ -1,0 +1,29 @@
+%% root: rust/aipbot/src
+%% root: public/work
+flowchart TB
+  P["page_auto.js"] --> PS["host/service/scripts.rs put(), load()<br/>one file per script, built-in ones cannot be changed"]
+  PS -->|"malformed"| PE["refused with the place: work/bot/script.rs validate()"]:::rep
+  P --> RU["host/service/mod.rs run_script()"]
+  P --> RO["host/service/scripts.rs start_routine(), after_round()<br/>repeats until Stop or five failures in a row"]
+  WK["worker lacks a tool or item:<br/>host/service/pit.rs tool_script(), fetch_script()"] --> RS
+  RU --> RS["work/bot/script.rs run_script(), block()"]
+  RO --> RS
+  RS --> ST{"step"}
+  ST --> S1["command: through the router"]
+  ST --> S2["take, take_usable, put_away: see chest-visit"]
+  ST --> S3["station: work/bot/script.rs recall_station(), place_station()"]
+  ST --> S4["gather, leave_pit, go_back, return, log"]
+  ST --> S5["if, then, else over have, can craft, near a tag"]
+  S1 --> N{"step failed?"}
+  S2 --> N
+  S3 --> N
+  S4 --> N
+  S5 --> N
+  N -->|"no, next step"| RS
+  N -->|"more than 800 steps"| ER["ended: error"]:::err
+  N -->|yes| FA["ended: fail with reason and detail"]:::err
+  RS --> OU["event script: result and log of the steps<br/>host/service/mod.rs pass()"]:::rep
+  ER --> OU
+  FA --> OU
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

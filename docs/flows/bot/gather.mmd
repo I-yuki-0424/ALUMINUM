@@ -1,0 +1,26 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["command gather, obtain, or a script step"] --> K["work/jobs/gather.rs check_args()"]
+  RT["router: item not in the pack"] --> O
+  K -->|gather| G["work/jobs/gather.rs gather()"]
+  K -->|obtain| O["stack/obtain.rs obtain()"]
+  O --> Q{"how is the item made?"}
+  Q -->|"found in the world"| MA["stack/obtain.rs mine_all()"] --> G
+  Q -->|crafted| CR["every ingredient first, table when needed<br/>stack/obtain.rs station()"]
+  Q -->|smelted| SM["input, stack/obtain.rs fuel_for(), furnace"]
+  CR --> O
+  SM --> O
+  G --> F["work/jobs/gather.rs find(), workable()<br/>loaded chunks, reachable ones first"]
+  F -->|"none here"| EX["stack/explore.rs surface(), prospect(), back()<br/>rings around the start, or a tunnel at the ore's depth"]
+  EX -->|found| F
+  EX -->|"steps used up"| NF["failed: nothing found, with what was tried"]:::err
+  F --> D["work/jobs/gather.rs dig_path()<br/>a buried block through a short tunnel"]
+  D --> M["mine through the router, drops picked up"]
+  M -->|"ore cannot be worked"| DE["remembered as dead for this bot"] --> F
+  M --> C{"count met?"}
+  C -->|no| F
+  C -->|yes| OK["ok"]
+  NF --> RS["result of the command or script"]:::rep
+  OK --> RS
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

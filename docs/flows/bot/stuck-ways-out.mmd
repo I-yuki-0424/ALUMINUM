@@ -1,0 +1,28 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["step or instruction failed"]:::err --> N["nav/go.rs walk()<br/>plans again, up to 8 pieces without progress"]
+  N -->|"stuck, unreachable"| R["stack/router.rs decide()"]
+  R -->|"closed in"| E["work/bot/env.rs expert_escape()<br/>to the target or the surface, digging allowed"]
+  R -->|"fails"| WK["work/bot/worker.rs run_worker()"]
+  E -->|"twice without an opening"| WK
+  WK --> JR["the job's rescue: water, shore<br/>work/jobs/pit_env.rs, work/bot/water.rs"]
+  JR --> RC["work/bot/env.rs recover()<br/>work/bot/escape.rs pick(): another fix each time<br/>for the same reason at the same place"]
+  RC --> F1["jump"]
+  RC --> F2["sidestep, back off<br/>work/bot/env.rs sidestep()"]
+  RC --> F3["return to the last good place<br/>walk, or RCON when far"]
+  RC --> F4["wait 1.5 to 3.5 s"]
+  RC --> F5["lift: work/bot/env.rs lift_to()<br/>walk out, else a server move over RCON"]
+  F1 --> AG
+  F2 --> AG
+  F3 --> AG
+  F4 --> AG
+  F5 --> AG["next claim, pause grows with each failure"]
+  AG --> WK
+  WK -->|"unit fails again the same way"| PK["work/jobs/crew.rs fail()<br/>unit parked, others go on"]
+  PK --> RP["job view: stuck units, log line,<br/>button Repair"]:::rep
+  WK -->|"too many failures in a row"| BB["work/bot/worker.rs bring_back()<br/>bot put on its feet, rests"]
+  BB --> RP
+  BD["reflexes outside any job:<br/>see reflexes"] -.-> A
+  TP{"setting teleport off<br/>or no RCON?"} -->|"yes: no server move"| F5
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

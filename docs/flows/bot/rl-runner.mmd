@@ -1,0 +1,24 @@
+%% root: rust/aipbot/src
+%% root: src/rl
+flowchart TB
+  M["aipbot rl env, aipbot rl skills: main.rs main()"]:::off --> E["rl/run_env.rs parse_args(), goal_for()<br/>rl/run_skill_env.rs parse_args(), take()"]
+  E -->|"bad argument"| EX["message on stderr, exit 2"]:::rep
+  E --> D["rl/drive.rs connect(), pass()<br/>one bot per thread, real time"]
+  E --> H["hello: rl/spec.rs full(), g6(), rl/sha256.rs hex()<br/>rl/observation.rs obs_spec()"]
+  H --> C["rl/channel.rs send(), poll()<br/>env_to_policy.jsonl, policy_to_env.jsonl"]:::data
+  C <--> L["learner: see training-ppo"]
+  L -->|"hello_ack refuses the spec"| HX["error event, process ends"]:::rep
+  C -->|"act"| S["rl/env.rs: keys for one step, rl/controls.rs begin(), tick()<br/>rl/space.rs: one of K commands, run by skills"]
+  S --> O["rl/observation.rs, rl/space.rs: what a player can know"]
+  S --> P["rl/progress.rs request(), reply()<br/>statistics and advancements of the server"]
+  P --> R["rl/reward.rs load(), stage_reward()<br/>rl/goal.rs assess(), rl/damage.rs on_tick()"]
+  TB["rl/data/reward-v6.json, rl/data/progress-list.json,<br/>rl/data/advancements.json"]:::data --> R
+  O --> C
+  R --> C
+  RS["reset: rl/rcon.rs command(), rl/env.rs wait_for()"] --> D
+  RS -->|"the server refuses a command"| RX["reset error in the event log:<br/>rl/events.rs emit(), next site"]:::rep
+  E --> LB["rl/board.rs stats(), warnings()<br/>live file for tools/train-dash"]:::rep
+  JS["rl/js.rs stringify(): the same bytes<br/>as the JavaScript runner"] --> C
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

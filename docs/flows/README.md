@@ -6,7 +6,7 @@ They show what the code does, not what other documents say about it.
 | System | Directory | State |
 | :-- | :-- | :-- |
 | the Rust server (`tools/sim`) and the launcher `rust/aipserver` | `sim/` | drawn |
-| the bot (`rust/aipbot`, `rust/aipcore`) | `bot/` | pending |
+| the bot (`rust/aipbot`, `rust/aipcore`), the hub and the consoles (`src/work`, `public/work`), training | `bot/` | drawn |
 | the test harness and the evaluation | `tests/` | pending |
 | operations: gate, deploy, consoles, worlds, tools | `ops/` | pending |
 
@@ -16,6 +16,7 @@ They show what the code does, not what other documents say about it.
   where paths start; a file name alone after another file is in the same directory. A box without a function describes data or a decision.
 - An arrow is a call or the next step in time. Numbers in boxes or on arrows give the order. A dotted arrow is an input or an optional path.
 - A box with a dashed border is **a switch, or off by default**; a blue box is stored data.
+- In `bot/`, an orange box is where an error is **detected** and a green box where it is **reported** (or a result is shown). A red box is an error path that **ends nowhere**: see "Open ends".
 
 ## How to change one
 
@@ -53,6 +54,21 @@ Three behaviours differ from vanilla and no differential scenario shows them:
 - **Drops of a dug block go straight into the digger's pack** (`serve/dig.rs destroy()`); only what does not fit becomes an item entity. The differential test sets `pop_drops`, so it runs the vanilla path.
 - **A mob's hit ignores resistance and absorption** (`serve/mob/mod.rs player_hurt()`); falls, fire and hunger go through `serve/mod.rs hurt()`, which applies them.
 - **A block can be placed into a mob**: `serve/place.rs place()` looks for players in the way only.
+
+## Open ends
+
+A red box in a diagram: an error path that ends without telling anybody who could act on it. Found while drawing (2026-12-17), not repaired.
+
+| Diagram | What gets lost |
+| :-- | :-- |
+| [login-protocol](bot/login-protocol.mmd) | Why the server closed a connection: `client/state.rs` passes the reason on, `host/service/mod.rs pass()` logs only "bot NAME disconnected". |
+| [login-protocol](bot/login-protocol.mmd) | Packets and chunks that could not be decoded are counted in `client/session.rs`; no console shows the number. |
+| [state-restore](bot/state-restore.mmd) | A state file that is unreadable or too large counts as a first start: no log line, and the next save overwrites it. |
+| [host-process](bot/host-process.mmd) | The bot host handles no SIGTERM: a stopped container is killed after the grace time, and up to 500 ms of changes are lost without a line. |
+| [host-process](bot/host-process.mmd) | A panic in a worker thread stops every bot of that thread; the console goes on showing their last state. |
+| [death-reconnect](bot/death-reconnect.mmd) | The items of a dead pit bot stay where they fell; no line names the place. |
+| [construct-job](bot/construct-job.mmd) | A bot whose drive ended while it is online (it died in the pit phase, or the drive ended with `error`) gets no new drive; the job goes on showing `running`. |
+| [experts](bot/experts.mmd) | A missing or bad `models/experts/pit.json`: the pit goes on with the greedy rule and no log line says so. |
 
 ## The Rust server (`sim/`)
 
@@ -241,3 +257,249 @@ Three behaviours differ from vanilla and no differential scenario shows them:
 **aipserver** ([source](sim/aipserver.mmd)): `aipserver run`: the launcher of the real Fabric server in normal mode.
 
 ![aipserver](sim/aipserver.svg)
+
+## The bot (`bot/`)
+
+The bodies of the frozen JavaScript bots are not drawn (CLAUDE.md, "JavaScript is frozen"); [js-fallback](bot/js-fallback.mmd) shows where they are switched on.
+
+### The whole, and how it runs
+
+**overview** ([source](bot/overview.mmd)): The whole bot system: browser, hub, world console, bot host, Minecraft server, and what runs beside them.
+
+![overview](bot/overview.svg)
+
+**console start** ([source](bot/console-start.mmd)): How the containers of a world's console, its bot host and the hub are started.
+
+![console start](bot/console-start.svg)
+
+**host process** ([source](bot/host-process.mmd)): The bot host from its start to its end, with its threads.
+
+![host process](bot/host-process.svg)
+
+**bot tick** ([source](bot/bot-tick.mmd)): What a worker thread does for one bot in one pass, and the order inside a game tick.
+
+![bot tick](bot/bot-tick.svg)
+
+**state restore** ([source](bot/state-restore.mmd)): The state file: what is saved when, and how a restarted host or console finds its jobs again.
+
+![state restore](bot/state-restore.svg)
+
+**death reconnect** ([source](bot/death-reconnect.mmd)): Death, respawn, lost connection, and how a bot gets back to its work.
+
+![death reconnect](bot/death-reconnect.svg)
+
+### The connection to the server
+
+**login protocol** ([source](bot/login-protocol.mmd)): A bot's connection: login, configuration, play, and what ends it.
+
+![login protocol](bot/login-protocol.svg)
+
+**play packets** ([source](bot/play-packets.mmd)): Where a play packet goes: the shared world store, the bot's own state, its inventory, its body.
+
+![play packets](bot/play-packets.svg)
+
+### One command, and walking
+
+**command path** ([source](bot/command-path.mmd)): One command from the page to the packet, and its result back to the page.
+
+![command path](bot/command-path.svg)
+
+**instruction** ([source](bot/instruction.mmd)): One instruction of the action layer: checks, the loop per tick, the ways it ends.
+
+![instruction](bot/instruction.svg)
+
+**router** ([source](bot/router.mmd)): The router: the only place that knows what to do when an instruction cannot run.
+
+![router](bot/router.svg)
+
+**nav walk** ([source](bot/nav-walk.mmd)): The walker: plan a piece, carry it out, look again, until the goal holds.
+
+![nav walk](bot/nav-walk.svg)
+
+**nav plan** ([source](bot/nav-plan.mmd)): The path search behind the walker and the other searches over the same world view.
+
+![nav plan](bot/nav-plan.svg)
+
+**stuck ways out** ([source](bot/stuck-ways-out.mmd)): Being stuck: where it is noticed and the ways out, from the body's reflex to the parked unit.
+
+![stuck ways out](bot/stuck-ways-out.svg)
+
+**reflexes** ([source](bot/reflexes.mmd)): What the body does by itself: falls, water, lava, being buried, attackers, food, falls into nothing.
+
+![reflexes](bot/reflexes.svg)
+
+**aipcore** ([source](bot/aipcore.mmd)): The shared core library: which part of the bot calls which planner, and what it reads.
+
+![aipcore](bot/aipcore.svg)
+
+### Jobs: the worker loop, pits, gathering
+
+**worker loop** ([source](bot/worker-loop.mmd)): The loop of a bot on a pit or build job: claim, run, report, recover.
+
+![worker loop](bot/worker-loop.svg)
+
+**worker ends** ([source](bot/worker-ends.mmd)): What the service does when a pit worker ends: death, waiting, cooling down, repair, finish.
+
+![worker ends](bot/worker-ends.svg)
+
+**pit job** ([source](bot/pit-job.mmd)): A pit from the order on the page to its wrap-up.
+
+![pit job](bot/pit-job.svg)
+
+**pit unit** ([source](bot/pit-unit.mmd)): One unit of a pit: station, water, cells, drops.
+
+![pit unit](bot/pit-unit.svg)
+
+**gather** ([source](bot/gather.mmd)): Collecting N of an item, and the goal layer that also crafts and smelts.
+
+![gather](bot/gather.svg)
+
+**upkeep** ([source](bot/upkeep.mmd)): Keeping the pack in order: what is thrown away, what goes to which chest, food and tools.
+
+![upkeep](bot/upkeep.svg)
+
+**chest visit** ([source](bot/chest-visit.mmd)): One visit to a container: which one, the way, the line, the clicks.
+
+![chest visit](bot/chest-visit.svg)
+
+**scripts** ([source](bot/scripts.mmd)): Scripts, routines and the recovery scripts: small JSON programs on one bot.
+
+![scripts](bot/scripts.svg)
+
+**travel dimensions** ([source](bot/travel-dimensions.mmd)): Long ways: go to a player or place, gates between dimensions, the server's own moves.
+
+![travel dimensions](bot/travel-dimensions.svg)
+
+### Building
+
+**construct job** ([source](bot/construct-job.mmd)): A construct job from the blueprint file to `finished`, `incomplete` or `cancelled`, and what brings each state back to `running`.
+
+![construct job](bot/construct-job.svg)
+
+**construct stages** ([source](bot/construct-stages.mmd)): The stages of a build: how a survey decides the next one, and how the end is judged.
+
+![construct stages](bot/construct-stages.svg)
+
+**construct bot** ([source](bot/construct-bot.mmd)): One round of one bot in the ordinary builder, in the order the loop asks.
+
+![construct bot](bot/construct-bot.svg)
+
+**construct claim** ([source](bot/construct-claim.mmd)): How a bot gets a standing place with the tasks around it, and what happens to a task nobody can do.
+
+![construct claim](bot/construct-claim.svg)
+
+**construct work** ([source](bot/construct-work.mmd)): One claim done from its standing place: walk, click, read back, put right.
+
+![construct work](bot/construct-work.svg)
+
+**construct supply** ([source](bot/construct-supply.mmd)): Materials: the first read of the chests, trips, turns at a chest, and chests nobody can reach.
+
+![construct supply](bot/construct-supply.svg)
+
+**construct temps** ([source](bot/construct-temps.mmd)): The life of a temporary block: pillars, bridges, scaffolds and seals, from the click to its removal.
+
+![construct temps](bot/construct-temps.svg)
+
+**mover** ([source](bot/mover.mmd)): How a builder walks: the crew's path search with the job's rules, the moves, and the watch on them.
+
+![mover](bot/mover.svg)
+
+**sweep plan** ([source](bot/sweep-plan.mmd)): Sweep builder, part 1: the blueprint is read once and turned into strokes (BUILD_SWEEP=1, off by default).
+
+![sweep plan](bot/sweep-plan.svg)
+
+**sweep turn** ([source](bot/sweep-turn.mmd)): Sweep builder, part 2: one turn of one bot: a stroke from the board, its items, the way to the lane, the run.
+
+![sweep turn](bot/sweep-turn.svg)
+
+**sweep handover** ([source](bot/sweep-handover.mmd)): Sweep builder, part 3: what the ordinary builder may touch meanwhile, the hand-over of the rest, and a restart.
+
+![sweep handover](bot/sweep-handover.svg)
+
+**order planner** ([source](bot/order-planner.mmd)): The order planner: a blueprint into one ordered queue per bot, checked on the server in memory (off by default).
+
+![order planner](bot/order-planner.svg)
+
+**line executor** ([source](bot/line-executor.mmd)): The line executor: every bot works its own planned queue (BUILD_PLAN, off by default).
+
+![line executor](bot/line-executor.svg)
+
+**station builder** ([source](bot/station-builder.mmd)): The `build` job: structures built by the station builder, unit by unit.
+
+![station builder](bot/station-builder.svg)
+
+### Hub and console
+
+**request path** ([source](bot/request-path.mmd)): One request from the browser through the hub to a world's console, with every security check and where its refusal shows.
+
+![request path](bot/request-path.svg)
+
+**console state** ([source](bot/console-state.mmd)): How the page's picture of the bots stays current, and what it shows when a part is gone.
+
+![console state](bot/console-state.svg)
+
+**console pages** ([source](bot/console-pages.mmd)): Which file of the page shows what, and which route serves it.
+
+![console pages](bot/console-pages.svg)
+
+**world reads** ([source](bot/world-reads.mmd)): Map, inventories, players and surveys: what is read where, and how a block is moved by hand.
+
+![world reads](bot/world-reads.svg)
+
+**helper page** ([source](bot/helper-page.mmd)): The Helper page: chests and clearings made by server commands, off until two switches are on.
+
+![helper page](bot/helper-page.svg)
+
+**litematic** ([source](bot/litematic.mmd)): A blueprint from the game's share list to a build job: download, preview, materials, start.
+
+![litematic](bot/litematic.svg)
+
+**structure library** ([source](bot/structure-library.mmd)): Structures kept in the console: library, editor, generated shapes, and the start of a station build or a pit.
+
+![structure library](bot/structure-library.svg)
+
+**snapshots** ([source](bot/snapshots.mmd)): Pictures of a stuck bot: taken in test runs, shown in the console.
+
+![snapshots](bot/snapshots.svg)
+
+**world pages** ([source](bot/world-pages.mmd)): What the hub answers itself: the worlds, the Update page, CI history; and the Brain page of a world.
+
+![world pages](bot/world-pages.svg)
+
+**js fallback** ([source](bot/js-fallback.mmd)): The frozen JavaScript bots behind the same console: only with BOT_RUNTIME=js or on a version without a Rust host.
+
+![js fallback](bot/js-fallback.svg)
+
+### Models, data, tests and training
+
+**experts** ([source](bot/experts.mmd)): The learned models the host can load, and which of them a live bot asks.
+
+![experts](bot/experts.svg)
+
+**rl runner** ([source](bot/rl-runner.mmd)): The bot as a reinforcement-learning environment: the file protocol with the learner (off by default).
+
+![rl runner](bot/rl-runner.svg)
+
+**training ppo** ([source](bot/training-ppo.mmd)): Training of the goal policy: environments on game servers or simulator shards, one learner (started by hand).
+
+![training ppo](bot/training-ppo.svg)
+
+**training experts** ([source](bot/training-experts.mmd)): Training of the small experts (moe) and of the walk and pit networks (rl3), up to the file a bot loads (started by hand).
+
+![training experts](bot/training-experts.svg)
+
+**rules data** ([source](bot/rules-data.mmd)): Where the bot's knowledge of blocks, packets and circuits comes from.
+
+![rules data](bot/rules-data.svg)
+
+**sim host** ([source](bot/sim-host.mmd)): The same bot host on the Rust server in one process: test runs without a network and without wall time.
+
+![sim host](bot/sim-host.svg)
+
+**live checks** ([source](bot/live-checks.mmd)): Commands of the binary that check a bot against a running server, without a console.
+
+![live checks](bot/live-checks.svg)
+
+**replay tests** ([source](bot/replay-tests.mmd)): Replays of recorded games that compare the Rust bot with the frozen JavaScript bot (tests only).
+
+![replay tests](bot/replay-tests.svg)
