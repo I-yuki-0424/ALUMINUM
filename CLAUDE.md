@@ -25,14 +25,14 @@ When cleaning worktrees, never remove one that a running jobd job uses (land job
 ## Acceptance, main and deploys (owner 2026-12-11, binding)
 
 - **Acceptance is "mostly works, runs end to end", not 100 % per part.** B2 (and work like it) is accepted when every T26 test runs to a verdict without
-  harness crashes or hangs and reaches >= 80 % on an equal-seed Rust-server sweep (one plan expansion for both arms), and the one real run per task
-  agrees. Remaining failures become known issues in REMAINING-WORK; do not keep iterating one part toward 100 %.
+  harness crashes or hangs and reaches >= 80 % on an equal-seed Rust-server sweep (one plan expansion for both arms), and the final evaluation on at
+  least 3 real worlds agrees (owner 2026-12-16, section "Real servers" below). Remaining failures become known issues in REMAINING-WORK; do not keep iterating one part toward 100 %.
 - **main is always in its best state.** Nobody pushes to main directly, the owner included: push to `main-stage` (or merge into it); the VPS gate tests
   it and advances main only when every check passes (GitHub branch protection requires the gate's status). Unit branches land on a local branch,
   then go to `main-stage`, never straight to main.
 - **Operational environments follow main automatically.** The hub console (bots.i-yuki.com, tailnet 3034) and the creative and survival world
-  consoles with their bot hosts run from a release of main (not from a developer checkout), updated by the deploy timer; a world with a running
-  job is updated when the job ends (at most 6 h later).
+  consoles with their bot hosts run from a release of main (not from a developer checkout), updated by the deploy timer; only commits with the gate's
+  PASS are installed. A world with a working job is updated when the job ends, at most 1 h later; a job without an online bot or without progress for 30 min holds nothing.
 
 ## Measurement validity (owner 2026-12-15, binding)
 
@@ -249,8 +249,11 @@ Nothing is pushed to `main` by hand, Claude included: push to `main-stage` (base
 judges the newest `main-stage` commit: npm test, npm audit (high/critical), `scripts/bot/test.sh`, `NAME=gate scripts/pc/validate.sh fast 14`, the simulated CI
 (5 seeds per test against the limits in `scripts/ci/baseline.json`); PASS = GitHub status `aip-gate` success + fast-forward of `main`. Why a commit was refused:
 `/mnt/data/forgeaip-play/ops/gate/last.json` and `runs/`. `scripts/ops/deploy.sh` (timer `aip-deploy`) builds a release per `main` commit in
-`/mnt/data/forgeaip-play/deploy/releases/<sha>` and moves the creative and survival consoles + bot hosts (only when no job is `running` in their state.json, at most
-6 h late) and the hub onto it, checks the hub, the proxy-header refusal and the listeners, and rolls back on a failed check; state in `/mnt/data/forgeaip-play/ops/deploy/`.
+`/mnt/data/forgeaip-play/deploy/releases/<sha>` and moves the creative and survival consoles + bot hosts (when no job is working, at most
+1 h late) and the hub onto it. First the release's smoke test runs (`scripts/ops/smoke.sh`: add a bot, walk, stop, map, position):
+a FAIL keeps the release out, one that cannot run lets it in as `untested`. After each restart it checks the hub, the proxy-header refusal and the listeners, and rolls back on a failed
+check; state in `/mnt/data/forgeaip-play/ops/deploy/`.
+`scripts/ops/status.sh` lists which commit every container runs; the console's Update page shows the same and has Check now / Update now.
 Both have `--dry-run` and `--selftest`. A manual `console.sh deploy` from the checkout mounts the checkout until the next tick (stop `aip-deploy.timer` first).
 
 ## Environment

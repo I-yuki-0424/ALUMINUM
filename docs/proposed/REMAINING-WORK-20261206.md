@@ -261,7 +261,7 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 **State 2026-12-16 (`build-order/unit-sweep.md`).** The sweep builder (`BUILD_SWEEP=1`) puts 522 (12 bots) and 643 (24 bots) new right cells per game minute on the whole blueprint with supply, the old
 builder 138 (12 bots); server-judged, valid, 30 minutes, one run each. Open, in this order:
 1. Trips to the chests take 62 % of the crew's time (chests and shelf in one corner of the site); 45 of 121 stroke runs at 12 bots ended without a way to the lane (115 of 318 at 24): no access column per arm yet.
-2. The default is off because `build_ci` gets worse (919 to 1,078 wrong cells against 921): find by measurement which sizes go to the old builder.
+2. The default is off. The reason given on 2026-12-16 (`build_ci` worse, 919 to 1,078 wrong cells against 921) is withdrawn (one seed); the evaluation gave no conclusion on CI-build, see R4: find by measurement which sizes go to the old builder.
 3. Strokes with more kinds than a pack holds stop half way and block those after them (A1 stalls after four minutes).
 4. 45,725 cells outside the strokes: floors missing 20,580, powered rails 6,281; the ordinary builder's speed on them is not measured.
 5. A run to the end and empty trips (counted, not printed) are not checked. Natural terrain: measured 2026-12-16 (`sim-real/unit-101-natural.md`: five seeds, a small blueprint, one run each, no build finished); open there: the end of a pit, a bot that shuts itself in, the main storage on natural ground.

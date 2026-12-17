@@ -50,7 +50,6 @@ Found while drawing (2026-12-16); the diagrams follow the code.
 | `serve/mod.rs`, header: only moving pistons, furnaces and hoppers do something in the ticker list | Brewing stands, campfires, jukeboxes, crafters, bee hives, sculk catalysts and gateways tick too. |
 | `poi.rs`, header: the `poi` region files are neither read nor written | `serve/save.rs` writes them; `serve/save_more.rs` reads the tickets. |
 | `wg/structure/place.rs`, header: the pieces' blocks are not ported yet | `wg/structure/post.rs` and the piece files place them. |
-| `CLAUDE.md`: a world with a running job is updated when the job ends, at most 6 h later | `ops/deploy.sh` waits 1 h, or 30 min for a job without progress. |
 | `tests/test_work_update_pure.js`, header: runs `gate.sh --selftest` | It runs the selftests of `update-request.sh` and `deploy.sh` only. |
 | `scripts/sim/wallclock_lint.sh` as a standing rule | No test and no gate check calls it. |
 | `scripts/world/systemd`: hourly snapshot of the world | The old Forge world is gone: `snapshot.sh` leaves with exit 0 and saves nothing. |

@@ -310,8 +310,6 @@ Not without looking at how each was taken. The bench figures before 2026-12-16 h
 | A check of the live map's 30-second renewal | Came with a later release | section 3 | opening the map and watching one change |
 | Backup of the creative and the survival world | **There is none.** Found while drawing the diagrams | [flows/README.md](../flows/README.md), "Open ends" | a backup job and one tried restore |
 | The 12 open ends of the diagrams | Drawn, not repaired | same page | one fix each |
-| `README.md`, `PLAN-20261212.md`, `CLAUDE.md` | Outside this task's files. README and the plan still show the withdrawn 522 and the projected hours; CLAUDE.md still says "at most 6 h later" and "the one real run" | section 6 | a small documents change |
-
 | 90 GB free disk | 77 GB reached; the rest lay outside the folders that could be cleaned | PR 136 | a decision about old results and caches |
 | What held strokes 21 and 64 in the real run of 2026-12-16 | A likely reading (each behind a body that could not go on), not proven; the run was not repeated | PR 142, SWEEP | nothing more unless it comes back |
 | Stroke 65 (region) ends without a floor and is given up in 6 of 8 sweep runs, on both sides | Found at the end | REAL, finding 5 | trace of that stroke |
