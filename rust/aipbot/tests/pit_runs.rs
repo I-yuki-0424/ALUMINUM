@@ -3,9 +3,10 @@
 //! result, what it changed). The Rust runUnit runs over a scripted env that answers from that log: it must ask for the same calls in the
 //! same order with the same arguments, and end with the same result and plan state.
 //!
-//! Two deliberate Rust changes the recordings predate are accounted for, every other difference still fails: the canopy rules (unit 099-pit)
-//! are switched off for the replay (`PIT_CANOPY=0`; their own test: `pit099_canopy_is_no_station_and_no_unit_cell`), and a shortage before
-//! any unit of the job was dug carries `detail.fresh` (unit mineb-last; [`js_result`]).
+//! Three deliberate Rust changes the recordings predate are accounted for, every other difference still fails: the canopy rules (unit 099-pit)
+//! are switched off for the replay (`PIT_CANOPY=0`; their own test: `pit099_canopy_is_no_station_and_no_unit_cell`), a shortage before
+//! any unit of the job was dug carries `detail.fresh` (unit mineb-last; [`js_result`]), and the time account has the step `sealAfter`
+//! ([`without_seal_after`]).
 
 mod work_common;
 
@@ -364,6 +365,26 @@ fn js_result(js: &Json, rust: &Json, dug: bool) -> Json {
     want
 }
 
+/// The Rust result without `detail.slowCell.steps.sealAfter`, and nothing else left out: the seconds the slowest cell spent on the seal after
+/// its block was dug. Rust times that step since TASK-20261216-101 (commit 1eafa055); the frozen JS never did, so no recording can have it.
+fn without_seal_after(mut res: Json) -> Json {
+    let mut at = &mut res;
+    for key in ["detail", "slowCell", "steps"] {
+        let next = match at {
+            Json::Obj(o) => o.iter_mut().find(|e| e.0 == key),
+            _ => None,
+        };
+        match next {
+            Some((_, v)) => at = v,
+            None => return res,
+        }
+    }
+    if let Json::Obj(o) = at {
+        o.retain(|e| e.0 != "sealAfter");
+    }
+    res
+}
+
 fn cells_j(v: &[C3]) -> Json {
     j::a(v.iter().map(|&c| j::arr3(c)).collect())
 }
@@ -505,7 +526,8 @@ fn pit_runs_l3() {
             }
             let mut ok = true;
             let want = js_result(u.get("res"), &res, dug);
-            if let Some(d) = diff(&want, &res, &format!("{tag} result")) {
+            let got = without_seal_after(res.clone());
+            if let Some(d) = diff(&want, &got, &format!("{tag} result")) {
                 bad.push(d);
                 ok = false;
             }
