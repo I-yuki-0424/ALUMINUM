@@ -1,0 +1,26 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["BUILD_PLAN set: build/line/mod.rs selected()<br/>goes before BUILD_SWEEP"]:::off --> B["host/service/construct.rs order_drive()<br/>build/line/mod.rs prepare()"]
+  B --> C["build/line/mod.rs line_of(), make()<br/>build/line/plan.rs read(), of_file()"]
+  C -->|"no plan, or it does not fit the target"| E["the bot ends with no_plan, log line,<br/>job incomplete: see construct-job"]:::rep
+  C --> D["build/line/exec.rs drive(), read_supply()"]
+  D --> F["build/line/mod.rs take_area()"]
+  F --> K["build/line/kit.rs window(), split()<br/>build/supply.rs fetch(): items in the order of first use"]
+  K --> S["build/line/exec.rs area(): next step of the queue"]
+  S --> W{"step of another area<br/>must be done first?"}
+  W -->|"yes: waits"| S
+  W -->|no| P["build/line/exec.rs stances(), reachable(), repick()<br/>build/line/exec.rs walk(), way_from()"]
+  P --> CK["click, block read back"]
+  CK -->|right| N["build/line/mod.rs reached()"]
+  CK -->|wrong| AG["once more from another place"]:::err
+  AG --> CK
+  AG -->|"failed again"| SK["build/line/mod.rs why(): skipped and counted"]:::err
+  P -->|"no place reached"| SK
+  SK --> N
+  N --> S
+  SK --> T["build/line/exec.rs report(): table of reasons,<br/>every minute and at the end"]:::rep
+  BF["steps bucket and fill"] -->|"not ported"| SK
+  S -->|"queue empty"| F
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

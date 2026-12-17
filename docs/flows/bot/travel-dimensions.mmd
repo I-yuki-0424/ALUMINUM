@@ -1,0 +1,26 @@
+%% root: rust/aipbot/src
+flowchart TB
+  C["command go, journey, come"] --> G["host/service/go.rs go(), decide()"]
+  G -->|"a player"| L["host/service/go.rs locate()<br/>RCON list and data get"]
+  L -->|"none, or several"| LE["refused with the names"]:::rep
+  L --> D
+  G -->|coordinates| D{"same dimension?<br/>work/world/dimensions.rs canon()"}
+  D -->|yes| W["host/service/brain.rs walk_to()<br/>legs, then work/bot/climb.rs climb_to()"]
+  W --> N["host/service/go.rs next()<br/>player moved on: walks again, limited rounds"]
+  D -->|no| J["work/bot/journey.rs journey()<br/>work/bot/route.rs plan(): tagged gates, 1 to 8"]
+  J -->|"no tagged gate"| JS{"RCON and setting teleport?"}
+  JS -->|yes| SJ["work/bot/journey.rs server_jump()"]
+  JS -->|no| JE["refused: tag a portal"]:::rep
+  J --> X["work/bot/journey.rs beside(), cross()<br/>walks into the portal, waits for the change"]
+  X --> LV["work/bot/journey.rs leave()<br/>out of the portal block"]
+  LV --> W
+  X -->|"no change in time"| XE["failed at the gate"]:::err --> RS
+  W -->|"unreachable, stuck"| RS["command result"]:::rep
+  EN["job in another dimension"] --> J
+  BR["a gap over nothing: work/bot/bridge.rs<br/>work/bot/abyss.rs over()"] --- W
+  MV["server move: work/bot/env.rs lift_to(), back_to(), rejoin()<br/>host/service/rcon_link.rs allowed(), command()"] --> EV["event moved: log line<br/>'NAME was moved by the server'"]:::rep
+  SJ --> MV
+  OFF["setting teleport off: none of these moves happen"]:::off -.-> MV
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

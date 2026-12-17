@@ -1,0 +1,26 @@
+%% root: rust/aipbot/src
+flowchart TB
+  C["net/mod.rs connect()<br/>TCP, or net/mem.rs connect() to a server in this process"] -->|no answer| CE["host/service/mod.rs connect(): the error is kept<br/>for the bot's view and the log line"]:::rep
+  C --> H["net/mod.rs start()<br/>handshake, login_start, offline UUID"]
+  H --> R["net/mod.rs step(), frame()<br/>reader thread: length, zlib.rs inflate, packet id"]
+  R --> D["proto/v767/mod.rs decode()<br/>proto/v767/gen.rs tables, proto/codec.rs, proto/nbt.rs"]
+  D -->|"known id, bad body"| BP["net/mod.rs step() passes it on as Bad:<br/>counted, dropped, connection goes on"]:::err
+  BP --> BO["client/session.rs feed_with(): the counter<br/>is shown nowhere on a console"]:::open
+  D --> E{"net/mod.rs handle()"}
+  E -->|compression| E1["threshold set"]
+  E -->|"plugin or cookie request"| E2["answered at once"]
+  E -->|"encryption asked"| X
+  E -->|"login success"| E3["net/mod.rs enter_configuration()<br/>login_ack, client settings"]
+  E3 --> CF["configuration: registry data, tags, known packs<br/>kept, not passed on"]
+  CF -->|"finish_configuration"| G["client/session.rs registry_for()<br/>one data/registry.rs per set of server data, shared"]
+  G --> PL["play: brand and play settings are sent,<br/>channel syncmatica:main is asked for"]
+  E -->|"keep-alive, ping, chunk batch"| E4["answered on the reader thread,<br/>so a slow bot does not time out"]
+  E -->|"start_configuration in play"| E3
+  PL --> PK["every play packet goes to the bot in order:<br/>see play-packets"]
+  E -->|"kick, end of stream, bad frame"| X["net/mod.rs finish()<br/>the reason goes to the bot as Closed"]:::err
+  X --> S["client/session.rs feed_with(), client/state.rs end()<br/>the reason becomes an event"]
+  S --> O["host/service/mod.rs pass() logs only<br/>'bot NAME disconnected': no one reads the event,<br/>so the kick reason is lost"]:::open
+  S --> RC["see death-reconnect"]
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef open fill:#ffd9d6,stroke:#c00,stroke-width:3px

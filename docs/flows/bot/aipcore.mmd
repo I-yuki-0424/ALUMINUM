@@ -1,0 +1,32 @@
+%% root: rust/aipcore/src
+%% root: rust/aipbot/src
+flowchart LR
+  N["nav/mod.rs walks and journeys"] --> NV["nav.rs swap(), base_dig_cost()<br/>search with digging and bridging"]
+  S["skills/planner.rs"] --> WK["walk.rs swap(), neighbours()<br/>search on foot and what can be reached"]
+  B["build/mover/plan.rs"] --> CR["crew.rs leave_column(), rule()<br/>crew/tests.rs: its tests"]
+  ST["stack/mod.rs router"] --> SK["stack.rs stand_cells(), raycast()"]
+  EX["experts/route"]:::off -.-> RT["route.rs exit_candidates()"]
+  BO["act/mod.rs body"] --> PH["physics.rs step()<br/>physics/view.rs, physics/shapes.rs, physics/mth.rs"]
+  BO --> DG["dig.rs destroy()<br/>ticks to break a block"]
+  IV["client/inv"] --> MN["menu.rs quick_move(), safe_insert()"]
+  subgraph BASE["read by all of them"]
+    TB["table.rs load(), flags()<br/>flags.rs: bits per block state"]:::data
+    WD["world.rs: cells by state number"]:::data
+    JM["jsmath.rs hypot(), round(); fx.rs cell()"]
+    WO["work.rs node(): search nodes counted"]
+  end
+  NV --> BASE
+  WK --> BASE
+  CR --> BASE
+  SK --> BASE
+  RT --> BASE
+  PH --> BASE
+  DG --> BASE
+  WO --> LA["host/sim_lat.rs think_ticks()"]
+  PR["prof.rs span(), report()<br/>SIM_PROF=1"]:::off -.-> PO["[prof] line"]:::rep
+  LB["lib.rs"] --> AB["abi.rs put_out(), fail()<br/>mirror.rs decode()<br/>web assembly for the frozen JavaScript bots"]:::off
+  NV -->|"nothing found: cause and closest cell"| RE["back to the caller, see nav-plan and mover"]:::err
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

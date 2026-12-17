@@ -1,0 +1,33 @@
+%% root: scripts/t26
+%% root: docker/tw
+%% root: src/work
+%% root: rust/aipbot/src
+%% root: scripts/bot
+flowchart TB
+  D["scripts/ops/deploy.sh<br/>a new release of main"]:::off -.-> CR
+  CR["creative.sh or survival.sh restart-console"] --> RT["runtime.sh<br/>reads src/work/service/runtime.json: rust or js"]
+  RT -->|rust| EN["ensure.sh<br/>builds the host binary when its sources changed"]
+  EN --> CO["creative.yaml: creative, console-creative, aipbot-creative<br/>survival.yaml: survival, console-survival, aipbot-survival"]
+  RT -->|js| CJ["the console container alone,<br/>the bots run inside it"]:::off
+  CO --> H["aipbot container: main.rs main() with serve<br/>socket in the shared data folder"]
+  CO --> K["console container: web/main.js main()"]
+  K --> K1{"WORK_PUBLIC_HOST without<br/>the Access settings?"}
+  K1 -->|yes| KX["message in the container log, exit 1"]:::rep
+  K1 -->|no| K2["service/index.js picks RemoteWorkService<br/>service/runtime.js runtime()"]
+  K2 --> K3["service/remote.js _open()<br/>waits up to 2 min for the socket"]
+  K3 --> K4["service/remote.js restore()<br/>conflict = the host already runs: attach"]
+  K4 -->|no answer| KE["web/main.js main() rejects: exit 1,<br/>the container starts again"]:::rep
+  K4 --> K5["web/server.js createConsole() listens<br/>service/watchdog.js start()<br/>ends a process that hangs 25 s"]
+  H --- K3
+  T["console.sh test N"] --> TC["fabric121-aipbot-test-N and fabric121-console-test-N<br/>docker run, fresh data folder"]
+  TC --> K
+  TC --> H
+  T --> RG["worlds.sh register"]
+  ST["console.sh up, hub, deploy"] --> RG
+  RG --> RJ["worlds registry: one JSON file per world"]:::data
+  ST --> HB["console.yaml: hub<br/>hub/main.js main()"]
+  RJ -->|"read again at most every 2 s"| HB
+  ST --> CK["console.sh check()<br/>asks /api/worlds"]:::rep
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

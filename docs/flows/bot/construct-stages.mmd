@@ -1,0 +1,34 @@
+%% root: rust/aipbot/src
+flowchart TB
+  SV["survey: build/job/stage.rs resurvey()<br/>build/survey.rs survey() compares the whole box with build/target.rs at()"] --> U{"cells not loaded, and no known work?"}
+  U -->|yes| U2["log line with the number, 1 s wait,<br/>next survey"]:::rep
+  U2 --> SV
+  U -->|no| G["build/job/ground.rs ground_survey()<br/>sweep builder only: a part of the site that is not clear waits"]:::off
+  G --> ST{"work of which stage is left?"}
+  ST -->|"seal, fill, clear"| P["prepare: fluids kept out, terrain taken away"]
+  P --> PP{"much to dig?"}
+  PP -->|"yes: build/job/stage.rs plan_pit()"| PI["the site as a pit job:<br/>build/drive/run.rs clear_by_pit()<br/>see pit-job"]
+  PI -->|"no unit finished for 15 min:<br/>build/drive/run.rs pit_watch()"| PD["build/job/stage.rs pit_done()<br/>log line, the crew digs the rest itself"]:::err
+  PI --> SV
+  PD --> SV
+  PP -->|no| DG["dig tasks of the crew"]
+  ST -->|"place, fix"| PL["place: bottom up in a window of layers:<br/>build/job/work.rs ready(), win(), machine_waits()<br/>build/job/stage.rs bands_of(), break_cycles()<br/>build/job/rails.rs rail_sync()"]
+  ST -->|"fluids, portals, contents"| LA["late: pour, light, fill containers:<br/>build/drive/work.rs pour(), set_contents()"]
+  ST -->|"temporary blocks"| CL["cleanup: build/job/stage.rs offer_temps()<br/>see construct-temps"]
+  ST -->|"nothing"| SE["settle: a few seconds for the circuits,<br/>then one more survey"]
+  DG --> EX
+  PL --> EX
+  LA --> EX
+  CL --> EX{"build/job/stage.rs exhausted(), quiet_tail():<br/>is nothing left in this stage?"}
+  EX -->|yes| SV
+  SE -->|"something is wrong again"| SV
+  SE -->|"still nothing"| FI["build/job/stage.rs finish()"]
+  FI --> F1{"temporary blocks still stand,<br/>rounds left?"}
+  F1 -->|yes| SV
+  F1 -->|no| F2{"parked cells, rounds left?"}
+  F2 -->|"yes: all parked cells are tried again"| SV
+  F2 -->|no| R["build/job/stage.rs end_reasons()<br/>right, wrong, parked, containers wrong, reasons by count"]
+  R --> OK["log line build finished, result of the job<br/>see construct-job"]:::rep
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

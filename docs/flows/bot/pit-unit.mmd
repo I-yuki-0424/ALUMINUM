@@ -1,0 +1,35 @@
+%% root: rust/aipbot/src
+flowchart TB
+  R["work/jobs/pit_unit.rs run_unit(), run()"] --> L{"all cells loaded?"}
+  L -->|no| L1["travels there once"] --> L2{"loaded now?"}
+  L2 -->|no| LE["unreachable, counted for the bot's side"]:::err
+  L2 -->|yes| T
+  L -->|yes| T["tree pass, once per region:<br/>work/jobs/pit_trees.rs clear_trees()"]
+  T --> I{"anything to dig?"}
+  I -->|no| OK["ok"]
+  I -->|"method expert"| X["work/jobs/pit_unit.rs run_expert()"]
+  X --> X1["work/jobs/pit_expert.rs build_model()<br/>experts/pit/model.rs, experts/pit/policy.rs choose()<br/>the network scores the stations, else greedy"]
+  X1 --> S
+  I -->|"other methods"| S["work/jobs/pit_unit.rs go_to_station()"]
+  S --> S1["one after the other: rejoin, walk, bridge, lift,<br/>pillar, descend, work/jobs/pit_unit.rs stair_down()"]
+  S1 -->|"none works"| SE["failed with stage and reason"]:::err
+  S1 --> H["work/jobs/pit_unit.rs handle(), handle_cell()<br/>each cell, nearest layer first"]
+  H --> W1["1 water touched by the dig is replaced by blocks:<br/>work/jobs/pit_unit.rs lake_fill()<br/>work/jobs/pit_lake.rs fill_lake()"]
+  W1 --> W2["2 fluid beside the cell gets a block:<br/>work/jobs/pit_unit.rs seal()<br/>work/jobs/pit.rs seal_plan(), seal_list()"]
+  W2 --> W3["3 fluid right below is closed:<br/>work/jobs/pit_unit.rs floor_first()"]
+  W3 --> M["4 mine from here when in reach, else<br/>work/jobs/pit_unit.rs nav_reach()"]
+  M --> W4["5 work/jobs/pit_unit.rs floor_fill()"]
+  W4 --> NX{"more cells?"}
+  NX -->|yes| H
+  NX -->|no| DR["work/jobs/pit_unit.rs sweep_drops()"] --> OK
+  M -->|"cell cannot be dug"| CF["first such cell is remembered, second ends the unit"]:::err
+  CF --> H
+  W2 -->|"no block to fill with"| NS["missing_item: the worker's script fetches or digs some"]:::err
+  H -->|"over the time limit of a unit"| TO["timeout with the cell"]:::err
+  LE --> WL["reason counted, unit tried again or shown as stuck:<br/>see worker-failure"]:::rep
+  SE --> WL
+  CF --> WL
+  NS --> WL
+  TO --> WL
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

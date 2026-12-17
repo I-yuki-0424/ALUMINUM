@@ -1,0 +1,25 @@
+%% root: rust/aipbot/src
+flowchart TB
+  R["host/sched.rs run()<br/>a pass at most every 10 ms"] --> P["1 bot.rs poll(), feed()<br/>packets in arrival order"]
+  P --> PT["2 bot.rs timers()<br/>delayed look, dig timers"]
+  PT --> D{"50 ms of game time<br/>due for this bot?"}
+  D -->|yes| S["3 bot.rs step()<br/>act/body.rs tick_step(), step()"]
+  S --> PH["act/physics.rs over rust/aipcore/src/physics.rs step()<br/>act/fallguard.rs: no step over an edge"]
+  PH --> B
+  D -->|no| B["4 host/service/brain.rs tick()"]
+  B --> B1["work/bot/watch.rs tick()<br/>water, lava, falls, attackers come first"]
+  B1 --> B2["skills/exec.rs physics_tick()<br/>the running command learns of the tick"]
+  B2 --> U["5 bot.rs update(), act/body.rs update_position()<br/>movement packet"]
+  U --> A["6 host/service/brain.rs after()"]
+  A --> A1["host/service/brain.rs take_orders(), start()<br/>new command, script or job"]
+  A1 --> A2["skills/exec.rs run_turns(), resume()<br/>the command runs to its next wait"]
+  A2 --> A3["act/inputs.rs apply()<br/>keys, look, hotbar, attack, use as packets"]
+  A3 --> A4["host/service/brain.rs finish_if_done(), snapshot()"]
+  A4 --> F["7 bot.rs flush()<br/>packets of this pass, in order"]
+  F --> C{"connection closed<br/>or bot told to quit?"}
+  C -->|yes| X["host/service/brain.rs leave()<br/>running command ends as disconnected"]:::err
+  C -->|no| Z["sleep to the next tick or timer"] --> R
+  X --> XR["see death-reconnect"]
+  LT["two ticks behind"]:::err --> LM["counted as late in host/service/mod.rs metrics()"]:::rep
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

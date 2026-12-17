@@ -1,0 +1,30 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["main.rs main()<br/>all modules: lib.rs"] -->|serve| S["host/service/mod.rs serve(), from_args(), workers_env()"]
+  A -.->|"sim, rl, circuits, sequence, sweep, probe, live, swarm"| OT["other modes: see sim-host, rl-runner, rules-data, order-planner"]:::off
+  S --> N["host/service/mod.rs new(), with_host()<br/>registry, world stores, tagged blocks, queues at chests"]
+  N --> BD["host/service/socket.rs bind()"]
+  BD -->|"path taken or not writable"| BE["stderr of the container, exit 1"]:::rep
+  BD --> T1["thread accept: host/service/socket.rs accept()"]
+  T1 --> T2["per client: a reader and a writer with a bounded queue<br/>host/service/socket.rs client(), reader()"]
+  T2 --> DI["host/service/socket.rs dispatch()"]
+  DI -->|"preview, map and player reads"| T3["own thread per request, limited number"]
+  DI --> HA["host/service/mod.rs handle()"]
+  T3 --> HA
+  HA -->|restore| RE["see state-restore"]
+  S --> PA["main thread: host/service/mod.rs pass()<br/>every view-ms: states, reconnects, ended commands, views, save"]
+  N --> SW["1 to 16 worker threads: host/sched.rs new(), run()"]
+  HA -->|"add_bot"| CN["thread connect-NAME: host/service/mod.rs connect()<br/>bot.rs connect()"]
+  CN --> RD["reader thread per bot: net/mod.rs run()"]
+  CN -->|"add()"| SW
+  SW --> ONE["see bot-tick"]
+  SW -->|"a bug ends the thread: panic"| PN["all bots of that thread stop; the console goes on showing<br/>their last state, the text is only in the container log"]:::open
+  HA -->|stop| Q["save, every command cancelled, quit set"]
+  Q --> PA
+  PA -->|"stopping"| E1["ten last passes of 50 ms"]
+  E1 --> E2["host/service/mod.rs shutdown(), save()<br/>bots closed, socket file removed, exit 0"]
+  KILL["container stopped: no SIGTERM handler,<br/>process 1 ignores the signal"]:::err --> KX["killed after the grace time, bots drop without goodbye,<br/>up to 500 ms of state file changes lost, nothing is logged"]:::open
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef open fill:#ffd9d6,stroke:#c00,stroke-width:3px

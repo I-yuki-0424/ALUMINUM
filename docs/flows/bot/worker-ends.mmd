@@ -1,0 +1,30 @@
+%% root: rust/aipbot/src
+flowchart TB
+  P["host/service/mod.rs pass()"] --> PP["host/service/pit.rs pit_pass(), pit_worker_ended()"]
+  PP --> Q{"how did it end?"}
+  Q -->|"died"| D1["starts again after 4 s<br/>(the bot has respawned)"]
+  Q -->|"wrong dimension"| D2["starts again after 2 s, goes back through the gate"]
+  Q -->|"missing tool or item"| D3["'waiting for ...: give one in Inventory'"]:::rep
+  Q -->|"many failures"| D4["'cooling down after ...', pause doubles each time"]:::rep
+  Q -->|"stalled"| D5["log line: nothing claimable and nothing running"]:::rep
+  Q -->|"error"| D6["bot retired with the error text"]:::rep
+  Q -->|"cannot enter the dimension"| D7["log line with the reason"]:::rep
+  D3 --> WW["host/service/pit.rs pit_watch_waiting()<br/>the item is there: back to work"]
+  D4 --> RS["host/service/pit.rs pit_resume(), pit_start_worker()"]
+  D5 --> WR["host/service/pit.rs pit_watch_resume()<br/>pause grows"]
+  D6 --> RB["button Resume: host/service/resume.rs resume_bot()"]
+  D7 --> WR
+  WW --> RS
+  WR --> RS
+  D1 --> RS
+  D2 --> RS
+  RB --> RS
+  RS --> WL["see worker-loop"]
+  Q -->|"finished"| MF["host/service/pit.rs pit_maybe_finish()<br/>when no bot works any more"]
+  MF --> EP["host/service/pit.rs pit_end_pass()<br/>bots that missed the end run it"]
+  MF -->|"stuck units that a retry may help"| RP["quick repair passes with growing pause<br/>work/jobs/crew.rs requeue_stuck()"] --> RS
+  MF --> FN["state finished, bots free, log line with the numbers"]:::rep
+  FN -->|"stuck units left"| AU["host/service/pit.rs pit_watch_repair()<br/>setting autoRepair: another round later"] --> RP
+  FN --> DU["host/service/pit.rs pit_next_dump()<br/>work/bot/enddump.rs end_dump(), three bots at a time"]
+  DU --> DN["log line: what went where, what stays in the pack"]:::rep
+classDef rep fill:#e3f4e1,stroke:#3a7d34

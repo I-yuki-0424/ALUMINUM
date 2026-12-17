@@ -1,0 +1,28 @@
+%% root: public/work
+%% root: src/work/web/routes
+flowchart LR
+  W["work.js boot()"] --> N["index.html, ui.js api(), widgets.js spark(), kiosk.js"]
+  W --> OV["page_overview.js overviewPage()"]
+  W --> BO["page_bots.js botsPage(), cmd.js"]
+  W --> JO["page_jobs.js, chests.js<br/>states, reasons of incomplete, unreachable chests"]
+  W --> PI["page_pits.js, page_place.js"]
+  W --> ST["page_structures.js structuresPage()"]
+  W --> LI["page_litematic.js"]
+  W --> MA["page_map.js mapPage(), map.js, blockcolor.js"]
+  W --> IN["page_inventory.js inventoryPage(), inv.js, icons.js"]
+  W --> TA["page_tags.js, page_auto.js<br/>tagged blocks, settings, scripts, problems"]
+  W --> LO["page_log.js logPage()"]
+  W --> HE["page_helper.js"]
+  W --> BR["page_brain.js, page_ci.js, page_stuck.js, page_update.js"]
+  OV --> RS["state.js"]
+  LO --> RS
+  TA --> RS
+  MA --> RS
+  BO --> RB["bots.js"]
+  JO --> RJ["jobs.js"]
+  PI --> RJ
+  LI --> RJ
+  ST --> RT["structures.js"]
+  IN --> RI["inventory.js, assets.js"]
+  HE --> RH["helper.js"]
+  BR --> RX["brain.js, ci.js, stuck.js<br/>and the hub's update"]

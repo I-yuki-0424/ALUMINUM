@@ -1,0 +1,22 @@
+%% root: rust/aipbot/src
+flowchart TB
+  T["work/bot/watch.rs tick()<br/>first listener of every physics tick"] --> G{"setting on, not creative,<br/>no reflex running?"}
+  G -->|no| Z["nothing"]
+  G --> Q{"which danger?"}
+  Q -->|"falling 5 blocks or more"| F["water bucket or a block under the feet<br/>work/bot/reflex.rs drop_below()"]
+  Q -->|"head under water 8 s"| W["way to air<br/>work/bot/reflex.rs air_near(), ceiling_above()"]
+  Q -->|"head inside a block"| B["digs it away"]
+  Q -->|"in lava"| L["out of it<br/>work/bot/reflex.rs escape_cell()"]
+  Q -->|"hostile in sight"| M["work/bot/watch.rs foe(), best_sword(), flee_yaw()<br/>fights, runs from creepers, eats"]
+  F --> P["work/bot/watch.rs fire()<br/>the running command ends as cancelled"]
+  W --> P
+  B --> P
+  L --> P
+  M --> P
+  P --> S["work/bot/watch.rs resume(), after()<br/>one step per pass until done"]
+  S --> E["host/service/brain.rs reflex_event()<br/>log line and the bot's view"]:::rep
+  S --> C["work/bot/env.rs resumable()<br/>the command is asked again"]
+  GD["work/bot/guard.rs threat(), defend()<br/>a worker's own fight between units"] --> M2["skills/commands/entity.rs attack()"]
+  FG["act/fallguard.rs<br/>in the physics step: holds the bot at an edge"]
+  FD["work/bot/upkeep.rs maintain(), nav/go.rs feed()<br/>eats when hungry: see upkeep"]
+classDef rep fill:#e3f4e1,stroke:#3a7d34

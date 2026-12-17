@@ -1,0 +1,21 @@
+%% root: rust/aipbot/src
+flowchart TB
+  G["work/bot/env.rs travel(), nav_go()"] --> W["nav/go.rs go(), walk()<br/>at most 80 pieces"]
+  W --> C{"cancelled, other dimension,<br/>deadline passed?"}
+  C -->|yes| F["fails with that reason"]:::err
+  C -->|no| A{"at the goal?"}
+  A -->|yes| A1["nav/go.rs tidy(), sweep()<br/>own temporary blocks within 48 blocks are taken away"] --> OK["ok, with what had to stay (left)"]
+  A -->|no| N{"night, open sky?"}
+  N -->|yes| N1["nav/shelter.rs shelter()<br/>3 blocks down, lid, wait up to 12 min"] --> W
+  N -->|no| H["nav/go.rs head_under(): swims up first"]
+  H --> P["nav/plan.rs slice()<br/>see nav-plan"]
+  P -->|"no way, edge of the loaded chunks"| P2["nav/go.rs wait_chunks()"] --> W
+  P -->|"a path, or part of one"| S["nav/go.rs steps(): see nav-steps"] -->|"plans again"| W
+  P -->|"no way"| P3["unreachable"]:::err
+  P -->|"the bot stands on no node"| P1["waits 0.4 s, more than 20 times: stuck"]:::err
+  S -->|"died, disconnected, stuck"| F
+  F --> RR["the caller decides, the person sees the reason:<br/>command: see command-path, job: see worker-failure"]:::rep
+  P1 --> RR
+  P3 --> RR
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

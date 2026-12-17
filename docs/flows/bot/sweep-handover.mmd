@@ -1,0 +1,21 @@
+%% root: rust/aipbot/src
+flowchart TB
+  H["build/sweep/drive.rs filter(), refuses(), keeps(), no_dig()"]:::off --> J["build/job/stage.rs resurvey()<br/>tasks in cells and lanes of unfinished strokes are held back"]
+  J --> OB["ordinary builder: clears the site first, then the rest"]
+  TE["temporary blocks of the plan:<br/>build/sweep/drive.rs temps_standing(), seen_temp()"] --> LG["build/ledger.rs: owner is the plan"]:::data
+  LG -->|"no stroke stands on them: build/sweep/drive.rs give_back()"| OB
+  B["board: every stroke done, given up or stuck"] --> C["build/sweep/drive.rs close()"]
+  WR["job is wrapped up by a person"] --> C
+  C --> CR["build/sweep/crew.rs unfinished(), give_up(), rest()"]
+  CR --> CL["log: strokes run, cells that go to the rest,<br/>the first 8 with their reason"]:::rep
+  C --> OFF["hold switched off: all cells are ordinary work:<br/>build/job/stage.rs resurvey()"]
+  OFF --> OB
+  OB --> EN["see construct-stages: the end is judged there,<br/>for the strokes' cells too"]:::rep
+  NF["no new cell for a minute: build/sweep/drive.rs flow()"] --> NL["log line every minute until it ends"]:::rep
+  SA["build/sweep/drive.rs to_save(), saved()<br/>a finished stroke at once, positions every 10 s"] --> SF["state file"]:::data
+  SF -->|"host restart: build/sweep/drive.rs restore()"| RB["board goes on at the saved position:<br/>build/sweep/crew.rs restore()"]
+  RB --> B
+  KE["build/sweep/drive.rs share(), touched()<br/>both builders tell each other what the chests hold"] --> OB
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

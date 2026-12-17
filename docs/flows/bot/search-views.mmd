@@ -1,0 +1,12 @@
+%% root: rust/aipbot/src
+%% root: rust/aipcore/src
+flowchart LR
+  V["act/overlay.rs over()<br/>the bot's view of the shared world"]:::data --> S["skills/planner.rs plan(), reachable()"]
+  V --> R["stack/router.rs stand_cells_in()"]
+  V --> M["build/mover/plan.rs<br/>builders with temporary blocks"]
+  S --> S1["walk.rs<br/>short walks of one instruction"]
+  R --> R1["stack.rs stand_cells()"]
+  M --> M1["crew.rs"]
+  S1 --> Z["work.rs node()<br/>nodes counted, turned into thinking time<br/>on the Rust server"]
+  M1 --> Z
+classDef data fill:#eef6ff,stroke:#557

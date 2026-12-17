@@ -1,0 +1,26 @@
+%% root: src/work
+%% root: src/work/service
+%% root: public/work
+%% root: rust/aipbot/src
+flowchart TB
+  G["a player shares a placement with Syncmatica"] --> SL["net/syncmatica.rs receive()<br/>list kept by any bot online"]
+  P["page_litematic.js"] --> R["web/routes/jobs.js"]
+  R --> L["service/remote_litematica.js syncPlacements()<br/>host/service/litematica.rs pump()"]
+  SL --> L
+  L -->|"no bot online or the mod is missing"| LX["empty list with the cause"]:::rep
+  R --> PV["service/remote_litematica.js litematicPreview(), _syncFetch()"]
+  PV --> F["host/service/litematica.rs sync_fetch(), fetch()<br/>net/syncmatica.rs fetch(), expire_download()"]
+  F -->|"no answer in 75 s, size or hash wrong"| FX["text of the failure on the page"]:::rep
+  F --> FI["file in the jobs folder, named by its hash"]:::data
+  FI --> PR["host/service/litematica.rs preview_cached()<br/>layers and list of materials"]
+  PR --> PG["preview drawn in the page"]
+  R --> MA["service/remote_litematica.js materialStock(), materialCheck()<br/>service/litematic.js over RCON"]
+  MA --> MS["needed, in the chests, missing"]:::rep
+  R --> SG["service/remote_litematica.js stageMaterials(), supply()<br/>where cheats are allowed"]
+  R --> CB["service/remote_litematica.js createBuildFromPlacement()"]
+  CB -->|"no idle bot"| CX["409 with the cause"]:::rep
+  CB -->|"legacy builder asked for"| CY["501 not ported"]:::rep
+  CB --> CC["service/remote.js createConstruct()<br/>see construct-job"]
+  FI --> CC
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

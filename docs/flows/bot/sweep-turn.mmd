@@ -1,0 +1,31 @@
+%% root: rust/aipbot/src
+flowchart TB
+  T["build/sweep/drive.rs turn()<br/>asked once per round of construct-bot"]:::off --> W["build/sweep/drive.rs work()"]
+  W --> FI{"no stroke in hand and a container<br/>that can be filled?"}
+  FI -->|"yes: build/sweep/drive.rs fillable(), fill()"| FC["container filled from what the bot carries,<br/>or one bot fetches the items"]
+  FI -->|no| TA["build/sweep/crew.rs take(), ready()<br/>lowest level first, then near; never two bodies in one lane"]
+  TA -->|"all done or stuck"| CL["build/sweep/drive.rs close()<br/>see sweep-handover"]
+  TA -->|"others must get on first"| WA["waits 250 ms at a time, then puts leftovers away:<br/>build/sweep/drive.rs stow(), and works as an ordinary builder"]
+  TA -->|"a stroke from a position"| SU["build/sweep/drive.rs supply(), group()<br/>build/sweep/kit.rs need(), missing()"]
+  SU -->|"not carried"| KI["build/sweep/kit.rs: whole boxes reserved, taken,<br/>unpacked at the lane's end; stock index shared by the crew"]
+  KI --> SU
+  SU -->|"items not to be had"| MI["missing: stroke back to the board,<br/>log line with loose, boxed and needed"]:::rep
+  SU --> CS["build/sweep/drive.rs clear_start()<br/>blocks of others out of the start"]
+  CS --> UP["build/sweep/exec.rs on_lane(), climb(), floor_at()<br/>by way of the ground beside the box"]
+  UP -->|"no way"| NW["parked for a while, then tried again,<br/>perhaps by another bot"]:::err
+  NW -->|"several tries over some minutes"| GU["build/sweep/crew.rs give_up()<br/>cells go to the rest with the reason"]:::rep
+  UP --> EA["build/sweep/exec.rs eat(), load()"]
+  EA -->|"nothing to eat"| FO["log line; the ordinary round fetches food"]:::rep
+  EA --> RN["build/sweep/exec.rs tick(), pick(), refill()<br/>act/rush.rs: runs and clicks, nothing is searched"]
+  LI["build/sweep/crew.rs limit(), moved()<br/>keeps its distance behind the body in front"] --> RN
+  RN -->|"something in the lane"| BL["build/sweep/drive.rs free_lane()<br/>blocks taken out, stroke goes on later"]:::err
+  RN --> AN["build/sweep/exec.rs answers(), is_right()<br/>every clicked cell against the server's answer"]
+  AN -->|"cells missed"| PA["build/sweep/exec.rs pass_over()<br/>back over them, then one second run"]:::err
+  PA --> AN
+  AN --> EN["build/sweep/crew.rs ended()"]
+  EN -->|"still open cells"| RE["to the rest, see sweep-handover"]
+  EN --> LO["log: stroke, stop reason, cells left, times"]:::rep
+  EN --> T
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

@@ -1,0 +1,31 @@
+%% root: moe
+%% root: rl3
+%% root: scripts/moe
+%% root: scripts/rl3
+%% root: rust/aipbot/src
+flowchart TB
+  A["scripts/moe/train-all.sh, scripts/moe/train-expert.sh<br/>scripts/moe/pc.sh, scripts/moe/pc/jobs.py on the PC"]:::off --> C["moe/cli.py main()"]
+  C --> G["moe/catalog.py load(), check(), scenario()<br/>one scenario per expert"]
+  G -->|"catalogue wrong"| GX["the command ends with the fault"]:::rep
+  G --> SH["simulator shards: moe/envio.py, moe/vec.py"]
+  SH <--> T["moe/train.py train(), transition_reward()<br/>moe/features.py, moe/policy.py forward(), moe/ppo.py gae(), update()"]
+  T --> E["moe/evaluate.py run(), wilson()<br/>held-out worlds"]
+  SO["controls: moe/solvers.py, scripts/moe/baseline.sh"] --> E
+  E --> RP["moe/report.py experts_table(), router_table()"]:::rep
+  RO["scripts/moe/router.sh, scripts/moe/chain.sh, scripts/moe/chain-all.sh<br/>moe/rules.py, moe/router.py sample(), evaluate(), moe/chain.py"]:::off --> E
+  T --> X["moe/export.py export_models(), record_golden()"]
+  TE["scripts/moe/test.sh, scripts/moe/lib.sh, scripts/moe/Dockerfile"]:::off -.-> C
+  R["scripts/rl3/pc.sh, scripts/rl3-py.sh"]:::off --> RC["rl3/cli.py main()"]
+  RC --> W["walk: rl3/gen.py make_one(), rl3/sim.py, rl3/env.py reset_all(), step_batch()<br/>rl3/obs.py observe(), rl3/ppo.py make_update()"]
+  RC --> P["pit: rl3/pitsim.py gen(), step(), rl3/pitppo.py train()"]
+  W --> RE["success rates per scenario"]:::rep
+  P --> RE
+  W --> Y["rl3/cli.py export(), golden(), pit_golden()"]
+  P --> Y
+  RS["rl3/smoke.py"]:::off -.-> W
+  X --> M["copied by hand to models/experts"]:::data
+  Y --> M
+  M --> U["experts/mod.rs: see experts"]
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

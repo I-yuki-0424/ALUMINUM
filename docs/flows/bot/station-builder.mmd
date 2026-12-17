@@ -1,0 +1,30 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["build_from with a structure file:<br/>host/service/builder.rs build_from()"] --> R["work/jobs/blueprint.rs, work/jobs/layout.rs<br/>turn, mirror, layout of several copies"]
+  R -->|"unreadable or over the size limit"| E1["invalid: text to the page"]:::rep
+  R --> P["work/builder/plan.rs plan_build(), prepare()<br/>work/builder/cells.rs kind_of(), unbuildable()"]
+  P -->|"cells that cannot be built"| SK["count and reason in the job's summary"]:::rep
+  P --> O["work/builder/order.rs plan(), partition(), chunk()<br/>one area per bot, units of a few cells"]
+  PO["work/builder/policy.rs from_env(), score()<br/>BUILD_ORDER_MODEL"]:::off -.-> O
+  O --> W["host/service/builder.rs order_worker(), worker_run()<br/>see worker-loop"]
+  W --> C["work/builder/gate.rs gate_of()<br/>work/builder/posts.rs post_of(), order()"]
+  C --> U["work/builder/run.rs run_unit()"]
+  U --> T["work/builder/trips.rs batch_for(), restock(), give_back()<br/>see chest-visit"]
+  T -->|"not in any chest"| TF["host/service/builder.rs fetch_script()<br/>then unit failed: lacks the item"]:::err
+  T --> S["work/builder/stations.rs choose_station()<br/>walk with env.travel, see nav-walk"]
+  S -->|"no station"| SF["unit failed with its reason"]:::err
+  S --> PL["work/jobs/orient.rs: click that gives the state<br/>placed, read back"]
+  PL -->|wrong| SF
+  PL --> D["unit done: work/builder/gate.rs right()"]
+  TF --> WE["see worker-ends: tried again, then stuck"]
+  SF --> WE
+  D --> C
+  C -->|"no unit left"| L["work/builder/job.rs diff(), sweep()<br/>missing cells reopen their unit; leftovers go: work/builder/plan.rs tidy_extras()"]
+  L -->|"still wrong"| C
+  L --> F["host/service/builder.rs stuck_result()<br/>finished, or incomplete with the stuck units"]:::rep
+  WE --> F
+  AD["host/service/build_admin.rs build_repair(), build_delete()"] --> W
+  TS["tests only: work/builder/costsim.rs, l4.rs, l4_unit.rs"]:::off -.-> O
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

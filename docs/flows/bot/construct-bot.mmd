@@ -1,0 +1,39 @@
+%% root: rust/aipbot/src
+flowchart TB
+  S["build/drive/run.rs drive_loop()"] --> D0["build/drive/run.rs deaths()<br/>blocks of a dead bot become the crew's"]
+  D0 --> Q0{"nothing done<br/>for some minutes?"}
+  Q0 -->|yes| EV["build/drive/out.rs evacuate(), tell()<br/>leaves the site, says why in the game chat and the log"]:::rep
+  EV --> S
+  Q0 -->|no| Q1{"job done?"}
+  Q1 -->|yes| EN["build/supply.rs repack(): boxes back into the chest<br/>ends with finished"]
+  Q1 -->|no| Q2{"offline, in another dimension,<br/>or far from the site?"}
+  Q2 -->|yes| LV["ends with disconnected, wrong_dimension or too_far<br/>log line, see construct-job"]:::rep
+  Q2 -->|no| Q3["air under 12: build/mover/moves.rs surface()"]
+  Q3 --> Q4{"chests read by the crew?"}
+  Q4 -->|no| RD["see construct-supply: first read"]
+  RD --> S
+  Q4 -->|yes| B["spawn point: build/drive/spawn.rs bed_spawn(), anchor()"]
+  B --> GR["items on the ground: build/drive/ground.rs recover_drops(), recover_ground()"]
+  GR --> CH["build/drive/chests.rs retry()<br/>a chest that could not be read is tried again"]
+  CH --> SW["build/sweep/drive.rs turn()<br/>see sweep-turn"]:::off
+  SW --> SU["stage used up: build/drive/run.rs resurvey()<br/>pit work: build/drive/run.rs clear_by_pit()<br/>see construct-stages"]
+  SU --> MA["every 30 s: build/drive/ground.rs out_of_stock()<br/>build/job/stage.rs stock() parks the cells, brings them back"]
+  MA --> PO["build/pool.rs hold()<br/>gives a colleague what it asked for"]
+  PO --> TR{"tools, food or temporary<br/>blocks short?"}
+  TR -->|yes| TP["build/drive/trips.rs supply_trip()"]
+  TP --> S
+  TR -->|no| COL["build/drive/column.rs due(), raise()<br/>a scaffolding column of the blueprint"]
+  COL --> CLM["build/drive/run.rs claim_now()<br/>see construct-claim"]
+  CLM -->|"a place and its tasks"| RB["build/supply.rs drop_rubble()<br/>when fewer than 6 slots are free"]
+  RB --> WK["build/drive/work.rs work()<br/>see construct-work"]
+  WK --> RP["build/job/claim.rs report()"]
+  RP --> S
+  CLM -->|"items are missing"| ASK["build/pool.rs offers(), ask(): a colleague near by<br/>else build/drive/trips.rs supply_trip()"]
+  ASK --> S
+  CLM -->|"stands on a task's cell"| MO["walks two cells aside"]
+  MO --> S
+  CLM -->|nothing| ID["pocket: build/drive/out.rs escape()<br/>temporary blocks: build/drive/temps.rs sweep(), fell()<br/>else build/drive/trips.rs bench(), short wait"]
+  ID -->|"25 idle rounds"| TL["build/drive/out.rs tell(): idle, with the reason"]:::rep
+  ID --> S
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef rep fill:#e3f4e1,stroke:#3a7d34

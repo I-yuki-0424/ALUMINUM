@@ -1,0 +1,20 @@
+%% root: rust/aipbot/src
+%% root: scripts/bot
+flowchart TB
+  C["recorded corpus: packets in, commands, packets out"]:::data --> R["rec/corpus.rs"]
+  T["scripts/bot/test.sh"]:::off --> R
+  R --> M["rec/mod.rs, rec/replay.rs<br/>feeds the packets to bot.rs"]
+  M --> F["rec/follow.rs: a bot forked at a recorded command"]
+  F --> A["skills, nav: the same command again"]
+  F --> P["work/jobs/pit_l4.rs: pit units<br/>work/jobs/pit_live.rs, work/jobs/pit_scripts.json"]
+  F --> B["work/builder/l4_unit.rs, work/builder/l4.rs"]
+  F --> J["build/job/load.rs load(): a crew's job at a claim"]
+  A --> D["compared packet by packet"]
+  P --> D
+  B --> D
+  J --> D
+  D -->|"differs"| X["test fails with the first difference"]:::rep
+  D -->|"a wanted change of the Rust bot"| N["the row is retired: JavaScript is frozen"]
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34

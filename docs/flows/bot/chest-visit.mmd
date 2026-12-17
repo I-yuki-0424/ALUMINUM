@@ -1,0 +1,24 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["deposit, withdraw, take, put_away, set_contents"] --> S["work/sites.rs sources(), find(), pick(), through()<br/>Ender Storage first, links followed, within reachChunks"]
+  S -->|"no usable site"| E0["no_container or missing_item"]:::err
+  S --> R["work/bot/reach.rs approach(), walk_to()"]
+  R --> Q["work/bot/queue.rs enter(), poll()<br/>served in order, at most 60 s each, 180 s waiting"]
+  Q -->|"waited too long"| E1["sent away: work/bot/env.rs send_away()"]:::err
+  Q --> N["walks with work/bot/env.rs travel()"]
+  N -->|"other layer, no way"| LI["work/bot/env.rs lift_to()<br/>only with RCON and setting teleport"]
+  LI -->|no| E2["unreachable, with the chest"]:::err
+  LI --> O
+  N --> O["skills/commands/gui.rs open_at()<br/>look, use key, window arrives"]
+  O -->|"no window"| E3["not_confirmed"]:::err
+  O --> C["client/inv/ops.rs, client/inv/native.rs: clicks<br/>rust/aipcore/src/menu.rs click() predicts"]
+  C --> V["the server's window contents decide"]
+  V --> X["closed, work/bot/queue.rs leave()"]
+  X --> OK["ok"]
+  E0 --> U["the caller: upkeep tries the next chest,<br/>a worker waits, a command shows the reason"]:::rep
+  E1 --> U
+  E2 --> U
+  E3 --> U
+  CT["Build job: see construct-supply,<br/>it has its own chest list"]
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

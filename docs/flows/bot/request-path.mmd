@@ -1,0 +1,40 @@
+%% root: src/work
+%% root: src/work/web
+%% root: public/work
+flowchart TB
+  B["ui.js api(), wurl()<br/>header X-Work: 1"] --> H1{"hub: web/http.js hostAllowed()<br/>Host in the list?"}
+  H1 -->|no| X421["421"]:::err
+  H1 -->|yes| J["web/access.js verify()<br/>Cloudflare Access assertion, if there is one"]
+  J --> H2{"public host name or a proxy header<br/>(cf-ray, x-forwarded-for ...)?"}
+  H2 -->|"yes, and no valid assertion"| X403["403 with the cause"]:::err
+  H2 -->|no| H3{"page file?"}
+  H3 -->|yes| PG["files of public/work only: index.html, work.js"]
+  H3 -->|"no, changing request"| H4{"X-Work present, Origin = Host?"}
+  H4 -->|no| X403
+  H4 -->|yes| R
+  H3 -->|"no, reading"| R["hub/server.js route()"]
+  R -->|"worlds, CI, snapshots, update"| L["answered by the hub, see world-pages"]
+  R -->|"/w/WORLD/api/..."| U{"hub/server.js scan(): world known?"}
+  U -->|no| X404["404 no such world"]:::err
+  U -->|yes| P["hub/server.js proxy(), call(), session()<br/>adds the hub's cookie and CSRF value"]
+  P -->|"401: session over"| S["hub/server.js session(): new one, once more"]
+  S --> P
+  P -->|"no answer in 30 s, 15 min for blueprints"| X502["502 world is not reachable"]:::err
+  P --> C1{"console: Host, proxy headers, Origin<br/>web/server.js createConsole()"}
+  C1 -->|refused| X403
+  C1 --> C2{"session cookie and CSRF value right?"}
+  C2 -->|no| X401["401 or 403"]:::err
+  C2 -->|yes| RT["the first route that knows the path:<br/>web/routes/state.js, bots.js, jobs.js, structures.js, inventory.js,<br/>assets.js, stuck.js, ci.js, brain.js, helper.js"]
+  RT --> SV["service/remote.js _call()"]
+  SV -->|"Problem: its status and text"| XP["400, 404, 409, 501, 503"]:::err
+  SV -->|"anything else"| X500["500 internal error,<br/>stack only in the container log"]:::err
+  SV --> OK["answer"]
+  X421 --> T["ui.js toast(): the text in the page"]:::rep
+  X403 --> T
+  X404 --> T
+  X502 --> T
+  X401 --> T
+  XP --> T
+  X500 --> T
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

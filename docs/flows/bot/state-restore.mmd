@@ -1,0 +1,27 @@
+%% root: rust/aipbot/src
+%% root: src/work
+flowchart TB
+  CH["something changed: host/service/mod.rs dirty()"] --> SV["500 ms later: host/service/mod.rs save_due(), save()"]
+  SV --> F["host/service/state.rs to_json(), save()<br/>temporary file, then renamed"]
+  F --> ST["state file: settings, tagged blocks, temporary blocks,<br/>bots with their job, jobs with their progress"]:::data
+  F -->|"disk error"| FE["log line"]:::rep
+  A["console starts: service/remote.js restore()"] --> R["host/service/mod.rs restore(), restore_with()"]
+  R -->|"host already runs its bots"| AT["conflict: the console attaches<br/>service/remote.js _pullJobs()"]
+  R --> LD["host/service/state.rs load()"]
+  ST --> LD
+  LD -->|"missing: first start"| EM["empty state"]
+  LD -->|"unreadable or too large"| EB["treated like a first start: no line in the log,<br/>the next save overwrites the old file"]:::open
+  LD --> SET["settings, host/service/state.rs registries()"]
+  SET --> C1["host/service/construct.rs construct_restore()"]
+  SET --> C2["host/service/resume.rs jobs_restore()<br/>build_restore(), pit_restore()"]
+  C1 -->|"file or plan missing"| CE["log line, job gone"]:::rep
+  C2 -->|"cannot be rebuilt"| CE
+  C1 --> B["host/service/mod.rs add_bot() for every saved bot"]
+  C2 --> B
+  B --> LN["'restored N bots, N jobs'"]:::rep
+  B --> ON["bot online: goes back to its job,<br/>unless setting resumeJobs is off (then paused)"]
+  HX["host container restarted alone"] --> RT["service/remote.js _retry(), every 2 s"]
+  RT --> R
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef open fill:#ffd9d6,stroke:#c00,stroke-width:3px

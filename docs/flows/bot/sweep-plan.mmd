@@ -1,0 +1,27 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["BUILD_SWEEP=1: build/sweep/drive.rs selected(), prepare()"]:::off --> N["build/sweep/drive.rs plan()<br/>own thread, the game goes on"]
+  N --> M["build/sweep/drive.rs make(), blueprint_of()"]
+  F["a plan file instead: build/sweep/text.rs read()"]:::off -.-> M
+  M --> A1["build/sweep/analyze.rs stretches(), longs(), shorts()<br/>straight periodic lanes"]
+  A1 --> A2["build/sweep/analyze.rs bundles(), name_features(), continues()<br/>lanes with the same ends, named features"]
+  A2 --> L["build/sweep/levels.rs sample(), graph(), lane_levels(), assign()<br/>what must wait for what"]
+  L --> LE["hard edges of the order planner: build/sequence/edges.rs, basins.rs, machine_edges.rs"]
+  L --> S["build/sweep/scaffold.rs mark()<br/>lanes a body can run on"]
+  S --> O["build/sweep/order.rs: groups into strokes, at most 9 items<br/>build/sweep/order/world.rs, click.rs aims()"]
+  O -->|"cells no running body can place"| R["rest: the ordinary builder's"]
+  O --> TK["build/sweep/drive.rs fault(), without_singles(), with_taps(), pulled_last()"]
+  TK -->|"faulty stroke"| R
+  TK --> AI["build/sweep/drive.rs as_items()"]
+  AI --> PD["build/sweep/drive.rs planned()"]
+  M -->|"error or panic in the planner"| ER["phase closed"]:::err
+  ER --> EL["log: no plan, with the reason;<br/>the ordinary builder does it all"]:::rep
+  PD --> BO["build/sweep/crew.rs new(): the crew's board"]:::data
+  SV["saved progress of the same plan:<br/>build/sweep/drive.rs name_of(), saved(), restore()"] -->|"finished strokes, positions"| BO
+  SV -->|"another plan now"| SN["progress not used, log line"]:::rep
+  BO --> ST["build/sweep/drive.rs look()<br/>strokes begin where the ground is clear: build/job/ground.rs"]
+  CLI["aipbot sweep show, features, plan, verify:<br/>build/sweep/cli.rs main(), build/sweep/verify.rs check()"]:::off -.-> M
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

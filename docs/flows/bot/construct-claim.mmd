@@ -1,0 +1,29 @@
+%% root: rust/aipbot/src
+flowchart TB
+  A["build/job/claim.rs claim_next()<br/>goes on along the line of the last batch"] -->|nothing| B["build/job/claim.rs claim()"]
+  T["build/job/tour.rs tour_area()<br/>the bot's own area of the stage"] --> B
+  RE["build/job/stage.rs reach_known(), avoided places<br/>from build/mover/moves.rs flood()"] --> B
+  B --> R["candidates: build/job/work.rs ready()<br/>support stands, window of layers, machine rule, fluids"]
+  R --> OR["build/job/order.rs plan_allows()<br/>BUILD_ORDER: a planned order"]:::off
+  OR --> S["build/job.rs stations_around()<br/>build/job/claim.rs way(), bridge_from(): can it be clicked from there?<br/>build/place.rs ways(), build/rules.rs recipe(), build/vanilla.rs"]
+  S -->|"place found"| W["build/job/claim.rs widen()<br/>all tasks in reach, as far as the pack carries"]
+  W --> CL["build/job.rs claim_set()<br/>nobody else takes these cells"]:::data
+  CL --> RES["work for the bot"]
+  S -->|"an item is missing"| ND["the list of items to fetch"]
+  S -->|"no place to stand"| NS["no stance: build/job/work.rs unblock()<br/>digs a built neighbour out, scaffold_for_task() puts a block beside it"]:::err
+  NS -->|"still none"| PK
+  RES --> RP["build/job/claim.rs report()"]
+  RP -->|right| DN["task gone; containers closed in are filled first:<br/>build/job.rs closes_unfilled()"]
+  RP -->|"failed: waits, then another place"| CO["cool-down and fail count per cell"]:::err
+  CO -->|"failed too often"| PK["build/job/stage.rs park()<br/>parked with its reason"]:::rep
+  ND -->|"in no chest"| PS["build/job/stage.rs stock(), park_items(), no_item_why()<br/>reason: out of stock, or unreachable stock"]:::rep
+  B -->|"nothing ready for anybody"| ST["build/job/claim.rs stall()<br/>log line, the order rules are relaxed until the next survey"]:::rep
+  ST --> B
+  PK -->|"after some minutes, a few times:<br/>build/job/stage.rs revive()"| B
+  PK -->|"at the end: build/job/stage.rs finish()"| RD["two more rounds, then counted in the result"]:::rep
+  PS -->|"the stock comes back"| B
+  DD["a bot dies or leaves: build/job/stage.rs leave(), release()"] -->|"its claims are free"| B
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

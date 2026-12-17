@@ -1,0 +1,19 @@
+%% root: rust/aipbot/src
+flowchart TB
+  M["work/bot/upkeep.rs maintain()<br/>before every unit, after a script's put_away"] --> P["work/bot/janitor.rs plan(), value_of()<br/>work/values.rs: what an item is worth"]
+  SET["pit's keep rank 0 to 100, depot, settings"]:::data --> P
+  P -->|"worn tools, low value"| T["work/bot/upkeep.rs dispose()<br/>RCON clear when there is RCON, else dump_spot()"]
+  P -->|"to store"| S["work/bot/upkeep.rs stores_for()<br/>work/sites.rs stores_for(), reachable()"]
+  S -->|"no chest"| GU["work/bot/upkeep.rs give_up()<br/>cheap things away, the rest stays in the pack"]
+  S --> R["see chest-visit"]
+  R -->|full| N["next chest, three rounds"] --> S
+  R -->|ok| OK["slots free again"]
+  GU --> E
+  E["fails: event janitor_failed"]:::err --> L["log line: host/service/pit.rs pit_events()"]:::rep
+  F["hungry: nav/go.rs feed(), work/bot/guard.rs defend(),<br/>work/bot/watch.rs during a fight"] --> F1["skills/commands/item.rs eat()"]
+  F1 -->|"no food in the pack"| F2["work/bot/janitor.rs restock()<br/>food is taken from a chest of purpose food"]
+  W["tool worn out: skills/options.rs is_worn()"] --> W1["missing_tool: host/service/pit.rs tool_script()<br/>takes or crafts one of the class"]
+  W1 -->|"nothing to make it from"| W2["bot waits, text on the page"]:::rep
+classDef data fill:#eef6ff,stroke:#557
+classDef err fill:#fff3d6,stroke:#b57500
+classDef rep fill:#e3f4e1,stroke:#3a7d34

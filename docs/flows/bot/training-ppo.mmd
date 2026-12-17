@@ -1,0 +1,27 @@
+%% root: scripts/train
+%% root: docker/world-server
+%% root: src/rl
+%% root: rust/aipbot/src
+flowchart TB
+  U["scripts/train/up.sh<br/>sites from scripts/train/candidates.sh"]:::off --> S0["compose services train, train-s1, train-s2, train-s3, train-s4<br/>Forge servers"]
+  U --> E0["train-env, train-env-s1, train-env-s2, train-env-s3, train-env-s4<br/>run_skill_env.js parseArgs(), two bots each"]
+  U --> P0["train-policy<br/>the learner, code of the DPOD repository"]
+  U --> D0["train-dash<br/>live view of the bots"]:::rep
+  S0 <--> E0
+  E0 <-->|"obs and act lines"| X["exchange folder"]:::data
+  X <--> P0
+  SI["scripts/train/sim.sh, scripts/train/scn-vps.sh, scripts/train/scn-runs.sh,<br/>scripts/train/systemd/forgeaip-scn-resume.service<br/>simulator shards instead of game servers"]:::off --> X
+  PC["scripts/train/pc.sh<br/>scripts/train/pc/supervisor.js keeps the processes alive<br/>wsl-sim.sh, wsl-sweep.sh, wsl-valsim.sh, wsl-gpu-setup.sh"]:::off --> RL["scripts/train/relay.py, systemd/forgeaip-train-pc-relay.service<br/>mirrors the folder between the two machines"]
+  RL <--> X
+  P0 --> CK["checkpoints and logs"]:::data
+  CK --> EV["scripts/train/scn-eval.sh, scripts/train/validate-sim.sh<br/>plays without learning"]
+  CK --> TB["scripts/train/tb.sh, scripts/train/mlflow.sh, mlflow_tags.py<br/>scripts/train/summary.py, scripts/train/status.sh"]:::rep
+  EV --> TB
+  H["scripts/train/hold.sh, scripts/train/window.sh<br/>systemd/forgeaip-train-hold.timer, forgeaip-train-hold.service,<br/>forgeaip-train-window.timer, forgeaip-train-window.service:<br/>no reboot under a run, quiet hours"] --> U
+  R["scripts/train/restart.sh<br/>goes on from the checkpoint"] --> P0
+  DN["scripts/train/down.sh<br/>learner first, then what up.sh had stopped comes back"] --> P0
+  PR["scripts/train/profile_learner.py, profile_server.sh, lib.sh"]:::off -.-> P0
+  P0 -.->|"no host loads this policy today"| NO["see experts"]:::off
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef data fill:#eef6ff,stroke:#557
+classDef rep fill:#e3f4e1,stroke:#3a7d34
