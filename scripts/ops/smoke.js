@@ -132,6 +132,7 @@ async function setup(kind, n) {
     await do_('map', async () => {
         const r = await api('GET', `/api/map/region?dim=overworld&rx=${spawnAt[0] >> 9}&rz=${spawnAt[2] >> 9}`), c = new Set(Buffer.from(r.idx, 'base64')); if (c.size < 2) throw new Error(`the map region has ${c.size} colour(s)`);
         say(`    ${r.chunks} chunks, ${c.size} colours`);
+        const w = await api('POST', '/api/map/watch', {}); if (!w.saved) throw new Error(`the server was not asked to save for the open map: ${w.why || 'no reason'}`);       // what a page with a map on the screen sends
     });
     await do_('players', async () => { const r = await api('GET', '/api/players'); if (!JSON.stringify(r).includes(`"${BOT}"`)) throw new Error(`the player list lacks ${BOT}: ${JSON.stringify(r).slice(0, 200)}`); });
     await do_('remove', async () => { await api('DELETE', `/api/bots/${BOT}`); await until(`${BOT} off the roster and the server`, 10000, async () => !(await view()) && !(await rcon('list')).includes(BOT)); });

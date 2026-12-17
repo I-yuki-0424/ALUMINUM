@@ -129,7 +129,7 @@ pub const CONSOLE: [(&str, &[&str], &str); 19] = [
     ("surface", &["x", "z", "dim"], "world_view.rs"),
     ("map_index", &["dim"], "world_view.rs"),
     ("map_region", &["dim", "rx", "rz", "top"], "world_view.rs"),
-    ("map_refresh", &[], "world_view.rs"),
+    ("map_refresh", &["flush"], "world_view.rs"),
     ("catalog", &[], "catalog.rs"),
     ("inventory", &["target"], "inventory.rs"),
     (
@@ -1786,6 +1786,7 @@ mod tests {
             ("map_index", r#"{}"#),
             ("map_region", r#"{"dim":"end","rx":0,"rz":-1,"top":true}"#),
             ("map_refresh", r#"{}"#),
+            ("map_refresh", r#"{"flush":false}"#),
             ("catalog", r#"{}"#),
             ("inventory", r#"{"target":"Bot_1"}"#),
             (
@@ -1821,8 +1822,8 @@ mod tests {
                 "{m}"
             );
         }
-        // (block_at is listed three times and blocks twice above: the extra forms carry `dim` / `bot`; clock twice: a grant and its withdrawal; job_detail twice: with build)
-        assert_eq!(ok.len() - 5 + NOT_PORTED.len(), METHODS.len());
+        // (block_at is listed three times and blocks twice above: the extra forms carry `dim` / `bot`; clock twice: a grant and its withdrawal; job_detail twice: with build; map_refresh twice: the save while a map is on a screen)
+        assert_eq!(ok.len() - 6 + NOT_PORTED.len(), METHODS.len());
         let bad = [
             (
                 "create_pit",
