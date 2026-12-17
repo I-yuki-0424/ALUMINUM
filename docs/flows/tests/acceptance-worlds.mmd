@@ -1,0 +1,12 @@
+%% root: scripts
+%% no functions: scripts started by hand
+flowchart TB
+  A["accept/run.sh<br/>a world of Fabric 1.20.1 per number, older than the test worlds"]:::off --> T["accept/t1_chunk.js: dig a chunk<br/>accept/t2_walk.js: walk<br/>accept/t3t4_items.js: items"]:::off
+  A --> M["accept/real_move.js, accept/real_escape.js<br/>movement and escape graded as on the old play world"]:::off
+  A --> P["accept/probe.js, accept/cmd_probe.js, accept/column_probe.js,<br/>accept/exit_probe.js, accept/leg_probe.js, accept/ore_probe.js,<br/>accept/slice_probe.js, accept/stairs_probe.js, accept/swim_probe.js"]:::off
+  D["accept/dryworld.sh<br/>makes new worlds until the start chunk is dry land"]:::off --> A
+  T & M --> G["graded by the server"]:::rep
+  G -.-> L["replaced in practice by the test worlds;<br/>no document retires these scripts"]:::lim
+classDef off stroke-dasharray:5 4,fill:#fff
+classDef rep fill:#e3f4e1,stroke:#3a7d34
+classDef lim fill:#f3ecfb,stroke:#7a4fa3

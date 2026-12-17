@@ -100,22 +100,22 @@ rust/aipcore/src/world.rs	bot/aipcore.mmd
 rust/aipserver/src/main.rs	sim/aipserver.mmd
 scripts/BlockDumper.java	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
 scripts/README.md	ops/dev-tools.mmd
-scripts/accept/cmd_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/column_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/dryworld.sh	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/exit_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/leg_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/ore_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/real_escape.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/real_move.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/run.sh	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/slice_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/stairs_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/swim_probe.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/t1_chunk.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/t2_walk.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
-scripts/accept/t3t4_items.js	excluded	discarded: worlds of Fabric 1.20.1; every test world is Fabric 1.21.1 since 2026-11-25 (CLAUDE.md)
+scripts/accept/cmd_probe.js	tests/acceptance-worlds.mmd
+scripts/accept/column_probe.js	tests/acceptance-worlds.mmd
+scripts/accept/dryworld.sh	tests/acceptance-worlds.mmd
+scripts/accept/exit_probe.js	tests/acceptance-worlds.mmd
+scripts/accept/leg_probe.js	tests/acceptance-worlds.mmd
+scripts/accept/ore_probe.js	tests/acceptance-worlds.mmd
+scripts/accept/probe.js	tests/acceptance-worlds.mmd
+scripts/accept/real_escape.js	tests/acceptance-worlds.mmd
+scripts/accept/real_move.js	tests/acceptance-worlds.mmd
+scripts/accept/run.sh	tests/acceptance-worlds.mmd
+scripts/accept/slice_probe.js	tests/acceptance-worlds.mmd
+scripts/accept/stairs_probe.js	tests/acceptance-worlds.mmd
+scripts/accept/swim_probe.js	tests/acceptance-worlds.mmd
+scripts/accept/t1_chunk.js	tests/acceptance-worlds.mmd
+scripts/accept/t2_walk.js	tests/acceptance-worlds.mmd
+scripts/accept/t3t4_items.js	tests/acceptance-worlds.mmd
 scripts/adhoc/README.md	excluded	frozen: old probes, not tests (CLAUDE.md "Repository layout", scripts/adhoc/README.md)
 scripts/adhoc/adv_probe.js	excluded	frozen: old probes, not tests (CLAUDE.md "Repository layout", scripts/adhoc/README.md)
 scripts/adhoc/check_item.js	excluded	frozen: old probes, not tests (CLAUDE.md "Repository layout", scripts/adhoc/README.md)
@@ -497,20 +497,20 @@ scripts/train/window.sh	bot/training-ppo.mmd
 scripts/wg/oracle.sh	tests/worldgen-oracle.mmd
 scripts/wg/region_compare.py	tests/worldgen-oracle.mmd
 scripts/wg/spawn_oracle.sh	tests/worldgen-oracle.mmd
-scripts/work/browser_check_t077.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
-scripts/work/browser_test.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/browser_check_t077.js	tests/console-checks.mmd
+scripts/work/browser_test.sh	tests/console-checks.mmd
 scripts/work/demo_show.py	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/work/desync_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/work/display_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
-scripts/work/display_watch_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/display_watch_live.js	tests/console-checks.mmd
 scripts/work/ender_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/work/eval_order.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
 scripts/work/expert_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
-scripts/work/flicker_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/flicker_live.js	tests/console-checks.mmd
 scripts/work/live-demo.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/work/login_check.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/work/move3_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
-scripts/work/movement_report.py	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/movement_report.py	tests/console-checks.mmd
 scripts/work/pit_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/work/portal_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/work/reflex_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
@@ -524,7 +524,7 @@ scripts/work/todo_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (READM
 scripts/work/tools_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/work/train_order.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
 scripts/work/travel_live.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
-scripts/work/ui_check.js	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
+scripts/work/ui_check.js	tests/console-checks.mmd
 scripts/world/bot-down.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/world/bot-up.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
 scripts/world/down.sh	excluded	frozen: Forge 1.20.1 is frozen for now (README.md)
@@ -621,6 +621,6 @@ tools/sim/src/wg/feature/	sim/block-rules.mmd,sim/worldgen-features.mmd,sim/worl
 tools/sim/src/wg/structure/	sim/worldgen-features.mmd,sim/worldgen-stages.mmd,sim/worldgen-structures.mmd
 tools/site-finder/	ops/learning-tools.mmd
 tools/tblog/	ops/learning-tools.mmd
-tools/tickrate/	ops/wrapped-server.mmd
+tools/tickrate/	ops/learning-tools.mmd
 tools/train-dash/	ops/learning-tools.mmd
 tools/wg-oracle-mod/	tests/worldgen-oracle.mmd

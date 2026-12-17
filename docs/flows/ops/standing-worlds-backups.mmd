@@ -11,7 +11,7 @@ flowchart TB
   SN --> D{"old Forge build world running?"}
   D -->|"no: since its end, always"| N["leaves with exit 0, saves nothing"]:::bad
   D -->|yes| OK["snapshot.sh: archive and its description,<br/>the newest 24 kept"]:::off
-  R1["boot unit forgeaip-scn-resume"]:::off --> G["point to a checkout path that no longer exists:<br/>they fail to load"]:::bad
+  R1["boot unit forgeaip-scn-resume"]:::off --> G["their commands point to a checkout path<br/>that no longer exists"]:::bad
   R2["timer forgeaip-train-hold"]:::off --> G
   DP["ops/deploy.sh<br/>replaces program files, not the worlds"] -.-> CV
   DP -.-> SV

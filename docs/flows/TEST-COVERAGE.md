@@ -16,7 +16,7 @@ One row per test that is in use: what it checks, who judges, when it passes, and
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | `ancestor` | the commit contains the current `main` | git | none | `main` is an ancestor | anything about the content | `gate.sh --selftest` |
 | `protection` | `main` on GitHub requires `aip-gate`, binds admins, forbids force pushes and deletion | GitHub's answer | none | all four hold; otherwise ERROR, the commit is not judged | who may write to the repository; that GitHub CI is green | `gate.sh --selftest`: each rule taken away |
-| `npm-test` | `npm test` in `node:20-slim` without network | exit code | none | exit 0 within 45 min | **everything that needs python3, git or jq: those cases print SKIP and the file passes** (this directory's strict check, parts of sweep, msbench and compare, the selftests of the deploy and the Update page) | real refusals, last `5d1ccdc0` (2026-12-16) |
+| `npm-test` | `npm test` in `node:20-slim` without network | exit code | none | exit 0 within 45 min | **everything that needs python3, git, jq or a browser: those cases print SKIP and the file passes** (this directory's strict check, parts of sweep, msbench and compare, the selftests of the deploy and the Update page) | real refusals, last `5d1ccdc0` (2026-12-16) |
 | `npm-audit` | published advisories for the runtime packages | npm registry | none | 0 high and 0 critical; no report = ERROR | development packages, Rust crates, container images, server mods | `gate.sh --selftest` (made-up report with one high) |
 | `bot-test` | `scripts/bot/test.sh`: format, lints, every Rust test of the bot | exit code | one cached world | exit 0 within 3 h | see "Rust tests of the bot" | real refusals, last `0e6b7fce` (2026-12-17) |
 | `validate` | `scripts/pc/validate.sh fast 14`: the Rust server's checks below | comparison | see below | last line is exactly `VERDICT: OK`, within 5 h | bot behaviour, except the short `host_sim` run | reading of the verdict only (`gate.sh --selftest`); a broken server: none |
@@ -67,6 +67,9 @@ GitHub CI runs the unit tests of `tools/sim` too, but without the dumped chunks 
 | Group | What it checks | Judge | Passes when | Does not check | Negative control |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | `npm test`: old bot, skills, builder, pit (JavaScript) | the frozen JS code on faked worlds | assertions | exit 0 | the bots in use today, which are Rust | none in general; some tests carry one |
+| `npm test`: planner core (`test_core_*`) | `src/core/aipcore.wasm`, the planners the Rust bot uses too, against their JS originals | comparison | equal results | whether the built file matches today's Rust source; faults the original had | some tests carry one |
+| `npm test`: link to the bot host (`test_work_remote*`) | what the console sends to the Rust bot host and how it shows the answers | assertions against a fake host | exit 0 | the real host: `host_service.rs` and the smoke test do that | none in general |
+| `npm test`: `tests/browser/console_map.js` | the map page in a real browser: terrain, bot and player at the right place, position buttons | Chromium, with a fake bot host | exit 0; **without a browser it is skipped**, so in the gate and on GitHub; run `scripts/work/browser_test.sh` | a real host, jobs started from the page, login | none recorded |
 | `npm test`: console, hub, Update page | closed list of requests, Origin, `X-Work`, proxy refusal, page states | assertions over HTTP on stand-ins | exit 0 | a browser, Cloudflare, the running worlds | refused requests in every run |
 | `npm test`: harness (`test_t26_validity_pure.js`, `test_eval_report_pure.js`, `test_b4_compare_pure.js`, `test_ci_history_pure.js`) | that invalid runs get no rate, and which conclusions are refused | assertions on written-down runs | exit 0; parts need python3 | a real run | invalid and unequal runs in every run |
 | `npm test`: `test_flows_pure.js` | these diagrams: every file has a place, every named function exists, images are current, this page has a row per plan line and gate check | `scripts/flows/check.py --strict` | exit 0; the checks need python3 | whether an arrow is still true | rows and functions taken out in every run |
@@ -106,7 +109,7 @@ GitHub CI runs the unit tests of `tools/sim` too, but without the dumped chunks 
 7. **Long runs**: hours with a crew, memory growth of the bot host, a job over several nights, a restart in the middle of a large build.
 8. **Nether and End** as places to walk, dig or build.
 9. **Pit jobs at full depth**, recovery of a dead bot's items, and a crew that shares chests for hours.
-10. **The pages in a browser**: one console map test exists; no test clicks through the hub, the Update page or a build from the page.
+10. **The pages in a browser**: one map test exists and is run by hand; no test clicks through the hub, the Update page or a build from the page.
 11. **The way in through Cloudflare Access** with a valid login; only refusals are tested.
 12. **A missing cached world, login capture or recording on the test machine**: the tests that need them count as passed.
 13. **Wall time on the simulated path**: `scripts/sim/wallclock_lint.sh` finds it, but nothing runs it.

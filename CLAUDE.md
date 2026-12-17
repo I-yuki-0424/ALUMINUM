@@ -54,7 +54,8 @@ Owner: "Too many measurement results are overestimated or underestimated because
 ## Flow diagrams
 
 `docs/flows/README.md` shows every live flow (server, bot, tests, operations); `docs/flows/TEST-COVERAGE.md` says what each test proves and what it does not.
-A change that adds, removes or reroutes a flow updates its `.mmd`, the `.svg` (`scripts/flows/render.sh`) and `docs/flows/coverage.tsv` in the same PR; `npm test` refuses a file without a row and `pending` rows.
+A change that adds, removes or reroutes a flow updates its `.mmd`, the `.svg` (`scripts/flows/render.sh`) and `docs/flows/coverage.tsv` in the same PR; `npm test` refuses a file
+without a row and `pending` rows where python3 is there (GitHub CI; the gate's image skips it, so run `python3 scripts/flows/check.py --strict`).
 
 ## Where the work stands and what is open
 

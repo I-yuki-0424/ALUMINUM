@@ -16,7 +16,7 @@ They show what the code does, not what other documents say about it.
   where paths start; a file name alone after another file is in the same directory. A box without a function describes data or a decision.
 - An arrow is a call or the next step in time. Numbers in boxes or on arrows give the order. A dotted arrow is an input or an optional path.
 - A box with a dashed border is **a switch, or off by default**; a blue box is stored data.
-- In `bot/`, an orange box is where an error is **detected** and a green box where it is **reported** (or a result is shown). A red box is an error path that **ends nowhere**: see "Open ends".
+- In `bot/`, an orange box is where an error is **detected** and a green box where it is **reported** (or a result is shown). A red box, in every directory, is a path that **ends nowhere**: see "Open ends".
 - In `tests/` and `ops/`, a violet box says where the proof of a test ends: what it does not see.
 
 ## How to change one
@@ -63,7 +63,7 @@ Three behaviours differ from vanilla and no differential scenario shows them:
 
 ## Open ends
 
-A red box in a diagram: an error path that ends without telling anybody who could act on it. Found while drawing (2026-12-17), not repaired.
+A red box in a diagram: a path that ends without telling anybody who could act on it. Found while drawing (2026-12-17), not repaired.
 
 | Diagram | What gets lost |
 | :-- | :-- |
@@ -76,7 +76,7 @@ A red box in a diagram: an error path that ends without telling anybody who coul
 | [construct-job](bot/construct-job.mmd) | A bot whose drive ended while it is online (it died in the pit phase, or the drive ended with `error`) gets no new drive; the job goes on showing `running`. |
 | [experts](bot/experts.mmd) | A missing or bad `models/experts/pit.json`: the pit goes on with the greedy rule and no log line says so. |
 | [standing-worlds-backups](ops/standing-worlds-backups.mmd) | The creative and the survival world have no backup: no script, timer or unit copies their volumes. |
-| [standing-worlds-backups](ops/standing-worlds-backups.mmd) | The hourly snapshot timer runs and saves nothing; two more units (`forgeaip-scn-resume`, `forgeaip-train-hold`) point to a path that no longer exists. |
+| [standing-worlds-backups](ops/standing-worlds-backups.mmd) | The hourly snapshot timer runs and saves nothing; two more units (`forgeaip-scn-resume`, `forgeaip-train-hold`) start scripts from a path that no longer exists. |
 | [host-sim](tests/host-sim.mmd), [bot-test](tests/bot-test.mmd) | Without the cached world or the corpus, tests return early and count as passed; `validate.sh` reads `3 passed` all the same. |
 | [sim-worlds](tests/sim-worlds.mmd) | Nothing runs the search for wall time on the simulated path. |
 
@@ -532,7 +532,7 @@ What each test proves, who judges it and what it does not see: [TEST-COVERAGE.md
 
 ### `npm test`
 
-**npm-test** ([source](tests/npm-test.mmd)): The unit tests in JavaScript, and what is skipped without python3, git and jq.
+**npm-test** ([source](tests/npm-test.mmd)): The unit tests in JavaScript, and what is skipped without python3, git, jq and a browser.
 
 ![npm-test](tests/npm-test.svg)
 
@@ -643,6 +643,18 @@ What each test proves, who judges it and what it does not see: [TEST-COVERAGE.md
 **live-regression** ([source](tests/live-regression.mmd)): Switched off since 2026-11-28, can be started by hand.
 
 ![live-regression](tests/live-regression.svg)
+
+### Checks of the console page, by hand
+
+**console-checks** ([source](tests/console-checks.mmd)): The map page in a real browser, and small checks of the console on a test world.
+
+![console-checks](tests/console-checks.svg)
+
+### The earlier acceptance worlds
+
+**acceptance-worlds** ([source](tests/acceptance-worlds.mmd)): Tests and probes on Fabric 1.20.1 worlds, older than the test worlds and started by hand.
+
+![acceptance-worlds](tests/acceptance-worlds.svg)
 
 ### Parity with the old bot: fixtures
 

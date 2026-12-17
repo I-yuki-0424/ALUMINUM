@@ -10,6 +10,7 @@ flowchart TB
   RT["tools/route: route/sim.js, route/train.js"]:::off --> RE["route/eval.js"]:::off
   RE --> RM["models/experts/route.json"]:::data
   SF["tools/site-finder<br/>start places from the seed alone"] --> SC["train/candidates.sh<br/>start places of the RL bots"]
+  TI["tools/tickrate<br/>mod for a faster game clock"] --> TU["train/up.sh<br/>servers of the RL bots"]
   E4["bench/e4_moe.py, bench/e4_rl3.py<br/>timing lines of the trainers"]:::off
 classDef off stroke-dasharray:5 4,fill:#fff
 classDef data fill:#eef6ff,stroke:#557
