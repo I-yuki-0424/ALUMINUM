@@ -1,6 +1,6 @@
 %% root: scripts
 flowchart TB
-  P["eval/plans/final-sim.txt, eval/plans/final-real.txt"] --> R["eval/run.sh one(), main()"]
+  P["eval/plans/final-sim.txt, eval/plans/final-real.txt, eval/plans/long-102.txt"] --> R["eval/run.sh one(), main()"]
   R --> RS["eval/report.py parse_plan(), expand()"]
   RS -->|sim| S["sim/msbench.sh or a CI test per seed,<br/>one seed run twice"]
   RS -->|real| W["t26/suite.sh: new worlds in parallel"]

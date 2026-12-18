@@ -116,10 +116,28 @@ function stockLacks(need, has) {
 // ---- the result line ----------------------------------------------------------------------------------------------------------------
 // Three things that were mixed (TASK-20261216-101): was the measurement valid, how far did the build get, is what stands there correct. One line, and an exit code that agrees with it:
 //   RESULT validity=VALID|INVALID:<reason> progress=complete|incomplete|timeout|stalled|below|crashed correct=yes|no|unjudged wrong=<n> unbuilt=<n> misplaced=<n> extra=<n>
-//          containers_wrong=<a>/<b> judged=cells+contents|cells|none      (`-`: not judged; appended only when they apply: judged_share= containers=not_placed:<n>,wrong_block:<n>,empty:<n>,wrong_items:<n>,named:<n> containers_share= unread= own_deaths=)
-// 0 = VALID, complete and correct | 3 = VALID, the build is not complete or not (known to be) correct | 5 = INVALID. (1, 2, 75: a failed, broken or busy run, as before.)
+//          containers_wrong=<a>/<b> judged=cells+contents|cells|none end=finished|time_up|stalled|invalid|crashed|hung [end_why=<cause>]      (`-`: not judged; appended only when they apply: judged_share= containers=not_placed:<n>,wrong_block:<n>,empty:<n>,wrong_items:<n>,named:<n> containers_share= unread= own_deaths=)
+// 0 = VALID, complete and correct | 3 = VALID, finished or time up, the build is not complete or not (known to be) correct | 4 stalled | 5 = INVALID | 6 crashed | 7 hung (END_CODE below).
+// (1, 2, 75: a failed, broken or busy run, as before.)
 /** A job state or a run's end (build_t.js, msbench.sh) -> progress. A state that is not in the table is no completion. */
-const PROGRESS = { finished: 'complete', incomplete: 'incomplete', cancelled: 'incomplete', control: 'incomplete', timeout: 'timeout', stalled: 'stalled', below: 'below', error: 'crashed', crashed: 'crashed' };
+const PROGRESS = { finished: 'complete', incomplete: 'incomplete', cancelled: 'incomplete', control: 'incomplete', timeout: 'timeout', stalled: 'stalled', below: 'below', error: 'crashed', crashed: 'crashed', hung: 'crashed', capped: 'crashed' };
+// ---- the run's end state (TASK-20261218-102, docs/proposed/sim-real/unit-102-limits.md) ----------------------------------------------
+// A CLOSED set: every run ends in exactly one of them, and only `finished` (the job ended by itself) and `time_up` (the limit was reached) are ends a measurement may have.
+// Every other end has its own exit code, so that a run which ends early without saying why can never pass as a measurement:
+//   finished 0|3 (0 = complete and correct) | time_up 3 | stalled 4 (no progress, or the job gave up: incomplete, cancelled, below) | invalid 5 (validity.js verdict) |
+//   crashed 6 (the harness, the host or the server broke, out of memory, or the run ended before its limit with no reason) | hung 7 (the wall cap: the run stopped moving)
+// Precedence when two hold: hung > crashed > invalid > stalled > finished, time_up. A state not in the table is `crashed` (unknown_state_<s>), never finished or time_up.
+const END = ['finished', 'time_up', 'stalled', 'invalid', 'crashed', 'hung'];
+const END_OF = { finished: 'finished', timeout: 'time_up', time_up: 'time_up', control: 'time_up', stalled: 'stalled', below: 'stalled', incomplete: 'stalled', cancelled: 'stalled', error: 'crashed', crashed: 'crashed', ended: 'crashed', capped: 'hung', hung: 'hung' };
+const END_CODE = { stalled: 4, invalid: 5, crashed: 6, hung: 7 };
+/** A run's state (job state, early stop, harness) + its validity -> { end (one of END), why (a word; null for finished, time_up and invalid: the validity field names that cause) }. */
+function endOf(state, valid = true, why = null) {
+    let end = Object.prototype.hasOwnProperty.call(END_OF, state) ? END_OF[state] : null;
+    if (!end) return { end: 'crashed', why: reasonWord(`unknown_state_${state}`) };
+    if (!valid && (end === 'finished' || end === 'time_up' || end === 'stalled')) end = 'invalid';
+    if (end === 'finished' || end === 'time_up' || end === 'invalid') return { end, why: null };
+    return { end, why: reasonWord(why || (state === 'stalled' ? 'no_progress' : state === 'capped' ? 'wall_cap' : state === 'error' ? 'error' : `job_${state}`)) };
+}
 /** A reason as one word of the line: "lost_tool diamond_pickaxe", bot Pit1, 6.0 -> lost_tool_diamond_pickaxe:Pit1@6.0min */
 function reasonWord(why, bot = null, at = null) {
     const w = String(why || 'unknown').trim().replace(/\s+/g, '_').replace(/[^\w.,:/()+-]/g, '').slice(0, 100);
@@ -146,7 +164,8 @@ function breakdown(bad, has, before = () => null) {
  * containers: {wrong, checked, total, kinds} | null (contents not judged), hasContainers (the blueprint fills a container), ownDeaths }.
  * correct=yes only when every cell and every container was judged and none is wrong: a sample, or containers that were not asked, say `unjudged` (a wrong one says `no`).
  */
-function result({ valid, why = null, bot = null, at = null, state, cells = null, cellsShare = 1, containers = null, hasContainers = false, ownDeaths = 0 }) {
+function result({ valid, why = null, bot = null, at = null, state, endWhy = null, cells = null, cellsShare = 1, containers = null, hasContainers = false, ownDeaths = 0 }) {
+    const E = endOf(state, valid, endWhy);
     const progress = PROGRESS[state] || 'incomplete', judged = !cells ? 'none' : containers ? 'cells+contents' : 'cells';
     const some = !!containers && containers.checked < containers.total;
     const correct = (cells && cells.wrong > 0) || (containers && containers.wrong > 0) ? 'no' : !cells || cellsShare < 1 || some || (!containers && hasContainers) ? 'unjudged' : 'yes';
@@ -158,8 +177,8 @@ function result({ valid, why = null, bot = null, at = null, state, cells = null,
     if (ownDeaths) extra.push(`own_deaths=${ownDeaths}`);
     const validity = valid ? 'VALID' : `INVALID:${reasonWord(why, bot, at)}`;
     const line = [`RESULT validity=${validity} progress=${progress} correct=${correct} wrong=${n('wrong')} unbuilt=${n('unbuilt')} misplaced=${n('misplaced')} extra=${n('extra')}`,
-        `containers_wrong=${containers ? `${containers.wrong}/${containers.checked}` : '-/-'} judged=${judged}`, ...extra].join(' ');
-    return { line, validity, progress, correct, judged, code: !valid ? 5 : progress === 'complete' && correct === 'yes' && !ownDeaths ? 0 : 3 };
+        `containers_wrong=${containers ? `${containers.wrong}/${containers.checked}` : '-/-'} judged=${judged} end=${E.end}${E.why ? ` end_why=${E.why}` : ''}`, ...extra].join(' ');
+    return { line, validity, progress, correct, judged, end: E.end, endWhy: E.why, code: END_CODE[E.end] || (progress === 'complete' && correct === 'yes' && !ownDeaths ? 0 : 3) };
 }
 
 // ---- the world's preconditions -------------------------------------------------------------------------------------------------------
@@ -383,4 +402,4 @@ function benchRate({ start, end, bots, gameMs, first = null, mode = 'supply', ve
     return out;
 }
 
-module.exports = { HOSTILE, DAYTIME, OWN_CAUSES, deathCause, deathsInLog, verdict, line, fields, rateOf, neverStocked, stockLacks, PreconditionError, holds, countItems, chestItems, preconditions, checkStart, kitList, isEdit, Watch, benchRate, PROGRESS, reasonWord, breakdown, result };
+module.exports = { HOSTILE, DAYTIME, OWN_CAUSES, deathCause, deathsInLog, verdict, line, fields, rateOf, neverStocked, stockLacks, PreconditionError, holds, countItems, chestItems, preconditions, checkStart, kitList, isEdit, Watch, benchRate, PROGRESS, END, END_OF, END_CODE, endOf, reasonWord, breakdown, result };

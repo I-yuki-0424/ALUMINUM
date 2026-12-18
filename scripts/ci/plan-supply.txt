@@ -3,4 +3,4 @@
 # BOXES_PER_CHEST=2 puts at most 2 slots into each double chest (build_t.js: one item kind per box, kinds side by side): CI-build's 84 item kinds fill 84 chests (chest 0 = temporary blocks, tools, bed), as the main storage's
 # 109 chests do; a crew that opens only the first chest starves (measured on main 2026-12-12: every supply trip brings pumpkin and tools and `short` of the rest). Without BOXES_PER_CHEST: 4 chests. TOURS=0 as the full run. REPORT=build_ms names the result for history.js.
 # Blocks per bot-minute = placed / (BOTS x minutes) of the last [progress] line in build_ms-fixed.log; `[materials]` lines: supplied must equal ceil(1.05 x need) for every item.
-build_ms    build_t.js            88088                  35  LITEMATIC=/app/tests/fixtures/CI-build.litematic FLAT=1 BOTS=8 LIMIT_MIN=30 WRAP_MIN=2 BOXES_PER_CHEST=2 TOURS=0 REPORT=build_ms
+build_ms    build_t.js            88088                  70  LITEMATIC=/app/tests/fixtures/CI-build.litematic FLAT=1 BOTS=8 LIMIT_MIN=90 WRAP_MIN=2 BOXES_PER_CHEST=2 TOURS=0 REPORT=build_ms
