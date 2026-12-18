@@ -1271,7 +1271,8 @@ impl BuildJob {
     }
     /// What goal `gi`'s container waits for before its items stay in it, as `seen` shows the world; None: they stay.
     /// A hopper the blueprint shows locked gives its items away until its lock stands, one that is open until what it points at stands
-    /// (and is filled); and a hopper under any container pulls them out until it is locked, or filled itself.
+    /// and is filled (a hopper as well: a locked one takes pushed items until it is full); and a hopper under any container pulls them out
+    /// until it is locked, or filled itself.
     pub fn contents_wait(
         &self,
         gi: usize,
@@ -1309,7 +1310,9 @@ impl BuildJob {
                 }
                 if want.prop("enabled") != Some("false") {
                     let stands = seen(to).is_some_and(|h| S::bare(&h.name) == S::bare(&w.name));
-                    if !stands || S::bare(&w.name) != "hopper" && unfilled(to) {
+                    // (a hopper it points at too: a locked one still takes what is pushed into it until it is full, so a sorter's
+                    // filter set before its lower hopper ran its items down into it, the barriers of CI-build, TASK-20261218-102)
+                    if !stands || unfilled(to) {
                         let n = S::bare(&w.name);
                         return Some(format!(
                             "the {n} at {},{},{} it points at does not stand filled yet",
