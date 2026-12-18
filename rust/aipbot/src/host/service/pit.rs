@@ -1834,7 +1834,7 @@ impl Service {
                         // (TASK-102) a fixed number of game ticks, staggered by the bot's name: no doubling
                         pb.cool_at = Some(crate::build::retry::due_ms(
                             now,
-                            &name,
+                            name,
                             crate::build::retry::COOL_TICKS,
                         ));
                     }
