@@ -118,6 +118,11 @@ test('fields other tasks add are read, unknown ones do not fail, missing ones ar
     assert.ok(r.text.includes('| condition | empty | not_placed |') && r.text.includes('| a/old | 0 (0..0) | 2 (0..4) |'), r.text);
 });
 
+test('msbench\'s given_up= (R6, TASK-20261218-102) is the strokes given up, not n/a', () => {
+    const r = report([A], (ev) => { A.seeds.forEach((s, i) => run(ev, A, s, { out: MS(10, ` longest_stall_s=${40 + i} given_up=${2 * i} given_up_by=noItem:${2 * i}`) })); run(ev, A, '1', { role: 'repro', out: MS(10) }); });
+    assert.ok(r.text.includes('| 44 | 4 (0..8) |'), r.text);
+});
+
 test('the plan: arms need the same seeds, real runs need world seeds, variables must be set', () => {
     const py = (plan, env = {}) => spawnSync('python3', ['-I', '-B', '-c', 'import json,os,sys; sys.path.insert(0, sys.argv[1]); import report as R\ntry:\n print(json.dumps(R.parse_plan(sys.argv[2], dict(os.environ))))\nexcept R.Bad as e:\n print("BAD", e)', path.join(ROOT, 'scripts/eval'), plan],
         { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } }).stdout.trim();

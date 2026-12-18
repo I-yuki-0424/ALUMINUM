@@ -9,10 +9,10 @@
 #   MSBENCH_ON=auto (default; pc | vps pin a host) runs the bench on the owner's PC when it answers, else here; on the PC (scripts/sim/msbench-pc.sh: ships the tree, builds and runs there, brings the line and the logs back; MS_LITEMATIC is the VPS path, copied to the PC)
 #   MS_LITEMATIC  REQUIRED  host path of the blueprint (a file of the owner's; NOT in the repository: the repository is public). It is copied to $OUTROOT/msbench/bp/main-<sha256 12>.litematic.
 #   BOTS=12       crew size (1..64; the real run: 12)
-#   GAME_MIN=30   game minutes the build runs (LIMIT_MIN; the survey and the first trips are part of it)
+#   GAME_MIN=120  game minutes the build runs (LIMIT_MIN; the survey and the first trips are part of it; 30 before TASK-20261218-102: late faults never showed)
 #   REGION=       a sub-box of the blueprint, x0,y0,z0,x1,y1,z1 in blueprint cells (inclusive, from the enclosing box's minimum corner; scripts/sim/msb_crop.js), so a run finishes in minutes of
 #                 wall time; default the whole blueprint (369 x 57 x 369: 300 650 non-air cells; the dense core is e.g. REGION=96,0,96,271,56,271)
-#   CAP=25        wall-minute cap of the run (the container is killed then; the line has the last progress line's numbers, valid=no why=wall_cap, exit 5)
+#   CAP=90        wall-minute cap of the run (the container is killed then; the line has the last progress line's numbers, valid=no why=wall_cap end=hung, exit 7)
 #   CI_CPUS=2 CI_MEM=<4g + 0.25g per bot>   the container's cpus and memory (outputs do not depend on the cpus)
 #   MS_VIEW=32    the simulated server's view distance (the site is 24 chunks wide: the chest search and the survey read what the bots' chunks hold; ci.sh's default 10 finds no chest)
 #   MS_PLAN=      the line executor (rust/aipbot/src/build/line, docs/proposed/build-order/unit-line.md): `auto` = the host runs the order planner on the job's .litematic
@@ -55,20 +55,23 @@
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<cells the server confirms per bot-minute | none> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
 #       steady=<blocks per bot-minute after the first placement> startup_s=<game s to the first placement, to the sample> temps_per_block=<temporaries placed / placed>   (appended: the start-up is the read and the survey, not builder speed)
 #       right_server=<non-air cells right at the end> wrong_server=<the others> right_start=<right before the first block> judged_share=<of the non-air cells> valid=yes|no [why=<reason>] mode=supply|place
-#       (valid=no: rate=none steady=none, exit 5. right= and placed= are the builder's own numbers)
+#       end=<end state> [end_why=<cause>] (after mode=; see below)   (valid=no: rate=none steady=none, exit 5, 6 or 7. right= and placed= are the builder's own numbers)
 #       sweep_cells=<cells the strokes build> rest_cells=<the others> run_share=<of the crew's time since the strokes began: running them> longest_stall_s=<game s: the longest time without a new cell between
-#       the first one and the end of the strokes; scripts/sim/stall_report.py says what the crew did>   (BUILD_SWEEP=1 only; the builder's own count)
+#       the first one and the end of the strokes; scripts/sim/stall_report.py says what the crew did> given_up=<strokes given up> given_up_by=<class:n,... (noItem, noWay, blocked, fell, plan, closed) | none>   (BUILD_SWEEP=1 only; the builder's own count)
 #       projected_min=<game minutes at which the build would be done at the steady rate since its first placement, `none` before one> [ckpt=<run id>]   (states: time_up (the game minutes are up: it says
 #       nothing of the build; `done` in runs before TASK-20261216-101), finished, incomplete, capped, ended, stalled, below)
 # then the verdict, ALWAYS the last line (scripts/t26/validity.js result; build_t.js prints it, this script overrides its validity with its own reason):
 #   RESULT validity=VALID|INVALID:<reason> progress=complete|incomplete|timeout|stalled|below|crashed correct=yes|no|unjudged wrong=<n> unbuilt=<n> misplaced=<n> extra=<n>
-#          containers_wrong=<a>/<b> judged=cells+contents|cells|none        (unbuilt: still what was there before; extra: should be empty; unbuilt + misplaced + extra = wrong)
+#          containers_wrong=<a>/<b> judged=cells+contents|cells|none end=<end state> [end_why=<cause>]        (unbuilt: still what was there before; extra: should be empty; unbuilt + misplaced + extra = wrong)
 # taken from the run's last [progress] line (build_t.js prints one when the time is up: MSBENCH=1). *_s are bot-seconds summed over the crew (walk = level + downhill, climb = uphill).
 # Runs with different BOTS or REGION may go side by side (own lock, CI home, run id); a second run with the same BOTS and REGION exits 75. (They share one clone and one tree: do not edit the tree
 # between their starts; the clone is prepared by one run at a time.)
-# Exit, agreeing with the RESULT line: 0 = VALID, complete and correct | 3 = VALID measurement, the build is not complete or not correct (a speed measurement over GAME_MIN ends so: its callers
-# accept 0 and 3) | 5 = INVALID: no measurement (a disturbance, a crash, out of memory, the wall cap, no judge; why= names it) | 1 = the run did not start (build failure) | 2 = bad setup
-# | 75 = a run with this BOTS and REGION is going.
+# The END STATE (TASK-20261218-102, docs/proposed/sim-real/unit-102-limits.md; scripts/t26/validity.js endOf), `end=` in both lines, a closed set: finished (the job ended by itself) | time_up (GAME_MIN
+# reached) | stalled (no progress for STALL_MIN, or the job gave up) | invalid (a disturbance, no judge: why=) | crashed (a crash, out of memory, no progress or result line) | hung (the wall cap).
+# Only finished and time_up are measurements; every other end names its cause (end_why= or why=) on stderr too.
+# Exit, agreeing with the RESULT line: 0 = VALID, complete and correct | 3 = VALID measurement, finished or time up, the build is not complete or not correct (a speed measurement over GAME_MIN
+# ends so: its callers accept 0 and 3) | 4 = stalled | 5 = INVALID: no measurement (a disturbance, no judge; why= names it) | 6 = crashed (a crash, out of memory) | 7 = hung (the wall cap)
+# | 1 = the run did not start (build failure) | 2 = bad setup | 75 = a run with this BOTS and REGION is going.
 set -uo pipefail
 # the whole script is one function, called last: bash reads a script while it runs, so an edit of this file during a run (a second checkout, a new snapshot) cannot break a run that is going
 main() {
@@ -98,7 +101,7 @@ fi
 . "$HERE/scripts/env.sh"    # AIP_DATA: the VPS's /mnt/data/forgeaip-play, the PC's /root/aip/data
 [ -n "${MS_LITEMATIC:-}" ] || { echo "msbench: MS_LITEMATIC is not set: it must be the host path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
 [ -f "$MS_LITEMATIC" ] || { echo "msbench: MS_LITEMATIC=$MS_LITEMATIC is not a file" >&2; exit 2; }
-BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; BENCH_ENV=${BENCH_ENV:-}
+BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-120}; REGION=${REGION:-}; CAP=${CAP:-90}; BENCH_ENV=${BENCH_ENV:-}
 [[ $BOTS =~ ^[0-9]{1,2}$ && $BOTS -ge 1 && $BOTS -le 64 ]] || { echo "msbench: BOTS must be 1..64" >&2; exit 2; }
 [[ $GAME_MIN =~ ^[0-9]{1,4}$ && $GAME_MIN -ge 1 && $CAP =~ ^[0-9]{1,4}$ && $CAP -ge 1 ]] || { echo "msbench: bad GAME_MIN or CAP" >&2; exit 2; }
 [[ $REGION =~ ^([0-9]+(,[0-9]+){5})?$ ]] || { echo "msbench: REGION must be x0,y0,z0,x1,y1,z1" >&2; exit 2; }
@@ -211,15 +214,27 @@ def why_not(capped):
     if not re.search(r'^\[validity\] VALID$', text, re.M): return 'no_verdict'
     if bench.get('valid'): return None
     return bench.get('why') or 'no_bench_line'
-def result_line(res, why):
+# the run's end state (TASK-20261218-102; validity.js endOf: the same closed set, the same codes): hung (the wall cap) > crashed (a crash, out of memory, no line) > invalid > stalled > finished, time_up
+END_CODE = {'stalled': 4, 'invalid': 5, 'crashed': 6, 'hung': 7}
+def end_of(why, capped, res):
+    if capped or why == 'wall_cap': return 'hung', 'wall_cap'
+    if why == 'out_of_memory' or (why or '').startswith('crash:') or why in ('no_progress_line', 'no_result_line', 'no_verdict'): return 'crashed', why
+    if why: return 'invalid', None
+    e = re.search(r' end=(\w+)(?: end_why=(\S+))?', ' ' + (res or ''))
+    return (e.group(1), e.group(2)) if e else ('crashed', 'no_end_state')          # (a build_t.js without end=: an older tree; no silent pass)
+def with_end(line, end, ewhy):
+    line = re.sub(r' end=\S+(?: end_why=\S+)?', '', line)
+    return re.sub(r'( judged=\S+)', lambda m: m.group(1) + f' end={end}' + (f' end_why={ewhy}' if ewhy else ''), line, count=1)
+def result_line(res, why, end, ewhy):
     if res is None:
-        return f'RESULT validity=INVALID:{why} progress=crashed correct=unjudged wrong=- unbuilt=- misplaced=- extra=- containers_wrong=-/- judged=none'
-    return 'RESULT ' + (re.sub(r'^validity=\S+', lambda _: 'validity=INVALID:' + why, res) if why else res)
+        return with_end(f'RESULT validity=INVALID:{why} progress=crashed correct=unjudged wrong=- unbuilt=- misplaced=- extra=- containers_wrong=-/- judged=none', end, ewhy)
+    return with_end('RESULT ' + (re.sub(r'^validity=\S+', lambda _: 'validity=INVALID:' + why, res) if why else res), end, ewhy)
 if not lines:
-    why = why_not(trc in (124, 137) and wall >= 60)
-    print(f"MSBENCH bots={bots} game_min=0.0 placed=0 right=0 rate=none steady=none wall_s={wall} state=crashed valid=no why={why} mode={mode}")
-    print(result_line(None, why))
-    print('msbench: no [progress] line in the log' + (f' ({crash.group(0)[:160]})' if crash else ''), file=sys.stderr); sys.exit(5)
+    capped0 = trc in (124, 137) and wall >= 60
+    why = why_not(capped0); end, ewhy = end_of(why, capped0 and why == 'wall_cap', None)
+    print(f"MSBENCH bots={bots} game_min=0.0 placed=0 right=0 rate=none steady=none wall_s={wall} state=crashed valid=no why={why} mode={mode} end={end}" + (f" end_why={ewhy}" if ewhy else ''))
+    print(result_line(None, why, end, ewhy))
+    print('msbench: no [progress] line in the log' + (f' ({crash.group(0)[:160]})' if crash else ''), file=sys.stderr); sys.exit(END_CODE.get(end, 5))
 l = lines[-1]
 m = re.search(r' right (\d+)/(\d+) ', l); right = int(m.group(1)) if m else 0
 gm = re.search(r' gameMs (\d+)', l); gms = int(gm.group(1)) if gm else 0
@@ -247,6 +262,7 @@ found = re.findall(r'^RESULT (validity=\S+ .*)$', text, re.M); res = found[-1] i
 if why is None:
     iv = re.match(r'validity=INVALID:(\S+)', res or '')
     why = 'no_result_line' if res is None else iv.group(1) if iv else None
+end, ewhy = end_of(why, capped, res)
 num = lambda k: f"{bench[k]:.2f}" if why is None and bench.get(k) is not None else 'none'
 pm = re.search(r' projected ([\d.]+)$', l); projected = pm.group(1) if pm else 'none'
 line = (f"MSBENCH bots={bots} game_min={gmin:.1f} placed={placed} right={right} rate={num('rate')} trip_s={tm.get('trip', 0):.0f} idle_s={tm.get('idle', 0):.0f} "
@@ -255,7 +271,7 @@ line = (f"MSBENCH bots={bots} game_min={gmin:.1f} placed={placed} right={right} 
         f"steady={num('steady')} startup_s={startup_s:.0f} temps_per_block={temps_pb:.2f} projected_min={projected}" + (f" ckpt={rid}" if rid else ""))
 cell = lambda k: '-' if bench.get(k) is None else bench[k]
 line += (f" right_server={cell('right_server')} wrong_server={cell('wrong_server')} right_start={cell('right_start')} judged_share={bench.get('judged_share', 0):.3f} "
-         f"valid={'no why=' + why if why else 'yes'} mode={mode}")
+         f"valid={'no why=' + why if why else 'yes'} mode={mode} end={end}" + (f" end_why={ewhy}" if ewhy else ''))
 # (TASK-099) the movement metric (rust/aipbot/src/build/mover/track.rs): wasted share = 1 - straight / path, path/straight of the reached walks, stopped share, back-and-forth
 mv = lambda k: float(st.get('mv' + k, 0))
 if mv('Goals'):
@@ -269,9 +285,12 @@ if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={in
 if 'sweepCells' in st:   # the sweep builder (BUILD_SWEEP=1): the run's share of the crew's time since the strokes began
     sw = {k: float(tm.get('sweep' + k, 0)) for k in ('Run', 'Wait', 'Fetch', 'Refill', 'Between', 'Rest')}
     line += f" sweep_cells={int(st['sweepCells'])} rest_cells={int(st.get('restCells', 0))} run_share={sw['Run'] / sum(sw.values()) if sum(sw.values()) else 0:.3f} longest_stall_s={int(st.get('longestStallS', 0))}"
+    gu = st.get('sweepGivenUp') if isinstance(st.get('sweepGivenUp'), dict) else {}          # (R6, TASK-20261218-102) strokes given up, by class: the report showed n/a for them
+    line += f" given_up={sum(int(v) for v in gu.values())} given_up_by={','.join(f'{k}:{int(v)}' for k, v in sorted(gu.items()) if v) or 'none'}"
 print(line)
-last = result_line(res, why); print(last)
-sys.exit(5 if why else 0 if ' progress=complete correct=yes ' in last and ' own_deaths=' not in last else 3)
+last = result_line(res, why, end, ewhy); print(last)
+if end not in ('finished', 'time_up'): print(f'msbench: the run ended {end}' + (f' ({ewhy})' if ewhy else f' ({why})' if why else ''), file=sys.stderr)
+sys.exit(END_CODE[end] if end in END_CODE else 0 if ' progress=complete correct=yes ' in last and ' own_deaths=' not in last else 3)
 PY
 }
 main "$@"
