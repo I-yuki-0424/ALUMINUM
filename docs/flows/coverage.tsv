@@ -359,6 +359,7 @@ scripts/sim/msbench.sh	tests/evaluation.mmd,tests/msbench-compare.mmd,tests/msbe
 scripts/sim/natural-seeds.txt	tests/sim-worlds.mmd
 scripts/sim/natural-world.py	tests/sim-worlds.mmd
 scripts/sim/parity.sh	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
+scripts/sim/path_report.py	tests/msbench-compare.mmd
 scripts/sim/pc-lib.sh	ops/machine-choice.mmd
 scripts/sim/play.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)
 scripts/sim/record.js	excluded	frozen: the JavaScript bot and its comparison runs are frozen (CLAUDE.md)

@@ -12,6 +12,7 @@ flowchart TB
   C --> T["table with ratios"]:::rep
   M --> SR["stall_report.py shares(), show()<br/>where the time went"]:::rep
   M --> SW["sweep_wrong.py main()<br/>wrong cells by cause"]:::rep
+  M --> PR["path_report.py main()<br/>failed searches by cause"]:::rep
   BS["bpsurvey.sh worker(), survey_one()<br/>every blueprint of the owner, by hand"]:::off --> M
   BS --> BV["bp_stats.py items_of(), vec()<br/>bp_verdict.py bucket(), first()"]:::off
   C -.-> L["one seed per region: not an evaluation"]:::lim
