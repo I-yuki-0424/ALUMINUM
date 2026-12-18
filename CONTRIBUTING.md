@@ -95,7 +95,7 @@ It must behave exactly like vanilla Fabric 1.21.1: block for block, packet for p
   - the creative and survival servers;
   - `aipsim-human` (your Rust-server world on 25632).
   They follow `main` by themselves (`scripts/ops/deploy.sh`, every 5 min, from releases in `/mnt/data/forgeaip-play/deploy/releases/`;
-  a world only when its bots have no running job, at most 6 h late). A manual `scripts/t26/console.sh deploy` from your checkout mounts
+  only commits that passed the gate; a world when its bots have no working job, at most 1 h late; by hand: the console's Update page). A manual `scripts/t26/console.sh deploy` from your checkout mounts
   your checkout until the next deploy tick: stop `aip-deploy.timer` first if you need that (`scripts/sim/human.sh` is not managed).
 - Stop containers by name, never by image (`docker kill <name>`): the production console shares the node image.
 - Disk fills up with cargo `target/` folders. Reuse an existing target dir, and remove a worktree when its branch has landed.

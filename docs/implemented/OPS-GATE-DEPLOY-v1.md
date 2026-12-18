@@ -14,7 +14,7 @@ owner / Claude  --push-->  main-stage  --gate (scripts/ops/gate.sh, every 5 min)
   Tried on 2026-12-16 with an empty, unjudged commit: `remote: error: GH006: Protected branch update failed for refs/heads/main. - Required status check "aip-gate" is expected.`
 - The gate always judges the **newest** `main-stage` commit S against `main` M. A commit replaced on `main-stage` during a run is never judged on its own.
 - On PASS the gate sets the status `aip-gate` = success on S (its text is the score, for example `9/11 pass, 2 known failures within limits`) and pushes S to `main` as a fast-forward (`git push origin S:refs/heads/main`, never forced).
-- The deploy turns each new `main` commit into a release and moves the services onto it: each world when it is idle, or 6 h after it fell behind at the latest. The hub moves right away.
+- The deploy turns each new `main` commit into a release and moves the services onto it: each world when no job is working, or 1 h after it fell behind at the latest (section 3). The hub moves right away.
 
 ## 2. The gate (`scripts/ops/gate.sh`)
 

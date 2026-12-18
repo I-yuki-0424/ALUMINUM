@@ -71,18 +71,19 @@ The blueprint-free builder regression test is the `build_ci` line of `scripts/ci
 
 ## Status (measured on 2026-12-12 unless a date is given; every number has a file behind it or is marked)
 
-The builder rates of 2026-12-16 are cells the server confirmed. The older ones were taken with `JUDGE=0`: they are the **builder's own count** and not comparable with them.
+The builder rates of 2026-12-17 and 2026-12-18 are cells the server confirmed. The older ones were taken with `JUDGE=0`: they are the **builder's own count** and not comparable with them.
 
 | Item | Measure | Value | Where |
 | :-- | :-- | :-- | :-- |
-| Builder, whole main storage, Rust server, 30 game minutes, items from the chests (2026-12-16, `valid=yes`, one run each) | new right cells per crew game minute, server-judged | old builder (the default), 12 bots: 138; sweep builder (`BUILD_SWEEP=1`), 12 bots: 522, 24 bots: 643. 1,002 are needed for 5 hours: **not reached** (1.6x short). Projected finish 28 h / 9.0 h / 6.5 h, without the cells outside the strokes | `docs/proposed/build-order/unit-sweep.md` |
+| Builder, whole main storage, Rust server, 12 bots, 30 game minutes, items from the chests (2026-12-17, 5 start seeds, all valid) | new right cells per crew game minute, server-judged: median (min to max) | old builder (the default): 146.5 (94.0 to 159.2); sweep builder (`BUILD_SWEEP=1`): 817.0 (635.2 to 890.9). 1,002 are needed for 5 hours: **not reached on any seed**. No run finished; 1,121 of 1,121 containers wrong with the sweep builder. The time to finish is not measured | `docs/results/eval-101-sim.md`, `docs/results/REPORT-101.md` |
+| Builder, region of 26,919 cells, real Fabric servers, 4 bots, 30 minutes (2026-12-18, 3 worlds) | the same | old builder 15.1 (14.2 to 18.7); sweep builder 790.3 (677.0 to 793.9). None finished | `docs/results/eval-101-real.md` |
+| Small iron farm on natural ground, 4 bots, 60 minutes | the same | Rust server, 5 seeds: old 18.0, sweep 20.0; real, 3 worlds: old 18.5, sweep not run. None finished | same two pages |
 | Builder, real server, 12 bots, whole blueprint | blocks per bot-minute (builder's own count) | 0.66 (1,676 blocks in 211 minutes; the host was killed by the OOM killer at 3 GB) | `unit-msbench.md` |
 | Where real bot time went (the run above, 12 bots) | share of counted bot time | supply trips 35 %, idle 29 %, walking 32 %, placing 0.9 % | design notes of 12-12, summarised in `PLAN-20261212.md` |
 | Static order planner | dry-build faults on a small CI blueprint packed with circuit components and the like (8 areas) | 58, not clean; rails are the main open class | `docs/proposed/build-order/unit-plan.md` |
 | Static order planner, main storage (64 areas) | plan time; dry build | plan 6.6 s; dry build not passed (a 12-area sample gave 15,474 raw faults, most of them rails) | same page |
-
-| T26 acceptance (owner 2026-12-12) | each test about 80 %, with a run that gets through to the end | mine_b reached it on 2026-12-13: 24/30 = 80 % on an equal-seed Rust-server sweep (was 23/30); the one real run is still to do | `PLAN-20261212.md` section 6, `docs/proposed/sim-real/unit-mineb-water.md` |
-| Sweep builder on a small mixed blueprint (2026-12-16) | `build_ci` wrong cells at the time limit (lower is better) | 919 to 1,078 in 5 runs against 921 for the old builder: worse, so the sweep builder stays off by default | same page |
+| T26 acceptance (owner 2026-12-12) | each test about 80 %, with a run that gets through to the end | mine_b reached it on 2026-12-13: 24/30 = 80 % on an equal-seed Rust-server sweep (was 23/30); the evaluation on at least 3 real worlds is still to do | `PLAN-20261212.md` section 6, `docs/proposed/sim-real/unit-mineb-water.md` |
+| CI-build (1,908 cells), Rust server, 8 bots, 30 game minutes (2026-12-17, 5 start seeds) | wrong cells, median (min to max) | old 722 (675 to 891), sweep 627 (511 to 863): **no conclusion**, one repeat of the old builder was not reproducible. Switching the default is therefore not decided; it stays the old builder | `docs/results/eval-101-sim.md` |
 | Owner blueprints on the Rust server (2026-12-14) | built exactly | 8 of 52 after the fix units (redstone lines and one box loader, up to 57 blocks); nothing of 100 blocks or more; no main-storage crop (best: 0.7 % cells wrong at 16 wide, contents wrong) | `docs/proposed/build-order/unit-bp-survey.md`, `unit-bp-sizes.md` |
 | Where the host time goes, 32 bots (2026-12-14) | share of the game loop | path search 10 %, builder driver 35 %, claim stance search 25 %, server tick 19 % | `docs/proposed/sim-real/unit-host-cpu.md` |
 | Sorter rule (owner rule 1) | lower hopper filled before the filter | in the builder and the planner; 129 sorters in the main storage | `docs/proposed/build-order/unit-rule-sorter.md` |

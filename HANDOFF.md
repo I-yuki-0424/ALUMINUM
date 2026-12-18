@@ -1,13 +1,13 @@
 # HANDOFF: current session state (TASK-20261216-101, updated 2026-12-18)
 
-## 2026-12-18: START HERE (TASK-20261216-101, jobd plan p1216-1450, PRs 130-151)
+## 2026-12-18: START HERE (TASK-20261216-101, jobd plan p1216-1450, PRs 130-152)
 
 **Read [docs/results/REPORT-101.md](docs/results/REPORT-101.md)**: answers to the owner's six questions and to the report about the live worlds, all baseline figures, which earlier figures are withdrawn, what was not done.
 
-- **State at 03:40:** `main` = creative = survival = hub = `9cfc8da1` (gate PASS 00:59, 9/11, two known failures). `main-stage` = `03ca477a` (the real-server results), being judged by the gate since 03:41. Both evaluations measured `bc1a8377`.
+- **State at 03:40:** `main` = creative = survival = hub = `9cfc8da1` (gate PASS 00:59, 9/11, two known failures). `main-stage` is ahead of it with the real-server results and REPORT-101 (PRs 151, 152) and was not judged yet; verdicts: `/mnt/data/forgeaip-play/ops/gate/last.json`. Both evaluations measured `bc1a8377`.
 - **How work reaches main:** only through `main-stage` and the gate. GitHub refuses everything else, `--admin` included.
   - **Plans must have `main-stage` as their target.** A PR aimed at `main` can never merge (PRs 140 and 146 stood still for that reason).
-  - **jobd's wrap-up docs PR aims at `main` and is refused.** Send its branch to `main-stage`: `gh pr edit N --base main-stage`.
+  - **jobd's wrap-up docs PR aims at `main` and is refused.** Send its branch to `main-stage`: `gh api -X PATCH repos/I-yuki-0424/ALUMINUM/pulls/N -f base=main-stage` (`gh pr edit --base` fails with a GraphQL error about classic projects).
 - **Works:** 9 of 11 tests of the simulated CI; bots obey on both live worlds; map, "I am", Update page.
 - **Does not work:** no large build was finished, simulated or real. `place_c` and `build_ci` fail on every seed. Containers are nearly all wrong.
 - **Builder** (new right cells per crew game minute, 12 bots, whole blueprint, 30 min, 5 seeds): sweep median 817.0, old 146.5; 1,002 not reached. Default stays the old builder: **not decided**, because one repeat of the old builder's CI-build run was not reproducible.
