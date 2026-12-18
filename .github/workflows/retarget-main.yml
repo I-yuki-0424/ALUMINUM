@@ -1,0 +1,25 @@
+name: retarget-main
+# A PR from a branch of this repository that is opened against main gets its base changed to main-stage:
+# main only advances through the gate (docs/implemented/OPS-GATE-DEPLOY-v1.md), so such a PR could never merge.
+# pull_request (not pull_request_target): fork PRs get a read-only token and are skipped anyway.
+on:
+  pull_request:
+    types: [opened, reopened]
+    branches: [main]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  retarget:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'main-stage'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Change the base to main-stage and say why
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api -X PATCH "repos/$GH_REPO/pulls/$PR" -f base=main-stage
+          gh pr comment "$PR" --body "Base changed from main to main-stage: main only advances through the gate (status aip-gate) after a push to main-stage, so a PR aimed at main can never merge."
