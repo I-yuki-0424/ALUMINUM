@@ -579,6 +579,39 @@ impl<H: MoverHooks> Mover<H> {
         )
     }
 
+    /// (TASK-102) The cells within `r` of `to` (a box) that meet the goal, as feet cells (what the search tests at each node).
+    /// With each: may a temporary block go under it (rule NO_TEMP of the cell below is not set)?
+    fn goal_cells(&mut self, goal: &mut Goal, to: [i32; 3], r: i32) -> Vec<([i32; 3], bool)> {
+        let b = self.io.bot();
+        let me = MoverRef {
+            facts: &self.facts,
+            mine: &self.mine_set,
+        };
+        with_rules(
+            &b,
+            &self.hooks,
+            &me,
+            &mut self.lava,
+            0,
+            None,
+            Some(goal),
+            None,
+            |k| {
+                let mut out = Vec::new();
+                for x in to[0] - r..=to[0] + r {
+                    for y in (to[1] - r).max(WORLD_Y.0)..=(to[1] + r).min(WORLD_Y.1) {
+                        for z in to[2] - r..=to[2] + r {
+                            if k.rule(rule::GOAL, x, y, z) != 0.0 {
+                                out.push(([x, y, z], k.rule(rule::NO_TEMP, x, y - 1, z) == 0.0));
+                            }
+                        }
+                    }
+                }
+                out
+            },
+        )
+    }
+
     /// move.js `plan(view, start, goal, h, o)`: the Rust search, one slice per call of the bot's world (sliced as the task says), counted in
     /// [`super::PLANS`]. `drop_mask`: job rules taken out (the diagnosis); `dig_memo`: the caller's View's canDig memo (surface).
     #[allow(clippy::result_large_err)]
@@ -2799,14 +2832,17 @@ pub fn greedy_retry() -> bool {
     *ON.get_or_init(|| std::env::var("BUILD_GREEDY").map_or(true, |v| v != "0"))
 }
 
+/// (TASK-102) How far from a failed search's target its goal cells are looked for (`goal_fit=` of the `[path]` line).
+const GOAL_R: i32 = 6;
+
 /// (TASK-102) The lowest and highest feet cell of the overworld (1.21.1: y -64 .. 319).
 const WORLD_Y: (i32, i32) = (-64, 319);
 
 /// (TASK-102) The closed causes of a failed search (docs/proposed/sim-real/unit-102-paths.md): (a) a cell the search needed is in a chunk
 /// the bot has not loaded; (b) the node or time limit; (c) shut in: the search ran out of cells and the bot carries no temporary block;
 /// (d) the search ran out of cells with temporary blocks carried: walled in by cells the bot may not break or build through; (e) the goal
-/// cannot be met (outside the world, a cell goal inside a solid cell it may not dig); (f) the bot's view disagrees with its body (no
-/// start cell while it stands on the ground).
+/// cannot be met (outside the world, a cell goal inside a solid cell it may not dig, or after a limit no cell within [`GOAL_R`] meets the
+/// goal or can be stood in: `open_goal`); (f) the bot's view disagrees with its body (no start cell while it stands on the ground).
 #[allow(clippy::too_many_arguments)]
 pub fn path_cause(
     why: Why,
@@ -2816,6 +2852,7 @@ pub fn path_cause(
     to_unknown: bool,
     border_unknown: usize,
     goal_solid: bool,
+    open_goal: Option<(usize, usize, usize)>,
     no_start: bool,
 ) -> char {
     if to_y < WORLD_Y.0 || to_y > WORLD_Y.1 || goal_solid {
@@ -2824,12 +2861,17 @@ pub fn path_cause(
         'f'
     } else if to_unknown || (why == Why::NoMoreCells && border_unknown > 0) {
         'a'
-    } else if matches!(why, Why::Nodes | Why::Time) {
-        'b'
-    } else if temps <= 0.0 {
-        'c'
     } else {
-        'd'
+        // (open_goal, after a node or time limit only: the goal cells near the target / a body fits in / it can stand in; the search
+        // space with temporary blocks is open, so such a search never runs out of cells and a goal no cell can meet looked like b)
+        match open_goal {
+            Some((0, _, _)) => 'e',
+            Some((_, 0, _)) => 'd',
+            Some((_, _, 0)) => 'e',
+            _ if matches!(why, Why::Nodes | Why::Time) => 'b',
+            _ if temps <= 0.0 => 'c',
+            _ => 'd',
+        }
     }
 }
 
@@ -2883,6 +2925,29 @@ impl<H: MoverHooks> Mover<H> {
             let solid = matches!(v.kind(to[0], to[1], to[2]), Kind::Solid | Kind::Avoid);
             (to_unknown, border, cell_goal && solid && !may_dig_to)
         });
+        // (TASK-102) a search that ran out of nodes or time never says whether a cell meets its goal at all: `goal_fit=` the goal cells
+        // within GOAL_R of the target / those a body fits in / those it can also stand in (a floor, or a temporary block may go under it)
+        let open_goal = if matches!(l.why, Why::Nodes | Why::Time) {
+            let cells = self.goal_cells(g, to, GOAL_R);
+            let (fit, stand) = self.with_view(memo, |v| {
+                let (mut fit, mut stand) = (0usize, 0usize);
+                for &(c, temp_ok) in &cells {
+                    if !v.fits(c[0], c[1], c[2]) {
+                        continue;
+                    }
+                    fit += 1;
+                    if v.stands(c[0], c[1] - 1, c[2])
+                        || (temps > 0.0 && temp_ok && v.placeable(c[0], c[1] - 1, c[2]))
+                    {
+                        stand += 1;
+                    }
+                }
+                (fit, stand)
+            });
+            Some((cells.len(), fit, stand))
+        } else {
+            None
+        };
         let no_start = l.nodes <= 2.0 && self.on_ground();
         let carried = self.temps();
         let cause = path_cause(
@@ -2894,6 +2959,7 @@ impl<H: MoverHooks> Mover<H> {
             to_unknown,
             border,
             goal_solid,
+            open_goal,
             no_start,
         );
         let probe = if path_probe() {
@@ -2902,7 +2968,7 @@ impl<H: MoverHooks> Mover<H> {
             String::new()
         };
         let line = format!(
-            "[path] {} cause={} purpose={} why={} nodes={} from={},{},{} to={},{},{} temps={} carried={} border_unknown={} to_unknown={} cell_goal={}{}",
+            "[path] {} cause={} purpose={} why={} nodes={} from={},{},{} to={},{},{} temps={} carried={} border_unknown={} to_unknown={} cell_goal={} goal_fit={}{}",
             self.username(),
             cause,
             self.purpose,
@@ -2919,6 +2985,7 @@ impl<H: MoverHooks> Mover<H> {
             border,
             u8::from(to_unknown),
             u8::from(cell_goal),
+            open_goal.map_or("-".to_string(), |(n, f, st)| format!("{n}/{f}/{st}")),
             probe
         );
         self.log(&line);
@@ -3097,7 +3164,45 @@ pub fn kind_name(k: Kind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{aim_ahead, to_fixed, PathNode};
+    use super::{aim_ahead, path_cause, to_fixed, PathNode, Why};
+
+    /// (TASK-102) One closed cause per failed search; `open_goal` (the `goal_fit=` diagnostic) turns a node-limit failure whose goal no
+    /// near cell can meet into e (no body room: d), and leaves the other causes as they were.
+    #[test]
+    fn path_cause_is_closed_and_goal_fit_splits_the_limit() {
+        // (why, nodes, temps, to_y, to_unknown, border_unknown, goal_solid, open_goal, no_start) -> cause
+        type Case = (
+            Why,
+            f64,
+            f64,
+            i32,
+            bool,
+            usize,
+            bool,
+            Option<(usize, usize, usize)>,
+            bool,
+        );
+        let none = None;
+        #[rustfmt::skip]
+        let cases: [(Case, char); 13] = [
+            ((Why::Nodes, 40001.0, 10.0, 400, false, 0, false, none, false), 'e'),
+            ((Why::NoMoreCells, 50.0, 10.0, 64, false, 0, true, none, false), 'e'),
+            ((Why::NoMoreCells, 1.0, 10.0, 64, false, 0, false, none, true), 'f'),
+            ((Why::NoMoreCells, 50.0, 10.0, 64, true, 0, false, none, false), 'a'),
+            ((Why::NoMoreCells, 50.0, 10.0, 64, false, 3, false, none, false), 'a'),
+            ((Why::NoMoreCells, 62.0, 0.0, -16, false, 0, false, none, false), 'c'),
+            ((Why::NoMoreCells, 62.0, 5.0, -16, false, 0, false, none, false), 'd'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, none, false), 'b'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, Some((12, 8, 3)), false), 'b'),
+            ((Why::Time, 900.0, 5.0, 64, false, 0, false, Some((12, 8, 3)), false), 'b'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, Some((0, 0, 0)), false), 'e'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, Some((12, 0, 0)), false), 'd'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, Some((12, 4, 0)), false), 'e'),
+        ];
+        for (i, ((w, n, t, y, tu, bu, gs, og, ns), want)) in cases.into_iter().enumerate() {
+            assert_eq!(path_cause(w, n, t, y, tu, bu, gs, og, ns), want, "case {i}");
+        }
+    }
     use aipcore::crew::Move;
 
     fn walk(x: i32, z: i32) -> PathNode {
