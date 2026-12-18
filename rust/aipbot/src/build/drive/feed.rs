@@ -361,6 +361,8 @@ impl Pump {
             if job.f.ledger.size() > 0 {
                 job.f.ledger.observe(c, new);
             }
+            // (TASK-102) the retries of cells near the change fall due on the next tick
+            job.wake_block((c.0, c.1, c.2));
             (
                 job.t.inside(c.0, c.1, c.2),
                 job.pit_phase.as_ref().is_some_and(|p| !p.done),
@@ -616,7 +618,16 @@ impl Pump {
                 lk(&dx.crew.watch).refresh();
             }
             let pack = crate::build::supply::carried(&crate::build::supply::pack(bot));
-            lk(&dx.fs).last_pack = pack.clone();
+            let changed = {
+                let mut fs = lk(&dx.fs);
+                let changed = fs.last_pack != pack;
+                fs.last_pack = pack.clone();
+                changed
+            };
+            if changed {
+                // (TASK-102) the retries waiting for an item fall due on the next tick
+                dx.crew.job().wake_items();
+            }
             dx.crew.ds().packs.set(dx.name.clone(), pack);
             if B::has_entity(bot) {
                 let f = B::feet(bot);

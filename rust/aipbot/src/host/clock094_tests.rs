@@ -2,7 +2,8 @@
 //! host's clocks, run on game time under `aipbot sim serve`: a clock that does not advance fires nothing, however much wall time passes.
 
 use super::sched::Clocks;
-use super::service::{backoff_due, save_due};
+use super::service::{reconnect_due, save_due};
+use crate::build::retry::{stagger, TICK_MS};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -11,27 +12,29 @@ fn cell(ms: f64) -> &'static AtomicU64 {
 }
 
 #[test]
-fn clock094_backoff_advances_with_game_time_only() {
+fn clock094_reconnect_advances_with_game_time_only() {
     let c = cell(5000.0);
     let clocks = Clocks::virtual_in(c);
-    let due = backoff_due(clocks.real(), 1000.0, 0);
-    assert_eq!(due, 6000.0);
+    // TASK-102: reconnect_ms rounded to game ticks plus the bot's stagger, the same for every attempt (no doubling)
+    let s = stagger("Bd0a") as f64 * TICK_MS;
+    let due = reconnect_due(clocks.real(), 1000.0, "Bd0a");
+    assert_eq!(due, 6000.0 + s);
     std::thread::sleep(Duration::from_millis(30));
     assert!(
         clocks.real() < due,
         "a frozen game clock never reaches the reconnect"
     );
-    c.store(5999.0f64.to_bits(), Ordering::SeqCst);
+    c.store((due - 1.0).to_bits(), Ordering::SeqCst);
     assert!(clocks.real() < due);
-    c.store(6000.0f64.to_bits(), Ordering::SeqCst);
+    c.store(due.to_bits(), Ordering::SeqCst);
     assert!(
         clocks.real() >= due,
-        "1000 game ms later the reconnect is due"
+        "1000 game ms (and the stagger) later the reconnect is due"
     );
-    // bots.js: x2 per attempt from 5 on no more, at most a minute
-    assert_eq!(backoff_due(0.0, 1000.0, 3), 8000.0);
-    assert_eq!(backoff_due(0.0, 1000.0, 9), 32000.0);
-    assert_eq!(backoff_due(0.0, 5000.0, 5), 60000.0);
+    assert_eq!(reconnect_due(0.0, 1000.0, "Bd0a"), 1000.0 + s);
+    assert_eq!(reconnect_due(0.0, 5000.0, "Bd0a"), 5000.0 + s);
+    // a wait that is not a whole tick is rounded up to one
+    assert_eq!(reconnect_due(0.0, 120.0, "Bd0a"), 150.0 + s);
 }
 
 #[test]

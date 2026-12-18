@@ -10,7 +10,7 @@ flowchart TB
   K1 --> LOST["items of the dead bot stay where they fell:<br/>nothing fetches them, no line names the place"]:::open
   CL["connection ends: net/mod.rs finish()"]:::err --> B["host/service/brain.rs leave()<br/>command ends as disconnected"]
   B --> S["host/service/mod.rs pass()<br/>state offline, 'bot NAME disconnected'"]:::rep
-  S --> BO["host/service/mod.rs backoff_due()<br/>3 s, doubles, at most 60 s, for ever"]
+  S --> BO["host/service/mod.rs reconnect_due()<br/>3 s in game ticks + the bot's stagger, every try the same, for ever"]
   BO --> CN["host/service/mod.rs connect()"]
   CN -->|fails| S
   CN -->|joined| ON["state online, attempts 0"]

@@ -273,12 +273,14 @@ pub fn wall() -> f64 {
     crate::host::sched::now_wall()
 }
 
-/// The reconnect back-off (bots.js): `reconnect_ms` x 2^min(attempts, 5), at most a minute, counted from `now` on the host's clock
-/// (`clocks.real()`: game ms under `aipbot sim serve`, so a fast simulated run waits the same game time as a 1x server).
-pub fn backoff_due(now: f64, reconnect_ms: f64, attempts: u32) -> f64 {
-    now + (reconnect_ms * 2f64.powi(attempts.min(5) as i32))
-        .min(60000.0)
-        .floor()
+/// The reconnect wait (TASK-102: no doubling): `reconnect_ms` (at least one tick) after `now`, rounded to a game tick and staggered by the
+/// bot's name (build/retry.rs), on the host's clock (`clocks.real()`: game ms under `aipbot sim serve`, so a fast simulated run waits the
+/// same game time as a 1x server). Every attempt waits the same; the floor stays `reconnect_ms` (100 ms at least, `--reconnect-ms`), so a
+/// real server is never asked faster than that.
+pub fn reconnect_due(now: f64, reconnect_ms: f64, name: &str) -> f64 {
+    use crate::build::retry;
+    let ticks = (reconnect_ms / retry::TICK_MS).ceil() as i64;
+    retry::due_ms(now, name, ticks)
 }
 
 /// The delayed save: due 500 ms of the host's clock after the first change (`dirty`, `sched::now_real` ms).
@@ -2075,7 +2077,7 @@ impl Service {
                 if gone {
                     if r.state != "offline" {
                         r.state = "offline";
-                        r.retry_at = Some(backoff_due(now, reconnect_ms, r.attempts));
+                        r.retry_at = Some(reconnect_due(now, reconnect_ms, n));
                         r.attempts += 1;
                         if let Some(c) = &r.cmd {
                             c.cancel.cancel();
