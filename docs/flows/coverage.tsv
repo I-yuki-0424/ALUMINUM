@@ -254,9 +254,9 @@ scripts/dt/streams/dt13_mvs0.txt	tests/differential.mmd
 scripts/endgatewayportallocation.py	ops/dev-tools.mmd
 scripts/env.sh	ops/dev-tools.mmd
 scripts/eval/plans/final-real.txt	tests/evaluation.mmd
-scripts/eval/plans/p102-whole.txt	tests/evaluation.mmd
 scripts/eval/plans/final-sim.txt	tests/evaluation.mmd
 scripts/eval/plans/long-102.txt	tests/evaluation.mmd
+scripts/eval/plans/p102-whole.txt	tests/evaluation.mmd
 scripts/eval/report.py	tests/evaluation.mmd
 scripts/eval/run.sh	tests/evaluation.mmd
 scripts/experimental_shards.example.json	excluded	frozen: tools of the first bot, LLM and Forge (README.md)
@@ -355,6 +355,7 @@ scripts/sim/line-pc.sh	ops/machine-choice.mmd,tests/msbench.mmd
 scripts/sim/mkworld.py	tests/sim-worlds.mmd,tests/simulated-ci.mmd
 scripts/sim/msb_crop.js	tests/msbench-compare.mmd
 scripts/sim/msb_regions.py	tests/msbench-compare.mmd
+scripts/sim/msbench-pc-fetch.sh	tests/msbench.mmd
 scripts/sim/msbench-pc.sh	ops/machine-choice.mmd,tests/msbench.mmd
 scripts/sim/msbench-set.sh	tests/msbench-compare.mmd
 scripts/sim/msbench.sh	tests/evaluation.mmd,tests/msbench-compare.mmd,tests/msbench.mmd
