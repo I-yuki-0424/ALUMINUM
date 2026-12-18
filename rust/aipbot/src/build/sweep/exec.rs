@@ -1139,7 +1139,7 @@ async fn climb<H: MoverHooks>(
                 return (last, sides);
             }
             let o = PlanOpts {
-                temps: mv.temps(),
+                temps: mv.walk_temps(to),
                 bx: Some(bx),
                 max_drop: drop_of(&mv.io),
                 lean_depth: ANY_DEPTH,

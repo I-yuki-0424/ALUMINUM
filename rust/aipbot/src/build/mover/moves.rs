@@ -273,6 +273,9 @@ pub struct Mover<H: MoverHooks> {
     pub track: std::sync::Mutex<super::track::Track>,
     /// (TASK-102) what the current walk is for, set by its caller and reset when the outermost walk ends: the `[path]` line's `purpose`
     pub purpose: &'static str,
+    /// (TASK-102, cause c) the feet level of the open ground the bot comes back down to (the sweep builder sets it): a walk to a cell
+    /// higher up keeps as many temporary blocks as that cell stands over it, for the way down. None: every block carried may be used.
+    pub ground_y: Option<i32>,
     /// (TASK-102) the failures already probed (PATH_PROBE=1): (start, why, temps > 0)
     probed: HashSet<([i32; 3], u8, bool)>,
 }
@@ -394,6 +397,7 @@ impl<H: MoverHooks> Mover<H> {
             flood_memo: None,
             track: std::sync::Mutex::default(),
             purpose: "walk",
+            ground_y: None,
             probed: HashSet::new(),
         }
     }
@@ -465,6 +469,15 @@ impl<H: MoverHooks> Mover<H> {
     }
     fn build_block(&self, c: Cell) -> Option<String> {
         self.hooks.build_block(&self.bot(), c)
+    }
+    /// (TASK-102, cause c) The temporary blocks a walk to `to` may put down: those carried less the way back down from `to` to
+    /// [`Mover::ground_y`]. Without that reserve a bot used its last block on the way to a lane high up and stood shut in at its end.
+    pub fn walk_temps(&self, to: [i32; 3]) -> f64 {
+        let n = self.temps();
+        match self.ground_y {
+            Some(gy) if to[1] > gy + 3 => (n - f64::from(to[1] - gy)).max(0.0),
+            _ => n,
+        }
     }
     /// The temporary blocks carried.
     pub fn temps(&self) -> f64 {
@@ -2445,7 +2458,7 @@ impl<H: MoverHooks> Mover<H> {
             }
             // (the try's View: its cells read before the plan stay as read, as the JS `view` of the try)
             let mut memo = ViewMemo::default();
-            let temps = self.temps();
+            let temps = self.walk_temps(to);
             if self.with_view(&mut memo, |v| v.kind(start[0], start[1], start[2])) == Kind::Unknown
             {
                 self.sleep(1000.0).await;
@@ -2473,6 +2486,31 @@ impl<H: MoverHooks> Mover<H> {
             let planned = match flood_route {
                 Some(r) => Ok(r),
                 None => self.plan(start, g, to, &popts, 0, None).await,
+            };
+            // (TASK-102, cause b) a search that hit its node limit is run once more with a greedier estimate before the try fails: the far
+            // goals of a large site (stroke starts, chests across it) were in reach of the limit by a longer way
+            let planned = match planned {
+                Err(l) if l.why == Why::Nodes && greedy_retry() => {
+                    let o2 = PlanOpts {
+                        weight: GREEDY_WEIGHT,
+                        ..popts.clone()
+                    };
+                    let r = self.plan(start, g, to, &o2, 0, None).await;
+                    let line = format!(
+                        "[path-retry] {} from={},{},{} to={},{},{} way={}",
+                        self.username(),
+                        start[0],
+                        start[1],
+                        start[2],
+                        to[0],
+                        to[1],
+                        to[2],
+                        r.as_ref().map_or(0, Vec::len)
+                    );
+                    self.log(&line);
+                    r.map_err(|_| l)
+                }
+                p => p,
             };
             let tk1 = self.io.sig().ticks;
             self.track().plan_ticks += tk1.saturating_sub(tk0) as f64;
@@ -2752,6 +2790,15 @@ pub fn path_probe() -> bool {
     *ON.get_or_init(|| std::env::var("PATH_PROBE").is_ok_and(|v| v == "1"))
 }
 
+/// (TASK-102) The estimate's weight of the second search after a node limit ([`PlanOpts::weight`]).
+pub const GREEDY_WEIGHT: f64 = 4.0;
+
+/// (TASK-102) The second, greedier search after a node limit: on unless BUILD_GREEDY=0.
+pub fn greedy_retry() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BUILD_GREEDY").map_or(true, |v| v != "0"))
+}
+
 /// (TASK-102) The lowest and highest feet cell of the overworld (1.21.1: y -64 .. 319).
 const WORLD_Y: (i32, i32) = (-64, 319);
 
@@ -2837,10 +2884,12 @@ impl<H: MoverHooks> Mover<H> {
             (to_unknown, border, cell_goal && solid && !may_dig_to)
         });
         let no_start = l.nodes <= 2.0 && self.on_ground();
+        let carried = self.temps();
         let cause = path_cause(
             l.why,
             l.nodes,
-            temps,
+            // (a bot that keeps its blocks for the way down is not shut in: it may not use them, cause d)
+            if carried > temps { carried } else { temps },
             to[1],
             to_unknown,
             border,
@@ -2853,7 +2902,7 @@ impl<H: MoverHooks> Mover<H> {
             String::new()
         };
         let line = format!(
-            "[path] {} cause={} purpose={} why={} nodes={} from={},{},{} to={},{},{} temps={} border_unknown={} to_unknown={} cell_goal={}{}",
+            "[path] {} cause={} purpose={} why={} nodes={} from={},{},{} to={},{},{} temps={} carried={} border_unknown={} to_unknown={} cell_goal={}{}",
             self.username(),
             cause,
             self.purpose,
@@ -2866,6 +2915,7 @@ impl<H: MoverHooks> Mover<H> {
             to[1],
             to[2],
             temps,
+            carried,
             border,
             u8::from(to_unknown),
             u8::from(cell_goal),
@@ -2897,7 +2947,11 @@ impl<H: MoverHooks> Mover<H> {
         if matches!(l.why, Why::Nodes | Why::Time) {
             return match self.plan(start, g, to, &wide, 0, None).await {
                 Ok(r) => format!(" probe=nodes400k:way:{}", r.len()),
-                Err(w) => format!(" probe=nodes400k:none:{}:{}", w.why.as_str().replace(' ', "-"), w.nodes),
+                Err(w) => format!(
+                    " probe=nodes400k:none:{}:{}",
+                    w.why.as_str().replace(' ', "-"),
+                    w.nodes
+                ),
             };
         }
         let more = PlanOpts {

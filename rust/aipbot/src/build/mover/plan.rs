@@ -46,6 +46,8 @@ pub struct PlanOpts {
     pub lean_depth: f64,
     /// climb scaffolding (aipcore crew Params.climb; TASK-090): on unless BUILD_CLIMB=0
     pub climb: bool,
+    /// (TASK-102) the estimate's weight (aipcore crew `Params::weight`): 1 = as always
+    pub weight: f64,
 }
 impl Default for PlanOpts {
     fn default() -> Self {
@@ -59,6 +61,7 @@ impl Default for PlanOpts {
             flood: false,
             lean_depth: super::LEAN_DEPTH,
             climb: std::env::var("BUILD_CLIMB").map_or(true, |v| v != "0"),
+            weight: 1.0,
         }
     }
 }
@@ -398,6 +401,7 @@ impl PlanRun {
                 flood: o.flood,
                 lean_depth: o.lean_depth,
                 climb: o.climb,
+                weight: o.weight,
             },
             mask: job_mask | (1 << rule::CAN_DIG) | PLANNER_KINDS,
             over: ov,

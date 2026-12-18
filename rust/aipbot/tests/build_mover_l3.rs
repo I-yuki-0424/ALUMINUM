@@ -428,6 +428,7 @@ fn run_plan(k: &Kit2, c: &Json, ctl: Control) -> Json {
         flood: o.get("flood").bool().unwrap_or(false),
         lean_depth: o.get("leanDepth").num().unwrap_or(4.0),
         climb: false,
+        weight: 1.0,
     };
     let rs = c.get("rules");
     let s = rs.get("s").int().unwrap_or(0) as u32;

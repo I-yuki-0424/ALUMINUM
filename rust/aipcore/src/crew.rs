@@ -417,6 +417,9 @@ pub struct Params {
     /// scaffolding is climbed (Move::Climb): a body may stand inside a column on the stable top of the block below, go up and down it and
     /// walk in and out of it; off, scaffolding is only a floor (the JS search)
     pub climb: bool,
+    /// (TASK-20261218-102) the estimate's weight over its usual one (1: the search as it always was; more: a greedier search that
+    /// meets far goals within the node limit with a longer way)
+    pub weight: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -543,7 +546,7 @@ impl<W: World, R: Rules> Search<W, R> {
         let [hx, hy, hz] = p.h;
         let air = p.temps > 0.0 && !view.stands(hx, hy - 1, hz) && view.free(hx, hy - 1, hz);
         let rock = !view.fits(hx, hy, hz);
-        let w = if air || rock { 2.5 } else { 1.3 };
+        let w = if air || rock { 2.5 } else { 1.3 } * p.weight;
         let mut s = Search {
             view,
             p,
@@ -933,7 +936,10 @@ impl<W: World, R: Rules> Search<W, R> {
             let (x, z) = (cx + dx, cz + dz);
             let diag = dx != 0 && dz != 0;
             // (TASK-090) never diagonally out of a scaffolding column: Bd0d cut the corner at 31 blocks of air and fell to its death (c10L60)
-            if diag && self.p.climb && (self.view.scaf(cx, cy, cz) || self.view.scaf(cx, cy - 1, cz)) {
+            if diag
+                && self.p.climb
+                && (self.view.scaf(cx, cy, cz) || self.view.scaf(cx, cy - 1, cz))
+            {
                 continue;
             }
             if diag && !(self.view.fits(cx + dx, cy, cz) && self.view.fits(cx, cy, cz + dz)) {
@@ -1362,6 +1368,7 @@ mod wasm {
             flood: p[17] != 0.0,
             lean_depth: p[18],
             climb: false,
+            weight: 1.0,
         };
         let mut over = FxMap::default();
         for q in abi::slice(ov, nov).as_chunks::<4>().0 {
