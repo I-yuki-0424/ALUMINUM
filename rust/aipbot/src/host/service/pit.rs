@@ -36,8 +36,6 @@ pub const MAX_DEPTH: i64 = 256;
 /// workers.js QUICK_REPAIRS, AUTO_REPAIR_MIN; index.js coolMs, repairMs; the supervisors' interval
 pub const QUICK_REPAIRS: u32 = 6;
 pub const AUTO_REPAIR_MIN: [f64; 6] = [2.0, 5.0, 10.0, 20.0, 40.0, 60.0];
-pub const COOL_MS: f64 = 5000.0;
-pub const REPAIR_MS: f64 = 3000.0;
 pub const WATCH_MS: f64 = 2000.0;
 /// env.js configure's planNodes (the service's `o.planNodes || 6000`)
 pub const PLAN_NODES: f64 = 6000.0;
@@ -1459,8 +1457,10 @@ impl Service {
         };
         if retry && jb.repairs < QUICK_REPAIRS {
             jb.repairs += 1;
-            let wait = (REPAIR_MS * 2f64.powi(jb.repairs as i32 - 1)).min(60000.0);
-            jb.repair_at = Some(wall() + wait);
+            // (TASK-102) every pass after the same game ticks: attempts, not doubling time
+            let at = crate::build::retry::due_ms(wall(), &jb.id, crate::build::retry::REPAIR_TICKS);
+            let wait = at - wall();
+            jb.repair_at = Some(at);
             todo.notes.push((
                 "info",
                 format!(
@@ -1831,9 +1831,12 @@ impl Service {
                             },
                             pb.cool
                         ));
-                        let cool_for =
-                            COOL_MS * 24f64.min(2f64.powi(pb.cool.saturating_sub(1).min(6) as i32));
-                        pb.cool_at = Some(now + cool_for);
+                        // (TASK-102) a fixed number of game ticks, staggered by the bot's name: no doubling
+                        pb.cool_at = Some(crate::build::retry::due_ms(
+                            now,
+                            name,
+                            crate::build::retry::COOL_TICKS,
+                        ));
                     }
                     let r = pb.retired.clone().unwrap_or_default();
                     todo.notes.push(("warn", format!("bot {name} {r}")));
@@ -2166,7 +2169,8 @@ impl Service {
             }
             let pb = p.bot(&n);
             let busy = r.script.is_some() || pb.worker.is_some() || pb.replace.is_some();
-            let wait = 300000f64.min(15000.0 * 2f64.powi(pb.replace_fails.min(5) as i32));
+            // (TASK-102) the replace-tool script is tried every 15 s (300 game ticks), no doubling
+            let wait = 15000.0;
             if let WaitFor::Tool(t) = &wf {
                 if !busy && scripts_on && now - pb.replace_at > wait {
                     pb.replace_at = now;
@@ -2256,12 +2260,13 @@ impl Service {
                 continue;
             }
             let waiting = pb.wait_for.is_some();
-            let pause = if waiting {
-                300000.0
+            // (TASK-102) a fixed pause of game ticks, staggered by the bot's name, no doubling
+            let due = if waiting {
+                crate::build::retry::due_ms(pb.idle_since, &n, 6000)
             } else {
-                120000f64.min(6000.0 * 2f64.powi(pb.auto_tries.min(4) as i32))
+                crate::build::retry::due_ms(pb.idle_since, &n, crate::build::retry::IDLE_TICKS)
             };
-            if now - pb.idle_since < pause {
+            if now < due {
                 continue;
             }
             pb.auto_tries += 1;

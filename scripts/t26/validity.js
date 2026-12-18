@@ -116,7 +116,8 @@ function stockLacks(need, has) {
 // ---- the result line ----------------------------------------------------------------------------------------------------------------
 // Three things that were mixed (TASK-20261216-101): was the measurement valid, how far did the build get, is what stands there correct. One line, and an exit code that agrees with it:
 //   RESULT validity=VALID|INVALID:<reason> progress=complete|incomplete|timeout|stalled|below|crashed correct=yes|no|unjudged wrong=<n> unbuilt=<n> misplaced=<n> extra=<n>
-//          containers_wrong=<a>/<b> judged=cells+contents|cells|none end=finished|time_up|stalled|invalid|crashed|hung [end_why=<cause>]      (`-`: not judged; appended only when they apply: judged_share= containers=not_placed:<n>,wrong_block:<n>,empty:<n>,wrong_items:<n>,named:<n> containers_share= unread= own_deaths=)
+//          containers_wrong=<a>/<b> judged=cells+contents|cells|none end=finished|time_up|stalled|invalid|crashed|hung [end_why=<cause>]      (`-`: not judged; appended only when they apply: judged_share= containers=not_placed:<n>,wrong_block:<n>,empty:<n>,wrong_items:<n>,short:<n>,foreign:<n>,surplus:<n>,mixed:<n>,slots:<n>,named:<n> containers_share= unread= own_deaths=)
+//          (wrong_items split by judge.js ITEM_CLASSES)
 // 0 = VALID, complete and correct | 3 = VALID, finished or time up, the build is not complete or not (known to be) correct | 4 stalled | 5 = INVALID | 6 crashed | 7 hung (END_CODE below).
 // (1, 2, 75: a failed, broken or busy run, as before.)
 /** A job state or a run's end (build_t.js, msbench.sh) -> progress. A state that is not in the table is no completion. */

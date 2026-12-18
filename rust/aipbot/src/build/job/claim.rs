@@ -2255,7 +2255,15 @@ impl BuildJob {
             if r.why.as_deref() == Some("skipped") {
                 let sk = self.skips.get(&tk.k).copied().unwrap_or(0.0) + 1.0;
                 self.skips.set(tk.k.clone(), sk);
-                self.cool.set(tk.k.clone(), now + 1500.0);
+                // (TASK-102) a skip is tried again on the next tick its cell's neighbourhood changes, else after the fallback ticks
+                self.retry_at(
+                    &tk.k,
+                    (tk.x, tk.y, tk.z),
+                    "skipped",
+                    name,
+                    now,
+                    crate::build::retry::FALLBACK_TICKS,
+                );
                 if sk % 20.0 != 0.0 {
                     continue;
                 }
@@ -2271,14 +2279,29 @@ impl BuildJob {
             let n = self.fails.get(&tk.k).copied().unwrap_or(0.0) + 1.0;
             self.fails.set(tk.k.clone(), n);
             self.inc("failed");
-            self.cool.set(tk.k.clone(), now + 2000.0 * n.min(5.0));
+            // (TASK-102) no growing wait: the next tick the cause can have changed (a block near the cell, a pack), else the fallback;
+            // parking below still counts attempts (MAX_FAILS)
+            let ticks = if crate::build::retry::Cause::of(&why) == crate::build::retry::Cause::Path
+            {
+                crate::build::retry::PATH_FALLBACK_TICKS
+            } else {
+                crate::build::retry::FALLBACK_TICKS
+            };
+            self.retry_at(&tk.k, (tk.x, tk.y, tk.z), &why, name, now, ticks);
             // (a container's goal is kept as long as something is built: what is in the way now may not be later)
             if n >= MAX_FAILS
                 && (matches!(tk.kind, Kind::Fill | Kind::Seal)
                     || tk.kind == Kind::Contents && self.still_building())
             {
                 self.fails.set(tk.k.clone(), 0.0);
-                self.cool.set(tk.k.clone(), now + 60000.0);
+                self.retry_at(
+                    &tk.k,
+                    (tk.x, tk.y, tk.z),
+                    &why,
+                    name,
+                    now,
+                    crate::build::retry::LONG_FALLBACK_TICKS,
+                );
                 continue;
             }
             if n >= MAX_FAILS {
@@ -2287,6 +2310,7 @@ impl BuildJob {
                     _ => "failed".into(),
                 };
                 let tr = TaskRef::new(tk.clone());
+                self.retry.forget(&tk.k);
                 self.park(&tr, &w);
                 self.del_task(&tk.k);
                 self.say(&format!(

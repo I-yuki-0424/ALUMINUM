@@ -74,7 +74,15 @@ pub async fn unwedge(dx: &Dx, mv: &mut Mover<DriveHooks>) {
             let b = B::block_at(&bot, c);
             let wet = pure::holds_fluid(&mut B::BotLook::new(&bot), c.0, c.1, c.2);
             match b {
-                Some(b) if b.block_box && !unbreakable(&b.name) && !container(&b.name) && !wet => {
+                // not scaffolding: one dug cell pops the whole column above it, and its items rain down into the blueprint's open
+                // hoppers (CI-build seed 2, TASK-20261218-102: 5 scaffolding in a filter hopper); a bot can climb or drop through it
+                Some(b)
+                    if b.block_box
+                        && !unbreakable(&b.name)
+                        && !container(&b.name)
+                        && b.name != "scaffolding"
+                        && !wet =>
+                {
                     Some(b)
                 }
                 _ => None,

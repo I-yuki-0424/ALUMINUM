@@ -4,9 +4,9 @@
 //!
 //! As workers.js: the worker's env is the work env with `worker` on, the service's sites, the job's dimension; a missing item is fetched by
 //! script.js `fetchScript` (setting `scripts`); a pickaxe from a tools container first (the `stock-tools-build` script). When a worker ends
-//! (`_workerEnded`): a death resumes it after 4 s, `unhealthy` cools it down (5 s doubling to 120 s; a missing item where the crew has
+//! (`_workerEnded`): a death resumes it after 4 s, `unhealthy` cools it down (100 game ticks, staggered, TASK-102; a missing item where the crew has
 //! containers is a `supply` problem, not a wait), a finished ledger finishes the job after the quick repair passes (`_maybeFinish`: stuck
-//! units requeued after 3, 6, 12, 24, 48, 60 s). Timers run on the service clock.
+//! units requeued 60 game ticks after each, TASK-102). Timers run on the service clock.
 //!
 //! A worker in another dimension than the job's first goes through a tagged gate (`_enterDim`: walk to the origin with `gateOnly`); a
 //! `wrong_dimension` end resumes it after 2 s, a failed entry is retried by the idle supervisor. Build jobs come back after a host
@@ -17,6 +17,7 @@
 use super::brain::{JobMake, JobRun, Kind, Order, WorkCtx};
 use super::proto::{BuildSpec, Error};
 use super::{lock, Inner};
+use crate::build::retry;
 use crate::proto::json::Json;
 use crate::skills::runner::{j, Cancel, Outcome, Reason};
 use crate::work::bot::env::BotEnv;
@@ -35,10 +36,8 @@ use std::task::{Context, Poll};
 pub const MAX_FILE: u64 = 32 * 1024 * 1024;
 /// jobs.js `_buildFrom`'s ledger: `leaseMs: 45000`.
 pub const LEASE_MS: f64 = 45000.0;
-/// workers.js QUICK_REPAIRS, `repairMs` (3000), `coolMs` (5000)
+/// workers.js QUICK_REPAIRS (the waits between them and after `unhealthy`: build/retry.rs REPAIR_TICKS, COOL_TICKS, TASK-102)
 pub const QUICK_REPAIRS: u32 = 6;
-pub const REPAIR_MS: f64 = 3000.0;
-pub const COOL_MS: f64 = 5000.0;
 
 /// One bot of a build job.
 pub struct BBot {
@@ -738,8 +737,8 @@ impl super::Service {
                             b.cool = 0;
                         }
                         b.cool += 1;
-                        let k = 2f64.powi((b.cool - 1).min(6) as i32).min(24.0);
-                        b.resume_at = Some(now + COOL_MS * k);
+                        // (TASK-102) a fixed number of game ticks, staggered by the bot's name: no doubling (build/retry.rs)
+                        b.resume_at = Some(retry::due_ms(now, bot, retry::COOL_TICKS));
                         b.retired = Some(format!(
                             "cooling down after {} (try {}), resumes by itself",
                             last.as_deref().unwrap_or("repeated failures"),
@@ -787,8 +786,9 @@ impl super::Service {
                             }
                         }
                     }
-                    // `_watchResume`: a bot of the running job with no worker, no script and no command is put back to work after a pause that
-                    // grows with each try (6 s, 12 s ... 2 min; 5 min while it waits for a tool); cooling bots have their own timer
+                    // `_watchResume`: a bot of the running job with no worker, no script and no command is put back to work after a fixed pause of
+                    // game ticks, staggered by its name (TASK-102: 6 s every try, no doubling; 5 min while it waits for a tool that only a script
+                    // not ported to the host gives); cooling bots have their own timer
                     let finished = crate::work::bot::worker::Ledger::finished(
                         &*crate::work::builder::job::lk(&jb.sh.ledger),
                     );
@@ -816,12 +816,12 @@ impl super::Service {
                             .retired
                             .as_deref()
                             .is_some_and(|r| r.starts_with("waiting"));
-                        let pause = if waiting {
-                            300000.0
+                        let due = if waiting {
+                            retry::due_ms(since, &b.name, 6000)
                         } else {
-                            (6000.0 * 2f64.powi(b.auto_tries.min(4) as i32)).min(120000.0)
+                            retry::due_ms(since, &b.name, retry::IDLE_TICKS)
                         };
-                        if now - since < pause {
+                        if now < due {
                             continue;
                         }
                         jb.bots[bi].auto_tries += 1;
@@ -875,8 +875,10 @@ fn maybe_finish(jb: &mut BJob, g: &mut Inner, now: f64) -> Option<String> {
     };
     if any_retriable && jb.repairs < QUICK_REPAIRS {
         jb.repairs += 1;
-        let wait = (REPAIR_MS * 2f64.powi(jb.repairs as i32 - 1)).min(60000.0);
-        jb.repair_at = Some(now + wait);
+        // (TASK-102) every pass after the same game ticks (QUICK_REPAIRS passes at most: attempts, not doubling time)
+        let at = retry::due_ms(now, &jb.id, retry::REPAIR_TICKS);
+        let wait = at - now;
+        jb.repair_at = Some(at);
         return Some(format!(
             "job {}: {stuck_n} stuck units, repair pass {} of {QUICK_REPAIRS} in {} s",
             jb.id,
