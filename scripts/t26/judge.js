@@ -156,12 +156,28 @@ function containerCells(bp) {
  * name; renamed items included) or a slot the blueprint leaves empty holds something. `budgetMs` (wall): above it only the containers asked by then count, taken in an order fixed by their
  * place (the same ones every time, spread over the box); `checked` of `total` says the share.
  * A wrong container is of one `kind` of CONTENT_KINDS: not_placed (the cell holds air), wrong_block, empty, wrong_items; `named` = wrong only in renamed stacks (the supply holds none), which
- * `kinds.named` counts beside the kinds.
- * Returns { total, checked, kinds: {not_placed, wrong_block, empty, wrong_items, named}, wrong: [{at, kind, named, want, has}], stacks: {total, right, renamed, renamedRight, wrong: [{at, slot, want, has}]} }.
+ * `kinds.named` counts beside the kinds. A wrong_items container is also of one `class` of ITEM_CLASSES (item counts summed over its slots, goal against server; TASK-20261218-102):
+ * foreign (an item type the goal does not have is in it: put in or moved in), short (only goal types, some fewer than the goal, none more: a failed or partial fill), surplus (only goal
+ * types, some more, none fewer), mixed (only goal types, some fewer and some more), slots (every count right: other slots or names only); `kinds` counts them beside wrong_items.
+ * `diff` (empty and wrong_items): [[item, want, has]] for every item whose count differs. `diffFile` (or env CONTENTS_DIFF): every wrong container's entry written there as JSON.
+ * Returns { total, checked, kinds: {not_placed, wrong_block, empty, wrong_items, short, foreign, surplus, mixed, slots, named}, wrong: [{at, kind, class, named, want, has, diff}],
+ *           stacks: {total, right, renamed, renamedRight, wrong: [{at, slot, want, has}]} }.
  */
 const CONTENT_KINDS = ['not_placed', 'wrong_block', 'empty', 'wrong_items'];
-async function judgeContainers(srv, bp, M, { budgetMs = 60000, wall = Date.now, strip = String } = {}) {
-    const all = containerCells(bp), stacks = { total: 0, right: 0, renamed: 0, renamedRight: 0, wrong: [] }, wrong = [], kinds = { not_placed: 0, wrong_block: 0, empty: 0, wrong_items: 0, named: 0 };
+const ITEM_CLASSES = ['short', 'foreign', 'surplus', 'mixed', 'slots'];
+/** Goal stacks against the server's stacks, by item: { class (ITEM_CLASSES), diff: [[item, want, has]] for every item whose total differs, sorted by item }. */
+function itemDiff(want, has) {
+    const sum = (l) => { const m = new Map(); for (const s of l) m.set(s.item, (m.get(s.item) || 0) + s.count); return m; };
+    const w = sum(want), h = sum(has), diff = [];
+    for (const it of new Set([...w.keys(), ...h.keys()])) if ((w.get(it) || 0) !== (h.get(it) || 0)) diff.push([it, w.get(it) || 0, h.get(it) || 0]);
+    diff.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const under = diff.some(([, a, b]) => b < a), over = diff.some(([it, a, b]) => b > a && w.has(it));
+    const cls = [...h.keys()].some((it) => !w.has(it)) ? 'foreign' : under && over ? 'mixed' : under ? 'short' : over ? 'surplus' : 'slots';
+    return { class: cls, diff };
+}
+async function judgeContainers(srv, bp, M, { budgetMs = 60000, wall = Date.now, strip = String, diffFile = process.env.CONTENTS_DIFF || null } = {}) {
+    const all = containerCells(bp), stacks = { total: 0, right: 0, renamed: 0, renamedRight: 0, wrong: [] }, wrong = [];
+    const kinds = { not_placed: 0, wrong_block: 0, empty: 0, wrong_items: 0, short: 0, foreign: 0, surplus: 0, mixed: 0, slots: 0, named: 0 };
     const order = all.map((c) => ({ c, k: colHash(c.x * 397 + c.y, c.z) })).sort((a, b) => a.k - b.k).map((o) => o.c);
     const fmt = (s) => `${s.item}x${s.count}${s.name ? ` "${s.name}"` : ''}`, list = (l) => [...l].sort((a, b) => a.slot - b.slot).map((s) => `${s.slot}:${fmt(s)}`).join(' ') || '-';
     let checked = 0;
@@ -178,11 +194,14 @@ async function judgeContainers(srv, bp, M, { budgetMs = 60000, wall = Date.now, 
         checked++; if (ok) return;
         const kind = cell.block && !(await yes(cell.block)) ? ((await yes('air')) ? 'not_placed' : 'wrong_block') : has.size ? 'wrong_items' : 'empty';
         named = named && (kind === 'empty' || kind === 'wrong_items'); kinds[kind]++; if (named) kinds.named++;
-        if (wrong.length < KEEP) wrong.push({ at, kind, named, want: list(cell.items), has: list(has.values()) });
+        const d = kind === 'empty' || kind === 'wrong_items' ? itemDiff(cell.items, [...has.values()]) : null;
+        if (kind === 'wrong_items') kinds[d.class]++;
+        if (wrong.length < KEEP) wrong.push({ at, kind, ...(kind === 'wrong_items' ? { class: d.class } : {}), named, want: list(cell.items), has: list(has.values()), ...(d ? { diff: d.diff } : {}) });
     };
     const t0 = wall();
     for (let k = 0; k < order.length && (k === 0 || wall() - t0 < budgetMs); k += 64) await Promise.all(order.slice(k, k + 64).map(one));
+    if (diffFile) { const fs = require('fs'), path = require('path'); fs.mkdirSync(path.dirname(diffFile), { recursive: true }); fs.writeFileSync(diffFile, JSON.stringify({ total: all.length, checked, kinds, wrong }, null, 1)); }
     return { total: all.length, checked, kinds, wrong, stacks };
 }
 
-module.exports = { judge, judgeLoaded, judgeContainers, containerCells, CONTENT_KINDS, MAX_CELLS };
+module.exports = { judge, judgeLoaded, judgeContainers, containerCells, itemDiff, CONTENT_KINDS, ITEM_CLASSES, MAX_CELLS };
