@@ -53,8 +53,8 @@ const BEHIND: i32 = 6;
 const SHORT_MS: f64 = 15000.0;
 /// Items that go in no box ([`kit::unpackable`]) a stroke may need; with more of them it could never be carried whole.
 const SINGLES: usize = 8;
-/// The temporary blocks carried to climb to a lane.
-const CLIMB: i32 = 64;
+/// The temporary blocks carried to climb to a lane, and to come down from it (TASK-102: the walks keep the way down, [`Mover::walk_temps`]).
+const CLIMB: i32 = 128;
 
 /// Is the sweep builder chosen? BUILD_PLAN goes before it.
 pub fn selected() -> bool {
@@ -1031,6 +1031,8 @@ impl Sweep {
         let Some(setup) = self.setup.get() else {
             return false;
         };
+        // (TASK-102) the walks keep enough temporary blocks to come down from the lanes
+        mv.ground_y = Some(dx.crew.job().f.t.bx[1]);
         let now = dx.now();
         let phase = {
             let mut st = lk(&self.st);
@@ -2375,6 +2377,7 @@ impl Sweep {
                 f[2] + FAR,
             ]
             .map(f64::from);
+            mv.purpose = "down";
             ok = mv
                 .goto(
                     [f[0], ground, f[2]],

@@ -1139,7 +1139,7 @@ async fn climb<H: MoverHooks>(
                 return (last, sides);
             }
             let o = PlanOpts {
-                temps: mv.temps(),
+                temps: mv.walk_temps(to),
                 bx: Some(bx),
                 max_drop: drop_of(&mv.io),
                 lean_depth: ANY_DEPTH,
@@ -1158,8 +1158,10 @@ async fn climb<H: MoverHooks>(
                 );
                 continue;
             }
+            mv.purpose = "climb";
             let below = go(mv, foot, &[foot], None, LEAN_DEPTH, cancel).await;
             if below.ok && !cancel.is_set() {
+                mv.purpose = "climb";
                 let r = go(mv, to, cells, Some(bx), ANY_DEPTH, cancel).await;
                 if r.ok {
                     return (Some(r), sides);
@@ -1238,6 +1240,9 @@ async fn go<H: MoverHooks>(
     let mut g =
         Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| cells.contains(&[x, y, z]));
     let max_drop = Some(drop_of(&mv.io));
+    if mv.purpose == "walk" {
+        mv.purpose = "stroke";
+    }
     mv.goto(
         to,
         GotoOpts {

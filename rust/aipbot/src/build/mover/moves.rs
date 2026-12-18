@@ -271,6 +271,13 @@ pub struct Mover<H: MoverHooks> {
     flood_memo: Option<FloodMemo>,
     /// the movement metric (TASK-099, super::track)
     pub track: std::sync::Mutex<super::track::Track>,
+    /// (TASK-102) what the current walk is for, set by its caller and reset when the outermost walk ends: the `[path]` line's `purpose`
+    pub purpose: &'static str,
+    /// (TASK-102, cause c) the feet level of the open ground the bot comes back down to (the sweep builder sets it): a walk to a cell
+    /// higher up keeps as many temporary blocks as that cell stands over it, for the way down. None: every block carried may be used.
+    pub ground_y: Option<i32>,
+    /// (TASK-102) the failures already probed (PATH_PROBE=1): (start, why, temps > 0)
+    probed: HashSet<([i32; 3], u8, bool)>,
 }
 
 /// What one search (`Mover::plan`) holds across its slices: the pack as it was at its start and the hooks' copy of the job's facts, so that no
@@ -389,6 +396,9 @@ impl<H: MoverHooks> Mover<H> {
             walk_depth: 0,
             flood_memo: None,
             track: std::sync::Mutex::default(),
+            purpose: "walk",
+            ground_y: None,
+            probed: HashSet::new(),
         }
     }
 
@@ -459,6 +469,15 @@ impl<H: MoverHooks> Mover<H> {
     }
     fn build_block(&self, c: Cell) -> Option<String> {
         self.hooks.build_block(&self.bot(), c)
+    }
+    /// (TASK-102, cause c) The temporary blocks a walk to `to` may put down: those carried less the way back down from `to` to
+    /// [`Mover::ground_y`]. Without that reserve a bot used its last block on the way to a lane high up and stood shut in at its end.
+    pub fn walk_temps(&self, to: [i32; 3]) -> f64 {
+        let n = self.temps();
+        match self.ground_y {
+            Some(gy) if to[1] > gy + 3 => (n - f64::from(to[1] - gy)).max(0.0),
+            _ => n,
+        }
     }
     /// The temporary blocks carried.
     pub fn temps(&self) -> f64 {
@@ -557,6 +576,39 @@ impl<H: MoverHooks> Mover<H> {
             Some(goal),
             None,
             |k| k.rule(rule::GOAL, c[0], c[1], c[2]) != 0.0,
+        )
+    }
+
+    /// (TASK-102) The cells within `r` of `to` (a box) that meet the goal, as feet cells (what the search tests at each node).
+    /// With each: may a temporary block go under it (rule NO_TEMP of the cell below is not set)?
+    fn goal_cells(&mut self, goal: &mut Goal, to: [i32; 3], r: i32) -> Vec<([i32; 3], bool)> {
+        let b = self.io.bot();
+        let me = MoverRef {
+            facts: &self.facts,
+            mine: &self.mine_set,
+        };
+        with_rules(
+            &b,
+            &self.hooks,
+            &me,
+            &mut self.lava,
+            0,
+            None,
+            Some(goal),
+            None,
+            |k| {
+                let mut out = Vec::new();
+                for x in to[0] - r..=to[0] + r {
+                    for y in (to[1] - r).max(WORLD_Y.0)..=(to[1] + r).min(WORLD_Y.1) {
+                        for z in to[2] - r..=to[2] + r {
+                            if k.rule(rule::GOAL, x, y, z) != 0.0 {
+                                out.push(([x, y, z], k.rule(rule::NO_TEMP, x, y - 1, z) == 0.0));
+                            }
+                        }
+                    }
+                }
+                out
+            },
         )
     }
 
@@ -2374,6 +2426,8 @@ impl<H: MoverHooks> Mover<H> {
             let b = self.io.bot();
             self.hooks.on_route_done(&b);
             self.hooks.on_moves(&b, &flushed);
+            drop(b);
+            self.purpose = "walk";
         }
         r
     }
@@ -2437,7 +2491,7 @@ impl<H: MoverHooks> Mover<H> {
             }
             // (the try's View: its cells read before the plan stay as read, as the JS `view` of the try)
             let mut memo = ViewMemo::default();
-            let temps = self.temps();
+            let temps = self.walk_temps(to);
             if self.with_view(&mut memo, |v| v.kind(start[0], start[1], start[2])) == Kind::Unknown
             {
                 self.sleep(1000.0).await;
@@ -2465,6 +2519,31 @@ impl<H: MoverHooks> Mover<H> {
             let planned = match flood_route {
                 Some(r) => Ok(r),
                 None => self.plan(start, g, to, &popts, 0, None).await,
+            };
+            // (TASK-102, cause b) a search that hit its node limit is run once more with a greedier estimate before the try fails: the far
+            // goals of a large site (stroke starts, chests across it) were in reach of the limit by a longer way
+            let planned = match planned {
+                Err(l) if l.why == Why::Nodes && greedy_retry() => {
+                    let o2 = PlanOpts {
+                        weight: GREEDY_WEIGHT,
+                        ..popts.clone()
+                    };
+                    let r = self.plan(start, g, to, &o2, 0, None).await;
+                    let line = format!(
+                        "[path-retry] {} from={},{},{} to={},{},{} way={}",
+                        self.username(),
+                        start[0],
+                        start[1],
+                        start[2],
+                        to[0],
+                        to[1],
+                        to[2],
+                        r.as_ref().map_or(0, Vec::len)
+                    );
+                    self.log(&line);
+                    r.map_err(|_| l)
+                }
+                p => p,
             };
             let tk1 = self.io.sig().ticks;
             self.track().plan_ticks += tk1.saturating_sub(tk0) as f64;
@@ -2708,6 +2787,7 @@ impl<H: MoverHooks> Mover<H> {
                 v.near_lava(to[0], to[1], to[2]),
             )
         });
+        self.path_line(&l, start, to, g, popts, temps, memo).await;
         let region = l.region().then(|| l.best.iter().map(|e| e.0).collect());
         Some(GotoResult {
             ok: false,
@@ -2732,6 +2812,245 @@ impl<H: MoverHooks> Mover<H> {
             from: Some(start),
             steps,
         })
+    }
+}
+
+/// (TASK-102) PATH_PROBE=1: each failed search of a new (start, why) is searched again (a ten times larger node limit; more temporary
+/// blocks; each crew rule left out) and the `[path]` line says which of them finds a way. The probes take game ticks: a probed run is
+/// not the same run as an unprobed one (its `[det]` differs); off by default.
+pub fn path_probe() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PATH_PROBE").is_ok_and(|v| v == "1"))
+}
+
+/// (TASK-102) The estimate's weight of the second search after a node limit ([`PlanOpts::weight`]).
+pub const GREEDY_WEIGHT: f64 = 4.0;
+
+/// (TASK-102) The second, greedier search after a node limit: on unless BUILD_GREEDY=0.
+pub fn greedy_retry() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BUILD_GREEDY").map_or(true, |v| v != "0"))
+}
+
+/// (TASK-102) How far from a failed search's target its goal cells are looked for (`goal_fit=` of the `[path]` line).
+const GOAL_R: i32 = 6;
+
+/// (TASK-102) The lowest and highest feet cell of the overworld (1.21.1: y -64 .. 319).
+const WORLD_Y: (i32, i32) = (-64, 319);
+
+/// (TASK-102) The closed causes of a failed search (docs/proposed/sim-real/unit-102-paths.md): (a) a cell the search needed is in a chunk
+/// the bot has not loaded; (b) the node or time limit; (c) shut in: the search ran out of cells and the bot carries no temporary block;
+/// (d) the search ran out of cells with temporary blocks carried: walled in by cells the bot may not break or build through; (e) the goal
+/// cannot be met (outside the world, a cell goal inside a solid cell it may not dig, or after a limit no cell within [`GOAL_R`] meets the
+/// goal or can be stood in: `open_goal`); (f) the bot's view disagrees with its body (no start cell while it stands on the ground).
+#[allow(clippy::too_many_arguments)]
+pub fn path_cause(
+    why: Why,
+    nodes: f64,
+    temps: f64,
+    to_y: i32,
+    to_unknown: bool,
+    border_unknown: usize,
+    goal_solid: bool,
+    open_goal: Option<(usize, usize, usize)>,
+    no_start: bool,
+) -> char {
+    if to_y < WORLD_Y.0 || to_y > WORLD_Y.1 || goal_solid {
+        'e'
+    } else if no_start && nodes <= 2.0 {
+        'f'
+    } else if to_unknown || (why == Why::NoMoreCells && border_unknown > 0) {
+        'a'
+    } else {
+        // (open_goal, after a node or time limit only: the goal cells near the target / a body fits in / it can stand in; the search
+        // space with temporary blocks is open, so such a search never runs out of cells and a goal no cell can meet looked like b)
+        match open_goal {
+            Some((0, _, _)) => 'e',
+            Some((_, 0, _)) => 'd',
+            Some((_, _, 0)) => 'e',
+            _ if matches!(why, Why::Nodes | Why::Time) => 'b',
+            _ if temps <= 0.0 => 'c',
+            _ => 'd',
+        }
+    }
+}
+
+impl<H: MoverHooks> Mover<H> {
+    /// (TASK-102) The `[path]` line of a failed search: its one cause (see [`path_cause`]) with what it was decided from.
+    #[allow(clippy::too_many_arguments)]
+    async fn path_line(
+        &mut self,
+        l: &Last,
+        start: [i32; 3],
+        to: [i32; 3],
+        g: &mut Goal,
+        popts: &PlanOpts,
+        temps: f64,
+        memo: &mut ViewMemo,
+    ) {
+        let cell_goal = self.goal_at(g, to);
+        let may_dig_to = self.may_dig((to[0], to[1], to[2]));
+        let region: Vec<[i32; 3]> = if l.region() {
+            l.best.iter().map(|e| e.0).collect()
+        } else {
+            Vec::new()
+        };
+        let (to_unknown, border, goal_solid) = self.with_view(memo, |v| {
+            let to_unknown = v.kind(to[0], to[1], to[2]) == Kind::Unknown;
+            let mut border = 0usize;
+            for c in &region {
+                let near = [
+                    (1, 0, 0),
+                    (-1, 0, 0),
+                    (0, 0, 1),
+                    (0, 0, -1),
+                    (0, -1, 0),
+                    (0, 2, 0),
+                    (1, -1, 0),
+                    (-1, -1, 0),
+                    (0, -1, 1),
+                    (0, -1, -1),
+                    (1, 1, 0),
+                    (-1, 1, 0),
+                    (0, 1, 1),
+                    (0, 1, -1),
+                ];
+                if near
+                    .iter()
+                    .any(|d| v.kind(c[0] + d.0, c[1] + d.1, c[2] + d.2) == Kind::Unknown)
+                {
+                    border += 1;
+                }
+            }
+            let solid = matches!(v.kind(to[0], to[1], to[2]), Kind::Solid | Kind::Avoid);
+            (to_unknown, border, cell_goal && solid && !may_dig_to)
+        });
+        // (TASK-102) a search that ran out of nodes or time never says whether a cell meets its goal at all: `goal_fit=` the goal cells
+        // within GOAL_R of the target / those a body fits in / those it can also stand in (a floor, or a temporary block may go under it)
+        let open_goal = if matches!(l.why, Why::Nodes | Why::Time) {
+            let cells = self.goal_cells(g, to, GOAL_R);
+            let (fit, stand) = self.with_view(memo, |v| {
+                let (mut fit, mut stand) = (0usize, 0usize);
+                for &(c, temp_ok) in &cells {
+                    if !v.fits(c[0], c[1], c[2]) {
+                        continue;
+                    }
+                    fit += 1;
+                    if v.stands(c[0], c[1] - 1, c[2])
+                        || (temps > 0.0 && temp_ok && v.placeable(c[0], c[1] - 1, c[2]))
+                    {
+                        stand += 1;
+                    }
+                }
+                (fit, stand)
+            });
+            Some((cells.len(), fit, stand))
+        } else {
+            None
+        };
+        let no_start = l.nodes <= 2.0 && self.on_ground();
+        let carried = self.temps();
+        let cause = path_cause(
+            l.why,
+            l.nodes,
+            // (a bot that keeps its blocks for the way down is not shut in: it may not use them, cause d)
+            if carried > temps { carried } else { temps },
+            to[1],
+            to_unknown,
+            border,
+            goal_solid,
+            open_goal,
+            no_start,
+        );
+        let probe = if path_probe() {
+            self.path_probe(l, start, to, g, popts, temps).await
+        } else {
+            String::new()
+        };
+        let line = format!(
+            "[path] {} cause={} purpose={} why={} nodes={} from={},{},{} to={},{},{} temps={} carried={} border_unknown={} to_unknown={} cell_goal={} goal_fit={}{}",
+            self.username(),
+            cause,
+            self.purpose,
+            l.why.as_str().replace(' ', "-"),
+            l.nodes,
+            start[0],
+            start[1],
+            start[2],
+            to[0],
+            to[1],
+            to[2],
+            temps,
+            carried,
+            border,
+            u8::from(to_unknown),
+            u8::from(cell_goal),
+            open_goal.map_or("-".to_string(), |(n, f, st)| format!("{n}/{f}/{st}")),
+            probe
+        );
+        self.log(&line);
+    }
+
+    /// (TASK-102, PATH_PROBE=1) The same search again with one limit lifted at a time; ` probe=<first that finds a way>` or ` probe=none`
+    /// (` probe=seen`: this start and why were probed before).
+    async fn path_probe(
+        &mut self,
+        l: &Last,
+        start: [i32; 3],
+        to: [i32; 3],
+        g: &mut Goal,
+        popts: &PlanOpts,
+        temps: f64,
+    ) -> String {
+        let key = (start, l.why as u8, temps > 0.0);
+        if !self.probed.insert(key) {
+            return " probe=seen".into();
+        }
+        let wide = PlanOpts {
+            max_nodes: 400000.0,
+            budget_ms: 60000.0,
+            ..popts.clone()
+        };
+        if matches!(l.why, Why::Nodes | Why::Time) {
+            return match self.plan(start, g, to, &wide, 0, None).await {
+                Ok(r) => format!(" probe=nodes400k:way:{}", r.len()),
+                Err(w) => format!(
+                    " probe=nodes400k:none:{}:{}",
+                    w.why.as_str().replace(' ', "-"),
+                    w.nodes
+                ),
+            };
+        }
+        let more = PlanOpts {
+            temps: 64.0,
+            ..popts.clone()
+        };
+        if temps <= 0.0 {
+            if let Ok(r) = self.plan(start, g, to, &more, 0, None).await {
+                return format!(" probe=temps64:way:{}", r.len());
+            }
+        }
+        for (name, kind) in [
+            ("canDig", rule::CAN_DIG),
+            ("doomed", rule::DOOMED),
+            ("occupied", rule::OCCUPIED),
+            ("columnBusy", rule::COLUMN_BUSY),
+            ("noPillar", rule::NO_PILLAR),
+            ("noTemp", rule::NO_TEMP),
+            ("buildBlock", rule::BUILD_BLOCK),
+        ] {
+            if self.hooks.mask() & (1 << kind) == 0 {
+                continue;
+            }
+            if let Ok(r) = self.plan(start, g, to, &more, 1 << kind, None).await {
+                let plus = if temps <= 0.0 { "temps64+" } else { "" };
+                return format!(" probe={plus}no-{name}:way:{}", r.len());
+            }
+        }
+        match self.plan(start, g, to, &wide, 0, None).await {
+            Ok(r) => format!(" probe=nodes400k:way:{}", r.len()),
+            Err(_) => " probe=none".into(),
+        }
     }
 }
 
@@ -2845,7 +3164,45 @@ pub fn kind_name(k: Kind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{aim_ahead, to_fixed, PathNode};
+    use super::{aim_ahead, path_cause, to_fixed, PathNode, Why};
+
+    /// (TASK-102) One closed cause per failed search; `open_goal` (the `goal_fit=` diagnostic) turns a node-limit failure whose goal no
+    /// near cell can meet into e (no body room: d), and leaves the other causes as they were.
+    #[test]
+    fn path_cause_is_closed_and_goal_fit_splits_the_limit() {
+        // (why, nodes, temps, to_y, to_unknown, border_unknown, goal_solid, open_goal, no_start) -> cause
+        type Case = (
+            Why,
+            f64,
+            f64,
+            i32,
+            bool,
+            usize,
+            bool,
+            Option<(usize, usize, usize)>,
+            bool,
+        );
+        let none = None;
+        #[rustfmt::skip]
+        let cases: [(Case, char); 13] = [
+            ((Why::Nodes, 40001.0, 10.0, 400, false, 0, false, none, false), 'e'),
+            ((Why::NoMoreCells, 50.0, 10.0, 64, false, 0, true, none, false), 'e'),
+            ((Why::NoMoreCells, 1.0, 10.0, 64, false, 0, false, none, true), 'f'),
+            ((Why::NoMoreCells, 50.0, 10.0, 64, true, 0, false, none, false), 'a'),
+            ((Why::NoMoreCells, 50.0, 10.0, 64, false, 3, false, none, false), 'a'),
+            ((Why::NoMoreCells, 62.0, 0.0, -16, false, 0, false, none, false), 'c'),
+            ((Why::NoMoreCells, 62.0, 5.0, -16, false, 0, false, none, false), 'd'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, none, false), 'b'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, Some((12, 8, 3)), false), 'b'),
+            ((Why::Time, 900.0, 5.0, 64, false, 0, false, Some((12, 8, 3)), false), 'b'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, Some((0, 0, 0)), false), 'e'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, Some((12, 0, 0)), false), 'd'),
+            ((Why::Nodes, 40001.0, 5.0, 64, false, 0, false, Some((12, 4, 0)), false), 'e'),
+        ];
+        for (i, ((w, n, t, y, tu, bu, gs, og, ns), want)) in cases.into_iter().enumerate() {
+            assert_eq!(path_cause(w, n, t, y, tu, bu, gs, og, ns), want, "case {i}");
+        }
+    }
     use aipcore::crew::Move;
 
     fn walk(x: i32, z: i32) -> PathNode {

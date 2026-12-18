@@ -858,6 +858,9 @@ impl Walker for Mover<DriveHooks> {
                 None => Default::default(),
             };
             let d = MGotoOpts::default();
+            if self.purpose == "walk" {
+                self.purpose = "supply";
+            }
             let r = self
                 .goto(
                     to,
