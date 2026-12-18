@@ -162,6 +162,14 @@ Stalls (`[stall] … no action for N s`, 65 to 76 s each, after minute 30):
 
 The hand-over waits belong to t2 (retry and wait timers). The "no way to the stance" stalls belong to t4.
 
+**One run at HEAD (41fe5835).** d/sweep start seed 1 with the plan's arguments, run with msbench directly (`MS_OWN_SRC=1`, VPS, log `simci-1218-2111-41fe5835-msbb8-s`, 547 s wall):
+
+- It printed `end=time_up` in both lines and exited 3. This is the first live run with `end=`.
+- It printed `projected_min=116.5`. The offline computation of section 4 gives 116.5 from the same log, so the computed after values there use the same rule as the code.
+- `given_up=0 given_up_by=none`.
+- **NOT REPRODUCIBLE.** The Rust is the same as the baseline's, and the logs are equal up to line 306, but `[det]` differs from t=2400 on (`f122760ed3dc1278` against the baseline's `1560d19dd2bdb9ca`).
+  This is the known open `[det]` mismatch (R4). This run is not compared with the baseline run.
+
 ## 4. Fixes made here, and what is left
 
 | item | state | before / after |
