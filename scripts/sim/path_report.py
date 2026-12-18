@@ -80,6 +80,7 @@ def main(argv):
         legacy_c = collections.Counter()
         npath = 0
         host = 0
+        reserve = collections.Counter()
         for p in files:
             with open(p, errors='replace') as fh:
                 for line in fh:
@@ -95,6 +96,11 @@ def main(argv):
                             c = '?'
                         causes[c] += 1
                         by_purpose[(c, kv.get('purpose', '?'))] += 1
+                        try:
+                            if float(kv.get('carried', '0')) > float(kv.get('temps', '0')):
+                                reserve[c] += 1
+                        except ValueError:
+                            pass
                         pockets[(c, m.group(1), kv.get('from', '?'))] += 1
                         if 'probe' in kv and kv['probe'] != 'seen':
                             probes[(c, re.sub(r':\d+$', '', kv['probe']).split(':none')[0] + (':none' if ':none' in kv['probe'] else ''))] += 1
@@ -116,6 +122,8 @@ def main(argv):
                 d = sum(1 for k in pockets if k[0] == c)
                 print(f'| {c} | {CAUSES.get(c, "unexplained")} | {causes[c]} | {d} |')
             print('purpose per cause: ' + ', '.join(f'{c}/{p} {n}' for (c, p), n in sorted(by_purpose.items())))
+            if reserve:
+                print('of them with blocks kept back for the way down (carried > temps): ' + ', '.join(f'{c} {n}' for c, n in sorted(reserve.items())))
             top = pockets.most_common(5)
             print('largest bot+start: ' + '; '.join(f'{c} {b} {f} x{n}' for (c, b, f), n in top))
             if probes:
