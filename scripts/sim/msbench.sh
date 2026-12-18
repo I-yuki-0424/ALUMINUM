@@ -9,10 +9,10 @@
 #   MSBENCH_ON=auto (default; pc | vps pin a host) runs the bench on the owner's PC when it answers, else here; on the PC (scripts/sim/msbench-pc.sh: ships the tree, builds and runs there, brings the line and the logs back; MS_LITEMATIC is the VPS path, copied to the PC)
 #   MS_LITEMATIC  REQUIRED  host path of the blueprint (a file of the owner's; NOT in the repository: the repository is public). It is copied to $OUTROOT/msbench/bp/main-<sha256 12>.litematic.
 #   BOTS=12       crew size (1..64; the real run: 12)
-#   GAME_MIN=30   game minutes the build runs (LIMIT_MIN; the survey and the first trips are part of it)
+#   GAME_MIN=120  game minutes the build runs (LIMIT_MIN; the survey and the first trips are part of it; 30 before TASK-20261218-102: late faults never showed)
 #   REGION=       a sub-box of the blueprint, x0,y0,z0,x1,y1,z1 in blueprint cells (inclusive, from the enclosing box's minimum corner; scripts/sim/msb_crop.js), so a run finishes in minutes of
 #                 wall time; default the whole blueprint (369 x 57 x 369: 300 650 non-air cells; the dense core is e.g. REGION=96,0,96,271,56,271)
-#   CAP=25        wall-minute cap of the run (the container is killed then; the line has the last progress line's numbers, valid=no why=wall_cap, exit 5)
+#   CAP=90        wall-minute cap of the run (the container is killed then; the line has the last progress line's numbers, valid=no why=wall_cap, exit 5)
 #   CI_CPUS=2 CI_MEM=<4g + 0.25g per bot>   the container's cpus and memory (outputs do not depend on the cpus)
 #   MS_VIEW=32    the simulated server's view distance (the site is 24 chunks wide: the chest search and the survey read what the bots' chunks hold; ci.sh's default 10 finds no chest)
 #   MS_PLAN=      the line executor (rust/aipbot/src/build/line, docs/proposed/build-order/unit-line.md): `auto` = the host runs the order planner on the job's .litematic
@@ -57,7 +57,7 @@
 #       right_server=<non-air cells right at the end> wrong_server=<the others> right_start=<right before the first block> judged_share=<of the non-air cells> valid=yes|no [why=<reason>] mode=supply|place
 #       (valid=no: rate=none steady=none, exit 5. right= and placed= are the builder's own numbers)
 #       sweep_cells=<cells the strokes build> rest_cells=<the others> run_share=<of the crew's time since the strokes began: running them> longest_stall_s=<game s: the longest time without a new cell between
-#       the first one and the end of the strokes; scripts/sim/stall_report.py says what the crew did>   (BUILD_SWEEP=1 only; the builder's own count)
+#       the first one and the end of the strokes; scripts/sim/stall_report.py says what the crew did> given_up=<strokes given up> given_up_by=<class:n,... (noItem, noWay, blocked, fell, plan, closed) | none>   (BUILD_SWEEP=1 only; the builder's own count)
 #       projected_min=<game minutes at which the build would be done at the steady rate since its first placement, `none` before one> [ckpt=<run id>]   (states: time_up (the game minutes are up: it says
 #       nothing of the build; `done` in runs before TASK-20261216-101), finished, incomplete, capped, ended, stalled, below)
 # then the verdict, ALWAYS the last line (scripts/t26/validity.js result; build_t.js prints it, this script overrides its validity with its own reason):
@@ -98,7 +98,7 @@ fi
 . "$HERE/scripts/env.sh"    # AIP_DATA: the VPS's /mnt/data/forgeaip-play, the PC's /root/aip/data
 [ -n "${MS_LITEMATIC:-}" ] || { echo "msbench: MS_LITEMATIC is not set: it must be the host path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
 [ -f "$MS_LITEMATIC" ] || { echo "msbench: MS_LITEMATIC=$MS_LITEMATIC is not a file" >&2; exit 2; }
-BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; BENCH_ENV=${BENCH_ENV:-}
+BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-120}; REGION=${REGION:-}; CAP=${CAP:-90}; BENCH_ENV=${BENCH_ENV:-}
 [[ $BOTS =~ ^[0-9]{1,2}$ && $BOTS -ge 1 && $BOTS -le 64 ]] || { echo "msbench: BOTS must be 1..64" >&2; exit 2; }
 [[ $GAME_MIN =~ ^[0-9]{1,4}$ && $GAME_MIN -ge 1 && $CAP =~ ^[0-9]{1,4}$ && $CAP -ge 1 ]] || { echo "msbench: bad GAME_MIN or CAP" >&2; exit 2; }
 [[ $REGION =~ ^([0-9]+(,[0-9]+){5})?$ ]] || { echo "msbench: REGION must be x0,y0,z0,x1,y1,z1" >&2; exit 2; }
@@ -269,6 +269,8 @@ if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={in
 if 'sweepCells' in st:   # the sweep builder (BUILD_SWEEP=1): the run's share of the crew's time since the strokes began
     sw = {k: float(tm.get('sweep' + k, 0)) for k in ('Run', 'Wait', 'Fetch', 'Refill', 'Between', 'Rest')}
     line += f" sweep_cells={int(st['sweepCells'])} rest_cells={int(st.get('restCells', 0))} run_share={sw['Run'] / sum(sw.values()) if sum(sw.values()) else 0:.3f} longest_stall_s={int(st.get('longestStallS', 0))}"
+    gu = st.get('sweepGivenUp') if isinstance(st.get('sweepGivenUp'), dict) else {}          # (R6, TASK-20261218-102) strokes given up, by class: the report showed n/a for them
+    line += f" given_up={sum(int(v) for v in gu.values())} given_up_by={','.join(f'{k}:{int(v)}' for k, v in sorted(gu.items()) if v) or 'none'}"
 print(line)
 last = result_line(res, why); print(last)
 sys.exit(5 if why else 0 if ' progress=complete correct=yes ' in last and ' own_deaths=' not in last else 3)
