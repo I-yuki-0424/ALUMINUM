@@ -551,8 +551,13 @@ mod tests {
         // set first, the open upper hopper ran its barriers down into the lower one
         use crate::build::job::BuildJob;
         use crate::build::target::Target;
-        let plain: Vec<It> = FILTER.iter().map(|&(s, i, n, _)| (s, i, n, false)).collect();
-        let bp = cell(Some(FULL), "false", &plain).put([3, 2, 1], "stone", &[], None).bp();
+        let plain: Vec<It> = FILTER
+            .iter()
+            .map(|&(s, i, n, _)| (s, i, n, false))
+            .collect();
+        let bp = cell(Some(FULL), "false", &plain)
+            .put([3, 2, 1], "stone", &[], None)
+            .bp();
         assert!(detect(&bp).is_empty());
         let t = Target::new(&bp, [0, 0, 0]).expect("target");
         let (lo, up) = (t.contents_at[&(2, 1, 1)][0], t.contents_at[&(2, 2, 1)][0]);
@@ -561,7 +566,11 @@ mod tests {
         let t2 = job.t.clone();
         let mut seen = |c: (i32, i32, i32)| t2.at(c.0, c.1, c.2).cloned();
         let why = job.contents_wait(up, &mut seen);
-        assert!(why.as_deref().is_some_and(|w| w.contains("hopper at 2,1,1")), "{why:?}");
+        assert!(
+            why.as_deref()
+                .is_some_and(|w| w.contains("hopper at 2,1,1")),
+            "{why:?}"
+        );
         // the lower one (locked, as it stands) waits for nothing
         assert_eq!(job.contents_wait(lo, &mut seen), None);
         let lk = job.t.contents[lo].k.clone();
