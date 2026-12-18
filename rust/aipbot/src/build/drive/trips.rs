@@ -154,6 +154,9 @@ pub async fn goto_from(
     let not = not.to_vec();
     let mut g =
         Box::new(move |cx: &mut GoalCx<'_>, x, y, z| !not.contains(&(x, y, z)) && at(cx, x, y, z));
+    if mv.purpose == "walk" {
+        mv.purpose = "container";
+    }
     mv.goto(
         [c.0, c.1, c.2],
         GotoOpts {

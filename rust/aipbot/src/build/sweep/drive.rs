@@ -2366,6 +2366,7 @@ impl Sweep {
                 f[2] + FAR,
             ]
             .map(f64::from);
+            mv.purpose = "down";
             ok = mv
                 .goto(
                     [f[0], ground, f[2]],

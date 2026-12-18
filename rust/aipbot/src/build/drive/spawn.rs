@@ -89,6 +89,7 @@ pub async fn anchor(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) {
         return;
     };
     let mut g = reach_goal(a);
+    mv.purpose = "bed";
     let r = mv
         .goto(
             [a.0, a.1, a.2],
@@ -286,6 +287,7 @@ pub async fn bed_spawn(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) {
     }
     let Some(a) = dx.crew.ds().bed_at else { return };
     let mut g = reach_goal(a);
+    mv.purpose = "bed";
     let r = mv
         .goto(
             [a.0, a.1, a.2],
