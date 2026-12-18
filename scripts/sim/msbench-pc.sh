@@ -61,7 +61,7 @@ fi
 . "$HERE/scripts/sim/pc-lib.sh"
 . "$HERE/scripts/t26/profile.sh"      # NODE_IMG
 [ -n "${MS_LITEMATIC:-}" ] && [ -f "$MS_LITEMATIC" ] || { echo "msbench-pc: MS_LITEMATIC must be the VPS path of the owner's main storage .litematic (kept out of the repository, which is public)" >&2; exit 2; }
-BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-30}; REGION=${REGION:-}; CAP=${CAP:-25}; BENCH_ENV=${BENCH_ENV:-}; CI_CPUS=${CI_CPUS:-2}; CI_MEM=${CI_MEM:-}; MS_VIEW=${MS_VIEW:-}
+BOTS=${BOTS:-12}; GAME_MIN=${GAME_MIN:-120}; REGION=${REGION:-}; CAP=${CAP:-90}; BENCH_ENV=${BENCH_ENV:-}; CI_CPUS=${CI_CPUS:-2}; CI_MEM=${CI_MEM:-}; MS_VIEW=${MS_VIEW:-}
 MS_TAG=${MS_TAG:-}; JUDGE=${JUDGE:-}; MS_TOOL_VOL=${MS_TOOL_VOL:-}; NODE_HEAP=${NODE_HEAP:-}; MS_SEED=${MS_SEED:-}
 [[ $MS_SEED =~ ^(-?[0-9]{1,20})?$ ]] || { echo "msbench-pc: MS_SEED must be a world seed" >&2; exit 2; }
 [[ $MS_TAG =~ ^[a-z0-9]{0,8}$ && $JUDGE =~ ^([01]|cells)?$ && $MS_TOOL_VOL =~ ^[0-9]{0,8}$ && $NODE_HEAP =~ ^[0-9]{0,6}$ ]] || { echo "msbench-pc: bad MS_TAG, JUDGE, MS_TOOL_VOL or NODE_HEAP" >&2; exit 2; }

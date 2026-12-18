@@ -223,7 +223,7 @@ def classify(run_dir, meta):
     return {**meta, 'server': server, 'valid': why is None, 'why': why, 'rate': per_bot * bots if why is None else None,
             'wrong': number(f.get('wrong')), 'unbuilt': number(f.get('unbuilt')), 'misplaced': number(f.get('misplaced')), 'extra': number(f.get('extra')),
             'containers_wrong': number(wrong_of), 'containers': f.get('containers_wrong'), 'classes': classes(f.get('containers')), 'longest_stall_s': number(extra.get('longest_stall_s')),
-            'sweepGivenUp': number(extra.get('sweepGivenUp')), 'state': f.get('state') or f.get('progress'), 'mode': f.get('mode') or meta.get('mode') or 'supply',
+            'sweepGivenUp': number(extra.get('sweepGivenUp', extra.get('given_up'))), 'state': f.get('state') or f.get('progress'), 'mode': f.get('mode') or meta.get('mode') or 'supply',
             'container_fields': {k: v for k, v in f.items() if k.startswith('containers_') and k not in ('containers_wrong', 'containers_share')}}
 
 

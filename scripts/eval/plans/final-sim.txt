@@ -2,14 +2,14 @@
 # condition | tool | arguments | seeds or worlds | n          `group/arm`: two arms of one comparison (second minus first, same seeds)
 # Set first (files of the owner's, never in the repository): EVAL_MAIN_STORAGE, EVAL_IRONFARM (easy-ironfarm-lowcost), EVAL_NATURAL_SEEDS (a seed per line: scripts/sim/natural-seeds.txt)
 # (a) region of the main storage, 4 bots
-a/old   | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 GAME_MIN=30 CAP=60 EARLY=0              | start:1-5 | 5
-a/sweep | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 GAME_MIN=30 CAP=60 EARLY=0 BUILD_SWEEP=1 | start:1-5 | 5
+a/old   | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 GAME_MIN=120 CAP=120 EARLY=0              | start:1-5 | 5
+a/sweep | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=4 REGION=202,30,172,281,53,196 GAME_MIN=120 CAP=120 EARLY=0 BUILD_SWEEP=1 | start:1-5 | 5
 # (b) the whole main storage, 12 bots (the heap, the memory and every cell judged as in the runs of docs/proposed/build-order/unit-sweep.md)
-b/old   | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=30 CAP=90 EARLY=0 NODE_HEAP=6000 CI_MEM=14g BENCH_ENV=JUDGE_ALL=1                                           | start:1-5 | 5
-b/sweep | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=30 CAP=90 EARLY=0 NODE_HEAP=6000 CI_MEM=14g BENCH_ENV=JUDGE_ALL=1 BUILD_SWEEP=1                             | start:1-5 | 5
-# (c) five natural worlds, 4 bots, 60 game minutes
-c/old   | msbench | MS_LITEMATIC=${EVAL_IRONFARM} BOTS=4 GAME_MIN=60 CAP=120 EARLY=0 MS_TOOL_VOL=2000                              | world:file:${EVAL_NATURAL_SEEDS} | 5
-c/sweep | msbench | MS_LITEMATIC=${EVAL_IRONFARM} BOTS=4 GAME_MIN=60 CAP=120 EARLY=0 MS_TOOL_VOL=2000 BUILD_SWEEP=1                | world:file:${EVAL_NATURAL_SEEDS} | 5
+b/old   | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=300 CAP=240 EARLY=0 NODE_HEAP=6000 CI_MEM=14g BENCH_ENV=JUDGE_ALL=1                                           | start:1-5 | 5
+b/sweep | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=300 CAP=240 EARLY=0 NODE_HEAP=6000 CI_MEM=14g BENCH_ENV=JUDGE_ALL=1 BUILD_SWEEP=1                             | start:1-5 | 5
+# (c) five natural worlds, 4 bots, 180 game minutes
+c/old   | msbench | MS_LITEMATIC=${EVAL_IRONFARM} BOTS=4 GAME_MIN=180 CAP=150 EARLY=0 MS_TOOL_VOL=2000                              | world:file:${EVAL_NATURAL_SEEDS} | 5
+c/sweep | msbench | MS_LITEMATIC=${EVAL_IRONFARM} BOTS=4 GAME_MIN=180 CAP=150 EARLY=0 MS_TOOL_VOL=2000 BUILD_SWEEP=1                | world:file:${EVAL_NATURAL_SEEDS} | 5
 # (d) build_ci's blueprint (in the repository), 8 bots
-d/old   | msbench | MS_LITEMATIC=${REPO}/tests/fixtures/CI-build.litematic BOTS=8 GAME_MIN=30 CAP=60 EARLY=0 MS_TOOL_VOL=4000               | start:1-5 | 5
-d/sweep | msbench | MS_LITEMATIC=${REPO}/tests/fixtures/CI-build.litematic BOTS=8 GAME_MIN=30 CAP=60 EARLY=0 MS_TOOL_VOL=4000 BUILD_SWEEP=1 | start:1-5 | 5
+d/old   | msbench | MS_LITEMATIC=${REPO}/tests/fixtures/CI-build.litematic BOTS=8 GAME_MIN=90 CAP=60 EARLY=0 MS_TOOL_VOL=4000               | start:1-5 | 5
+d/sweep | msbench | MS_LITEMATIC=${REPO}/tests/fixtures/CI-build.litematic BOTS=8 GAME_MIN=90 CAP=60 EARLY=0 MS_TOOL_VOL=4000 BUILD_SWEEP=1 | start:1-5 | 5
