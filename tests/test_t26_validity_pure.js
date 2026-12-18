@@ -253,9 +253,46 @@ test('a wrong container is not placed, another block, empty or wrongly filled; r
     const items = [none, none, '[]', '[{Slot: 0b, count: 2, id: "minecraft:stone"}]', '[]', '[{Slot: 0b, count: 1, id: "minecraft:stone"}]'];
     const S = { cmd: async (c) => { const x = Number(/block (\d+)/.exec(c)[1]); return /^data/.test(c) ? items[x] : c.endsWith(`minecraft:${holds[x]}`) ? 'Test passed' : 'Test failed'; } };
     const r = await J.judgeContainers(S, bp, { x: 0, y: 0, z: 0 });
-    assert.deepStrictEqual(r.kinds, { not_placed: 1, wrong_block: 1, empty: 2, wrong_items: 1, named: 1 });
+    assert.deepStrictEqual(r.kinds, { not_placed: 1, wrong_block: 1, empty: 2, wrong_items: 1, short: 0, foreign: 0, surplus: 1, mixed: 0, slots: 0, named: 1 });
     const c = { wrong: r.wrong.length, checked: r.checked, total: r.total, kinds: r.kinds }, { cells } = await judgedRow([['stone', 'stone', 5]]);
-    assert.ok(V.result({ valid: true, state: 'finished', cells, containers: c, hasContainers: true }).line.endsWith(' containers=not_placed:1,wrong_block:1,empty:2,wrong_items:1,named:1'));
+    assert.ok(V.result({ valid: true, state: 'finished', cells, containers: c, hasContainers: true }).line.endsWith(' containers=not_placed:1,wrong_block:1,empty:2,wrong_items:1,short:0,foreign:0,surplus:1,mixed:0,slots:0,named:1'));
+});
+test('wrongly filled containers: short, foreign, surplus, mixed or slots only, each with its item diff', async () => {
+    const st = (slot, id, count, name) => ({ Slot: slot, id: `minecraft:${id}`, count, ...(name ? { components: { 'minecraft:custom_name': `"${name}"` } } : {}) });
+    const srvSt = (slot, id, count, name) => `{Slot: ${slot}b, count: ${count}, id: "minecraft:${id}"${name ? `, components: {"minecraft:custom_name": '"${name}"'}` : ''}}`;
+    // goal of every hopper: 64 glass in slot 0, one shears in slots 1 and 2 (the lower hopper of CI-build's filters)
+    const goal = [st(0, 'white_stained_glass', 64), st(1, 'shears', 1), st(2, 'shears', 1)];
+    const cases = [
+        ['short', [srvSt(0, 'white_stained_glass', 1)]],                                                                                       // a partial fill
+        ['foreign', [srvSt(0, 'barrier', 5)]],                                                                                                // barriers pushed down by the filter above
+        ['foreign', [srvSt(0, 'white_stained_glass', 64), srvSt(1, 'shears', 1), srvSt(2, 'shears', 1), srvSt(3, 'dirt', 3)]],               // all of the goal and something else
+        ['surplus', [srvSt(0, 'white_stained_glass', 64), srvSt(1, 'shears', 1), srvSt(2, 'shears', 1), srvSt(3, 'shears', 1)]],
+        ['mixed', [srvSt(0, 'white_stained_glass', 10), srvSt(1, 'shears', 1), srvSt(2, 'shears', 1), srvSt(3, 'shears', 1)]],
+        ['slots', [srvSt(0, 'shears', 1), srvSt(1, 'white_stained_glass', 64), srvSt(2, 'shears', 1)]],
+    ];
+    const bp = { palette: [{ name: 'minecraft:hopper' }], blocks: cases.map((_, x) => ({ x, y: 0, z: 0, s: 0, nbt: { Items: goal } })) };
+    const S = { cmd: async (c) => { const x = Number(/block (\d+)/.exec(c)[1]); return /^data/.test(c) ? `[${cases[x][1].join(', ')}]` : 'Test passed'; } };
+    const r = await J.judgeContainers(S, bp, { x: 0, y: 0, z: 0 });
+    assert.deepStrictEqual(r.kinds, { not_placed: 0, wrong_block: 0, empty: 0, wrong_items: 6, short: 1, foreign: 2, surplus: 1, mixed: 1, slots: 1, named: 0 });
+    const by = Object.fromEntries(r.wrong.map((w) => [w.at, w]));
+    assert.deepStrictEqual(cases.map((_, x) => by[`${x},0,0`].class), cases.map((c) => c[0]));
+    assert.deepStrictEqual(by['0,0,0'].diff, [['shears', 2, 0], ['white_stained_glass', 64, 1]]);
+    assert.deepStrictEqual(by['1,0,0'].diff, [['barrier', 0, 5], ['shears', 2, 0], ['white_stained_glass', 64, 0]]);
+    assert.deepStrictEqual(by['2,0,0'].diff, [['dirt', 0, 3]]);
+    assert.deepStrictEqual(by['3,0,0'].diff, [['shears', 2, 3]]);
+    assert.deepStrictEqual(by['4,0,0'].diff, [['shears', 2, 3], ['white_stained_glass', 64, 10]]);
+    assert.deepStrictEqual(by['5,0,0'].diff, []);
+    // a renamed stack without its name: every count right, so `slots`, and `named` beside it
+    const nb = { palette: [{ name: 'minecraft:hopper' }], blocks: [{ x: 0, y: 0, z: 0, s: 0, nbt: { Items: [st(0, 'sea_pickle', 2, 'D'), st(1, 'stone', 1)] } }] };
+    const N = { cmd: async (c) => (/^data/.test(c) ? `[${srvSt(0, 'sea_pickle', 2)}, ${srvSt(1, 'stone', 1)}]` : 'Test passed') };
+    const n = await J.judgeContainers(N, nb, { x: 0, y: 0, z: 0 });
+    assert.deepStrictEqual([n.kinds.wrong_items, n.kinds.slots, n.kinds.named, n.wrong[0].class, n.wrong[0].named], [1, 1, 1, 'slots', true]);
+    // the line: the classes beside wrong_items
+    const c = { wrong: r.wrong.length, checked: r.checked, total: r.total, kinds: r.kinds }, { cells } = await judgedRow([['stone', 'stone', 5]]);
+    assert.ok(V.result({ valid: true, state: 'finished', cells, containers: c, hasContainers: true }).line.endsWith(' containers=not_placed:0,wrong_block:0,empty:0,wrong_items:6,short:1,foreign:2,surplus:1,mixed:1,slots:1,named:0'));
+    // the whole diff as a file when asked
+    const f = path.join(TMP, 'contents-diff.json'), w = await J.judgeContainers(S, bp, { x: 0, y: 0, z: 0 }, { diffFile: f });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).wrong.map((e) => e.class).sort(), w.wrong.map((e) => e.class).sort());
 });
 test('suite.js exits 0 only for a passed suite, 5 when a world is no measurement', async () => {
     const dir = path.join(TMP, 'suite'), put = (w, o) => write(path.join(dir, `build_t-w${w}.json`), JSON.stringify({ world: w, seed: 's', passed: 0, trials: [{ bot: 'x', ok: true }], ...o }));
