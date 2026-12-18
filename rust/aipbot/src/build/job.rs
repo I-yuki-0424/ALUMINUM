@@ -690,6 +690,8 @@ pub struct BuildJob {
     pub fails: OrdMap<String, f64>,
     pub parked: OrdMap<String, String>,
     pub cool: OrdMap<String, f64>,
+    /// (TASK-102) the failed tasks' retries on game ticks: what wakes them before their `cool` runs out (build/retry.rs)
+    pub retry: crate::build::retry::Retry,
     pub bots: OrdMap<String, BotRec>,
     pub skips: OrdMap<String, f64>,
     pub no_stance: OrdMap<String, f64>,
@@ -880,6 +882,7 @@ impl BuildJob {
             fails: OrdMap::new(),
             parked: OrdMap::new(),
             cool: OrdMap::new(),
+            retry: crate::build::retry::Retry::new(),
             bots: OrdMap::new(),
             skips: OrdMap::new(),
             no_stance: OrdMap::new(),
@@ -972,6 +975,40 @@ impl BuildJob {
 
     pub fn ms(&self) -> f64 {
         (self.now)()
+    }
+    /// (TASK-102) a failed attempt of task `k` at `cell` by `name`: its `cool` is the retry's fallback tick (build/retry.rs), brought forward
+    /// by an event of its cause.
+    pub fn retry_at(
+        &mut self,
+        k: &str,
+        cell: (i32, i32, i32),
+        why: &str,
+        name: &str,
+        now: f64,
+        ticks: i64,
+    ) {
+        let cause = crate::build::retry::Cause::of(why);
+        let due = self.retry.arm(k, cell, cause, now, name, ticks);
+        self.cool.set(k.to_string(), due);
+    }
+    fn woken(&mut self, w: Vec<(String, f64)>) {
+        for (k, due) in w {
+            if self.cool.get(&k).is_some_and(|c| *c > due) {
+                self.cool.set(k, due);
+            }
+        }
+    }
+    /// (TASK-102) a block changed at `c`: the waiting retries near it fall due at the next free tick.
+    pub fn wake_block(&mut self, c: (i32, i32, i32)) {
+        let now = self.ms();
+        let w = self.retry.on_block(c, now);
+        self.woken(w);
+    }
+    /// (TASK-102) a bot's pack changed: the retries waiting for an item fall due at the next free tick.
+    pub fn wake_items(&mut self) {
+        let now = self.ms();
+        let w = self.retry.on_items(now);
+        self.woken(w);
     }
     pub fn say(&self, m: &str) {
         (self.log)(m)

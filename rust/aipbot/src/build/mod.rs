@@ -25,6 +25,7 @@ pub mod place;
 pub mod pool;
 pub mod rails;
 pub mod recover;
+pub mod retry;
 pub mod rules;
 pub mod sequence;
 pub mod state;

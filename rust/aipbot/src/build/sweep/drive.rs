@@ -1784,8 +1784,17 @@ impl Sweep {
                 let mut job = dx.crew.job();
                 let n = job.fails.get(&task.k).copied().unwrap_or(0.0) + 1.0;
                 job.fails.set(task.k.clone(), n);
-                let until = job.ms() + 15000.0 * n.min(8.0);
-                job.cool.set(task.k.clone(), until);
+                // (TASK-102) no growing wait: tried again on the next tick a block near the container changes, else after the
+                // path fallback (build/retry.rs)
+                let now = job.ms();
+                job.retry_at(
+                    &task.k,
+                    (task.x, task.y, task.z),
+                    "no way",
+                    &dx.name,
+                    now,
+                    crate::build::retry::PATH_FALLBACK_TICKS,
+                );
                 drop(job);
                 if let Some(b) = lk(&self.st).bots.get_mut(&dx.name) {
                     b.no_fill = dx.now() + FILL_MS;
