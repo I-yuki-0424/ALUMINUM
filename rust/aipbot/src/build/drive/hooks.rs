@@ -424,6 +424,9 @@ impl MoverHooks for DriveHooks {
             super::stat_add(&mut job, k, *v);
         }
     }
+    fn keeps_tool(&self, bot: &Bot, it: &crate::client::inv::Item) -> bool {
+        crate::skills::commands::item::worn(bot, &self.hands.rules, it)
+    }
     fn on_pillar(&mut self, bot: &Bot, s: &PathNode) {
         let now = self.now(bot);
         self.job()

@@ -329,6 +329,9 @@ impl MoverHooks for OutHooks {
     fn on_route(&mut self, _bot: &Bot, _route: &[PathNode]) {}
     fn on_route_done(&mut self, _bot: &Bot) {}
     fn on_pillar(&mut self, _bot: &Bot, _s: &PathNode) {}
+    fn keeps_tool(&self, bot: &Bot, it: &crate::client::inv::Item) -> bool {
+        self.inner.keeps_tool(bot, it)
+    }
     fn ways(
         &self,
         bot: &Bot,
