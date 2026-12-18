@@ -169,7 +169,9 @@ async function fromFixture(f) {
     assert.strictEqual(j.r.counts.wrong, Number(find(/cells checked; WRONG (\d+)/)[1]));
     return { lines: L, cells: j.cells, containers: containers(cj) };
 }
-const RESULT = (validity, progress, correct, counts, containersWrong, judged, more = '') => `RESULT validity=${validity} progress=${progress} correct=${correct} wrong=${counts[0]} unbuilt=${counts[1]} misplaced=${counts[2]} extra=${counts[3]} containers_wrong=${containersWrong} judged=${judged}${more}`;
+// end: the end state as the line has it (TASK-20261218-102); by default the one the validity and the progress give
+const ENDS = { complete: 'finished', timeout: 'time_up', stalled: 'stalled end_why=no_progress', crashed: 'crashed end_why=error' };
+const RESULT = (validity, progress, correct, counts, containersWrong, judged, more = '', end = validity.startsWith('INVALID') ? 'invalid' : ENDS[progress]) => `RESULT validity=${validity} progress=${progress} correct=${correct} wrong=${counts[0]} unbuilt=${counts[1]} misplaced=${counts[2]} extra=${counts[3]} containers_wrong=${containersWrong} judged=${judged} end=${end}${more}`;
 const verdictOf = (o) => { const r = V.result(o); return [r.line, r.code]; };
 test('result: complete and correct is exit 0', async () => {
     const { cells } = await judgedRow([['stone', 'stone', 5], ['air', 'air', 3], ['chest[facing=south]', 'chest[facing=south]', 2]]);
@@ -181,7 +183,7 @@ test('result: the two runs with 126 wrong cells are exit 3, the wrong cells by k
     assert.deepStrictEqual(verdictOf({ valid: true, state: 'timeout', cells: a.cells, containers: a.containers, hasContainers: true }),
         [RESULT('VALID', 'timeout', 'no', [126, 116, 2, 8], '4/8', 'cells+contents'), 3]);
     assert.deepStrictEqual(verdictOf({ valid: true, state: 'stalled', cells: b.cells, containers: b.containers, hasContainers: true }),
-        [RESULT('VALID', 'stalled', 'no', [126, 100, 3, 23], '26/26', 'cells+contents'), 3]);
+        [RESULT('VALID', 'stalled', 'no', [126, 100, 3, 23], '26/26', 'cells+contents'), 4]);
     assert.deepStrictEqual(verdictOf({ valid: true, state: 'finished', cells: a.cells, containers: a.containers, hasContainers: true }),          // a job that ends by itself is not thereby correct
         [RESULT('VALID', 'complete', 'no', [126, 116, 2, 8], '4/8', 'cells+contents'), 3]);
 });
@@ -195,6 +197,33 @@ test('result: time up is not complete, whatever stands there', async () => {
     const { cells } = await judgedRow([['stone', 'stone', 5]]);
     assert.deepStrictEqual(verdictOf({ valid: true, state: 'timeout', cells }), [RESULT('VALID', 'timeout', 'yes', [0, 0, 0, 0], '-/-', 'cells'), 3]);
     for (const [state, progress] of [['below', 'below'], ['incomplete', 'incomplete'], ['cancelled', 'incomplete'], ['error', 'crashed']]) assert.strictEqual(V.result({ valid: true, state, cells }).progress, progress);
+});
+test('end state: a closed set, every state of a run mapped, unknown ones never pass (TASK-20261218-102)', async () => {
+    assert.deepStrictEqual(V.END, ['finished', 'time_up', 'stalled', 'invalid', 'crashed', 'hung']);
+    for (const [state, end] of [['finished', 'finished'], ['timeout', 'time_up'], ['time_up', 'time_up'], ['control', 'time_up'], ['stalled', 'stalled'], ['below', 'stalled'], ['incomplete', 'stalled'],
+        ['cancelled', 'stalled'], ['error', 'crashed'], ['crashed', 'crashed'], ['ended', 'crashed'], ['capped', 'hung'], ['hung', 'hung'], ['none', 'crashed'], ['running', 'crashed'], ['', 'crashed']]) {
+        assert.strictEqual(V.endOf(state).end, end, state); assert.ok(V.END.includes(V.endOf(state, false).end));
+    }
+    assert.strictEqual(V.endOf('running').why, 'unknown_state_running');
+    // precedence: an invalid measurement is `invalid`, but a crash or a hang stays what it is
+    assert.deepStrictEqual([V.endOf('finished', false).end, V.endOf('timeout', false).end, V.endOf('stalled', false).end, V.endOf('error', false).end, V.endOf('capped', false).end], ['invalid', 'invalid', 'invalid', 'crashed', 'hung']);
+});
+test('end state: each end has its line and its exit code; only finished and time_up are 0 or 3', async () => {
+    const { cells } = await judgedRow([['stone', 'stone', 5]]), r = (o) => V.result({ valid: true, cells, ...o });
+    const rows = [[{ state: 'finished' }, 'finished', null, 0], [{ state: 'timeout' }, 'time_up', null, 3],
+        [{ state: 'stalled', endWhy: 'stalled: placed 900 unchanged for 5.0 game min' }, 'stalled', 'stalled:_placed_900_unchanged_for_5.0_game_min', 4],
+        [{ state: 'incomplete' }, 'stalled', 'job_incomplete', 4], [{ state: 'below' }, 'stalled', 'job_below', 4],
+        [{ state: 'finished', valid: false, why: 'death_mob' }, 'invalid', null, 5],
+        [{ state: 'error', endWhy: 'error host gone' }, 'crashed', 'error_host_gone', 6], [{ state: 'crashed', valid: false, why: 'crash x', endWhy: 'harness x' }, 'crashed', 'harness_x', 6],
+        [{ state: 'hung' }, 'hung', 'job_hung', 7], [{ state: 'nonsense' }, 'crashed', 'unknown_state_nonsense', 6]];
+    for (const [o, end, why, code] of rows) {
+        const x = r(o);
+        assert.deepStrictEqual([x.end, x.endWhy, x.code], [end, why, code], JSON.stringify(o));
+        assert.match(x.line, new RegExp(` judged=cells end=${end}${why ? ` end_why=${why.replace(/[.()+]/g, '\\$&')}` : ''}( |$)`));
+        if (end !== 'finished' && end !== 'time_up') assert.ok(x.code !== 0 && x.code !== 3, end);
+    }
+    // the build_t.js exit code is FINAL.code: a silent early end (no state, a job that gave up) cannot pass as a measurement
+    assert.notStrictEqual(r({ state: undefined }).code, 3);
 });
 test('result: an invalid run is exit 5', async () => {
     const W = await run({ test: 'build_t', log: SIM('was slain by Zombie') }), { cells } = await judgedRow([['stone', 'stone', 5]]);
@@ -314,23 +343,23 @@ test('msbench: the rate is the server\'s, an invalid run has none', async () => 
     const tool = await run({ test: 'build_t', during: async (w) => { delete w.packs.Pit1.diamond_pickaxe; } }), t = msbench(benchLog(tool, V.benchRate({ ...JUDGED, verdict: tool.v })));
     assert.strictEqual(t.code, 5); assert.match(t.out, / rate=none .* valid=no why=lost_tool_diamond_pickaxe:Pit1@6\.0min /);
     const j = msbench(benchLog(good, V.benchRate({ ...JUDGED, end: null, verdict: good.v }))); assert.strictEqual(j.code, 5); assert.match(j.out, / rate=none .* why=not_judged /);          // JUDGE=0
-    const old = msbench([PROGRESS(120000, 900)]); assert.strictEqual(old.code, 5); assert.match(old.out, / rate=none .* why=no_verdict /);
-    const cap = msbench([PROGRESS(60000, 1)], { rc: 124 }); assert.match(cap.out, / state=capped .* why=wall_cap /);
-    assert.deepStrictEqual([cap.code, cap.last], [5, RESULT('INVALID:wall_cap', 'crashed', 'unjudged', ['-', '-', '-', '-'], '-/-', 'none')]);
-    const oom = msbench(['FATAL ERROR: heap out of memory'], { rc: 134 }); assert.match(oom.out, / rate=none .* why=out_of_memory /); assert.deepStrictEqual([oom.code, oom.last.split(' ')[1]], [5, 'validity=INVALID:out_of_memory']);
+    const old = msbench([PROGRESS(120000, 900)]); assert.strictEqual(old.code, 6); assert.match(old.out, / rate=none .* why=no_verdict mode=supply end=crashed end_why=no_verdict$/);
+    const cap = msbench([PROGRESS(60000, 1)], { rc: 124 }); assert.match(cap.out, / state=capped .* why=wall_cap mode=supply end=hung end_why=wall_cap/);
+    assert.deepStrictEqual([cap.code, cap.last], [7, RESULT('INVALID:wall_cap', 'crashed', 'unjudged', ['-', '-', '-', '-'], '-/-', 'none', '', 'hung end_why=wall_cap')]);
+    const oom = msbench(['FATAL ERROR: heap out of memory'], { rc: 134 }); assert.match(oom.out, / rate=none .* why=out_of_memory mode=supply end=crashed end_why=out_of_memory$/); assert.deepStrictEqual([oom.code, oom.last.split(' ')[1]], [6, 'validity=INVALID:out_of_memory']);
     // the reason here is the reason in both lines
     assert.strictEqual(m.last.split(' ')[1], `validity=INVALID:${/ why=(\S+)/.exec(m.out)[1]}`);
     const none = msbench(benchLog(good, V.benchRate({ ...JUDGED, verdict: good.v })).filter((l) => !l.startsWith('RESULT ')));
-    assert.strictEqual(none.code, 5); assert.match(none.out, / rate=none .* why=no_result_line /);
+    assert.strictEqual(none.code, 6); assert.match(none.out, / rate=none .* why=no_result_line mode=supply end=crashed end_why=no_result_line/);
 }, true);
 test('msbench: complete and correct is exit 0, 126 wrong and unjudged are not', async () => {
     const good = await run({ test: 'build_t' }), bench = V.benchRate({ ...JUDGED, verdict: good.v });
     const done = msbench([...benchLog(good, bench, { state: 'finished', cells: { wrong: 0, unbuilt: 0, misplaced: 0, extra: 0 }, containers: { wrong: 0, checked: 2, total: 2 } }), '[build_ci w0] PASS farm {"state":"finished"}']);
     assert.deepStrictEqual([done.code, done.last], [0, RESULT('VALID', 'complete', 'yes', [0, 0, 0, 0], '0/2', 'cells+contents')], done.err);
-    for (const [f, gameMin, state, progress, counts, cw] of [['bench-a.txt', 60, 'time_up', 'timeout', [126, 116, 2, 8], '4/8'], ['bench-b.txt', 103, 'stalled', 'stalled', [126, 100, 3, 23], '26/26']]) {
+    for (const [f, gameMin, state, progress, counts, cw, code] of [['bench-a.txt', 60, 'time_up', 'timeout', [126, 116, 2, 8], '4/8', 3], ['bench-b.txt', 103, 'stalled', 'stalled', [126, 100, 3, 23], '26/26', 4]]) {
         const x = await fromFixture(f), r = msbench([...x.lines, V.line(good.v), `[bench] ${JSON.stringify(bench)}`, resultOf(good, { state: progress, cells: x.cells, containers: x.containers })], { gameMin });
         assert.match(r.out, new RegExp(` state=${state} .* valid=yes `), r.err);
-        assert.deepStrictEqual([r.code, r.last], [3, RESULT('VALID', progress, 'no', counts, cw, 'cells+contents')]);
+        assert.deepStrictEqual([r.code, r.last], [code, RESULT('VALID', progress, 'no', counts, cw, 'cells+contents')]);
     }
     // JUDGE=cells with containers in the blueprint: a valid rate, correct unknown
     const cells = msbench(benchLog(good, bench, { state: 'finished', cells: { wrong: 0, unbuilt: 0, misplaced: 0, extra: 0 }, hasContainers: true }));
