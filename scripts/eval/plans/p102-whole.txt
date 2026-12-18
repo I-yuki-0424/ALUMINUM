@@ -1,0 +1,6 @@
+# scripts/eval/run.sh scripts/eval/plans/p102-whole.txt --label eval-102-whole   condition (b) of p102-sim.txt alone (TASK-20261218-102 t6d, docs/results/eval-102-whole.md): the whole main storage,
+# 12 bots, 300 game minutes, old builder and sweep, on the owner's PC (MSBENCH_ON=pc EVAL_PAR=2). Seeds 1 and 2 for both arms, seed 3 for the sweep only (below the 5 a CONCLUSION needs).
+# condition | tool | arguments | seeds or worlds | n          `group/arm`: two arms of one comparison (second minus first, same seeds)
+# Set first (a file of the owner's, never in the repository): EVAL_MAIN_STORAGE
+b/old   | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=300 CAP=300 EARLY=0 NODE_HEAP=6000 CI_MEM=14g BENCH_ENV=JUDGE_ALL=1               | start:1-2 | 2
+b/sweep | msbench | MS_LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 GAME_MIN=300 CAP=300 EARLY=0 NODE_HEAP=6000 CI_MEM=14g BENCH_ENV=JUDGE_ALL=1 BUILD_SWEEP=1 | start:1-3 | 3
