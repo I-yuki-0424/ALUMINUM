@@ -353,9 +353,10 @@ async function main() {
                 if (!moved || placed !== moved.placed) moved = { gameMs: gNow, placed, dug, real: placed > 0 };          // (a resumed build has had its first placement: its stall clock runs from the resume)
                 // the blocks still to place: `right` is the last survey's count (the job surveys at its start), so what was placed since that survey comes off it
                 if (!seen || s.right !== seen.right) seen = { right: s.right, placed };
-                // (R6, TASK-20261218-102: the sweep builder's job reports right 0 of the whole box, air included (369 x 57 x 369 = 7,761,177 for the main storage): then the judge's own start count
-                // of the blueprint's non-air cells stands in: what was not right at the start minus what was placed since)
-                const own = control.solid && (s.right === 0 || s.total !== control.solid.total);
+                // (R6, TASK-20261218-102: a job that has not surveyed reports right 0 of the whole box, air included (369 x 57 x 369 = 7,761,177 for the main storage, every whole-blueprint
+                // sweep run): then the judge's own start count of the blueprint's non-air cells stands in, what was not right at the start minus what was placed since. A job that has
+                // surveyed keeps the survey's count of the box (its wrong cells, air included): the placed count goes past the need when cells are placed twice, which would project 0 left)
+                const own = control.solid && s.right === 0;
                 const rate = first && gNow > first.gameMs ? (placed - first.placed) / ((gNow - first.gameMs) / 60000) : 0, todo = own ? Math.max(0, control.solid.total - control.solid.right - placed) : Math.max(0, s.total - s.right - (placed - seen.placed));
                 const projected = rate > 0 ? gNow / 60000 + todo / rate : null;
                 smp = { gameMs: gNow, placed, right: s.right, total: s.total, stats: s.stats, time: s.time, rate, todo, projected }; const lagMs = (lag.max / 1e6).toFixed(0), lagP = (lag.percentile(99) / 1e6).toFixed(0); lag.reset(); console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] lag max ${lagMs} ms p99 ${lagP} ms stage ${s.stage} right ${s.right}/${s.total} work ${JSON.stringify(s.work)} claimed ${s.claimed} parked ${s.parked} frontier ${s.frontier} time ${JSON.stringify(s.time)} stats ${JSON.stringify(s.stats)} temps ${tempsLine(b.temps)}${b.pit ? ` pit ${JSON.stringify(b.pit)}` : ''} survey ${surveyLine(b.history)} gameMs ${gNow}${projected !== null ? ` projected ${projected.toFixed(1)}` : ''}`); console.log(`[pauses ${Math.round((Date.now() - t0) / 60000)} min] ${JSON.stringify(b.pauses)}`); return smp; };
