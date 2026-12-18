@@ -256,6 +256,7 @@ scripts/env.sh	ops/dev-tools.mmd
 scripts/eval/plans/final-real.txt	tests/evaluation.mmd
 scripts/eval/plans/final-sim.txt	tests/evaluation.mmd
 scripts/eval/plans/long-102.txt	tests/evaluation.mmd
+scripts/eval/plans/p102-sim.txt	tests/evaluation.mmd
 scripts/eval/report.py	tests/evaluation.mmd
 scripts/eval/run.sh	tests/evaluation.mmd
 scripts/experimental_shards.example.json	excluded	frozen: tools of the first bot, LLM and Forge (README.md)

@@ -5,7 +5,8 @@
 # (the PC only inside its 50 % share) with at most EVAL_VPS_MAX=2 bench runs on the VPS; `suite` runs are scripts/t26/suite.sh on real test worlds, one condition at a time, 3
 # worlds in parallel. Each msbench run has a bench clone of its tree (MS_OWN_SRC). State and report: $AIP_DATA/t26/out/eval/<label>/{plan.json, runs/, report.md}. Do not edit the tree while it runs (a condition with two commits is refused).
 # Env: the variables the plan names (blueprint paths: files of the owner's, never in the repository), EVAL_PAR=8 (msbench runs at once at most), EVAL_VPS_MAX=2,
-# EVAL_FIRST_WORLD=1 (the first test world of the suite runs), MSBENCH_ON=vps|pc pins a host. Test only: EVAL_HOME, EVAL_HOST=none (no host pick), EVAL_MSBENCH, EVAL_SUITE,
+# EVAL_FIRST_WORLD=1 (the first test world of the suite runs), MSBENCH_ON=vps|pc pins a host, EVAL_PC_SHARE (PC_SHARE for this run's PC jobs; unset = 50),
+# EVAL_ONLY="a d/old" (start only these conditions or groups; the report covers the whole plan). Test only: EVAL_HOME, EVAL_HOST=none (no host pick), EVAL_MSBENCH, EVAL_SUITE,
 # EVAL_T26_OUT, EVAL_TICK. Exit: report.py's (0 every conclusion has its numbers, 3 not), 2 bad plan or setup, 130 stopped.
 set -uo pipefail
 
@@ -49,7 +50,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 if [ "${1:-}" = --one ]; then one "$2"; exit; fi
 . "$HERE/scripts/env.sh"
 [ $# -ge 1 ] || { sed -n '2,3p' "$HERE/scripts/eval/run.sh" >&2; exit 2; }
-unset PC_SHARE     # never more than the PC's half (scripts/pc/share.sh's default)
+# never more than the PC's half (scripts/pc/share.sh's default), unless EVAL_PC_SHARE says so (the owner's leave for one evaluation, e.g. TASK-20261218-102 t6: 100)
+if [[ ${EVAL_PC_SHARE:-} =~ ^[0-9]{1,3}$ ]]; then export PC_SHARE=$EVAL_PC_SHARE; else unset PC_SHARE; fi
 exec python3 -I - "$HERE" "$AIP_DATA" "$@" <<'PY'
 import hashlib, json, os, shutil, signal, subprocess, sys, tempfile, time, fcntl
 
@@ -96,6 +98,7 @@ FIRST_WORLD = int(os.environ.get('EVAL_FIRST_WORLD') or 1)
 PAR = int(os.environ.get('EVAL_PAR') or 8)
 TICK = float(os.environ.get('EVAL_TICK') or 5)
 ATTEMPTS = 3          # the first run and at most two repeats of an INVALID one
+ONLY = set(os.environ.get('EVAL_ONLY', '').replace(',', ' ').split())          # empty = every condition
 safe = lambda s: s.replace('/', '-')
 
 # what the arguments mean is checked before anything runs
@@ -145,6 +148,8 @@ def pending(running):
     """The runs still wanted, the ones with the fewest attempts first, so a stopped evaluation has pairs."""
     want = []
     for ci, c in enumerate(plan):
+        if ONLY and c['name'] not in ONLY and c['group'] not in ONLY:
+            continue
         recs = records(c['name'])
         state = lambda seed, role: [r for r in recs if str(r['seed']) == seed and r['role'] == role]
         for si, seed in enumerate(c['seeds']):
