@@ -103,6 +103,22 @@ an unseeded random number: the stagger is a hash of the name and every table is 
 **The per-tick cap is per job and per service, not per host process**: the job's `Retry` holds it; the host timers (one per bot) are only
 staggered.
 
-## 4. A/B on the Rust server (step 4)
+## 4. A/B on the Rust server (step 4): one seed per arm, NOT a conclusion
 
-PENDING
+Setup: `msbench` on the PC (`MSBENCH_ON=pc`, `BENCH_ENV=MS_OWN_SRC=1`), main-storage blueprint, region `202,30,172,281,53,196`, 4 bots,
+60 game minutes, `mode=supply`, old builder (`r-old`), start seed 1. Both arms are under `/mnt/data/forgeaip-play/t26/out/eval/`.
+
+| arm | commit | run folder | placed | right | rate | idle_s | trip_s | walk_s | climb_s | place_s | right_server | wrong_server | state | `[det]` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| before (doubling waits) | `9d5a2a2f` | `e102-retry-before/runs/r-old/1.sample.1` | 571 | 21,081 | 2.50 | 0 | 399 | 8,026 | 4,147 | 295 | 1,055 | 25,864 | time_up | `67840a10850717d2` |
+| after (game-tick retries) | `29e5d066` | `e102-retry-after/runs/r-old/1.sample.1` | 690 | 21,482 | 2.74 | 0 | 475 | 8,810 | 2,874 | 300 | 1,111 | 25,808 | time_up | `76164000388f7d33` |
+
+Both runs: `validity=VALID`, `judged_share=1.000`, `progress=timeout`, 69/69 containers wrong (`not_placed`), `steady` 2.49 against 2.73,
+`projected_min` 2,847.5 against 2,347.3. `idle_s=0` in both: in this setup no bot sat out a cool-down long enough to be counted as idle, so
+this run neither shows nor refutes a gain from removing the waits. The difference in placed blocks (+119, +21 %) and in `climb_s` is one run
+of one seed against one run of another commit; the `[det]` values differ because the commits differ.
+
+**Not run:** seeds 2-5 of `e102-retry-before` / `e102-retry-after`, the sweep arms (`r-sweep`), and the plans `p102-before` / `p102-after`
+(`a-old`, `a-sweep` seeds 1-5, `d-old` seed 1). The PC queue was full: their `stdout` files hold only `waiting-for-a-slot` or are empty, and
+they have no `MSBENCH` line. n = 1 per arm is not a conclusion (`INCONCLUSIVE`: fewer than 5 valid seeds). The 5-seed measurement
+with `scripts/eval/run.sh` is phase 2's `eval-102-sim`.
