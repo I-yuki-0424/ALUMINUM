@@ -197,4 +197,26 @@ Its results are under "e results" at the end of this page, if they were in when 
 
 ## e results
 
-(filled in below when the e wave ended)
+State at 2026-12-19 04:06 JST (wave started 03:03, one hour in; nothing was started or stopped by this page's author).
+
+**e is INCONCLUSIVE.** The script's lines for the whole report, from `python3 scripts/eval/report.py $AIP_DATA/t26/out/eval/eval-102-sim`:
+
+- `CONCLUSION e/old: INCONCLUSIVE: 0 valid simulated seeds of 5 planned; at least 5 needed`
+- `CONCLUSION e/sweep: INCONCLUSIVE: 0 valid simulated seeds of 5 planned; at least 5 needed`
+- `CONCLUSION e (sweep - old): INCONCLUSIVE: 0 paired simulated seeds; at least 5 needed`
+
+Reason: 1 of 10 planned e runs has a result. 3 seeds were started per arm (6 run directories), 5 were planned; the other 5 are still running or not yet started, and none is older than 4 h, so no container was killed. Its record is not yet in the script's tables (the report was made before it ended).
+
+The one run with a result, **e/old, seed 7909747904445256419** (commit d2bc4715, ran on the PC, `[det]` 444c3705b0c29eaf, 2806 wall s, 12 bots, 180 game min):
+
+| item | value |
+|---|---|
+| end state | `time_up`, valid, progress=timeout |
+| right / wrong (server judge) | 1347 right, wrong 209 (unbuilt 128, misplaced 26, extra 55); `wrong_server` 154 |
+| builder's own count | placed 1111; rate 0.52 per game min (builder's count; not comparable) |
+| containers wrong | 0 of 0 |
+| stall (builder's count) | 1 stall in the log; the longest length was not read out for this page |
+| path failures (`path_report.py`) | b 469, d 92, e 147, f 22 (730 searches, 668 "no plan"); b is mostly `walk` (437), e mostly `supply` (136), d mostly `walk` (83) |
+| largest repeat | d at bot Bd0i 28,95,45 x74, and f at the same cell x21 |
+
+This is one run: no rate or difference can be quoted from it. The per-run table rows above for e/old and e/sweep stay empty until the rest end; rerun `report.py` and fill this section then (`RESUME=1 scripts/eval/run.sh p102-sim` with `EVAL_ONLY=e` continues the wave).
