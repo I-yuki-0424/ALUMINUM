@@ -5,7 +5,8 @@
 // (power, connections, lit, extended, occupied, flowing fluid levels are the world's and are reported apart); a trial passes when the job ends by itself and no cell is wrong. The untouched site
 // must fail the same judge (the negative control). (Before 2026-11-21 20:00 a reference copy made by commands was compared: its own lava ran over the sky and made thousands of false differences.)
 // The last line of every run is validity.js result (RESULT validity= progress= correct= wrong= ...), and the exit code agrees with it: 0 = valid, complete and correct | 3 = valid, not complete or
-// not correct | 5 = invalid | 2 = the run broke or a precondition did not hold (TASK-20261216-101).
+// not correct | 4 = stalled | 5 = invalid | 6 = crashed | 2 = a precondition did not hold (TASK-20261216-101). The RESULT line's `end=` is the run's end state, one of a closed set
+// (validity.js endOf, TASK-20261218-102): finished | time_up | stalled | invalid | crashed | hung, with `end_why=` for stalled, crashed and hung; `[end]` before it says the same.
 //   scripts/t26/run.sh N build_t.js LITEMATIC=/app/tests/fixtures/iron-farm-34.litematic [DIM=nether] [BOTS=8] [LIMIT_MIN=120] [SEED_SITE=n] [CONTROL=noop] [WAIT_FOR=Seia_Y]
 //   SCAFFOLDS=n: n scaffolding more in the kit (the crew's own access columns, TASK-092); BUILD_ORDER=/out/<order.jsonl>: the builder follows a planned partial order
 //   FLAT=1 [SITE_DY=0]: a superflat world (up.sh N --new --flat): no site draws; the box starts on a chunk corner two chunks from the spawn, its lowest layer SITE_DY above the first air cell
@@ -329,7 +330,7 @@ async function main() {
         // the real world now: what cannot be read is said, not judged
         walk: async () => { let r; for (let i = 0; i < 4; i++) { r = await ways(C, false); if (!r.unknown) return r.bad; await T.clock.sleep(3000); } console.log(`[build_t] the ways to the chests could not be judged: cells not loaded (chest ${r.bad[0].x},${r.bad[0].y},${r.bad[0].z})`); return []; } });
     let bench = null;
-    const t0 = Date.now(); let state = 'control', job = null, err = null;
+    const t0 = Date.now(); let state = 'control', job = null, err = null, endWhy = null;          // endWhy: the cause of an end other than finished or time up (validity.js endOf)
     // the job is read through the work service (jobDetail, BOT-RUST-v1 section 8), never through the in-process object: the same reads on both runtimes. `B(o)` is the build's detail
     // (src/work/service/construct.js buildDetail), `jobState()` the job's state.
     const B = async (o = {}) => (await svc.jobDetail(job.id, { build: true, ...o })).build;
@@ -384,7 +385,7 @@ async function main() {
                 if (T.isTerminal(js)) { state = js; break; }
                 if (Date.now() - last > PROGRESS_MS) {
                     last = Date.now(); await progress();
-                    const e = early(); if (e) { state = e.state; console.log(`[early] state=${e.state} game_min=${(smp.gameMs / 60000).toFixed(1)} placed=${smp.placed} right=${smp.right}/${smp.total} rate=${smp.rate.toFixed(2)} projected_min=${smp.projected === null ? 'none' : smp.projected.toFixed(1)}: ${e.why}`); break; }
+                    const e = early(); if (e) { state = e.state; endWhy = `${e.state}: ${e.why}`; console.log(`[early] state=${e.state} game_min=${(smp.gameMs / 60000).toFixed(1)} placed=${smp.placed} right=${smp.right}/${smp.total} rate=${smp.rate.toFixed(2)} projected_min=${smp.projected === null ? 'none' : smp.projected.toFixed(1)}: ${e.why}`); break; }
                     if (CKPT && Date.now() - lastCk >= CKPT_MIN * 60000) { lastCk = Date.now(); await ckpt('periodic'); }
                 }
                 await T.clock.sleep(2000);
@@ -413,7 +414,7 @@ async function main() {
                 { const tp = T.clock.limit(40000); let n0 = -1, same = 0; while (!tp.over() && same < 3) { const n1 = (await B()).open; same = n1 === n0 ? same + 1 : 0; n0 = n1; await T.clock.sleep(2000); } }
                 console.log(`[wrap] ${Math.round((Date.now() - tw) / 1000)} s: ${(await B()).open} temporary blocks left in the ledger, job ${await jobState()}`);
             }
-        } catch (e) { err = e.message; state = 'error'; console.error(e); }
+        } catch (e) { err = e.message; state = 'error'; endWhy = `error ${String(e.message).slice(0, 60)}`; console.error(e); }
     }
     // the run is over (validity.js): what the stock never had, a tool kind the crew has none left of; nothing after this line is measured
     const evs = [];
@@ -470,14 +471,14 @@ async function main() {
     const cells = NOJUDGE ? null : V8.breakdown(J.bad, hasNow, (i) => before.names[before.at[i]]);
     // an untouched site that passes the judge measures nothing
     const valid = verdict.valid && controlFails;
-    FINAL = V8.result({ valid, ...(verdict.valid ? { why: valid ? null : 'negative_control_passed' } : { why: verdict.why, bot: verdict.bot, at: verdict.at }), state, cells, cellsShare: NOJUDGE ? 1 : J.sampled,
+    FINAL = V8.result({ valid, ...(verdict.valid ? { why: valid ? null : 'negative_control_passed' } : { why: verdict.why, bot: verdict.bot, at: verdict.at }), state, endWhy, cells, cellsShare: NOJUDGE ? 1 : J.sampled,
         containers: CJ ? { wrong: CJ.wrong.length, checked: CJ.checked, total: CJ.total, kinds: CJ.kinds } : null, hasContainers: inBp > 0, ownDeaths: verdict.own.length });
     const pass = FINAL.code === 0;
     const bEnd = job ? await B({ leftover: true }) : null;
-    rep.trial(`${parsed.meta.name}${NETHER ? '@nether' : ''}`, pass, { state, err, minutes: Math.round((Date.now() - t0) / 6000) / 10, strict, wrong: wrong.length, wrongBy, wrongHas, wrongCells: wrong.slice(0, Number(process.env.WRONG_LIST || 80)), dynamic: dynamic.length, dynamicBy: dynBy, dynamicCells: dynamic.slice(0, 40), phaseCells: J.phase.length, contents: CJ ? { checked: CJ.checked, total: CJ.total, kinds: CJ.kinds, wrong: CJ.wrong.length, cells: CJ.wrong.slice(0, 40) } : null, stacks: CJ ? { total: CJ.stacks.total, right: CJ.stacks.right, renamed: CJ.stacks.renamed, renamedRight: CJ.stacks.renamedRight, cells: CJ.checked } : null, verdict: FINAL.line, controlFails, box: M, size: [sx, sy, sz], chest: C, boxes: boxes.length, result: res, status: st, history: bEnd ? bEnd.history : null, temps: { ...temps.summary, cells: temps.cells.slice(0, 200) }, pauses: bEnd ? bEnd.pauses : PZ.table(), leftover: bEnd ? bEnd.leftover : null, seed });
+    rep.trial(`${parsed.meta.name}${NETHER ? '@nether' : ''}`, pass, { state, end: FINAL.end, endWhy: FINAL.endWhy, err, minutes: Math.round((Date.now() - t0) / 6000) / 10, strict, wrong: wrong.length, wrongBy, wrongHas, wrongCells: wrong.slice(0, Number(process.env.WRONG_LIST || 80)), dynamic: dynamic.length, dynamicBy: dynBy, dynamicCells: dynamic.slice(0, 40), phaseCells: J.phase.length, contents: CJ ? { checked: CJ.checked, total: CJ.total, kinds: CJ.kinds, wrong: CJ.wrong.length, cells: CJ.wrong.slice(0, 40) } : null, stacks: CJ ? { total: CJ.stacks.total, right: CJ.stacks.right, renamed: CJ.stacks.renamed, renamedRight: CJ.stacks.renamedRight, cells: CJ.checked } : null, verdict: FINAL.line, controlFails, box: M, size: [sx, sy, sz], chest: C, boxes: boxes.length, result: res, status: st, history: bEnd ? bEnd.history : null, temps: { ...temps.summary, cells: temps.cells.slice(0, 200) }, pauses: bEnd ? bEnd.pauses : PZ.table(), leftover: bEnd ? bEnd.leftover : null, seed });
     rep.write({ seed, file: FILE, required: '100 %', ...(verdict.valid && !valid ? { valid: false, invalid_why: 'negative_control_passed' } : {}) });
     await srv.cmd(`forceload remove ${M.x - 16} ${M.z - 16} ${M.x + sx + 16} ${M.z + sz + 16}`);
-    await svc.stop(); console.log(FINAL.line); process.exit(FINAL.code);
+    await svc.stop(); console.log(`[end] ${FINAL.end}${FINAL.endWhy ? ` ${FINAL.endWhy}` : ''}`); console.log(FINAL.line); process.exit(FINAL.code);
 }
 
 /** The names a temporary block can have on this site: the crew's choices that the blueprint does not use, the operator's TEMP_BLOCK (pumpkins on the test worlds), and every item the ledger saw
@@ -612,5 +613,5 @@ function plainTagged(bp) {
 main().catch((e) => {
     console.error(e);
     if (FINAL) { console.log(FINAL.line); process.exit(FINAL.code); }          // (the verdict stood before what failed)
-    console.log(V8.result({ valid: false, why: `crash ${String(e && e.message).slice(0, 60)}`, state: 'crashed' }).line); process.exit(2);
+    const R = V8.result({ valid: false, why: `crash ${String(e && e.message).slice(0, 60)}`, state: 'crashed', endWhy: `harness ${String(e && e.message).slice(0, 60)}` }); console.log(R.line); process.exit(R.code);
 });
