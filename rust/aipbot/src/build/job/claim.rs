@@ -2186,7 +2186,13 @@ impl BuildJob {
                 }
             }
         }
-        if results.iter().any(|r| r.ok) {
+        // (TASK-20261218-102, F1) progress is work of the stage the build is in: a temporary block taken away in the place stage is not
+        // (the quiet rule of `exhausted` never held while the idle crew dug temporary blocks: no run of eval-102 left the place stage)
+        let st = self.stage;
+        if results
+            .iter()
+            .any(|r| r.ok && (r.tk.kind != Kind::Untemp || r.tk.stage() == st))
+        {
             self.ok_at = now;
             self.quiet_logged = false;
         }
