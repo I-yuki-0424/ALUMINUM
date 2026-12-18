@@ -37,7 +37,7 @@ build_t finishes before the limit (11 to 75 s wall), so its rows did not change.
 
 ## 2. The closed end state
 
-Every msbench and build_t run ends in exactly one of these states. msbench prints it as `end=` in the MSBENCH and RESULT lines. build_t prints it as `[end]`.
+From 7c359ea5 on, every msbench and build_t run ends in exactly one of these states. msbench prints it as `end=` in the MSBENCH and RESULT lines. build_t prints it as `[end]`.
 The rule is in `scripts/t26/validity.js` (`endOf`).
 
 | state | meaning | exit |
@@ -65,17 +65,30 @@ R6 is also fixed in build_t: `projected_min` takes the judge's start count only 
 - **Code tested.** b9b1e10a has the same `rust/` and `tools/sim` as this branch (`git diff --stat b9b1e10a HEAD -- rust tools/sim` is empty). Later commits change only
   scripts, tests and docs.
 - **Hosts.** Every run went to the VPS, two at a time, sharing it with another task's evaluation (`p102-before`) and a gate run.
-- **Why not the PC.** The PC had no free slot. Its share showed `pc -2/8` to `pc -4/8` threads when the runs were picked. `scripts/eval/run.sh` unsets `PC_SHARE` (line 52), so
-  PC_SHARE=100 cannot apply through it, and the runner was not changed.
+- **Why not the PC.** Through `run.sh` the PC is used only inside its 50 % share. `run.sh` unsets `PC_SHARE` (line 52), so PC_SHARE=100 cannot apply through it, and the runner
+  was not changed. At that share the PC showed `pc -2/8` to `pc -4/8` threads free (other jobs held it) each time a run was picked.
 - **Seeds.** Five seeds did not fit. 19 runs took 17:35 to 21:00, and the runner was stopped (SIGTERM) after the third seed of every condition. a/sweep seed 4 was cut while it ran
   and is not counted.
-- **The report's own lines** (`report.py`, `p102-long/report.md`):
-  - `CONCLUSION a/old: INCONCLUSIVE: 4 valid simulated seeds of 5 planned; at least 5 needed`
-  - every other condition: `INCONCLUSIVE: 3 valid simulated seeds of 5 planned`
-  - `CONCLUSION a (sweep - old)`, `c (…)`, `d (…)`: `INCONCLUSIVE: 3 paired simulated seeds; at least 5 needed`
+- **The report's own lines** (`report.py`, `p102-long/report.md`), quoted as they stand:
+
+```
+CONCLUSION a/old: INCONCLUSIVE: 4 valid simulated seeds of 5 planned; at least 5 needed
+CONCLUSION a/sweep: INCONCLUSIVE: 3 valid simulated seeds of 5 planned; at least 5 needed
+CONCLUSION c/old: INCONCLUSIVE: 3 valid simulated seeds of 5 planned; at least 5 needed
+CONCLUSION c/sweep: INCONCLUSIVE: 3 valid simulated seeds of 5 planned; at least 5 needed
+CONCLUSION d/old: INCONCLUSIVE: 3 valid simulated seeds of 5 planned; at least 5 needed
+CONCLUSION d/sweep: INCONCLUSIVE: 3 valid simulated seeds of 5 planned; at least 5 needed
+CONCLUSION a (sweep - old): INCONCLUSIVE: 3 paired simulated seeds; at least 5 needed
+CONCLUSION c (sweep - old): INCONCLUSIVE: 3 paired simulated seeds; at least 5 needed
+CONCLUSION d (sweep - old): INCONCLUSIVE: 3 paired simulated seeds; at least 5 needed
+CONCLUSION overall: INCONCLUSIVE: 9 of 9 conclusions have no number
+```
+
 - The tables below are observations, not rates.
 
 ### End states
+
+The baseline ran b9b1e10a, before 7c359ea5, so its lines carry `state=` and `validity=` but no `end=`. The table maps them through `END_OF` and the validity verdict.
 
 | condition | runs | finished | time_up | stalled / invalid / crashed / hung | judge at the end, right of the blueprint's non-air cells |
 |---|---|---|---|---|---|
@@ -131,7 +144,7 @@ Owners: t2 = retry and wait timers, t3 = containers, t4 = mover and paths, t5 = 
 | L3 | **temporaries left, and still growing at the end** | 75 to 90 (d/sweep s1: 439 → 931 in place) | d-sweep/1, 2, 3; d-old/1, 2, 3 | `[temps]` left at the end: d/sweep 901 / 374 / 203, d/old 278 / 529 / 295. Judge: 881 / 354 / 165 and 275 / 530 / 294 cells that should be empty hold something. d/sweep s1 `[temps]` reasons: "a tall column: from its top" 604, "orphaned (left by the pit)" 185. Pillar placements 13,166 → 15,650 in minutes 75 to 90 | Bots climb more and more late: pillars to cells that can be reached only from above, and escape pits. A tall column is removed only from its top, and nobody goes back up | t4 for the climbing and pits. The untemp order is the builder's: not fixed here (section 4) |
 | L4 | hand-over waits | after 30 in d/old | d-old/1, 2, 3 (`…-1740-…-ehobn`, `…-1932-…-epoz3`, `…-2034-…-e5crj`) | 34 / 57 / 56 `[stall]` lines after minute 30. In d/old s1, 23 of 34 are "wait: hand-over (asker)" | Bots wait for each other's hand-over while temporaries stay and cells wait | t2 (wait timers); evidence only |
 | L5 | temporary churn without progress (old builder) | the whole run, clearest after 30 | a-old/1 to 4, c-old/all | a/old s1: temporaries `removed` 3,763 → 15,311 from minute 30 to 120 while `placed` grows by 641. c/old: `removed` 14,276 and 17,761 for 1,140 and 1,146 placed (`temps_per_block` 12.6 and 15.6) | The old builder places and removes temporary blocks again and again for cells it then cannot place | t4 (access and paths); evidence only |
-| L6 | **strokes given up for want of an item (R2)** | 51 and 55 (d/sweep s1); 23 (d/sweep s3) | d-sweep/1 (log lines 1,966 to 2,289), d-sweep/3 (`…-2042-…-s-ekqid`, line 1,365) | s1: "stroke 48 given up (noItem) … no repeater" (24 cells), "stroke 69 … no redstone_torch" (4 cells). Bd0c had taken 7 repeaters at line 1,798 (it asked for 2). The stroke's bot asked 15 times (`5 * SHORTS`) before giving up. s3: "stroke 43 … no hopper" (18 cells) | The items were in another bot's pack. `there()` sees them, which raises the limit from 3 to 15 tries, but nothing hands them over or gives the stroke to that bot. The stroke is given up anyway and its cells go to the rest. In s1 only 1 repeater cell is wrong at the end, so the cost was a slower finish, not lost cells | t5 (stroke supply). Diagnosed, **not fixed** (section 4) |
+| L6 | **strokes given up for want of an item (R2)** | 51 and 55 (d/sweep s1); 23 (d/sweep s3, before 30) | d-sweep/1 (log lines 1,966 to 2,289), d-sweep/3 (`…-2042-…-s-ekqid`, line 1,365) | s1: "stroke 48 given up (noItem) … no repeater" (24 cells), "stroke 69 … no redstone_torch" (4 cells). The first short of stroke 48 is at line 1,966 (minute 46), the give-up at line 2,168 (minute 51). Earlier, at line 1,798, Bd0c took 7 repeaters after asking for 2; other trips also brought back more than asked (observer 30 → 59). s3: "stroke 43 … no hopper" (18 cells, minute 23) | Not settled. Two readings fit the log. (a) The items were in another bot's pack: `there()` sees them and raises the limit from `SHORTS` (3) to `5 * SHORTS` tries, but nothing hands them over or gives the stroke to that bot. (b) Over-taking: trips take more than the stroke needs against a stock of the blueprint's count × 1.05, so the last ones run out for others. The log does not say who held the repeaters at minute 51, or which branch gave up. In s1 only 1 repeater cell is wrong at the end, so the cost was a slower finish of 28 cells, not lost cells | t5 (stroke supply). **Not fixed** (section 4) |
 | L7 | strokes given up as blocked or with no way | before 30 (11 to 31) | a-sweep/1 to 3 ("stroke 65 … blocked, 313 cells, NoFloor" in each); c-sweep 4 / 4 / 11 strokes; d-sweep/2 and 3 (stroke 68, 13 cells, minute 31) | | Mostly before minute 30, so not a late fault. Listed because its 313 cells on the region feed L1's rest | t4 |
 | L8 | out of stock at the end | late (in `[left]` at the end) | c-old/7909… (torch 15), c-old/1910… and c-sweep/1910… (cobblestone_stairs 16 and 24), d-old/1 (repeater 2), d-sweep/1 (rail 2), d-sweep/3 (scaffolding) | Items the stock (blueprint × 1.05) no longer has | Items lost when built or temporary cells are dug (L2, L5) | t4 (the cause); evidence only |
 | L9 | containers empty at the end | end | a-sweep/1 and 2 (39 of 69 empty), d-sweep/1 (8 empty, 3 wrong items), d-old/2 (18 empty) | RESULT `containers=empty:…` | Container contents are filled late or never | t3; evidence only |
@@ -153,10 +166,10 @@ The hand-over waits belong to t2 (retry and wait timers). The "no way to the sta
 
 | item | state | before / after |
 |---|---|---|
-| R6 `projected_min` (build_t) | fixed (commits b9b1e10a, 784887eb) | A job that has not surveyed reports `right 0` of the whole box, air included (7,761,177 cells for the main storage), so the projection used the wrong total. Now the judge's start count of the blueprint's non-air cells is used then. A job that has surveyed keeps its own count. In the baseline every run had a survey, so the figures above use the job's own count (for example a/old s1 `projected_min=2955.6`, a/sweep s1 122.5) |
+| R6 `projected_min` (build_t) | fixed (b9b1e10a, then 784887eb) | **Before** (the baseline ran b9b1e10a, whose rule used the judge's start count whenever the survey's total differed from the blueprint's): the sweep runs end at `projected_min` 90.0 (d/sweep, all 3) and 180.0 (c/sweep, all 3), which means "0 left" while 53 to 80 cells are wrong: the placed count passed the need because cells were placed twice. **After** (784887eb: the judge's count only when the job has no survey, `right 0`; otherwise the survey's own count), *computed from the same runs' last `[progress]` lines, not run*: d/sweep 132.8 / 109.8 / 103.6, c/sweep 217.6 / 217.9 / 214.5, a/sweep 128.1 / 129.3 / 126.7 (before 122.5 / 122.0 / 121.4), d/old 98.7 / 95.1 / 107.6 (before 94.4 / 94.6 / 92.0). The survey's count includes the box's air cells that hold temporaries, so the after value also counts the temporaries still to remove |
 | R6 `given_up` in MSBENCH and report.py | fixed (b9b1e10a, b1a84dcf) | before: n/a. Now `given_up=1 given_up_by=blocked:1` (a/sweep s1) and `given_up=2 given_up_by=noItem:2` (d/sweep s1) |
 | end state (section 2) | fixed (7c359ea5) | before: msbench's `state=` could also be `ended` or `capped`, and a cut run left only the exit code to say why. Now every run has one `end=` from the closed set, with exit 4 to 7 for the four that are not measurements |
-| R2 noItem give-ups (L6) | **not fixed** | Diagnosis above. A fix would park the stroke while another bot's pack holds the item, and offer the stroke to that bot. In this baseline it hit 2 of 3 d/sweep runs (46 cells sent to the rest). In s1 the cost was 1 wrong cell at the end. Testing a fix needs a Rust build on the PC, which had no free slot, and 5 seeds of d/sweep for each arm. Left open |
+| R2 noItem give-ups (L6) | **not fixed** | The cause is not settled (two readings, L6), so no change was made. A fix for reading (a) would park the stroke while another bot's pack holds the item and offer the stroke to that bot. A fix for (b) would cap a trip at what the stroke needs. In this baseline it hit 2 of 3 d/sweep runs (46 cells sent to the rest, 1 wrong cell at the end in s1). Next step: log at each give-up who holds the item, then fix, then 5 seeds of d/sweep per arm. A Rust build for it was not attempted |
 | end-of-build finish (L1, L3) | **not fixed** | Both come from stances, paths and climbing (t4). The untemp order of tall columns (L3) is the builder's part and is left open: the rest stage would need to send a bot up the column again |
 
 ## 5. How to repeat
@@ -164,5 +177,4 @@ The hand-over waits belong to t2 (retry and wait timers). The "no way to the sta
 ```bash
 export EVAL_MAIN_STORAGE=... EVAL_IRONFARM=... EVAL_NATURAL_SEEDS=scripts/sim/natural-seeds.txt   # the owner's files
 scripts/eval/run.sh scripts/eval/plans/long-102.txt --label p102-long        # goes on where it stopped; five seeds take about 5 to 6 h on the VPS alone
-python3 /path/to/a/late-fault/script LOG                                     # the tables above came from the [progress], [stall], [left], [temps] and [judge] lines of each msbench-fixed.log
 ```
