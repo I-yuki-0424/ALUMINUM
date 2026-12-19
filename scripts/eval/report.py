@@ -9,6 +9,9 @@ INCONCLUSIVE, REFUSED or NOT REPRODUCIBLE, 2 = bad input. Every `CONCLUSION` lin
 The rules, in this order (the first that applies is the conclusion): different commits in one condition = REFUSED; the two [det] hashes of the repeated simulated run differ =
 NOT REPRODUCIBLE; fewer than 5 valid simulated seeds or 3 valid real worlds, or the repeated run is missing = INCONCLUSIVE; for two arms, a 95 % interval of the paired difference
 that contains 0 = no difference shown.
+A DECISION line follows the conclusions of a plan with a two-arm group (`DECISION default: <arm> (<reason>)`; the plan may name the incumbent with a line `incumbent ARM`, else it is the first arm):
+the candidate lower on any condition = keep the incumbent; higher on one and lower on none = switch (INCONCLUSIVE, unmeasured and NOT REPRODUCIBLE conditions and a criterion both arms fail do not
+block); else keep the incumbent. Rule of 2026-12-19, docs/implemented/EVALUATION-v1.md.
 """
 import json
 import os
@@ -89,10 +92,15 @@ def parse_plan(text, env, new_seeds=None):
     """Lines `condition | tool | arguments | seeds or worlds | n` -> [{name, group, arm, tool, args: {NAME: value}, kind, seeds}]. A condition `group/arm` is one arm of a
     comparison: exactly two arms per group, the difference is the second minus the first, both on the same seeds."""
     new_seeds = new_seeds or (lambda n: [str(random.SystemRandom().randrange(-2**63, 2**63)) for _ in range(n)])
-    out = []
+    out, incumbent = [], None
     for no, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line or line.startswith('#'):
+            continue
+        if line.startswith('incumbent ') and '|' not in line:
+            incumbent = line.split(None, 1)[1].strip()
+            if not re.fullmatch(r'[A-Za-z0-9_-]{1,24}', incumbent):
+                raise Bad(f'plan line {no}: bad incumbent arm name')
             continue
         cols = [c.strip() for c in line.split('|')]
         if len(cols) != 5:
@@ -127,6 +135,11 @@ def parse_plan(text, env, new_seeds=None):
                 raise Bad(f'group {g}: the two arms of a comparison use the same tool and the same seeds')
     if not out:
         raise Bad('the plan has no condition')
+    if incumbent:
+        if not any(c['arm'] == incumbent for c in out):
+            raise Bad(f'incumbent {incumbent} is no arm of the plan')
+        for c in out:
+            c['incumbent'] = incumbent
     return out
 
 
@@ -223,7 +236,7 @@ def classify(run_dir, meta):
     return {**meta, 'server': server, 'valid': why is None, 'why': why, 'rate': per_bot * bots if why is None else None,
             'wrong': number(f.get('wrong')), 'unbuilt': number(f.get('unbuilt')), 'misplaced': number(f.get('misplaced')), 'extra': number(f.get('extra')),
             'containers_wrong': number(wrong_of), 'containers': f.get('containers_wrong'), 'classes': classes(f.get('containers')), 'longest_stall_s': number(extra.get('longest_stall_s')),
-            'sweepGivenUp': number(extra.get('sweepGivenUp', extra.get('given_up'))), 'state': f.get('state') or f.get('progress'), 'mode': f.get('mode') or meta.get('mode') or 'supply',
+            'sweepGivenUp': number(extra.get('sweepGivenUp', extra.get('given_up'))), 'state': f.get('state') or f.get('progress'), 'correct': f.get('correct'), 'mode': f.get('mode') or meta.get('mode') or 'supply',
             'container_fields': {k: v for k, v in f.items() if k.startswith('containers_') and k not in ('containers_wrong', 'containers_share')}}
 
 
@@ -318,6 +331,52 @@ def compare(group, a, b):
     return head, f'{b["cond"]["arm"]} is {"higher" if lo > 0 else "lower"}: {text}', 'OK', pairs
 
 
+def decide(plan, res, runs):
+    """-> the `DECISION default: ...` line, or None when no group has two arms. Which arm is the default builder, from the paired comparisons (the rule of 2026-12-19, EVALUATION-v1.md):
+    (a) the candidate is lower where a difference is shown: keep the incumbent; (b) higher on at least one condition and lower on none: switch, whatever INCONCLUSIVE, unmeasured or NOT
+    REPRODUCIBLE conditions say, and whatever a pass/fail criterion says that both arms fail (only one the incumbent meets and the candidate does not blocks); (c) else keep the incumbent.
+    The incumbent is the plan's `incumbent ARM` line, else the first arm of the group."""
+    higher, lower, none, open_, blocked, both_fail = [], [], [], [], [], []
+    inc = cand = None
+    for g, cs in groups(plan).items():
+        if len(cs) != 2:
+            continue
+        named = [c for c in cs if c.get('incumbent') == c['arm']]
+        i, k = (named[0], [c for c in cs if c is not named[0]][0]) if named else (cs[0], cs[1])
+        inc, cand = inc or i['arm'], cand or k['arm']
+        _, say, status, _ = compare(g, res[cs[0]['name']], res[cs[1]['name']])
+        if status != 'OK':
+            open_.append(g)
+        elif ' is higher:' in say or ' is lower:' in say:
+            up = ' is higher:' in say
+            (higher if up == (k is cs[1]) else lower).append(g)
+        else:
+            none.append(g)
+        fin = {}
+        for x in (i, k):
+            gd = res[x['name']]['good']
+            fin[x['arm']] = bool(gd) and all(r['correct'] == 'yes' for r in gd)
+        if fin[i['arm']] and not fin[k['arm']]:
+            blocked.append(g)
+        elif not fin[i['arm']] and not fin[k['arm']] and res[i['name']]['good'] and res[k['name']]['good']:
+            both_fail.append(g)
+    if inc is None:
+        return None
+    lst = lambda v: ', '.join(v)
+    undec = f'; conditions without a number ({lst(open_)}) do not block' if open_ else ''
+    fail = f'; the criterion "finished" is failed by both arms on {lst(both_fail)} and does not block' if both_fail else ''
+    if lower:
+        return f'DECISION default: {inc} ({cand} is lower on {lst(lower)}{"; higher on " + lst(higher) if higher else ""}; reversed when a rerun of {lst(lower)} shows no difference or {cand} higher)'
+    if higher and blocked:
+        return f'DECISION default: {inc} ({cand} is higher on {lst(higher)}, but {inc} finishes and {cand} does not on {lst(blocked)}; reversed when {cand} finishes there)'
+    if higher:
+        return (f'DECISION default: {cand} ({cand} is higher on {lst(higher)}, lower on none{"; no difference shown on " + lst(none) if none else ""}{undec}{fail}; '
+                f'reversed when a valid run shows {cand} lower than {inc} on any condition or {inc} finishes where {cand} does not)')
+    deciding = lst(open_) if open_ else 'more seeds on ' + lst(none)
+    return (f'DECISION default: {inc} (no difference shown anywhere{"; no number on " + lst(open_) if open_ else ""}; '
+            f'decided by valid runs of {deciding}: {cand} higher switches, {cand} lower keeps {inc})')
+
+
 def shown(values, fmt='{:.0f}'):
     """median (min..max) over the runs that report the field, `n/a` when none does."""
     v = [x for x in values if x is not None]
@@ -373,7 +432,10 @@ def build(plan, runs):
             done.append((head, status, say))
     out += [f'CONCLUSION {n}: {say}' for n, _, say in done]
     bad_n = sum(1 for _, status, _ in done if status != 'OK')
+    decision = decide(plan, res, runs)
     out.append(f'CONCLUSION overall: INCONCLUSIVE: {bad_n} of {len(done)} conclusions have no number' if bad_n else f'CONCLUSION overall: {len(done)} of {len(done)} conclusions stand')
+    if decision:
+        out.append(decision)
     return '\n'.join(out) + '\n', done
 
 

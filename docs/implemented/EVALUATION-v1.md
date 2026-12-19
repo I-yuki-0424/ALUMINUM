@@ -55,6 +55,18 @@ Conclusions, the first rule that applies (`CONCLUSION` lines, the last one overa
 | the paired difference's interval contains 0 | `no difference shown` |
 | else | the median or the difference with its interval |
 
+### The decision rule (2026-12-19)
+
+For a plan with a two-arm group the report ends with one line `DECISION default: <arm> (<reason>)`, after `CONCLUSION overall` (exit codes and CONCLUSION lines are unchanged). The incumbent is named by a plan line
+`incumbent ARM` (stored as `incumbent` in each condition of `plan.json`), else it is the first arm of the group. Rules, in order:
+
+1. The candidate is lower where a difference is shown on any condition: keep the incumbent.
+2. The candidate is higher where a difference is shown on at least one condition and lower on none: switch. INCONCLUSIVE, unmeasured and NOT REPRODUCIBLE conditions do not block. A pass/fail criterion
+   (`finished` = every valid run's `correct=yes`) that both arms fail does not block; only one the incumbent meets and the candidate does not does.
+3. No difference shown anywhere: keep the incumbent; the line says which runs would decide it.
+
+The line also says what would reverse the decision. Why: the old rule never switched while the incumbent was unfinished too (eval-102-sim); an open condition is work to do, not evidence for the incumbent.
+
 With n = 5 (or 3) the bootstrap interval is close to the range of the values: it says how far the runs lie apart, not more.
 
 ## Limits

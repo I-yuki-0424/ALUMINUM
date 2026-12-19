@@ -123,10 +123,43 @@ test('msbench\'s given_up= (R6, TASK-20261218-102) is the strokes given up, not 
     assert.ok(r.text.includes('| 44 | 4 (0..8) |'), r.text);
 });
 
+const DONE = (rate) => MS(rate).replace('correct=no', 'correct=yes');
+const decision = (r) => r.text.split('\n').filter((l) => l.startsWith('DECISION '));
+const C = cond('c/old'), D = cond('c/sweep');
+
+test('DECISION (a): the candidate lower where a difference is shown: keep the incumbent', () => {
+    const r = report([A, B, C, D], (ev) => { arm(ev, A, [30, 32, 34, 36, 38]); arm(ev, B, [10, 11, 12, 13, 14]); arm(ev, C, [10, 11, 12, 13, 14]); arm(ev, D, [30, 32, 34, 36, 38]); });
+    assert.strictEqual(decision(r).length, 1, r.text);
+    assert.match(decision(r)[0], /^DECISION default: old \(sweep is lower on a; higher on c; reversed when /);
+});
+
+test('DECISION (b): higher on one condition, another INCONCLUSIVE, none lower: switch', () => {
+    const r = report([A, B, C, D], (ev) => { arm(ev, A, [10, 11, 12, 13, 14]); arm(ev, B, [30, 32, 34, 36, 38]); arm(ev, C, [10, 11, 12, 13]); arm(ev, D, [30, 32, 34, 36]); });
+    assert.strictEqual(r.conclusions['c (sweep - old)'].slice(0, 12), 'INCONCLUSIVE');
+    assert.match(decision(r)[0], /^DECISION default: sweep \(sweep is higher on a, lower on none; conditions without a number \(c\) do not block; .*reversed when /);
+});
+
+test('DECISION (b): both arms unfinished does not block; one the incumbent meets and the candidate does not blocks', () => {
+    let r = report([A, B], (ev) => { arm(ev, A, [10, 11, 12, 13, 14]); arm(ev, B, [30, 32, 34, 36, 38]); });
+    assert.match(decision(r)[0], /^DECISION default: sweep .*"finished" is failed by both arms on a and does not block/);
+    r = report([A, B], (ev) => { arm(ev, A, [10, 11, 12, 13, 14], { out: DONE(10) }); arm(ev, B, [30, 32, 34, 36, 38]); });
+    assert.match(decision(r)[0], /^DECISION default: old \(sweep is higher on a, but old finishes and sweep does not on a;/);
+});
+
+test('DECISION (c): no difference shown anywhere: keep the incumbent and say what decides; `incumbent` names it', () => {
+    const E = cond('a/old'), F = cond('a/sweep');
+    let r = report([E, F], (ev) => { arm(ev, E, [10, 11, 12, 13, 14]); arm(ev, F, [10, 11, 12, 13, 14]); });
+    assert.match(decision(r)[0], /^DECISION default: old \(no difference shown anywhere; decided by valid runs of more seeds on a: sweep higher switches, sweep lower keeps old\)$/);
+    r = report([E, F].map((c) => ({ ...c, incumbent: 'sweep' })), (ev) => { arm(ev, E, [30, 32, 34, 36, 38]); arm(ev, F, [10, 11, 12, 13, 14]); });
+    assert.match(decision(r)[0], /^DECISION default: old \(old is higher on a/);       // incumbent sweep, candidate old
+});
+
 test('the plan: arms need the same seeds, real runs need world seeds, variables must be set', () => {
     const py = (plan, env = {}) => spawnSync('python3', ['-I', '-B', '-c', 'import json,os,sys; sys.path.insert(0, sys.argv[1]); import report as R\ntry:\n print(json.dumps(R.parse_plan(sys.argv[2], dict(os.environ))))\nexcept R.Bad as e:\n print("BAD", e)', path.join(ROOT, 'scripts/eval'), plan],
         { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } }).stdout.trim();
     assert.match(py('x/a | msbench | BOTS=1 | start:1-5 | 5\nx/b | msbench | BOTS=1 | start:2-6 | 5'), /^BAD .*same seeds/);
+    assert.match(py('incumbent nope\nx/a | msbench | BOTS=1 | start:1-5 | 5\nx/b | msbench | BOTS=1 | start:1-5 | 5'), /^BAD .*incumbent/);
+    assert.strictEqual(JSON.parse(py('incumbent b\nx/a | msbench | BOTS=1 | start:1-5 | 5\nx/b | msbench | BOTS=1 | start:1-5 | 5'))[0].incumbent, 'b');
     assert.match(py('c | suite | BOTS=1 | start:1-3 | 3'), /^BAD .*world seeds/);
     assert.match(py('c | msbench | MS_LITEMATIC=${NOPE} | start:1-5 | 5'), /^BAD .*set NOPE/);
     assert.match(py('c | msbench | MS_TAG=x | start:1-5 | 5'), /^BAD .*runner/);
