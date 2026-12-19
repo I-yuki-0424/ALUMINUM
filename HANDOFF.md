@@ -1,10 +1,31 @@
-# HANDOFF: current session state (TASK-20261216-101, updated 2026-12-18)
+# HANDOFF: current session state (TASK-20261218-102, updated 2026-12-19)
 
-## 2026-12-18: START HERE (TASK-20261216-101, jobd plan p1216-1450, PRs 130-151)
+## 2026-12-19: START HERE (TASK-20261218-102, plan 102, PRs 152-162 and this one)
+
+**Read [docs/results/REPORT-102.md](docs/results/REPORT-102.md)**: for each request of plan 102 (longer limits, game-tick retries, containers, "no movement path", natural, many bots and real runs, the default builder,
+branch routing) it gives the cause, the fix, the evidence and what is open. The real-server runs are in [docs/results/eval-102-real.md](docs/results/eval-102-real.md).
+
+- **State at 14:40:**
+  - `main` = creative = survival = hub = `a1e78b6f` (gate PASS 2026-12-18).
+  - `main-stage` = `849db269` (every plan-102 fix), **not judged**: the gate refuses to start, `CANNOT RUN: only 51 GB free on the disk, needs 60`.
+  - So no plan-102 fix is in `main` or on the live worlds. **First free disk space** (about 10 GB; never the owner's files). The gate then judges `main-stage` by itself.
+- **Real servers** (old builder, 3 new worlds each, 6 of 6 valid, commit `f892af41` = `849db269` + plan file):
+  - `CONCLUSION c/old: median 9.8 new right cells per crew game minute, 95 % interval 9.8 to 9.9 (n=3 real worlds)` (iron farm, natural, 4 bots, 120 min). What stands at the end agrees with the simulator.
+  - `CONCLUSION r/old: median 97.7 new right cells per crew game minute, 95 % interval 84.2 to 98.1 (n=3 real worlds)` (main-storage region, flat, 12 bots, 90 min). No simulated twin.
+- **Default builder:** still the old one. eval-102-sim: "sweep is higher" on a and d, but the whole blueprint and natural ground are INCONCLUSIVE, and no build finishes.
+- **Does not work:** no build finished, simulated or real (every run `time_up`). Late faults L1 to L3 (no stance, temporaries left, built cells dug again) hold the end.
+- **Next:** REMAINING-WORK section 3a, the second table.
+  - R13 is new: a bot on a hopper cannot move, real servers only.
+  - Then R2, the measurements of R10 still missing (simulated 12 bots on the region, the whole blueprint), and R1 (no backup of the live worlds).
+- **Hazards:**
+  - Six real worlds at once kept 20 ticks/s, but memory in use rose from 19 to about 45 GB of 62 (`free -g`), with swap in use: no build or bench beside such a batch.
+  - A detached checkout for `scripts/eval/run.sh` suite runs needs an empty `node_modules` directory, or every world fails in setup.
+
+## 2026-12-18: plan 101 (TASK-20261216-101, jobd plan p1216-1450, PRs 130-151)
 
 **Read [docs/results/REPORT-101.md](docs/results/REPORT-101.md)**: answers to the owner's six questions and to the report about the live worlds, all baseline figures, which earlier figures are withdrawn, what was not done.
 
-- **State at 03:40:** `main` = creative = survival = hub = `9cfc8da1` (gate PASS 00:59, 9/11, two known failures). `main-stage` = `03ca477a` (the real-server results), being judged by the gate since 03:41. Both evaluations measured `bc1a8377`.
+- **State then (2026-12-18 03:40):** `main` = creative = survival = hub = `9cfc8da1` (gate PASS 00:59, 9/11, two known failures). `main-stage` = `03ca477a` (the real-server results), being judged by the gate since 03:41. Both evaluations measured `bc1a8377`.
 - **How work reaches main:** only through `main-stage` and the gate. GitHub refuses everything else, `--admin` included.
   - **Plans must have `main-stage` as their target.** A PR aimed at `main` can never merge (PRs 140 and 146 stood still for that reason).
   - **jobd's wrap-up docs PR aims at `main` and is refused.** Send its branch to `main-stage`: `gh pr edit N --base main-stage`.

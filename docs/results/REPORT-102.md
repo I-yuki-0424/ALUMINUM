@@ -8,14 +8,18 @@ Rules for the figures (CLAUDE.md "Measurement validity"):
 - "server" or "judge" = the server's judge; "builder's own count" = `placed`, `[progress]`, strokes given up.
 - Run folders are under `/mnt/data/forgeaip-play/t26/out/` (written `$OUT` below) unless a full path is given.
 
-## 1. Result in six lines
+## 1. Result in seven lines
 
 1. **No build was finished**, simulated or real: every measured run ended `time_up` (the closed end states are new, section 2.1).
 2. The limits are 3 to 10 times longer. They show late faults L1 to L9: cells parked with no stance, temporaries never removed, built cells dug again. These are the reasons a build does not end.
 3. Retries now wait game ticks, not doubling seconds. The simulated runs show **no measurable gain**: the waits that cost time were not retries.
 4. Wrong containers are **gaps** (`empty`, `short`), not foreign items. The foreign items of CI-build had two causes; both are fixed.
 5. "No movement path" now has one cause per failed search. It is **never the chunk border**. It is mostly the node limit, and one shut-in bot on the main storage (not fixed).
-6. The sweep builder is faster where the script can tell (`CONCLUSION a`, `d`), but **the default stays the old builder**. Real runs: section 3.
+6. The sweep builder is faster where the script can tell (`CONCLUSION a`, `d`), but **the default stays the old builder**.
+7. Real servers, old builder, 6 of 6 runs valid (section 3):
+   - `CONCLUSION c/old: median 9.8` (natural, 4 bots, 120 min). What stands at the end agrees with the simulator.
+   - `CONCLUSION r/old: median 97.7` (region, 12 bots, 90 min). No simulated twin.
+   - A real-only fault: bots on hoppers cannot move.
 
 ## 2. The requests
 
@@ -177,7 +181,7 @@ CONCLUSION f/old: INCONCLUSIVE: 0 valid simulated seeds of 5 planned; at least 5
   - The goal is 1,002.
   - The sweep run had no verdict yet when that page was written.
 - **24 and 50 bots (f, g):** not run.
-- **Real servers:** section 3.
+- **Real servers:** natural ground with 4 bots and the region with 12 bots on three new worlds each, all valid. See section 3.
 
 ### 2.6 The default builder
 
@@ -215,7 +219,46 @@ The real runs of section 3 therefore ran the old builder.
 
 ## 3. Real servers (eval-102-real)
 
-(written after the runs)
+`docs/results/eval-102-real.md`. Plan `scripts/eval/plans/p102-real.txt`, folder `/mnt/data/forgeaip-play/t26/out/eval/eval-102-real`.
+- Commit: `f892af41` = `main-stage` `849db269` plus the plan file. It is **not gated** (section 4).
+- Builder: the default, the old one.
+- 2026-12-19, 12:20 to 14:28: six new Fabric 1.21.1 worlds at once.
+- **6 of 6 runs valid on the first attempt.** The lowest tick window was 19.12 ticks/s.
+
+```text
+CONCLUSION c/old: median 9.8 new right cells per crew game minute, 95 % interval 9.8 to 9.9 (n=3 real worlds)
+CONCLUSION r/old: median 97.7 new right cells per crew game minute, 95 % interval 84.2 to 98.1 (n=3 real worlds)
+CONCLUSION overall: 2 of 2 conclusions stand
+```
+
+| | `c/old`: iron farm, natural, 4 bots, 120 min | `r/old`: main-storage region, flat, 12 bots, 90 min |
+|---|---|---|
+| end state | 3 x `time_up`, VALID, `correct=no` | 3 x `time_up`, VALID, `correct=no` |
+| judge, right at the end | 1,405 to 1,415 of 1,501 | 8,032 to 9,284 of 26,919 |
+| wrong at the end | 109 to 123 | 17,708 to 18,948 |
+| containers | none in the blueprint | 65 to 69 of 69, all `not_placed` (0 `empty`, `short`, `foreign`) |
+| path failures a / b / c / d / e / f per world | 0 / 105-119 / 0 / 12-91 / 18-27 / 1-15 | 0 / 89-259 / 0 / 58-94 / 2-38 / **369-3,513** |
+| deaths, disconnects before the verdict | 0, 0 | 0, 0 |
+
+**Against the simulator.**
+- **Natural ground agrees in what stands at the end.**
+  - Real: 1,405 to 1,415 right after 120 minutes. Simulated: 1,421 to 1,430 after 180 minutes.
+  - Wrong: 121 real against 111 simulated.
+  - Both crews stop gaining after about minute 30 to 90.
+- **12 bots on the region have no simulated twin.**
+  - They built about 8,800 cells in 90 minutes. 4 bots built about 1,300 in 120 simulated minutes and about 450 in 30 real minutes.
+  - Whether the simulator agrees is **not known**.
+- **Real-only fault: a bot standing on a hopper, dropper or sticky piston cannot start a move.**
+  - The mover logs `no start ... (in air, on hopper, ..., on the ground true)`, and the bot never moves again (cause f).
+  - It cost one bot of 12 for most of the run in worlds 5 and 6.
+  - The simulator shows cause f 2 times in 5 `a/old` runs. Cause not looked for: this was the one real run.
+
+**Answers this gives to the requests.**
+- Containers (2.3): no foreign item on a real world. Every wrong container is `not_placed`.
+- "No movement path" (2.4):
+  - The chunk border is 0 on real worlds too, natural ground included.
+  - Shut in is 0.
+  - On the region the largest class is a real-only one: f, from the hopper floor.
 
 ## 4. Not done
 
@@ -226,4 +269,5 @@ The real runs of section 3 therefore ran the old builder.
   - `BUILD_FAR_UNTEMP=1`.
   - The retry change against a before arm.
 - **No live-host measurement** of the retry timers.
-- **Not fixed.** R2 (shut in during a stroke; `noItem` give-ups), L1 to L3 (the build's end), the missed b ways, R4 (`[det]` of `d/old` seed 1), R5 (observers on real servers).
+- **No simulated run of the region with 12 bots**, so the real `r/old` figure has nothing to be checked against.
+- **Not fixed.** R2 (shut in during a stroke; `noItem` give-ups), L1 to L3 (the build's end), the missed b ways, R4 (`[det]` of `d/old` seed 1), R5 (observers on real servers), and the new real-only fault R13 (a bot on a hopper, dropper or sticky piston cannot start a move).

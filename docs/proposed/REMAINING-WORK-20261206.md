@@ -81,7 +81,7 @@ Server completeness (C1..C9) and efficiency leftovers (E1..E3) hang on nothing a
 
 ## 3a. Open after plan 101 (2026-12-18, TASK-20261216-101)
 
-Evidence for each: [REPORT-101](../results/REPORT-101.md) sections 2, 4 and 7. None is started.
+Evidence for each: [REPORT-101](../results/REPORT-101.md) sections 2, 4 and 7. What plan 102 did about them is in the second table.
 
 | Id | Item | Priority | First step |
 | :-- | :-- | :-- | :-- |
@@ -97,6 +97,20 @@ Evidence for each: [REPORT-101](../results/REPORT-101.md) sections 2, 4 and 7. N
 | R10 | No evaluation yet: 24 bots, over 30 minutes, the sweep builder on real natural ground, the whole blueprint on a real server, the T26 tests on today's code | P2 | plans for `scripts/eval/run.sh` |
 | R11 | 12 open ends of the diagrams ([flows/README](../flows/README.md)), R1 among them | P2 | one fix each |
 | R12 | README, `PLAN-20261212.md` and `CLAUDE.md` still carry withdrawn figures or old rules ("6 h", "the one real run") | P2 | small documents change |
+| R13 | Real servers only: a bot standing on a hopper, dropper or sticky piston is "in air" to the mover (`no start ... on hopper ..., on the ground true`) and never moves again; 369 to 3,513 path failures of cause f per world, one bot of 12 lost in 2 of 3 worlds | P1 | find the mover's floor test for these blocks; a differential or host_sim case of a bot on a hopper |
+
+**Status after plan 102** (2026-12-19, TASK-20261218-102; [REPORT-102](../results/REPORT-102.md)):
+
+| Id | State | Evidence |
+| :-- | :-- | :-- |
+| R2 | **open.** The shut-in bot is cause c of `[path]`. Walks and climbs now keep their way down (e695ea58), but a stroke can still use the last blocks: main storage seed 5 has 48,101 failures from one bot. The `noItem` give-ups (L6) have two readings and no fix | unit-102-paths section 5, unit-102-limits L6 |
+| R3 | **answered in part.** Wrong containers are gaps (`empty`, `short`, `not_placed`), not foreign items. CI-build's foreign items had two causes; both are fixed (7e4fe66d, 01661fa9). `empty` and `not_placed` remain. On real worlds every wrong container of the region is `not_placed` | unit-102-containers, eval-102-real |
+| R6 | **fixed.** `projected_min` uses the judge's count only when the job has no survey (784887eb). The report reads `given_up` (b1a84dcf) | unit-102-limits section 4 |
+| R7 | **open, measured.** Stall per run in game minutes (builder's count): a/old 12 to 18, c/old 9 to 24, c/sweep 24 to 41, d both arms 3 to 13. No fix in plan 102 was aimed at it | eval-102-sim |
+| R10 | **in part.** Done: 120 game minutes on real natural ground (old builder, 4 bots) and 12 bots on the real region (90 min), 3 worlds each, all valid. Not done: 24 or 50 bots, the sweep builder on real natural ground, the whole blueprint on a real server, the T26 tests on today's code; simulated b, e, f, g are INCONCLUSIVE | eval-102-real, eval-102-sim, eval-102-whole |
+| R13 | new, **open** (above) | eval-102-real finding 1 |
+
+The gate has not judged `main-stage` since plan 102's merges: it needs 60 GB free and the disk has about 50 GB (`CANNOT RUN` in `aip-gate.service`). Until then none of these fixes is in `main` or on the live worlds.
 
 ## 4. P0: small, blocking or protecting data
 
