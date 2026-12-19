@@ -8,7 +8,7 @@
 #                          targets), 4. dangling docker images, 5. only then the gate's own target (the one way left to reach NEED_GB). Never docker volumes, run folders, evidence, or a link.
 #                          PRUNE_KEEP = names a caller keeps (its own target and source folder). PRUNE_BASE (default /mnt/data/forgeaip-play) is the data root, PRUNE_DISK the disk measured (default /).
 # Sizes (measured 2026-12-19 with `du -sh /mnt/data/forgeaip-play/aip/target/gate`: 16 GB; the gate run of 2026-12-18 built 44 GB afresh because bot/test.sh used a temporary target):
-GATE_RUST_GB=${GATE_RUST_GB:-20}       # the persistent target of the Rust checks (16 GB measured) + its source copy and slack: what a Rust job needs free on the VPS
+GATE_RUST_GB=${GATE_RUST_GB:-20}       # the persistent target of the Rust checks (fresh build 15 GB measured with line-tables-only debug info, 44 GB before: 15 GB + 0.7 GB clippy + 25 %) + its source copy and slack: what a Rust job needs free on the VPS
 GATE_BASE_GB=${GATE_BASE_GB:-15}       # npm test, the simulated CI and the worktree: node_modules 1.3 GB, repo and worktrees 0.6 GB, sim worlds and run output, docker layers; no Rust
 free_gb() { df -BG --output=avail "$1" 2>/dev/null | tail -1 | tr -dc 0-9; }
 pr_say() { echo "[prune $(date '+%F %T')] $*" >&2; }
