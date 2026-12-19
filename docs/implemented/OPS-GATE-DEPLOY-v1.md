@@ -35,7 +35,7 @@ The checks run in a detached worktree at S (`/mnt/data/forgeaip-play/ops/gate/wt
 | --- | --- | --- |
 | a | `npm test` (node:20-slim, `--network none`, node_modules of S's `package-lock.json` mounted read-only) | exit != 0 |
 | b | `npm audit --omit=dev --audit-level=high --json` | any high or critical advisory (the counts are kept in the report) |
-| c | `scripts/bot/test.sh` (fmt, clippy -D warnings, every aipbot test) | exit != 0 |
+| c | `scripts/bot/test.sh --tests` (every aipbot test; fmt and clippy run first as check `s`, both always, locations of both in the FAIL) | exit != 0 |
 | d | `NAME=gate scripts/pc/validate.sh fast 14` (the merge gate: tools/sim gate, oracles, host_sim, differential catalogue) | the last line is not exactly `VERDICT: OK` |
 | e | the simulated CI on 5 seeds per test, `SEEDS=5 RERUN=1 REF=<S's sha> scripts/sim/ci.sh` (the gate's own history `ops/gate/simci`, own clone `ops/gate/simci-repo`), judged by `scripts/ci/judge.py` | any rule of "How (e) judges" is broken |
 

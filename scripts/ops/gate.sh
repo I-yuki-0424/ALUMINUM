@@ -4,8 +4,8 @@
 # against main M and, only when every check passes, sets the GitHub commit status `aip-gate` = success on S and fast-forwards main to S (never a force push).
 #   nothing to do   main-stage missing, S == M, S already in main, or S already judged (state.json)
 #   FAIL at once    M is not an ancestor of S ("not based on main")
-#   checks          in a detached worktree at S, stopping at the first failure: (a) npm test (node:20-slim, no network); (b) npm audit --omit=dev
-#                   (high/critical = FAIL); (c) fmt, clippy and every test of rust/aipbot through scripts/pc/rust.sh (the gate's persistent target, incremental; the VPS or the PC); (d) NAME=gate scripts/pc/validate.sh fast 14 (last line `VERDICT: OK`);
+#   checks          in a detached worktree at S, stopping at the first failure: (s) static: cargo fmt --check AND clippy -D warnings of rust/aipbot, both always run, first locations of both in the FAIL (plan 104 t3); (a) npm test (node:20-slim, no network); (b) npm audit --omit=dev
+#                   (high/critical = FAIL); (c) every test of rust/aipbot (fmt and clippy ran in (s)) through scripts/pc/rust.sh (the gate's persistent target, incremental; the VPS or the PC); (d) NAME=gate scripts/pc/validate.sh fast 14 (last line `VERDICT: OK`);
 #                   (e) the simulated CI on several seeds (SEEDS=5 RERUN=1 REF=<sha> scripts/sim/ci.sh), judged by scripts/ci/judge.py against the limits that S
 #                   carries in scripts/ci/baseline.json: absolute numbers, never main's last result.
 # Three outcomes: PASS (the status names the score, e.g. `9/11 pass, 2 known failures within limits`), FAIL (status failure, <= 140 characters naming the check; S is
@@ -69,6 +69,13 @@ held_for() { local t; t=$(cat "$1" 2>/dev/null); [[ $t =~ ^[0-9]+$ ]] || { t=$(d
 validate_ok() { [ "$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -1)" = "VERDICT: OK" ]; }
 # audit_count JSON_FILE: high + critical advisories of `npm audit --json`, or nothing when the file is not an audit report (ERROR)
 audit_count() { jq -er '.metadata.vulnerabilities | ((.high // 0) + (.critical // 0))' "$1" 2>/dev/null; }
+# static_where LOG: the first error locations of cargo fmt --check and clippy in LOG -> `fmt a.rs:12 | clippy claim.rs:807` (file base names; what is missing is left out)
+static_where() {
+  local f c
+  f=$(grep -o 'Diff in [^ ]*' "$1" 2>/dev/null | sed 's/^Diff in //; s/:$//; s#.*/##; s/\(:[0-9]*\):[0-9]*$/\1/' | head -2 | tr '\n' ' ')
+  c=$(grep -o -- '--> [^ ]*:[0-9]*' "$1" 2>/dev/null | sed 's/^--> //; s#.*/##; s/\(:[0-9]*\):[0-9]*$/\1/' | head -2 | tr '\n' ' ')
+  printf '%s' "${f:+fmt ${f% }}${f:+${c:+ | }}${c:+clippy ${c% }}"
+}
 short() { local x=${1//$'\n'/ }; printf '%s' "${x:0:140}"; }
 
 # ---- state ----------------------------------------------------------------------------------------------------------------------------------
@@ -133,8 +140,8 @@ sim_ci() {   # sim_ci SHA NM_DIR
   echo "$ROOT/simci/runs/$id.json"
 }
 
-# step N NAME: which of the 5 checks runs since when (progress.json, removed at the end); the Update page reads it from the summary
-step() { jq -n --arg s "$S" --argjson n "$1" --arg name "$2" --argjson t0 "$T0" --argjson t "$(date +%s)" '{sha: $s, step: $n, of: 5, name: $name, started: $t0, at: $t}' > "$ROOT/.progress.$$" && mv -f "$ROOT/.progress.$$" "$ROOT/progress.json"; summary; }
+# step N NAME: which of the 6 checks runs since when (progress.json, removed at the end); the Update page reads it from the summary
+step() { jq -n --arg s "$S" --argjson n "$1" --arg name "$2" --argjson t0 "$T0" --argjson t "$(date +%s)" '{sha: $s, step: $n, of: 6, name: $name, started: $t0, at: $t}' > "$ROOT/.progress.$$" && mv -f "$ROOT/.progress.$$" "$ROOT/progress.json"; summary; }
 summary() { "$HERE/scripts/ops/update-request.sh" --summary "$(dirname "$ROOT")" >/dev/null 2>&1 9>&-; return 0; }
 
 # ---- one run --------------------------------------------------------------------------------------------------------------------------------
@@ -186,7 +193,7 @@ check_protection() {
 # (e) the simulated CI on SEEDS seeds per test against the limits of S's own baseline.json (scripts/ci/judge.py of THIS release)
 check_sim() {   # check_sim NM_DIR
   local t rc rec j why loose
-  t=$(date +%s); step 5 "simulated CI"; say "(e) SEEDS=$SEEDS RERUN=1 REF=${S:0:8} scripts/sim/ci.sh"
+  t=$(date +%s); step 6 "simulated CI"; say "(e) SEEDS=$SEEDS RERUN=1 REF=${S:0:8} scripts/sim/ci.sh"
   rec=$(sim_ci "$S" "$1"); rc=$?
   [ "$rc" = 75 ] && { check_done sim-ci error $(( $(date +%s) - t )) "lock held"; cannot cilock "the simulated CI's lock was held for over $((LOCK_MAX / 60)) min"; finish ERROR "simulated CI lock held"; return 1; }
   [ "$rc" = 0 ] || { check_done sim-ci fail $(( $(date +%s) - t )) "no result"; finish FAIL "simulated CI gave no result (build failed?)"; return 1; }
@@ -216,15 +223,26 @@ checks_ad() {   # the worktree at S and the checks (a) to (d); sets NMD
   else rm -rf "$WT"; git -C "$REPO" worktree add -q -f --detach "$WT" "$S" || { finish ERROR "worktree at S not made"; return 1; }; fi
   nmd=$(ensure_nm "$S") || { finish ERROR "npm ci failed"; return 1; }; NMD=$nmd
 
+  # (s) static: fmt AND clippy, both always run (a fault in one never hides the other), before the long checks; the same rust.sh, target and RUST_ON as (c)
+  t=$(date +%s); step 1 "static (fmt, clippy)"; say "(s) NAME=gate scripts/pc/rust.sh run 'cargo fmt --check; cargo clippy -D warnings' of rust/aipbot (RUST_ON=$GATE_RUST_ON)"
+  (cd "$WT" && NAME=gate RUST_ON=$GATE_RUST_ON FX_CHECK=1 nice -n 10 timeout 1h scripts/pc/rust.sh run 'f=0; cd rust/aipbot && { cargo +1.99.1 fmt --check || f=1; cargo +1.99.1 clippy -q --all-targets -- -D warnings || f=1; [ $f = 0 ]; }') > "$ROOT/runs/$TAG.static.log" 2>&1; rc=$?
+  tail -8 "$ROOT/runs/$TAG.static.log"
+  [ "$rc" != 75 ] || { check_done static error $(( $(date +%s) - t )) "rust.sh busy"; finish ERROR "Rust static checks: both machines busy (rust.sh exit 75)"; return 1; }
+  if [ "$rc" != 0 ]; then
+    out=$(static_where "$ROOT/runs/$TAG.static.log"); check_done static fail $(( $(date +%s) - t )) "exit $rc: ${out:-no location in the log}"
+    finish FAIL "static (fmt/clippy) failed: ${out:-exit $rc}"; return 1
+  fi
+  check_done static ok $(( $(date +%s) - t ))
+
   # (a) npm test
-  t=$(date +%s); step 1 "npm test"; say "(a) npm test"
+  t=$(date +%s); step 2 "npm test"; say "(a) npm test"
   nice -n 10 timeout 45m docker run --rm --name "aip-gate-npmtest-$$" --network none -v "$WT":/w -v "$nmd/node_modules":/w/node_modules:ro -w /w "$NPM_IMG" npm test > "$ROOT/runs/$TAG.npmtest.log" 2>&1; rc=$?
   docker kill "aip-gate-npmtest-$$" >/dev/null 2>&1; tail -5 "$ROOT/runs/$TAG.npmtest.log"
   [ "$rc" = 0 ] || { check_done npm-test fail $(( $(date +%s) - t )) "exit $rc"; finish FAIL "npm test failed (exit $rc)"; return 1; }
   check_done npm-test ok $(( $(date +%s) - t ))
 
   # (b) npm audit
-  t=$(date +%s); step 2 "npm audit"; say "(b) npm audit --omit=dev"
+  t=$(date +%s); step 3 "npm audit"; say "(b) npm audit --omit=dev"
   timeout 10m docker run --rm --name "aip-gate-audit-$$" -v "$nmd":/w:ro -w /w "$NPM_IMG" npm audit --omit=dev --audit-level=high --json > "$ROOT/runs/$TAG.audit.json" 2>/dev/null
   docker kill "aip-gate-audit-$$" >/dev/null 2>&1
   n=$(audit_count "$ROOT/runs/$TAG.audit.json") || { check_done npm-audit error $(( $(date +%s) - t )) "no report"; finish ERROR "npm audit gave no report"; return 1; }
@@ -233,15 +251,15 @@ checks_ad() {   # the worktree at S and the checks (a) to (d); sets NMD
   check_done npm-audit ok $(( $(date +%s) - t )) "$(jq -c '.metadata.vulnerabilities' "$ROOT/runs/$TAG.audit.json")"
 
   # (c) the bot host's checks, through rust.sh: the gate's persistent target (incremental), the cached corpus, world and capture of the parity and host_sim tests (FX_CHECK=1 refreshes the PC's copies)
-  t=$(date +%s); step 3 "bot host tests"; say "(c) NAME=gate scripts/pc/rust.sh run 'cargo fmt --check, clippy -D warnings, test' of rust/aipbot (RUST_ON=$GATE_RUST_ON)"
-  (cd "$WT" && NAME=gate RUST_ON=$GATE_RUST_ON FX_CHECK=1 nice -n 10 timeout 3h scripts/pc/rust.sh run 'cd rust/aipbot && cargo +1.99.1 fmt --check && cargo +1.99.1 clippy -q --all-targets -- -D warnings && cargo +1.99.1 test -q') > "$ROOT/runs/$TAG.bottest.log" 2>&1; rc=$?
+  t=$(date +%s); step 4 "bot host tests"; say "(c) NAME=gate scripts/pc/rust.sh run 'cargo test' of rust/aipbot (RUST_ON=$GATE_RUST_ON)"
+  (cd "$WT" && NAME=gate RUST_ON=$GATE_RUST_ON FX_CHECK=1 nice -n 10 timeout 3h scripts/pc/rust.sh run 'cd rust/aipbot && cargo +1.99.1 test -q') > "$ROOT/runs/$TAG.bottest.log" 2>&1; rc=$?
   tail -8 "$ROOT/runs/$TAG.bottest.log"
   [ "$rc" != 75 ] || { check_done bot-test error $(( $(date +%s) - t )) "rust.sh busy"; finish ERROR "Rust checks: both machines busy (rust.sh exit 75)"; return 1; }
-  [ "$rc" = 0 ] || { check_done bot-test fail $(( $(date +%s) - t )) "exit $rc"; finish FAIL "rust/aipbot checks failed (exit $rc)"; return 1; }
+  [ "$rc" = 0 ] || { check_done bot-test fail $(( $(date +%s) - t )) "exit $rc"; finish FAIL "rust/aipbot tests failed (exit $rc)"; return 1; }
   check_done bot-test ok $(( $(date +%s) - t ))
 
   # (d) the merge gate of the Rust server
-  t=$(date +%s); step 4 "Rust server checks"; say "(d) NAME=gate scripts/pc/validate.sh fast 14"
+  t=$(date +%s); step 5 "Rust server checks"; say "(d) NAME=gate scripts/pc/validate.sh fast 14"
   (cd "$WT" && NAME=gate RUST_ON=$GATE_RUST_ON nice -n 10 timeout 5h scripts/pc/validate.sh fast 14) > "$ROOT/runs/$TAG.validate.log" 2>&1
   tail -12 "$ROOT/runs/$TAG.validate.log"
   out=$(grep -v '^[[:space:]]*$' "$ROOT/runs/$TAG.validate.log" | tail -1)
@@ -298,7 +316,7 @@ main() {
   if [ "$DRY" = 1 ]; then
     say "main-stage ${S:-none} main ${M:-none}: $d"
     case $d in
-      judge) say "would run in $WT at ${S:0:8}: protection of main ($(protection_state "$(gh_protection)")), npm test, npm audit, scripts/bot/test.sh, validate.sh fast 14, simulated CI on $SEEDS seeds; on PASS: status success + push ${S:0:8} to main"
+      judge) say "would run in $WT at ${S:0:8}: protection of main ($(protection_state "$(gh_protection)")), static (fmt + clippy), npm test, npm audit, scripts/bot/test.sh --tests, validate.sh fast 14, simulated CI on $SEEDS seeds; on PASS: status success + push ${S:0:8} to main"
              disk_ok "$(free_gb /)" $((GATE_BASE_GB + GATE_RUST_GB)) || say "would first delete every unused build cache: only $(free_gb /) GB free (< $((GATE_BASE_GB + GATE_RUST_GB))), then pin Rust to the PC if still short";;
       notbased) say "would set status failure on ${S:0:8}: not based on main";;
       publish) say "would publish the earlier PASS of ${S:0:8} (status + push)";;
@@ -458,7 +476,7 @@ PY
   : > "$tmp/st"; gate g9
   t "PASS names the score, main = S"       '[ "$(tail -1 "$tmp/st")" = "success $b8 aip-gate: 1/2 pass, 1 known failure within limits" ] && [ "$(hub main)" = "$B" ]'
   t "last.json lists the known failures"   '[ "$(jq -r "[.verdict, (.sim.known | length), .sim.known[0].test, .description] | join(\" \")" "$tmp/g9/last.json")" = "PASS 1 weak 1/2 pass, 1 known failure within limits" ]'
-  t "the running check is named, then gone" '[ "$(jq -r "[.sha[0:8], .step, .of, .name] | join(\" \")" "$tmp/g9/progress.seen")" = "$b8 5 5 simulated CI" ] && [ ! -e "$tmp/g9/progress.json" ]'
+  t "the running check is named, then gone" '[ "$(jq -r "[.sha[0:8], .step, .of, .name] | join(\" \")" "$tmp/g9/progress.seen")" = "$b8 6 6 simulated CI" ] && [ ! -e "$tmp/g9/progress.json" ]'
   t "no baseline is recorded from main"    '! grep -q "\"baseline\"" "$tmp/g9/state.json"'
 }
 
@@ -487,6 +505,13 @@ selftest() {
   t "disk unreadable"                  '! disk_ok "" 60'
   t "free_gb gives a number"           '[[ $(free_gb "$tmp") =~ ^[0-9]+$ ]]'
   printf 'x\nVERDICT: OK\n\n' > "$tmp/v1"; printf 'VERDICT: OK\nVERDICT: FAIL gate\n' > "$tmp/v2"; printf 'VERDICT: OK extra\n' > "$tmp/v3"
+  printf 'Diff in /root/aip/rust/aipbot/src/a/b.rs:12:\n+x\nerror: needless\n   --> src/build/claim.rs:807:13\n   --> src/x.rs:9:1\n' > "$tmp/sl"
+  t "static: locations of fmt and clippy, base names" '[ "$(static_where "$tmp/sl")" = "fmt b.rs:12 | clippy claim.rs:807:13 x.rs:9:1" ] || [ "$(static_where "$tmp/sl")" = "fmt b.rs:12 | clippy claim.rs:807 x.rs:9" ]'
+  printf '   --> src/build/claim.rs:807:13\n' > "$tmp/sl"; t "static: clippy alone" '[ "$(static_where "$tmp/sl")" = "clippy claim.rs:807" ]'
+  : > "$tmp/sl"; t "static: no location, nothing" '[ -z "$(static_where "$tmp/sl")" ]'
+  local body; body=$(declare -f checks_ad)
+  t "order: static before npm test, audit, bot tests, validate" '[ "$(grep -o "(s) NAME\|(a) npm test\|(b) npm audit\|(c) NAME\|(d) NAME" <<< "$body" | tr "\n" " ")" = "(s) NAME (a) npm test (b) npm audit (c) NAME (d) NAME " ]'
+  t "static runs fmt and clippy both; the test step runs neither" 'grep -q "fmt --check || f=1; cargo +1.99.1 clippy" <<< "$body" && ! grep -q "test -q.*clippy\|clippy.*&& cargo +1.99.1 test" <<< "$body"'
   t "validate OK"                      'validate_ok "$tmp/v1"'
   t "validate FAIL"                    '! validate_ok "$tmp/v2" && ! validate_ok "$tmp/v3" && ! validate_ok "$tmp/none"'
   echo '{"metadata":{"vulnerabilities":{"low":2,"moderate":1,"high":1,"critical":0}}}' > "$tmp/a1"; echo '{"metadata":{"vulnerabilities":{"low":3}}}' > "$tmp/a2"; echo 'npm ERR! network' > "$tmp/a3"
