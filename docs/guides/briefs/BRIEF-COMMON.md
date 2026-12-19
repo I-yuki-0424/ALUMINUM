@@ -25,5 +25,5 @@ operations and random draws included. You port vanilla Java code to Rust.
 - Commit on your branch (you are already in your own git worktree), in a few coherent commits, message format
   `TASK:20261203-089 feat: <what> (unit <id>): <details>` ending with the line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
   Do not push, do not merge, do not touch main or other branches. Commit before you finish: uncommitted work is lost.
-- Write docs/proposed/fabric-engine/unit-<id>.md (one page): what now matches vanilla, the differences that remain, the tests. Commit it.
-- No progress messages. Return once, at the end, with: commits, lines added (git diff --stat main...HEAD | tail -1), tests, what is left, each with the fix attempted (what was tried, its measured result, file:line). Done = the outcome the task asked for, not a report; a blocker found is fixed here (CLAUDE.md, rules of 2026-12-19).
+- Before push: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` pass.
+- No unit page and no result document. Return once, at the end, in at most 10 lines: commits, the test numbers, the command; a blocker found is fixed here, a decision a tool prints is applied in code (CLAUDE.md, Rules).
