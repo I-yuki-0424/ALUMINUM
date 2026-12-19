@@ -251,7 +251,7 @@ RESULT validity=VALID progress=timeout correct=no wrong=274053 unbuilt=272739 mi
    - The sweep found no dropper, redstone_torch, repeater, iron_door, glowstone, ... to fetch for them.
    - It logs "no dropper to be had" at minute 94.
    - Whether the stock lacks these items or the bots could not reach the boxes holding them was not checked.
-3. **Minute 51 on: the shulker boxes' contents cannot be filled.** Every bot finds no way to the containers at 206,-38,202..216 (`finds no way to fill contents@206,-38,...`),
+3. **Minute 51 on: containers' contents cannot be filled.** Many bots (Bd0l, Bd0c, Bd0i, Bd0b, Bd0h, Bd0e, ...) find no way to the containers at 206,-38,202..216 (`finds no way to fill contents@206,-38,...`),
    repeatedly up to the snapshot.
    ```
    [aipbot] [host] info job j1: sweep: Bd0l finds no way to fill contents@206,-38,216:deepslate_brick_slab: no plan (nodes, 40001 cells from 77,-54,146, closest 198,-38,161 (33 temps); 91 packed_mud; goal solid/free over free)
