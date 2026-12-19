@@ -278,6 +278,8 @@ pub struct Mover<H: MoverHooks> {
     pub ground_y: Option<i32>,
     /// (TASK-102) the failures already probed (PATH_PROBE=1): (start, why, temps > 0)
     probed: HashSet<([i32; 3], u8, bool)>,
+    /// (TASK-102 t6c) the kept tools this mover already said it digs without (one line per tool name)
+    kept_told: HashSet<String>,
 }
 
 /// What one search (`Mover::plan`) holds across its slices: the pack as it was at its start and the hooks' copy of the job's facts, so that no
@@ -399,6 +401,7 @@ impl<H: MoverHooks> Mover<H> {
             purpose: "walk",
             ground_y: None,
             probed: HashSet::new(),
+            kept_told: HashSet::new(),
         }
     }
 
@@ -1005,22 +1008,35 @@ impl<H: MoverHooks> Mover<H> {
             self.dig_why = "refused".into();
             return false;
         }
+        let mut kept: Option<String> = None;
         {
             let mut b = self.bot();
             let tool: Option<i64> = match want {
                 DigTool::Auto => {
-                    let items: Vec<(usize, String, i32)> = b
-                        .inv
-                        .inventory
-                        .items()
+                    // (TASK-102 t6c) a worn tool the owner's policy keeps is no candidate: digging with it until it broke used up the crew's
+                    // last diamond pickaxe (the run ended INVALID, lost_tool); without another one the block is dug by hand
+                    let all = b.inv.inventory.items();
+                    let items: Vec<(usize, String, i32)> = all
                         .iter()
+                        .filter(|(_, i)| !self.hooks.keeps_tool(&b, i))
                         .map(|(s, i)| (*s, i.name.to_string(), i.id))
                         .collect();
                     let pack: Vec<(String, i32)> =
                         items.iter().map(|(_, n, id)| (n.clone(), *id)).collect();
                     let def = b.kit.reg.block_of_state(block.state);
-                    def.and_then(|d| tool_for(&pack, &d.material, &d.name))
-                        .map(|i| items[i].0 as i64)
+                    let t = def
+                        .and_then(|d| tool_for(&pack, &d.material, &d.name))
+                        .map(|i| items[i].0 as i64);
+                    if t.is_none() && items.len() < all.len() {
+                        let full: Vec<(String, i32)> = all
+                            .iter()
+                            .map(|(_, i)| (i.name.to_string(), i.id))
+                            .collect();
+                        kept = def
+                            .and_then(|d| tool_for(&full, &d.material, &d.name))
+                            .map(|i| full[i].0.clone());
+                    }
+                    t
                 }
                 DigTool::Hand => None,
                 DigTool::Slot(s) => Some(s),
@@ -1041,6 +1057,17 @@ impl<H: MoverHooks> Mover<H> {
                 if held.is_none() || held != tname {
                     let _ = b.inv_op(|inv, out| inv.equip(slot, "hand", out));
                 }
+            }
+        }
+        if let Some(k) = kept {
+            if self.kept_told.insert(k.clone()) {
+                let line = format!(
+                    "[tools] {} keeps its worn {} (the owner's keep policy): digs {} by hand, as everything it has no other tool for",
+                    self.username(),
+                    k,
+                    block.name
+                );
+                self.log(&line);
             }
         }
         if let Err(e) = self.dig_raw(c).await {

@@ -186,6 +186,11 @@ pub trait MoverHooks: Send + Sync {
     fn on_moves(&mut self, _bot: &Bot, _add: &[(&'static str, f64)]) {}
     /// `rules.onPillar(step)`.
     fn on_pillar(&mut self, bot: &Bot, s: &PathNode);
+    /// (TASK-102 t6c) A stack the mover's digs leave alone: the owner's `keep` tool policy (options.js `isWorn` with `retireWorn`): a worn
+    /// tool of a kept tier (diamond, netherite) stops being used just before it breaks, so the crew's last pickaxe is not used up. Default: none.
+    fn keeps_tool(&self, _bot: &Bot, _it: &crate::client::inv::Item) -> bool {
+        false
+    }
     /// `bot.__onPhase({phase: 'walk', cells})`: the planned way for the in-game display.
     fn on_phase(&mut self, _bot: &Bot, _cells: &[[i32; 3]]) {}
     /// Whether the job has a `between` hook (`mover.between`).
