@@ -132,7 +132,7 @@ LLM credentials: the vault record `ollama/forgeaip` (read with the git-ignored `
 ```
 index.js            entry: AgentManager + WebUI
 rust/aipbot/        the bot host in Rust: many bots per process, work service over a unix socket (host/service), simulated CI (host/sim);
-                    src/build = the builder (drive = default; sweep = BUILD_SWEEP=1)
+                    src/build = the builder (sweep in front of drive = default; BUILD_SWEEP=0 = drive alone)
 rust/aipcore/       planners and physics shared by aipbot and the JS bots (src/core/aipcore.wasm)
 tools/sim/          THE RUST SERVER: src/serve (players, containers, entities, commands, dt runner), src/serve/mob, src/wg (world generation),
                     redstone / fluid / ticking / light, dt/ (differential scenarios + KNOWN_DIFF.txt)

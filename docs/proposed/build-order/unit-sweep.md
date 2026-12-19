@@ -1,7 +1,7 @@
 # The sweep builder: overview and how a build job runs it (TASK-20261215-100)
 
-With `BUILD_SWEEP=1` a build job turns the blueprint into strokes ("run along this lane and place this slice up to here"), the whole crew runs them, and the ordinary builder
-(`build/drive`) does what the strokes do not cover: other cells, container contents, later clicks. Without it nothing changes.
+A build job (by default; `BUILD_SWEEP=0` = off) turns the blueprint into strokes ("run along this lane and place this slice up to here"), the whole crew runs them, and the ordinary builder
+(`build/drive`) does what the strokes do not cover: other cells, container contents, later clicks. With `BUILD_SWEEP=0` nothing of this runs.
 
 | Part | Code (`rust/aipbot/src/build/sweep/`) | Page |
 |---|---|---|
@@ -16,7 +16,7 @@ With `BUILD_SWEEP=1` a build job turns the blueprint into strokes ("run along th
 
 ## Switches
 
-- **`BUILD_SWEEP=1`**: on. `BUILD_PLAN` (the line executor) goes before it.
+- **`BUILD_SWEEP`**: on by default (TASK-20261219-104, the decision of eval-102); `BUILD_SWEEP=0` = the old builder alone. `BUILD_PLAN` (the line executor) goes before it.
 - **`BUILD_KIT=given`**: items put into the pack by RCON (simulated and T26 test worlds only); else the supply's boxes. An unknown or refused value refuses the new job; a job
   brought back after a restart then runs without the sweep. It never falls back to the other kit.
 - **`BUILD_SWEEP_PLAN=<file>`**: an `AIPSWEEP 1` file instead of the planner's plan. Its size must be the blueprint's as placed (turned and mirrored).

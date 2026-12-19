@@ -17,8 +17,8 @@
 #   MS_VIEW=32    the simulated server's view distance (the site is 24 chunks wide: the chest search and the survey read what the bots' chunks hold; ci.sh's default 10 finds no chest)
 #   MS_PLAN=      the line executor (rust/aipbot/src/build/line, docs/proposed/build-order/unit-line.md): `auto` = the host runs the order planner on the job's .litematic
 #                 (aipbot sequence static, one area per bot; also with REGION: it plans the cropped file), or a host path of an AIPORDER file (copied to $OUTROOT/msbench/plans/);
-#                 unset = the old builder
-#   BUILD_SWEEP=1 the sweep builder in front of the old one (rust/aipbot/src/build/sweep/drive.rs, docs/proposed/build-order/unit-sweep.md); BUILD_KIT=boxes (default) | given: its items from the
+#                 unset = the default builder (the sweep, BUILD_SWEEP below)
+#   BUILD_SWEEP=0 the old builder alone (default: the sweep builder in front of it: rust/aipbot/src/build/sweep/drive.rs, docs/proposed/build-order/unit-sweep.md); BUILD_KIT=boxes (default) | given: its items from the
 #                 chests or put into the pack (given = what BENCH_MODE=place sets). Both travel inside BENCH_ENV. BUILD_SWEEP_PLAN=<host path of an AIPSWEEP file> instead of the planner's plan
 #                 (copied to $OUTROOT/msbench/plans/; such a run stays on this host). Not together with MS_PLAN
 #   EARLY=1       early stop (EARLY=0: off): the run ends with state=stalled when `placed` has not changed for STALL_MIN=5 game minutes after its first placement, and with state=below
@@ -37,7 +37,7 @@
 #                 name; above CONTENTS_JUDGE_S=60 wall seconds a fixed choice of containers, their share in containers_share=); JUDGE=cells: the cells only (RESULT judged=cells);
 #                 JUDGE=0: no judge, hence no rate (valid=no why=not_judged)
 #   BENCH_MODE=supply  (default) the normal build, trips to the chests included | place: materials are not what is measured: the flat site is checked clear and the host gets BUILD_KIT=given (read
-#                 by the sweep builder only: BUILD_SWEEP=1). The two are never compared with each other (msbench-set.sh --compare refuses). Goes to the PC inside BENCH_ENV
+#                 by the sweep builder only, the default). The two are never compared with each other (msbench-set.sh --compare refuses). Goes to the PC inside BENCH_ENV
 #   MS_TOOL_VOL=300650 the
 #                 non-air cells of the blueprint for the kit's tools (TOOL_VOL; the main storage's count by default; ignored with REGION)
 #   NODE_HEAP=    MB of node heap for build_t.js (NODE_OPTIONS=--max-old-space-size in the test container; node's default is about 2 GB, which a blueprint of about 280k cells or the
@@ -57,7 +57,7 @@
 #       right_server=<non-air cells right at the end> wrong_server=<the others> right_start=<right before the first block> judged_share=<of the non-air cells> valid=yes|no [why=<reason>] mode=supply|place
 #       end=<end state> [end_why=<cause>] (after mode=; see below)   (valid=no: rate=none steady=none, exit 5, 6 or 7. right= and placed= are the builder's own numbers)
 #       sweep_cells=<cells the strokes build> rest_cells=<the others> run_share=<of the crew's time since the strokes began: running them> longest_stall_s=<game s: the longest time without a new cell between
-#       the first one and the end of the strokes; scripts/sim/stall_report.py says what the crew did> given_up=<strokes given up> given_up_by=<class:n,... (noItem, noWay, blocked, fell, plan, closed) | none>   (BUILD_SWEEP=1 only; the builder's own count)
+#       the first one and the end of the strokes; scripts/sim/stall_report.py says what the crew did> given_up=<strokes given up> given_up_by=<class:n,... (noItem, noWay, blocked, fell, plan, closed) | none>   (the sweep builder only, no BUILD_SWEEP=0; the builder's own count)
 #       projected_min=<game minutes at which the build would be done at the steady rate since its first placement, `none` before one> [ckpt=<run id>]   (states: time_up (the game minutes are up: it says
 #       nothing of the build; `done` in runs before TASK-20261216-101), finished, incomplete, capped, ended, stalled, below)
 # then the verdict, ALWAYS the last line (scripts/t26/validity.js result; build_t.js prints it, this script overrides its validity with its own reason):
@@ -92,7 +92,7 @@ SWEEP=$(sed -n 's/.* BUILD_SWEEP=\([^ ]*\) .*/\1/p' <<< " $BENCH_ENV "); KITV=$(
 [ "$BENCH_MODE" = place ] && [ "$KITV" = boxes ] && { echo "msbench: BENCH_MODE=place gives the kit: no BUILD_KIT=boxes" >&2; exit 2; }
 [ "$SWEEP" = 1 ] && [ -n "${MS_PLAN:-}" ] && { echo "msbench: MS_PLAN or BUILD_SWEEP=1, not both" >&2; exit 2; }
 if [ -n "${BUILD_SWEEP_PLAN:-}" ]; then
-  [ "$SWEEP" = 1 ] && [ -f "$BUILD_SWEEP_PLAN" ] || { echo "msbench: BUILD_SWEEP_PLAN needs BUILD_SWEEP=1 and a file" >&2; exit 2; }
+  [ "$SWEEP" != 0 ] && [ -f "$BUILD_SWEEP_PLAN" ] || { echo "msbench: BUILD_SWEEP_PLAN needs the sweep builder (no BUILD_SWEEP=0) and a file" >&2; exit 2; }
   [ "${MSBENCH_ON:-auto}" = pc ] && { echo "msbench: BUILD_SWEEP_PLAN is a file of this host: no MSBENCH_ON=pc" >&2; exit 2; }; MSBENCH_ON=vps
 fi
 [[ $BENCH_MODE =~ ^(place|supply)$ ]] || { echo "msbench: BENCH_MODE must be place or supply" >&2; exit 2; }
@@ -112,7 +112,7 @@ MS_SEED=${MS_SEED:-}; [[ $MS_SEED =~ ^(-?[0-9]{1,20})?$ ]] || { echo "msbench: M
 OUTROOT=$AIP_DATA/t26/out; BENCH=$OUTROOT/msbench; SEED=${MS_SEED:-88088}; FLATW=$AIP_DATA/sim/worlds/$SEED
 [ -z "$START_SEED" ] || SEED=$(( 88088000000000 + START_SEED ))          # (the flat world's level.dat stays FLATW's: the seed the server takes is the plan line's, SIM_SEED)
 [ -f "$FLATW/level.dat" ] || { echo "msbench: no level.dat at $FLATW (the superflat build_ci world of scripts/ci/plan.txt, or MS_SEED's world)" >&2; exit 2; }
-  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}$([ "$SWEEP" = 1 ] && echo -s)${MS_PLAN:+-p}${MS_TAG:+-$MS_TAG}${MS_SEED:+-n$(printf %s "$MS_SEED" | md5sum | cut -c1-4)}          # one run per (BOTS, REGION, line or old) at a time
+  KEY=b$BOTS${REGION:+-r$(printf %s "$REGION" | md5sum | cut -c1-4)}$([ "$SWEEP" != 0 ] && [ -z "${MS_PLAN:-}" ] && echo -s)${MS_PLAN:+-p}${MS_TAG:+-$MS_TAG}${MS_SEED:+-n$(printf %s "$MS_SEED" | md5sum | cut -c1-4)}          # one run per (BOTS, REGION, line or old) at a time
   mkdir -p "$BENCH/bp" "$BENCH/worlds/$SEED/region" "$BENCH/ci-$KEY"
   exec 7>"$BENCH/msbench-$KEY.lock"; flock -n 7 || { echo "msbench: a bench run with BOTS=$BOTS REGION=${REGION:-whole} is going" >&2; exit 75; }   # runs with different BOTS may go side by side (one tree: do not edit it meanwhile)
 
@@ -282,7 +282,7 @@ if mv('Goals'):
              f"mv_in_walks={(mv('Ticks') + mv('PlanTicks')) / (bots * gmin * 1200) if bots and gmin else 0:.3f} "
              f"mv_breaks={','.join(k[7:] + ':' + str(int(v)) for k, v in sorted(st.items()) if k.startswith('mvBreak') and v) or 'none'}")
 if 'lineTemps' in st: line += f" temps={int(st.get('lineTemps', 0))} skipped={int(st.get('lineNoWay', 0)) + int(st.get('lineNoStock', 0))}"   # the line executor (MS_PLAN): temporary blocks set, steps skipped
-if 'sweepCells' in st:   # the sweep builder (BUILD_SWEEP=1): the run's share of the crew's time since the strokes began
+if 'sweepCells' in st:   # the sweep builder (the default; BUILD_SWEEP=0 = off): the run's share of the crew's time since the strokes began
     sw = {k: float(tm.get('sweep' + k, 0)) for k in ('Run', 'Wait', 'Fetch', 'Refill', 'Between', 'Rest')}
     line += f" sweep_cells={int(st['sweepCells'])} rest_cells={int(st.get('restCells', 0))} run_share={sw['Run'] / sum(sw.values()) if sum(sw.values()) else 0:.3f} longest_stall_s={int(st.get('longestStallS', 0))}"
     gu = st.get('sweepGivenUp') if isinstance(st.get('sweepGivenUp'), dict) else {}          # (R6, TASK-20261218-102) strokes given up, by class: the report showed n/a for them
