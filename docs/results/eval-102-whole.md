@@ -15,7 +15,7 @@ run is reported on its own:
 | run | arm, start seed | PC job | end state | game min reached | server: right at start / end | new right cells per crew game minute | validity |
 | :-- | :-- | :-- | :-- | --: | :-- | --: | :-- |
 | 1 | old, 1 | `1219-040938-b12-exbcq-dbf5e5e73963` | time_up | 300 | 4,896 / 27,527 | 75.5 | VALID |
-| 2 | sweep, 1 | `1219-041058-b12-ex28z-dbf5e5e73963` | SWEEP_STATE | SWEEP_MIN | 4,896 at start / not judged yet | not yet | not yet |
+| 2 | sweep, 1 | `1219-041058-b12-ex28z-dbf5e5e73963` | running; probably cut by its wall cap near minute 265 | 145 at 10:24 | 4,896 / not judged yet | none yet | none yet |
 | 3 | old, 2 | `1219-081445-b12-ex2old-dbf5e5e73963` | queued on the PC, not started | 0 | | | |
 | 4 | sweep, 2 | `1219-081445-b12-ex2swp-dbf5e5e73963` | queued on the PC, not started | 0 | | | |
 | - | sweep, 3 | not started | - | - | | | |
@@ -36,7 +36,7 @@ run is reported on its own:
 - **Container memory.**
   - Run 1 ran with `CI_MEM=14g`. Its whole container used 1.58 GiB at game minute 282 (one `docker stats` sample). The host's RSS at the end was 1,181 MB.
   - Runs 2 to 4 were changed to `CI_MEM=11g` on the PC before they started. With 14g, our run and another task's 6 GB msbench runs did not fit together in the PC's 50 % budget
-    (17,997 MB). Run 2 had waited 3.5 h for a slot (see "What happened to the first attempt").
+    (17,997 MB). Run 2 had waited from 04:11 to 08:37, about 4.4 h, without a slot. Its waiting job was stopped and queued again at 11g, and it got its slot at 08:39 (see "What happened to the first attempt").
   - Run 2's container used 1.71 GiB at game minute 96.
   - Container memory does not change outputs unless the run runs out of memory. None did.
 - **Host.** The owner's PC: 16 threads, 35 GB in WSL, `PC_SHARE` 50 %, 2 threads per run. Only one of our 14g or 11g runs fits beside other tasks' runs, so our runs ran
@@ -65,7 +65,7 @@ run is reported on its own:
   - `ex2swp` → `runs/b-sweep/2.sample.1/stdout`.
 - **Seed 2 order.** Runs 3 and 4 were queued on the PC by hand, with the env of runs 1 and 2 and `START_SEED=2`. Run 3 waits until run 2 holds its slot. Run 4 waits until run 3
   holds its slot. Each then waits in the shared budget.
-  - Their eval records (`runs/b-old/2.sample.1/meta.json`, `runs/b-sweep/2.sample.1/meta.json`) were written by hand in the runner's format.
+  - Their eval records (`runs/b-old/2.sample.1/meta.json`, `runs/b-sweep/2.sample.1/meta.json`) were written by hand in the runner's format. The fetcher finishes a record as the runner's `finish()` does (`rc`, `host`, `det`, `wall_s`), and `report.py` reads it: run 1 shows as valid at 75.5.
 - **Status:** `systemctl --user status 'p102w-fetch-*'`. Each unit's log is `fetch.log` in the VPS job folder.
 - **Fetch a job by hand** if its unit is gone: `scripts/sim/msbench-pc-fetch.sh <PC job> $AIP_DATA/t26/out/eval/eval-102-whole/runs/<cond>/<seed>.sample.1/stdout`.
 - **Report** once runs are in: `python3 scripts/eval/report.py $AIP_DATA/t26/out/eval/eval-102-whole`. Quote its CONCLUSION lines as they stand. With n ≤ 2 they say INCONCLUSIVE.
@@ -112,7 +112,7 @@ RESULT validity=VALID progress=timeout correct=no wrong=274053 unbuilt=272739 mi
 
 **Wall time.**
 - 7,950 s for the 300 game minutes: 26.5 s per game minute on average.
-- Up to game minute 284: at most 24 s per game minute.
+- Up to game minute 284: 24 s per game minute on average (6,805 s for 284 minutes).
 - Minutes 284 to 300: 68.5 s per game minute (1,096 s for 16 minutes, measured by the fetcher). This coincides with the closed-in loop below: each pass re-surveys the box.
 - The PC's mean 1-minute load average during the run was 3.2.
 
@@ -160,7 +160,7 @@ RESULT validity=VALID progress=timeout correct=no wrong=274053 unbuilt=272739 mi
    ```
 4. **From minute 31: material hand-overs fail and supply trips come back short.**
    - Hand-overs: `pool: ... failed (did not meet)`, `nothing left to spare`, `nothing picked up`.
-   - Supply trips: `short {"white_concrete":704,"observer":191,...}`. This is the same supply shortage as in eval-102-sim.
+   - Supply trips: `short {"white_concrete":704,"observer":191,...}`.
    ```
    [aipbot] [host] info job j1: pool: Bd0b <- Bd0i {"repeater":4}: failed (did not meet) in 31 s
    [aipbot] [host] info job j1: Bd0c: supply trip for {"white_concrete":704,"dropper":21,...} (7 kinds, 24 free slots, chest 23,-60,31): got {"activator_rail":32}; short {"white_concrete":704,"dropper":21,"shroomlight":4,"comparator":25,"observer":191,"powered_rail":183}
@@ -174,24 +174,131 @@ RESULT validity=VALID progress=timeout correct=no wrong=274053 unbuilt=272739 mi
    [aipbot] [host] warn Bd0j: reflex fall (16 blocks of air below), no bucket at 226.71 -43.11 196.5 by null last null (last dug 227,-42,196)
    ```
 
-SWEEP_SECTION
+## Run 2: sweep builder, start seed 1 (running; snapshot at game minute 145, 10:24)
+
+**State at the snapshot.**
+- The run started at 08:39 and is still running on the PC. It had no RESULT yet, so there is no server count past the start and no rate.
+- Server at the start: `[judge] start: 4896/300650 of the blueprint's non-air cells right` (the same site as run 1).
+- **It will probably not reach minute 300.**
+  - Since minute 124 it has run at about 95 s of wall time per game minute.
+  - Its wall cap (`CAP=300`, set by the plan) ends the container at about 13:39, near game minute 265 at that pace.
+  - A run cut by the wall cap ends `valid=no why=wall_cap end=hung` (msbench.sh header): INVALID, no rate.
+  - With `CKPT=0` it cannot be continued, so it would have to run again from minute 0 with a larger `CAP`.
+  - The fetcher brings back whatever it ends with.
+
+**Progress every 30 game minutes** (`[progress]` lines, builder's own count):
+- `placed` is the first `placed` of the stats; the MSBENCH line will give the final one.
+- `work.place` is the old builder's queue. The sweep hands it the cells it gives up ("go to the rest").
+
+| game min | placed | placed in the window | work.place | escapes | no plan | wall time for the 30 min |
+| --: | --: | --: | --: | --: | --: | :-- |
+| 30 | 25,521 | 25,521 | - | 0 | 25,246 | 8.5 min (17.0 s per game min) |
+| 60 | 35,386 | 9,865 | 170,883 | 0 | 66,844 | 14.8 min (29.7 s) |
+| 90 | 41,462 | 6,076 | 170,883 | 0 | 67,378 | 18.1 min (36.1 s) |
+| 120 | 43,589 | 2,127 | 241,386 | 49 | 76,090 | 24.4 min (48.8 s) |
+| 145 | 43,976 | 387 (25 min) | 244,947 | 293 | 87,086 | about 95 s per game min since minute 124 |
+
+- **Fast start.** Up to minute 30 the sweep placed 25,521 cells, about 850 per crew game minute (builder's own count). That is five times run 1's whole 300 minutes' worth.
+  - The server has not judged these cells.
+- **Then it stalls.** Placement falls to almost nothing after about minute 95: 41,909 at minute 96, 43,976 at minute 145.
+
+**Strokes given up** (builder's own count, minutes 0 to 145): 906 strokes with 219,026 cells. Their cells go to the old builder's queue ("the rest").
+
+| reason | strokes | cells |
+| :-- | --: | --: |
+| noItem (no such item to be had) | 718 | 193,314 |
+| blocked (no floor at the stance) | 89 | 12,268 |
+| noWay (no plan to the stroke) | 99 | 13,444 |
+
+- noItem by 30-minute window: 278 in 0 to 29, 291 in 30 to 59, 0 in 60 to 89, 149 in 90 to 119.
+- The largest single one, at minute 94: `sweep: stroke 302 given up (noItem), 2132 cells in [3, 45, 185]..[166, 49, 189] go to the rest: no dropper`.
+
+**Path failures** (`path_report.py` on the log up to minute 145): 87,171 `[path]` lines, 82,819 "no plan (" messages.
+
+| cause | meaning | searches | distinct bot+start |
+| :-- | :-- | --: | --: |
+| b | node/time limit | 1,752 | 672 |
+| c | shut in, no temporary blocks | 83,828 | 300 |
+| d | walled in (may not break or build) | 97 | 48 |
+| e | goal impossible | 1,485 | 364 |
+| f | view disagrees with body | 9 | 1 |
+
+- By purpose: c/supply 71,090, c/down 8,704, c/stroke 3,368, e/stroke 1,328, b/stroke 1,226, b/walk 524, c/container 295, c/climb 256.
+- **Mostly one bot, from the start.** 66,685 of the c searches are Bd0b at one start, 205,-16,166. It is shut in from about minute 15 to about minute 60.
+  - The same bot logs 5,448 `fetch` and `refill: no free cell beside the bot for a box` (1,533 in minutes 0 to 29, 3,915 in 30 to 59).
+  - The only `[stall]` line of the run is this bot: 61 s at minute 47.
+  - Later, 4,561 more at 156,-33,142 (from minute 93).
+- This started before minute 30, so it is not a late fault. It is the shut-in bot of REMAINING-WORK R2.
+
+**Faults first seen after game minute 30:**
+
+1. **Minute 115: a closed-in loop, the same as run 1's late fault 1.** Bd0i cannot reach the materials, digs a built block beside it, gets out, and the whole box is surveyed
+   again:
+   - 295 times by minute 145 (49 re-surveys in minutes 90 to 119, 246 in 120 to 145).
+   - Each survey writes about 3,000 `support cycle` lines.
+   - The wall time rose from 49 to about 95 s per game minute at the same time.
+   ```
+   [aipbot] [host] info job j1: Bd0i: no way to the materials at 29 -60 39 (no plan (no more cells, 1464 cells from 218,-24,295, closest 215,-24,188 (0 temps); 0 null; goal solid/free over solid stands))
+   [aipbot] [host] info job j1: Bd0i: dug the built smooth_quartz_slab at 218,-24,294 on the way out (got back)
+   [aipbot] [host] info job j1: Bd0i: closed in at 218 -24 295: out
+   [aipbot] [host] info job j1: Bd0i: dug out of a closed part of the build; the box is surveyed again
+   ```
+2. **Minute 31 on: strokes given up for want of an item** (table above).
+   - The sweep found no dropper, redstone_torch, repeater, iron_door, glowstone, ... to fetch for them.
+   - It logs "no dropper to be had" at minute 94.
+   - Whether the stock lacks these items or the bots could not reach the boxes holding them was not checked.
+3. **Minute 51 on: the shulker boxes' contents cannot be filled.** Every bot finds no way to the containers at 206,-38,202..216 (`finds no way to fill contents@206,-38,...`),
+   repeatedly up to the snapshot.
+   ```
+   [aipbot] [host] info job j1: sweep: Bd0l finds no way to fill contents@206,-38,216:deepslate_brick_slab: no plan (nodes, 40001 cells from 77,-54,146, closest 198,-38,161 (33 temps); 91 packed_mud; goal solid/free over free)
+   ```
+4. **Minute 51 and 63: evacuations.**
+   - Minute 51: Bd0a "nothing done for 4 min", and its evacuation finds no plan.
+   - Minute 63: Bd0j leaves a 36-high column at 402,195, outside the box.
+   ```
+   [aipbot] [host] info job j1: Bd0a: evacuation failed (no plan (nodes, 30001 cells from 204,-60,184, closest 204,-60,184 (0 temps); 181 packed_mud; goal free/free over solid stands))
+   ```
+- No death up to the snapshot.
+
+## Comparison of the two seed-1 runs (n = 1 each: no conclusion)
+
+- **Different end points.**
+  - Run 1 ended at minute 300 with 75.5 new right cells per crew game minute (server).
+  - Run 2 has no server figure yet. Up to minute 145, its own count of placed blocks is about twice run 1's whole run (43,976 against 22,680).
+- **The same failure.** Both runs fall into the same closed-in, dig-out, re-survey loop late in the run: run 1 at minute 271, run 2 at minute 115. In both it multiplies the
+  wall time per game minute and stops placement.
+- **One seed per arm says nothing about a difference.** The paired comparison needs 5 seeds per arm, and the report's CONCLUSION lines say INCONCLUSIVE (below).
+
+## The script's conclusions (as they stand at 10:30; `python3 scripts/eval/report.py $AIP_DATA/t26/out/eval/eval-102-whole`)
+
+```
+CONCLUSION b/old: INCONCLUSIVE: 1 valid simulated seeds of 2 planned; at least 5 needed
+CONCLUSION b/sweep: INCONCLUSIVE: 0 valid simulated seeds of 2 planned; at least 5 needed
+CONCLUSION b3/sweep: INCONCLUSIVE: 0 valid simulated seeds of 1 planned; at least 5 needed
+CONCLUSION b (sweep - old): INCONCLUSIVE: 0 paired simulated seeds; at least 5 needed
+CONCLUSION overall: INCONCLUSIVE: 4 of 4 conclusions have no number
+```
 
 ## Who does what next
 
 - **Runs 2 to 4 finish without this agent.**
-  - Run 2 ends when it reaches game minute 300 or its 300-minute wall cap. The pace is in "Run 2".
-  - Then runs 3 and 4 start, one after the other: about 2 to 4 h each.
+  - Run 2 ends when it reaches game minute 300 or its 300-minute wall cap (about 13:39). The pace is in "Run 2".
+  - Then runs 3 and 4 start, one after the other.
+    - Run 3 (old) has `CAP=300`: its env was read at about 08:40, before the change.
+    - Run 4 (sweep) has `CAP=600`, changed in its env before it started, because the sweep cannot reach minute 300 in 300 wall minutes at run 2's pace.
+    - Runs 3 and 4 could take until about 01:00 the next day.
+  - Fetchers wait up to 40 h (`FETCH_MAX_H=40`).
   - The fetchers write their `stdout`.
   - Check: `grep -c '^RESULT' $AIP_DATA/t26/out/eval/eval-102-whole/runs/*/*/stdout`.
-- **Seed 3 (sweep) was not started.** Start it after run 4, on the same tree, so it measures the same code:
-
-  ```
-  # from a checkout of b81260be (the same tree dbf5e5e73963)
-  EVAL_MAIN_STORAGE=<main storage .litematic> EVAL_ONLY=b3 MSBENCH_ON=pc EVAL_PAR=1 scripts/eval/run.sh scripts/eval/plans/p102-whole.txt --label eval-102-whole
-  ```
-
-  - Do not run `run.sh` on this label while a seed-1 or seed-2 PC job has no `rc`. The runner would see those attempts as unfinished and start duplicates.
-  - `run.sh` passes `CI_MEM=14g` from the plan. That does not fit beside another 6 GB run in the PC's budget, so the run may wait for hours.
+- **Seed 3 (sweep) was not started.**
+  - `b81260be` has no `EVAL_ONLY` in `scripts/eval/run.sh`, so running the runner on this label would also start retries of every condition it finds missing or invalid.
+  - Queue it on the PC as runs 3 and 4 were:
+    1. Copy the env of run 4 (`$AIP_DATA/t26/out/msbench-pc/1219-081445-b12-ex2swp-dbf5e5e73963/env`) with `MS_TAG=ex3swp` and `START_SEED=3`.
+    2. Write it to `/root/aip/data/msb/jobs/<MMDD-HHMMSS>-b12-ex3swp-dbf5e5e73963/env` on the PC.
+    3. Start it in `/root/aip/data/msb/trees/dbf5e5e73963` with `setsid nohup bash scripts/sim/msbench-pc.sh --on-pc <job dir> > <job dir>/outer 2>&1 < /dev/null &`.
+    4. Write a record `runs/b3-sweep/3.sample.1/meta.json` like run 4's, with condition `b3/sweep`.
+    5. Start a fetcher (`systemd-run --user ... scripts/sim/msbench-pc-fetch.sh <job> <record>/stdout`).
+  - The tree `dbf5e5e73963` stays on the PC for 3 days after its last use (`msbench-pc.sh` removes older trees).
 - **A run cannot be continued.** `RESUME=` needs a checkpoint and `run.sh` sets `CKPT=0`.
   - To measure past a cut, run msbench directly with checkpoints:
     `MSBENCH_ON=pc PC_SHARE=50 CKPT=1 CKPT_MIN=30 BENCH_ENV="JUDGE_ALL=1 MS_OWN_SRC=1 [BUILD_SWEEP=1] START_SEED=N" MS_LITEMATIC=... BOTS=12 GAME_MIN=300 CAP=300 EARLY=0 NODE_HEAP=6000 CI_MEM=11g scripts/sim/msbench.sh`.
