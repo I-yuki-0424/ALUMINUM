@@ -38,7 +38,7 @@ run is reported on its own:
   - Runs 2 to 4 were changed to `CI_MEM=11g` on the PC before they started. With 14g, our run and another task's 6 GB msbench runs did not fit together in the PC's 50 % budget
     (17,997 MB). Run 2 had waited from 04:11 to 08:37, about 4.4 h, without a slot. Its waiting job was stopped and queued again at 11g, and it got its slot at 08:39 (see "What happened to the first attempt").
   - Run 2's container used 1.71 GiB at game minute 96.
-  - Container memory does not change outputs unless the run runs out of memory. None did.
+  - Container memory does not change outputs unless the run runs out of memory. None has, so far.
 - **Host.** The owner's PC: 16 threads, 35 GB in WSL, `PC_SHARE` 50 %, 2 threads per run. Only one of our 14g or 11g runs fits beside other tasks' runs, so our runs ran
   one after the other, not two at once.
 
@@ -48,7 +48,7 @@ run is reported on its own:
 - Run 1 waited 124 min for room in the PC's shared budget, then ran from 06:17.
 - Run 2 never got room: two 14g runs do not fit in 17,997 MB.
 - When that agent ended (about 08:04), its VPS wrappers ended with it. Their PC jobs went on, because `msbench-pc.sh` starts them detached.
-- The "233 minutes without a result" of the hand-over were 124 min of waiting and 109 min of running. Run 1 had reached game minute 282 by then.
+- The "233 minutes without a result" of the hand-over were about 124 min of waiting and 107 min of running. Run 1 had reached game minute 282 by then.
 
 ### Bringing results back without the wrappers
 
