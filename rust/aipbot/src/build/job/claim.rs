@@ -804,15 +804,13 @@ impl BuildJob {
         if ready.is_empty() && !self.wrapping && far_untemp_on() {
             self.far_untemps(bot, me, now, &mut ready);
         }
-        if tour.is_some() {
-            if ready.is_empty() && n0 > 0 {
-                self.inc("tourWait");
-                self.tour.waiting.set(name.to_string(), now);
-                self.nothing_why = Some(format!(
-                    "nothing ready in its tour area or at its height ({n0} elsewhere)"
-                ));
-                return None;
-            }
+        if tour.is_some() && ready.is_empty() && n0 > 0 {
+            self.inc("tourWait");
+            self.tour.waiting.set(name.to_string(), now);
+            self.nothing_why = Some(format!(
+                "nothing ready in its tour area or at its height ({n0} elsewhere)"
+            ));
+            return None;
         }
         if ready.is_empty() && self.revive(now) > 0 {
             return None;
