@@ -17,9 +17,12 @@
 #   A VPS pick holds its slot (a flock fd) until the calling shell ends; msbench.sh passes it on through exec. vps_register THREADS GB takes a slot without waiting (ci.sh).
 #   Env: FORGEAIP_PC (user@host), FORGEAIP_PC_KEY (key path), PC_MIN_GB, PC_SHARE (50), PC_SLOT_THREADS (8, old slot files), MSBENCH_PC_DATA (/root/aip/data), PC_NPROC is set to what the PC reported.
 #   `scripts/pc/host.sh --selftest` checks the choices with stubbed machines (no ssh, no real locks).
+# Disk (plan 103): a heavy job that builds on the VPS declares HEAVY_DISK_GB (rust: GATE_RUST_GB of scripts/ops/prune.sh, 20 = the 16 GB gate target measured with du + slack; bench: 0). The VPS counts
+# as free only when / has that much after prune_for deleted every unused build cache (any age); otherwise the PC takes the job, and a job waits only when both machines are full.
 PC_HOST=${FORGEAIP_PC:-sigure@100.120.92.113}; PC_KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/vps-to-pc}
 VPS_LOCKS=${VPS_LOCKS:-$HOME/.local/state/aip/locks}
 . "$(dirname "${BASH_SOURCE[0]}")/share.sh"   # share_script, share_state ... (the PC budget)
+. "$(dirname "${BASH_SOURCE[0]}")/../ops/prune.sh"   # free_gb, prune_for (the VPS disk: the one prune rule), GATE_RUST_GB
 # the prune of stale build trees on the PC (WSL side, run as root): targets and source copies not used for 7 days; main-* and tmp stay
 PC_PRUNE='for d in /root/aip/target/*/ /root/aip/src/*/; do d=${d%/}; [ -d "$d" ] || continue; case ${d##*/} in main-*|tmp) continue;; esac; f=$d/.used; [ -e $f ] || f=$d; [ -n "$(find $f -maxdepth 0 -mmin +10080)" ] && rm -rf "$d"; done; true'
 
@@ -65,6 +68,7 @@ pc_state() {
   if [ -z "$gb" ] || [ -z "$mem" ] || [ -z "${bm:-}" ]; then PC_WHY="PC did not answer within 8 s"; return 0; fi
   if [ "$gb" -lt "${PC_MIN_GB:-20}" ]; then PC_WHY="PC disk full: ${gb} GB free, need ${PC_MIN_GB:-20}"; return 0; fi
   PC_NPROC=$bt; hm=$(( (bm - hm) / 1024 )); [ "$hm" -lt "$mem" ] || hm=$mem
+  [ "$hm" -ge 0 ] || hm=0      # held memory above the budget (old-version slots count 1 GB per thread): no room, never a negative figure
   echo "$(( bt - ht )) $hm $bt"
 }
 # picks made but not yet running on the PC (their slot appears only after the tree is shipped): threads
@@ -79,9 +83,13 @@ pc_pending() {
 pc_reserve() { printf '%s %s\n' "$PCTH" "$HEAVY_CLASS" > "$VPS_LOCKS/pc-pending/$$.$RANDOM"; }
 pick_sleep() { sleep "${PICK_POLL:-10}"; }
 
+# pc_up: 0 when the PC answers and its disk has PC_MIN_GB; else PC_WHY says why (the gate uses it to pin the Rust checks to the PC)
+pc_up() { local f; f=$(mktemp) || return 1; PC_WHY=""; pc_state > "$f"; local o; o=$(cat "$f"); rm -f "$f"; [ -n "$o" ]; }
+# vps_disk_gb NEED: the VPS's free GB on / after the unused build caches were deleted down to NEED (the selftest replaces it)
+vps_disk_gb() { prune_for "$1" >&2; free_gb /; }
 pc_pick() {
   local want=${1:-auto} th=${HEAVY_THREADS:-6} gbn=${HEAVY_MEM_GB:-24} cls=${HEAVY_CLASS:-rust}
-  local pl t0 left=0 pcs vs pf pm pn vf vg vb pcok vpsok cap shown=0 cut=0 psc vsc pth=${HEAVY_PC_THREADS:-${HEAVY_THREADS:-6}} PCTH
+  local pl t0 left=0 pcs vs pf pm pn vf vg vb pcok vpsok vd dn=${HEAVY_DISK_GB:-0} cap shown=0 cut=0 psc vsc pth=${HEAVY_PC_THREADS:-${HEAVY_THREADS:-6}} PCTH
   HEAVY_THREADS=$th; HEAVY_CLASS=$cls
   case $want in
     vps) PICK=vps; WHY="requested"; echo "[host] vps ($WHY)" >&2; return 0 ;;
@@ -108,6 +116,7 @@ pc_pick() {
     fi
     read -r vf vg vb <<<"$vs"
     if [ "$vf" -ge "$th" ] && [ "$vg" -ge "$gbn" ] || { [ -z "$pcs" ] && [ "$vf" -ge "$th" ] && [ "$vg" -ge "$(( gbn < 8 ? gbn : 8 ))" ]; }; then vpsok=1; fi
+    if [ $vpsok = 1 ] && [[ $dn =~ ^[0-9]+$ ]] && [ "$dn" -gt 0 ]; then vd=$(vps_disk_gb "$dn"); [[ $vd =~ ^[0-9]+$ ]] && [ "$vd" -ge "$dn" ] || { vpsok=0; }; fi
     PICK=; psc=0; vsc=0
     if [ $pcok = 1 ]; then psc=$(( pf * (pm > 64 ? 64 : pm) )); fi
     if [ $vpsok = 1 ]; then vsc=$(( vf * (vg > 64 ? 64 : vg) )); fi
@@ -122,7 +131,7 @@ pc_pick() {
       WHY="free: $PC_FREE, vps $vf/$vb"; [ $(( SECONDS - t0 )) -gt 0 ] && WHY="$WHY, waited $(( SECONDS - t0 )) s"
       echo "[host] $PICK ($WHY)" >&2; return 0
     fi
-    if [ $shown = 0 ]; then echo "[host] both full (pc $([ -n "$pcs" ] && echo "$pf/$pn threads, $pm GB" || echo "away: no answer or disk full"), vps $vf/$vb, need $th threads $gbn GB): waiting for the first free slot" >&2; shown=1; fi
+    if [ $shown = 0 ]; then echo "[host] both full (pc $([ -n "$pcs" ] && echo "$pf/$pn threads, $pm GB" || echo "away: no answer or disk full"), vps $vf/$vb, need $th threads $gbn GB and $dn GB of disk): waiting for the first free slot" >&2; shown=1; fi
     [ $(( SECONDS - t0 )) -ge "${PICK_WAIT:-10800}" ] && { echo "[host] no free slot on either machine after ${PICK_WAIT:-10800} s" >&2; return 75; }
     pick_sleep
   done
@@ -194,6 +203,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = --selftest ]; then
   pc_state() { echo "8 20 16 1"; }; vps_state() { echo "0 40 8"; }; HEAVY_THREADS=8; KEEP_PEND=0
   pc_pick_q; ok "first pick of the last pc slot" "$PICK" pc
   KEEP_PEND=1; PICK_WAIT=0; pc_pick_q; rc=$?; ok "second pick while the first is pending: no free slot" "$rc:$PICK" "75:"; PICK_WAIT=10800; HEAVY_THREADS=6; KEEP_PEND=0
+  # 5b. disk (plan 103): the VPS has threads and memory but too little disk after pruning -> the PC; the PC full too -> it waits; no declared need -> disk is not looked at
+  pc_state() { echo "8 20 16 1"; }; vps_state() { echo "8 40 8"; }; HEAVY_DISK_GB=20; vps_disk_gb() { echo 12; }
+  pc_pick_q; ok "vps short of disk: the pc" "$PICK" pc
+  pc_state() { echo "0 20 16 0"; }; PICK_WAIT=0; pc_pick_q; rc=$?; ok "vps short of disk, pc full: waits (75)" "$rc:$PICK" "75:"; PICK_WAIT=10800
+  pc_state() { :; }; PICK_WAIT=0; pc_pick_q; rc=$?; ok "vps short of disk, pc away: waits, never runs into a full disk" "$rc:$PICK" "75:"; PICK_WAIT=10800
+  vps_disk_gb() { echo 30; }; pc_state() { echo "8 20 16 1"; }; vps_state() { echo "8 40 8"; }
+  pc_pick_q; ok "vps with the disk, larger share: the vps" "$PICK" vps
+  vps_disk_gb() { echo 1; }; HEAVY_DISK_GB=0; pc_state() { echo "0 20 16 0"; }
+  pc_pick_q; ok "no disk need declared: disk not looked at" "$PICK" vps; unset HEAVY_DISK_GB; vps_state() { echo "0 40 8"; }; pc_state() { echo "8 20 16 1"; }
   # 6. pinned hosts keep working
   pc_pick vps 2>/dev/null; ok "pinned vps" "$PICK" vps; pc_pick pc 2>/dev/null; ok "pinned pc" "$PICK" pc
   # 7. the real slot table: two takes get two slots, a third while both are held sees them used
