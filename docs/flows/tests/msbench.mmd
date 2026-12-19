@@ -7,7 +7,7 @@ flowchart TB
   S -->|"cannot build or no blueprint"| X2["exit 2"]:::rep
   S --> H{"host"}
   H -->|VPS| C["ci.sh with its own data folder"]
-  H -->|PC| P["msbench-pc.sh<br/>line-pc.sh"]
+  H -->|PC| P["msbench-pc.sh<br/>line-pc.sh<br/>msbench-pc-fetch.sh (late fetch)"]
   C & P --> T["t26/build_t.js on a flat site<br/>crew, chests or given items"]
   T --> M["every game minute: placed by the bots' own count,<br/>right cells by the server"]:::data
   M --> GO{"GOAL_MIN out of reach,<br/>or no progress?"}
