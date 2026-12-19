@@ -48,6 +48,8 @@ const EVAL: usize = 4;
 /// (unit limit-2) a place claim of this many cells or fewer waits for the later seeds' stances: a larger batch among them is taken first
 /// (crews of `CREW_WINDOW_MIN` bots or more only).
 const SMALL_BATCH: usize = 2;
+/// (TASK-20261218-102, F1) How far a bot with nothing else goes for a temporary block (blocks; the claim's wide pass goes as far).
+const FAR_UNTEMP: f64 = 200.0;
 
 /// (unit scale) seed score bonus per doable place cell in the seed's 3x3x3 block of 4-cell grid cells, and its cap
 const DENSE_W: f64 = 0.5;
@@ -502,6 +504,42 @@ impl BuildJob {
         }
     }
 
+    /// (TASK-20261218-102, F1) The offered temporary blocks up to `FAR_UNTEMP` away that are ready, for a bot that has nothing else to
+    /// claim (the claim's own pass takes them within 24 blocks only, its wide pass only once a sweep has run its strokes).
+    fn far_untemps<B: JobBot>(
+        &mut self,
+        bot: &mut B,
+        me: Cell,
+        now: f64,
+        ready: &mut Vec<TaskRef>,
+    ) {
+        for tr in self.untemps.list() {
+            if !self.live(&tr) {
+                self.untemps.delete(&tr);
+                continue;
+            }
+            let tk = tr.snap();
+            if self.claims.has(&tk.k)
+                || js::hypot3(
+                    (tk.x - me.0) as f64,
+                    (tk.y - me.1) as f64,
+                    (tk.z - me.2) as f64,
+                ) > FAR_UNTEMP
+            {
+                continue;
+            }
+            if self.already(&tk, bot) {
+                self.del_task(&tk.k);
+                self.untemps.delete(&tr);
+                self.f.ledger.check(tk_c(&tk), "air");
+                continue;
+            }
+            if self.ready(&tr, bot, now, None, false) {
+                ready.push(tr);
+            }
+        }
+    }
+
     /// `claim(bot, name, now, has, skip)`: a station and the tasks the bot can do from it, or what to fetch, or a step off, or None.
     pub fn claim<B: JobBot>(
         &mut self,
@@ -744,16 +782,24 @@ impl BuildJob {
         if ready.len() < self.bots.len() && !self.relaxed && self.win_boost < now {
             self.win_boost = now + 20000.0;
         }
+        let mut n0 = 0;
         if let Some(a) = &tour {
             // (A1) help outside its tour area only at about its own height: a climb of 30 blocks for one cell of another area,
             // and the descent after it, cost more than the cell (run f9d14f67: 81 claims outside the area); nor fetch for such cells
-            let n0 = ready.len();
+            n0 = ready.len();
             ready.retain(|t| {
                 let tk = t.get();
                 tk.kind == Kind::Untemp
                     || a.has(tk.x, tk.y, tk.z)
                     || (tk.y - me.1).abs() <= super::tour::TOUR_HELP_DY
             });
+        }
+        // (TASK-20261218-102, F1) a bot with nothing else takes a temporary block further away than 24 blocks: in eval-102 the crews
+        // stood idle on the ground while the temporaries of columns 30-50 blocks up stayed, never tried, until the time was up
+        if ready.is_empty() && !self.wrapping {
+            self.far_untemps(bot, me, now, &mut ready);
+        }
+        if tour.is_some() {
             if ready.is_empty() && n0 > 0 {
                 self.inc("tourWait");
                 self.tour.waiting.set(name.to_string(), now);

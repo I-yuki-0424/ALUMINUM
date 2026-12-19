@@ -1307,7 +1307,11 @@ impl BuildJob {
         }
         // (TASK-20261218-102, F1) only a claim of this stage's work keeps it open: a bot taking a temporary block away in the place stage
         // (untemp, stage cleanup) does not, else the crew's idle bots, each holding one such claim in turn, kept the stage from ever ending
-        if self.claims.keys().any(|k| self.task(k).is_none_or(|t| t.get().stage() == self.stage)) {
+        if self
+            .claims
+            .keys()
+            .any(|k| self.task(k).is_none_or(|t| t.get().stage() == self.stage))
+        {
             return false;
         }
         let now = self.ms();

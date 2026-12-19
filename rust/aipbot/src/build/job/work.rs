@@ -864,7 +864,10 @@ impl BuildJob {
                     }
                     Some(gi) => match self.contents_wait(gi, &mut |c| bot.seen(c.0, c.1, c.2)) {
                         Some(w) if self.still_building() => {
-                            format!("contents: items would not stay: {}", head(&hash_digits(&w), 40))
+                            format!(
+                                "contents: items would not stay: {}",
+                                head(&hash_digits(&w), 40)
+                            )
                         }
                         _ => "contents: ready".into(),
                     },
@@ -872,9 +875,15 @@ impl BuildJob {
                 }
             } else if tk.kind == Kind::Place && self.rail_hold.contains(&tk.k) {
                 "rail: waits for its group's step".into()
-            } else if tk.stage() != self.stage && !tk.after.is_some_and(|a| a.stage() == self.stage) {
+            } else if tk.stage() != self.stage && !tk.after.is_some_and(|a| a.stage() == self.stage)
+            {
                 format!("stage {}", tk.kind.stage().name())
-            } else if let Some(mw) = tk.kind.placing().then(|| self.machine_waits(tr, now)).flatten() {
+            } else if let Some(mw) = tk
+                .kind
+                .placing()
+                .then(|| self.machine_waits(tr, now))
+                .flatten()
+            {
                 format!("machine: {mw}")
             } else if tk.kind == Kind::Place
                 && self.col_cells.as_ref().is_some_and(|s| s.contains(&c))
@@ -888,7 +897,9 @@ impl BuildJob {
                         .task(w)
                         .is_some_and(|wt| !self.parked.has(w) && !self.rests_on(&wt.snap(), &tk))
             }) {
-                let wk = self.task(w).map_or(String::new(), |t| t.get().kind.name().to_string());
+                let wk = self
+                    .task(w)
+                    .map_or(String::new(), |t| t.get().kind.name().to_string());
                 format!("waits for task {wk}")
             } else if tk.kind.placing() && tk.y as f64 > self.top_at_ro(tk.x, tk.y, tk.z) {
                 "above the window".into()
@@ -914,10 +925,16 @@ impl BuildJob {
                             } else {
                                 "no task".to_string()
                             };
-                            let wn = want.as_ref().map_or("air".into(), |w| S::bare(&w.name).to_string());
+                            let wn = want
+                                .as_ref()
+                                .map_or("air".into(), |w| S::bare(&w.name).to_string());
                             dep = Some(format!(
                                 "waits for {} {wn} ({st}){}",
-                                if *d == [0, -1, 0] { "the cell under it" } else { "a dependency" },
+                                if *d == [0, -1, 0] {
+                                    "the cell under it"
+                                } else {
+                                    "a dependency"
+                                },
                                 if soft { ", soft" } else { "" }
                             ));
                             break;
@@ -932,16 +949,26 @@ impl BuildJob {
                             .tour
                             .of
                             .iter()
-                            .filter(|(_, &a)| self.tour.areas.get(a).is_some_and(|a| a.has(c.0, c.1, c.2)))
+                            .filter(|(_, &a)| {
+                                self.tour.areas.get(a).is_some_and(|a| a.has(c.0, c.1, c.2))
+                            })
                             .map(|(n, _)| n)
                             .collect();
-                        let ns = if self.no_stance.has(&tk.k) { ", no stance" } else { "" };
+                        let ns = if self.no_stance.has(&tk.k) {
+                            ", no stance"
+                        } else {
+                            ""
+                        };
                         if self.tour.areas.is_empty() {
                             format!("ready{ns}")
                         } else if owners.is_empty() {
                             format!(
                                 "ready, in no bot's area, {}{ns}",
-                                if dy <= super::tour::TOUR_HELP_DY { "a bot at its height" } else { "no bot at its height" }
+                                if dy <= super::tour::TOUR_HELP_DY {
+                                    "a bot at its height"
+                                } else {
+                                    "no bot at its height"
+                                }
                             )
                         } else {
                             format!("ready, in an area with a bot{ns}")
@@ -953,10 +980,15 @@ impl BuildJob {
             bump(&mut by, &kc, 1.0);
             lines.push((
                 kc,
-                format!("{} {} {block}: {class}{}", tk.k, tk.kind.name(), match self.fails.get(&tk.k) {
-                    Some(f) if *f != 0.0 => format!(" x{}", js::num_str(*f)),
-                    _ => String::new(),
-                }),
+                format!(
+                    "{} {} {block}: {class}{}",
+                    tk.k,
+                    tk.kind.name(),
+                    match self.fails.get(&tk.k) {
+                        Some(f) if *f != 0.0 => format!(" x{}", js::num_str(*f)),
+                        _ => String::new(),
+                    }
+                ),
             ));
         }
         for (k, why) in self.parked.iter() {
