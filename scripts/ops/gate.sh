@@ -8,6 +8,9 @@
 #                   (high/critical = FAIL); (c) every test of rust/aipbot (fmt and clippy ran in (s)) through scripts/pc/rust.sh (the gate's persistent target, incremental; the VPS or the PC); (d) NAME=gate scripts/pc/validate.sh fast 14 (last line `VERDICT: OK`);
 #                   (e) the simulated CI on several seeds (SEEDS=5 RERUN=1 REF=<sha> scripts/sim/ci.sh), judged by scripts/ci/judge.py against the limits that S
 #                   carries in scripts/ci/baseline.json: absolute numbers, never main's last result.
+#   docs only       (plan 105) when EVERY file of `git diff --name-only --no-renames M S` is under docs/ or ends in .md and none is in DOCS_READ (documents that code or tests
+#                   read): no disk plan, no (s)-(e); in the worktree at S only `python3 scripts/flows/check.py --strict` (docs-check) and `scripts/flows/render.sh --check`
+#                   (docs-render), after the protection check. PASS publishes and fast-forwards main as usual. An empty diff, a failed diff or any other file = the full path.
 # Three outcomes: PASS (the status names the score, e.g. `9/11 pass, 2 known failures within limits`), FAIL (status failure, <= 140 characters naming the check; S is
 # never judged again) and ERROR (something outside the commit failed: npm ci, the audit service, GitHub): not judged, the next run tries again. A PASS whose status or push
 # failed is kept as "unpublished" and only published again; success is set only on a commit that main can still fast-forward to.
@@ -27,6 +30,19 @@ NPM_IMG=node:20-slim
 ROOT=${GATE_ROOT:-/mnt/data/forgeaip-play/ops/gate}
 LOCK_MAX=${GATE_LOCK_MAX:-10800}
 SEEDS=5                                         # seeds per test in the simulated CI (baseline.json lists them)
+# Documents that code or tests read: a diff touching one takes the full path even when it is docs only. Found on 2026-12-19 by grepping tests/ scripts/ src/ rust/ tools/
+# public/ deploy/ docker/ rl3/ moe/ modpack/ aux_console/ .github/ for readFileSync, path.join, open(), read_to_string, include_str!/include_bytes!, cat/grep/sed of paths under
+# docs/ and of *.md (root files too). An entry ending in / is a prefix. Everything else check.py reads under docs/flows is judged by the docs path's own check.
+DOCS_READ=(
+  docs/flows/TEST-COVERAGE.md            # tests/test_flows_pure.js: a row per gate check and per line of scripts/ci/plan.txt
+  docs/flows/coverage.tsv                # tests/test_flows_pure.js, scripts/flows/check.py
+  docs/flows/README.md                   # scripts/flows/check.py (the diagram list)
+  docs/core/MASTER_GUIDANCE.xml          # scripts/tk_start_claude.sh (--append-system-prompt-file)
+  docs/implemented/COMMAND-STACK-v1.md   # named by tests/test_stack_pure.js and tests/test_route_pure.js as their specification
+  docs/proposed/RL-TRAINING-v2.md        # named by tests/test_rl_v2_pure.js
+  docs/proposed/bot-rust/service.md      # named by tests/test_work_remote_pure.js and tests/test_work_remote_commands_pure.js
+  data/wiki/                             # src/wiki_rag.js reads every data/wiki/*.md; src/web_ui_server.js and scripts/crawl_wiki_sources.py crawl4ai_status.md
+)
 export GIT_LFS_SKIP_SMUDGE=1 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/1000} DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/1000/docker.sock}
 
 . "$HERE/scripts/ops/prune.sh"      # free_gb, cache_in_use, prune_for, GATE_BASE_GB, GATE_RUST_GB
@@ -76,6 +92,18 @@ static_where() {
   c=$(grep -o -- '--> [^ ]*:[0-9]*' "$1" 2>/dev/null | sed 's/^--> //; s#.*/##; s/\(:[0-9]*\):[0-9]*$/\1/' | head -2 | tr '\n' ' ')
   printf '%s' "${f:+fmt ${f% }}${f:+${c:+ | }}${c:+clippy ${c% }}"
 }
+# docs_only: the NUL-separated names of `git diff -z --name-only` on stdin -> true when there is at least one, every one is under docs/ or ends in .md, none is in DOCS_READ
+docs_only() {
+  local f x n=0
+  while IFS= read -r -d '' f; do
+    n=$((n + 1))
+    [[ $f == docs/* || $f == *.md ]] || return 1
+    for x in "${DOCS_READ[@]}"; do [[ $f == "$x" || ( $x == */ && $f == "$x"* ) ]] && return 1; done
+  done
+  [ "$n" -gt 0 ]
+}
+# docs_diff REPO M S: true when the change from M to S is docs only (pipefail: a failed diff is not)
+docs_diff() { git -C "$1" diff -z --name-only --no-renames "$2" "$3" -- 2>/dev/null | docs_only; }
 short() { local x=${1//$'\n'/ }; printf '%s' "${x:0:140}"; }
 
 # ---- state ----------------------------------------------------------------------------------------------------------------------------------
@@ -140,8 +168,8 @@ sim_ci() {   # sim_ci SHA NM_DIR
   echo "$ROOT/simci/runs/$id.json"
 }
 
-# step N NAME: which of the 6 checks runs since when (progress.json, removed at the end); the Update page reads it from the summary
-step() { jq -n --arg s "$S" --argjson n "$1" --arg name "$2" --argjson t0 "$T0" --argjson t "$(date +%s)" '{sha: $s, step: $n, of: 6, name: $name, started: $t0, at: $t}' > "$ROOT/.progress.$$" && mv -f "$ROOT/.progress.$$" "$ROOT/progress.json"; summary; }
+# step N NAME [OF]: which of the OF (6; 2 on the docs path) checks runs since when (progress.json, removed at the end); the Update page reads it from the summary
+step() { jq -n --arg s "$S" --argjson n "$1" --arg name "$2" --argjson of "${3:-6}" --argjson t0 "$T0" --argjson t "$(date +%s)" '{sha: $s, step: $n, of: $of, name: $name, started: $t0, at: $t}' > "$ROOT/.progress.$$" && mv -f "$ROOT/.progress.$$" "$ROOT/progress.json"; summary; }
 summary() { "$HERE/scripts/ops/update-request.sh" --summary "$(dirname "$ROOT")" >/dev/null 2>&1 9>&-; return 0; }
 
 # ---- one run --------------------------------------------------------------------------------------------------------------------------------
@@ -210,17 +238,43 @@ check_sim() {   # check_sim NM_DIR
 }
 
 run_checks() {
+  [ "$DOCS" = 1 ] && { run_docs; return; }
   checks_ad || return
   check_sim "$NMD" || return
   finish PASS "$SCORE"
 }
 
-checks_ad() {   # the worktree at S and the checks (a) to (d); sets NMD
-  local t nmd rc out n
-  # the worktree at S (one fixed path, reset every run)
+# make_wt: the worktree at S (one fixed path, reset every run)
+make_wt() {
   git -C "$REPO" worktree prune
   if [ -e "$WT/.git" ]; then git -C "$WT" checkout -q --detach --force "$S" && git -C "$WT" clean -qfdx || { finish ERROR "worktree at S not made"; return 1; }
   else rm -rf "$WT"; git -C "$REPO" worktree add -q -f --detach "$WT" "$S" || { finish ERROR "worktree at S not made"; return 1; }; fi
+}
+
+# the docs path (plan 105): S's own flows check and render check, in the worktree at S (never the running release's copies)
+docs_check() { (cd "$WT" && timeout 10m python3 -I scripts/flows/check.py --strict); }
+docs_render() { (cd "$WT" && timeout 10m bash scripts/flows/render.sh --check); }
+run_docs() {
+  local t rc out
+  make_wt || return 1
+  t=$(date +%s); step 1 "docs: flows check" 2; say "(docs) python3 scripts/flows/check.py --strict"
+  docs_check > "$ROOT/runs/$TAG.docs.log" 2>&1; rc=$?; tail -5 "$ROOT/runs/$TAG.docs.log"
+  [ "$rc" != 127 ] || { check_done docs-check error $(( $(date +%s) - t )) "python3 missing"; finish ERROR "docs: python3 not found"; return 1; }
+  out=$(grep -v '^[[:space:]]*$' "$ROOT/runs/$TAG.docs.log" | head -1)
+  [ "$rc" = 0 ] || { check_done docs-check fail $(( $(date +%s) - t )) "exit $rc: $out"; finish FAIL "docs only: flows/check.py --strict: ${out:-exit $rc}"; return 1; }
+  check_done docs-check ok $(( $(date +%s) - t ))
+  t=$(date +%s); step 2 "docs: render check" 2; say "(docs) scripts/flows/render.sh --check"
+  docs_render > "$ROOT/runs/$TAG.render.log" 2>&1; rc=$?; tail -5 "$ROOT/runs/$TAG.render.log"
+  out=$(grep -v '^[[:space:]]*$' "$ROOT/runs/$TAG.render.log" | head -1)
+  [ "$rc" = 0 ] || { check_done docs-render fail $(( $(date +%s) - t )) "exit $rc: $out"; finish FAIL "docs only: flows/render.sh --check: ${out:-exit $rc}"; return 1; }
+  check_done docs-render ok $(( $(date +%s) - t ))
+  SCORE="docs only: flows check and render check ok"
+  finish PASS "$SCORE"
+}
+
+checks_ad() {   # the worktree at S and the checks (a) to (d); sets NMD
+  local t nmd rc out n
+  make_wt || return 1
   nmd=$(ensure_nm "$S") || { finish ERROR "npm ci failed"; return 1; }; NMD=$nmd
 
   # (s) static: fmt AND clippy, both always run (a fault in one never hides the other), before the long checks; the same rust.sh, target and RUST_ON as (c)
@@ -313,10 +367,12 @@ main() {
     [ "$d" = judge ] && one_error "git fetch failed"; exit 1
   fi
   [ "$DRY" = 1 ] || echo "$(date +%s) $d ${S:0:8} ${M:0:8}" > "$ROOT/last-poll"
+  DOCS=0; [ "$d" = judge ] && docs_diff "$REPO" "$M" "$S" && DOCS=1
   if [ "$DRY" = 1 ]; then
     say "main-stage ${S:-none} main ${M:-none}: $d"
     case $d in
-      judge) say "would run in $WT at ${S:0:8}: protection of main ($(protection_state "$(gh_protection)")), static (fmt + clippy), npm test, npm audit, scripts/bot/test.sh --tests, validate.sh fast 14, simulated CI on $SEEDS seeds; on PASS: status success + push ${S:0:8} to main"
+      judge) [ "$DOCS" = 1 ] && { say "docs only (every changed file under docs/ or *.md, none read by code): would run in $WT at ${S:0:8}: protection of main ($(protection_state "$(gh_protection)")), scripts/flows/check.py --strict, scripts/flows/render.sh --check; no disk plan, no other check; on PASS: status success + push ${S:0:8} to main"; exit 0; }
+             say "would run in $WT at ${S:0:8}: protection of main ($(protection_state "$(gh_protection)")), static (fmt + clippy), npm test, npm audit, scripts/bot/test.sh --tests, validate.sh fast 14, simulated CI on $SEEDS seeds; on PASS: status success + push ${S:0:8} to main"
              disk_ok "$(free_gb /)" $((GATE_BASE_GB + GATE_RUST_GB)) || say "would first delete every unused build cache: only $(free_gb /) GB free (< $((GATE_BASE_GB + GATE_RUST_GB))), then pin Rust to the PC if still short";;
       notbased) say "would set status failure on ${S:0:8}: not based on main";;
       publish) say "would publish the earlier PASS of ${S:0:8} (status + push)";;
@@ -326,7 +382,7 @@ main() {
   case $d in none:*) exit 0;; esac
   free=$(free_gb /)
   GATE_RUST_ON=auto
-  if [ "$d" = judge ]; then
+  if [ "$d" = judge ] && [ "$DOCS" = 0 ]; then
     disk_plan || { cannot disk "$DISK_WHY"; exit 1; }
     free=$(free_gb /)
   fi
@@ -334,7 +390,7 @@ main() {
   [ "$d" = notbased ] || check_protection || exit 1
   T0=$(date +%s); TAG=$(date +%Y%m%d-%H%M%S)-${S:0:8}; LOG=$ROOT/runs/$TAG.log
   exec >>"$LOG" 2>&1
-  say "main-stage ${S:0:8} main ${M:0:8}: $d (free / ${free} GB)"
+  say "main-stage ${S:0:8} main ${M:0:8}: $d$([ "$DOCS" = 1 ] && echo ' (docs only)') (free / ${free} GB)"
   case $d in
     publish) if [ "$(jq -r --arg s "$S" '.judged[$s].verdict' "$STATE")" = PASS ]; then publish_pass
              else gh_status "$S" failure "aip-gate: $(jq -r --arg s "$S" '.judged[$s].desc' "$STATE")" && st_jq --arg s "$S" '.judged[$s].published = true'; fi;;
@@ -478,6 +534,34 @@ PY
   t "last.json lists the known failures"   '[ "$(jq -r "[.verdict, (.sim.known | length), .sim.known[0].test, .description] | join(\" \")" "$tmp/g9/last.json")" = "PASS 1 weak 1/2 pass, 1 known failure within limits" ]'
   t "the running check is named, then gone" '[ "$(jq -r "[.sha[0:8], .step, .of, .name] | join(\" \")" "$tmp/g9/progress.seen")" = "$b8 6 6 simulated CI" ] && [ ! -e "$tmp/g9/progress.json" ]'
   t "no baseline is recorded from main"    '! grep -q "\"baseline\"" "$tmp/g9/state.json"'
+  # the docs path (plan 105): main A1 carries stand-ins of scripts/flows/check.py (fails while docs/broken.md exists) and render.sh; each main-stage below is one commit on A1
+  local w="$g worktree" fx=$tmp/fx; $w add -q --detach "$fx" "$A"
+  mkdir -p "$fx/scripts/flows" && printf 'import os, sys\nb = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../docs/broken.md")\nprint("broken: docs/broken.md" if os.path.exists(b) else "ok")\nsys.exit(1 if os.path.exists(b) else 0)\n' > "$fx/scripts/flows/check.py"
+  printf 'echo "render --check: 0 diagrams match their sources"\n' > "$fx/scripts/flows/render.sh"
+  fxc() { git -C "$fx" -c user.name=t -c user.email=t@t -c commit.gpgsign=false add -A && git -C "$fx" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m "$1" && git -C "$fx" rev-parse HEAD; }
+  local A1 D E F G k; A1=$(fxc A1)
+  mkone() { git -C "$fx" checkout -q --detach "$A1"; local f; for f in "$@"; do mkdir -p "$fx/$(dirname "$f")"; echo x > "$fx/$f"; done; fxc "$1"; }
+  D=$(mkone docs/x.md README.md docs/flows/ops/y.svg); E=$(mkone docs/x.md docs/flows/TEST-COVERAGE.md); F=$(mkone docs/x.md src/z.js); G=$(mkone docs/broken.md)
+  git -C "$fx" push -q "$tmp/hub.git" "$D:refs/heads/fx-d" "$E:refs/heads/fx-e" "$F:refs/heads/fx-f" "$G:refs/heads/fx-g" 2>/dev/null
+  stage() { git -C "$fx" push -q -f "$tmp/hub.git" "$A1:refs/heads/main" "$1:refs/heads/main-stage"; : > "$tmp/st"; }
+  dn() { printf '%s\0' "$@" | docs_only; }
+  t "docs only: docs/** and *.md anywhere"  'dn docs/a.md README.md src/work/README.md docs/flows/ops/x.svg'
+  t "docs only: an empty diff is not"      '! printf "" | docs_only'
+  t "docs only: a listed doc is not"       '! dn docs/a.md docs/flows/TEST-COVERAGE.md && ! dn docs/flows/coverage.tsv && ! dn docs/core/MASTER_GUIDANCE.xml'
+  t "docs only: a listed prefix is not"    '! dn data/wiki/combat.md && dn data/other.md'
+  t "docs only: one code file is not"      '! dn docs/a.md src/x.js && ! dn scripts/flows/check.py'
+  t "docs only: the diff of M..S, not of the head commit" 'docs_diff "$tmp/hub.git" "$A1" "$D" && ! docs_diff "$tmp/hub.git" "$A1" "$F" && ! docs_diff "$tmp/hub.git" "$A1" nosuchref'
+  local full="checks_ad() { echo full >> \"\$tmp/st\"; finish ERROR stub; return 1; }"
+  stage "$D"; gate g10 'free_gb() { echo 1; }' 'pc_up() { return 1; }' 'prune_for() { echo prune >> "$tmp/st"; }' "$full"
+  t "docs only at 1 GB free: docs checks alone, PASS, main = S" '[ "$(tail -1 "$tmp/st")" = "success ${D:0:8} aip-gate: docs only: flows check and render check ok" ] && [ "$(hub main)" = "$D" ] && ! grep -q "^full\|^prune\|^error" "$tmp/st"'
+  t "docs only: last.json names the docs checks" '[ "$(jq -r "[.verdict, (.checks[].name)] | join(\" \")" "$tmp/g10/last.json")" = "PASS protection docs-check docs-render" ] && [ "$(jq -r .of "$tmp/g10/progress.seen")" = 2 ]'
+  stage "$E"; gate g11 "$full"
+  t "a listed doc in the diff: the full path" 'grep -q "^full" "$tmp/st" && [ "$(hub main)" = "$A1" ]'
+  stage "$F"; gate g12 "$full"
+  t "docs and code: the full path"         'grep -q "^full" "$tmp/st" && [ "$(hub main)" = "$A1" ]'
+  stage "$G"; gate g13 "$full"
+  t "docs only, check.py fails: FAIL, main stays" '[ "$(tail -1 "$tmp/st")" = "failure ${G:0:8} aip-gate: docs only: flows/check.py --strict: broken: docs/broken.md" ] && [ "$(hub main)" = "$A1" ] && ! grep -q "^full" "$tmp/st"'
+  $w remove -f "$fx" 2>/dev/null
 }
 
 # ---- selftest: the decision logic on fixtures in a temp dir, offline ------------------------------------------------------------------------
