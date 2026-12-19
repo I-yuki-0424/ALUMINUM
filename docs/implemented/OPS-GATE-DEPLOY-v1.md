@@ -33,11 +33,14 @@ The checks run in a detached worktree at S (`/mnt/data/forgeaip-play/ops/gate/wt
 
 | | check | FAIL when |
 | --- | --- | --- |
+| s | static: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` of `rust/aipbot` through `scripts/pc/rust.sh`, both always run | either exits != 0 (the FAIL names the first locations of both) |
 | a | `npm test` (node:20-slim, `--network none`, node_modules of S's `package-lock.json` mounted read-only) | exit != 0 |
 | b | `npm audit --omit=dev --audit-level=high --json` | any high or critical advisory (the counts are kept in the report) |
-| c | `scripts/bot/test.sh --tests` (every aipbot test; fmt and clippy run first as check `s`, both always, locations of both in the FAIL) | exit != 0 |
+| c | `scripts/bot/test.sh --tests` (every aipbot test; fmt and clippy ran in `s`) | exit != 0 |
 | d | `NAME=gate scripts/pc/validate.sh fast 14` (the merge gate: tools/sim gate, oracles, host_sim, differential catalogue) | the last line is not exactly `VERDICT: OK` |
 | e | the simulated CI on 5 seeds per test, `SEEDS=5 RERUN=1 REF=<S's sha> scripts/sim/ci.sh` (the gate's own history `ops/gate/simci`, own clone `ops/gate/simci-repo`), judged by `scripts/ci/judge.py` | any rule of "How (e) judges" is broken |
+
+**Docs only** (plan 105, 2026-12-19). When every file of `git diff --name-only --no-renames M S` (the whole change, not the head commit) is under `docs/` or ends in `.md`, and none is in the list `DOCS_READ` at the top of `gate.sh` (documents that code or tests read, found by grep: `docs/flows/TEST-COVERAGE.md`, `docs/flows/coverage.tsv`, `docs/flows/README.md`, `docs/core/MASTER_GUIDANCE.xml`, the specifications named by tests, `data/wiki/`), the gate skips the disk plan and checks s to e. After the protection check it runs in the worktree at S only `python3 scripts/flows/check.py --strict` (`docs-check`) and `scripts/flows/render.sh --check` (`docs-render`); PASS publishes and fast-forwards `main` as usual. An empty or failed diff, a listed document or any other file takes the full path.
 
 ### How (e) judges
 
@@ -200,7 +203,7 @@ JSON
 
 The owner sees and runs updates on the console's page **Update**, without Claude and without a shell: what each world and the console run, the next checked version, the waiting changes and what the gate says about them, the last five updates. Two buttons:
 
-- **Check now** starts the gate on the newest `main-stage` commit at once, or says since when and at which of the 5 checks it already runs.
+- **Check now** starts the gate on the newest `main-stage` commit at once, or says since when and at which of the 6 checks (2 for a docs-only change) it already runs.
 - **Update now** (creative, survival, the console, or everything) installs the newest version that **passed the gate** at once, without the 1 h wait for working jobs. It uses the timer's lock, checks and rollback. A version that failed its checks on a service is not tried again by the timer, but the button there becomes "Try again". One that failed its smoke test cannot be installed.
 
 ```

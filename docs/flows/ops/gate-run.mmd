@@ -8,7 +8,12 @@ flowchart TB
   D -->|"equal to main, or judged before"| Q
   D -->|"does not contain main"| NB["FAIL: not based on main"]:::rep
   D -->|"passed but not on main"| PU["ops/gate.sh publish_pass()"]
-  D -->|new| DK["ops/gate.sh disk_plan(), disk_ok()<br/>ops/prune.sh free_gb(): 15 + 20 GB"]
+  D -->|new| DO{"ops/gate.sh docs_diff(), docs_only()<br/>every file of main..main-stage<br/>under docs/ or *.md, none in DOCS_READ?"}
+  DO -->|"no: code, or a doc that code reads"| DK["ops/gate.sh disk_plan(), disk_ok()<br/>ops/prune.sh free_gb(): 15 + 20 GB"]
+  DO -->|"yes: no disk plan"| PD["ops/gate.sh check_protection()"]
+  PD -->|"not protected as required"| CX
+  PD -->|ok| DC["ops/gate.sh run_docs(), make_wt()<br/>flows/check.py --strict, then flows/render.sh --check"]
+  DC --> O
   DK -->|"too little"| PC["ops/prune.sh prune_for(), cache_in_use()<br/>every unused build cache, any age"]
   PC -->|"still too little, PC up"| PIN["ops/gate.sh disk_plan(): Rust on the PC<br/>pc/host.sh pc_up()"]
   PIN --> P0
@@ -17,9 +22,10 @@ flowchart TB
   PC -->|"enough"| P0
   P0 -->|"not protected as required"| CX
   P0 -->|ok| CK["ops/gate.sh run_checks(), checks_ad(), step()<br/>one after the other, stops at the first failure"]
-  CK --> C1["a: npm test in node:20-slim, no network, 45 min"]
+  CK --> C0["s: pc/rust.sh run: fmt --check and clippy -D warnings<br/>of rust/aipbot, both always run"]
+  C0 --> C1["a: npm test in node:20-slim, no network, 45 min"]
   C1 --> C2["b: npm audit of the runtime packages<br/>ops/gate.sh audit_count(): high and critical = 0"]
-  C2 --> C3["c: pc/rust.sh run: fmt, clippy, test of rust/aipbot<br/>persistent target of the gate, 3 h"]
+  C2 --> C3["c: pc/rust.sh run: test of rust/aipbot<br/>persistent target of the gate, 3 h"]
   C3 --> C4["d: pc/validate.sh fast 14, 5 h<br/>ops/gate.sh validate_ok(): last line VERDICT: OK"]
   C4 --> C5["e: ops/gate.sh sim_ci(), check_sim()<br/>sim/ci.sh with 5 seeds and a repeat"]
   C5 --> J["ci/judge.py judge(), loosened()<br/>against the commit's own ci/baseline.json"]

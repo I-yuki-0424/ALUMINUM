@@ -10,15 +10,18 @@ One row per test that is in use: what it checks, who judges, when it passes, and
 
 ## The gate: checks of a commit on `main-stage`
 
-`scripts/ops/gate.sh`, in this order. The first failure ends the run. The gate script and `judge.py` come from the release that is running, the tests and limits from the judged commit.
+`scripts/ops/gate.sh`, in this order. The first failure ends the run. A docs-only change (every file of the diff from `main` under `docs/` or `*.md`, none in the gate's `DOCS_READ` list of documents that code or tests read) runs `ancestor`, `protection`, `docs-check` and `docs-render` alone. The gate script and `judge.py` come from the release that is running, the tests and limits from the judged commit.
 
 | Check | What it checks | Judge | Seeds, worlds | Passes when | Does not check | Negative control |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | `ancestor` | the commit contains the current `main` | git | none | `main` is an ancestor | anything about the content | `gate.sh --selftest` |
 | `protection` | `main` on GitHub requires `aip-gate`, binds admins, forbids force pushes and deletion | GitHub's answer | none | all four hold; otherwise ERROR, the commit is not judged | who may write to the repository; that GitHub CI is green | `gate.sh --selftest`: each rule taken away |
+| `static` | `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` of `rust/aipbot` through `scripts/pc/rust.sh`; both always run | exit code | none | both exit 0 within 1 h; `rust.sh` exit 75 = ERROR | `tools/sim` and `rust/aipcore` (only the crate `rust/aipbot`); whether the code works | reading of the locations only (`gate.sh --selftest`); a real refusal: none (the deployed gate does not run it yet) |
+| `docs-check` | docs path only: `python3 scripts/flows/check.py --strict` of the judged commit | exit code | none | exit 0 within 10 min | the content of the prose; documents in `DOCS_READ` (they take the full path) | `gate.sh --selftest`: a stand-in check.py that fails is a FAIL |
+| `docs-render` | docs path only: `scripts/flows/render.sh --check`, every `.svg` carries the hash of its `.mmd` | exit code | none | exit 0 within 10 min | what the diagram shows | `npm test` (`test_flows_pure.js`); on the docs path: `gate.sh --selftest` (stand-in) |
 | `npm-test` | `npm test` in `node:20-slim` without network | exit code | none | exit 0 within 45 min | **everything that needs python3, git, jq or a browser: those cases print SKIP and the file passes** (this directory's strict check, parts of sweep, msbench and compare, the selftests of the deploy and the Update page) | real refusals, last `5d1ccdc0` (2026-12-16) |
 | `npm-audit` | published advisories for the runtime packages | npm registry | none | 0 high and 0 critical; no report = ERROR | development packages, Rust crates, container images, server mods | `gate.sh --selftest` (made-up report with one high) |
-| `bot-test` | `scripts/bot/test.sh`: format, lints, every Rust test of the bot | exit code | one cached world | exit 0 within 3 h | see "Rust tests of the bot" | real refusals, last `0e6b7fce` (2026-12-17) |
+| `bot-test` | every Rust test of the bot (`cargo test` of `rust/aipbot`; format and lints ran in `static`) | exit code | one cached world | exit 0 within 3 h | see "Rust tests of the bot" | real refusals, last `0e6b7fce` (2026-12-17) |
 | `validate` | `scripts/pc/validate.sh fast 14`: the Rust server's checks below | comparison | see below | last line is exactly `VERDICT: OK`, within 5 h | bot behaviour, except the short `host_sim` run | reading of the verdict only (`gate.sh --selftest`); a broken server: none |
 | `sim-ci` | the 11 tests of the next table, the fixed seed twice | server, then `scripts/ci/judge.py` | 5 seeds per test | see the next table; equal `[det]` line for the repeated seed; no invalid run, no missing seed | real servers; a loosened limit is named in the report and does not fail | 2026-12-16: a builder that skips every second block is refused ([OPS-GATE-DEPLOY-v1](../implemented/OPS-GATE-DEPLOY-v1.md)) |
 
