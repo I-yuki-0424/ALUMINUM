@@ -112,7 +112,7 @@ simulated CI with `BOT_RUNTIME=rust`). L1, L2, L4 run in seconds from the files;
 - Waits count game ticks, not wall milliseconds (L16).
 - Survival without cheats in bot builds (no creative flight, items, air placement).
 - Test containers and jobs are named and killed by name; long jobs wait on their PIDs, logs in files, no interim reports.
-- Build caches go to temporary target dirs under `/mnt/data/forgeaip-play/tmp` and are deleted (`KEEP_TARGET=1` keeps one).
+- `scripts/bot/test.sh` keeps its target dir between runs in `/mnt/data/forgeaip-play/tmp/aipbot-target-<checkout hash>` (incremental builds; `KEEP_TARGET=0` = a temporary one, deleted). When `/` runs short, the disk rule (`scripts/ops/prune.sh`, plan 103) deletes unused build caches of any age (OPS-GATE-DEPLOY-v1 "Disk").
 - Rates are stated with the world they were measured on; simulator results are smoke tests unless the doc of the test says otherwise.
 
 ## 7. JS defects found by the port (kept bit-for-bit for parity; each fixed in BOTH runtimes as one deliberate change, after the switch unless noted)
