@@ -88,7 +88,7 @@ CONCLUSION overall: 2 of 2 conclusions stand
 | `r/old` w6 | 0 | 89 | 0 | 58 | 2 | **2,832** | f: Bd6g at 45,-53,20, 2,802 times |
 
 - No chunk-border failure (a) and no shut-in bot (c) on any real world, natural ground included.
-- The `--fail-on-unexplained` check printed `UNEXPLAINED: no log of the bot host found` for each world and still exited 0. In real runs the host's lines are inside `build_t-wN.log` with a `[host]` prefix, and every `[path]` line has a cause.
+- Every `[path]` line has a cause from the closed list. But `path_report.py --fail-on-unexplained` **exits 1** on each real log (`UNEXPLAINED: no log of the bot host found`): on a real run the host's lines sit inside `build_t-wN.log` behind a `[host]` prefix, which the script does not take for a host log. That is a gap of the tool on real logs; the counts above are read from the same lines.
 
 ### Real and simulated side by side
 
@@ -101,28 +101,28 @@ Simulated: eval-102-sim (commit cdcc47d3, before the pickaxe fix and the F1 work
 | new right cells in the run (judge) | 1,172 to 1,183 | about 1,190 (6.6 x 180) | 7,578 to 8,830 | about 1,300 (10.9 x 120) | about 450 |
 | wrong at the end | 121 (109 to 123) | 111 (87 to 134) | 17,717 (17,708 to 18,948) | 25,155 | 26,016 |
 | containers wrong | none in the blueprint | none | 67 (65 to 69) of 69, `not_placed` | 69 of 69, `not_placed` | 69 of 69, `not_placed` |
-| path f (view vs body), per run | 1 to 15 | 4 in 4 runs | 369 to 3,513 | 2 in 5 runs | not logged then |
+| path f (view vs body), per run | 1 to 15 | 4 in 4 runs | 369 to 3,513 | 2 in 5 runs (a/sweep: 886 in 5) | not logged then |
 
 What this shows:
-- **Natural ground (`c/old`) agrees with the simulator in what stands at the end.** 1,405 to 1,415 right after 120 real minutes, against 1,421 to 1,430 after 180 simulated minutes (long baseline, unit-102-limits). Wrong 121 against 111.
-  - The real crew built most of it by minute 31: the survey's count is flat or nearly flat from minute 31 to 120 in all three worlds (`[progress]`, builder's count).
-  - That is the late plateau the simulator shows (unit-102-limits: "neither builder adds more than 60 blocks after minute 90").
-  - The rate per minute is higher here only because the limit is shorter.
+- **Natural ground (`c/old`) agrees with the simulator in what stands at the end.** 1,405 to 1,415 right after 120 real minutes, against 1,423 to 1,428 after 180 simulated minutes (old builder, long baseline, unit-102-limits). Wrong 121 against 111.
+  - The survey's `right` (builder's count; it includes the box's 46,109 air cells) changes little after minute 62 to 77 in all three worlds: 47,062 to 47,088 (w1), 47,038 to 47,278 (w2), 47,087 to 47,144 (w3).
+  - That is like the late plateau of the simulator (unit-102-limits: "neither builder adds more than 60 blocks after minute 90"), reached earlier here.
+  - So the rate per minute is higher here mainly because the limit is shorter.
 - **12 bots on the region build much more than 4 bots.** About 8,800 new right cells in 90 minutes, against about 1,300 in 120 simulated minutes and about 450 in 30 real minutes with 4 bots. That is three times the bots and about six times the cells.
   - There is no simulated run with 12 bots on the region, so whether the simulator agrees is **not known**.
-  - Most of it came early: the survey's count rose 0 → 23,262 to 24,498 by minute 20 (air cells of the box included), and about 4,000 to 5,000 more by minute 82.
-- **Real-only fault: bots standing on hoppers cannot start a move** (finding 1). It is the largest path class on the region (cause f). The simulator shows f 2 times in 5 runs.
+  - The survey's `right` (builder's count, including the box's 21,081 air cells) stood at 23,262 to 24,498 at minute 20, that is 2,200 to 3,400 non-air cells, and rose by 4,600 to 6,000 more up to minute 82.
+- **Bots standing on hoppers cannot start a move** (finding 1). On the real region it is the largest path class (cause f). In the simulator the same message is rare: 8 lines in 2 of 5 `a/sweep` runs (`on dropper`), none in `a/old` (whose 4 bots do not get that far), and no 12-bot region run exists. So it is **seen on real servers and not checked in the simulator under the same conditions**.
 
 ### Findings (nothing was changed in the code under test)
 
 `build_t-wN.log` means `/mnt/data/forgeaip-play/t26/out/eval-eval-102-real-{c-c-old,r-r-old}-1219-122011/build_t-wN.log`.
 
-1. **A bot on top of a hopper, dropper or sticky piston is "in air" to the mover and never moves again** (`r/old`, all three worlds).
-   - Example, world 5: `[move] Bd5h: no start at 46,-53,4 (in air, on hopper, body at -53.000, on the ground true)` (from about minute 18, line 2,338), then `closed in at 46 -53 4: no way out`. The same bot repeats `[path] Bd5h cause=f` 3,234 times up to the end of the run.
-   - The same in world 6 (Bd6g, `on hopper`, body at -53.313, 1,888 `no start` lines from about minute 30) and world 4 (Bd4j on a hopper 184 times, Bd4l on a dropper 14 times and on a sticky piston once).
-   - So one bot of 12 was lost for most of the run in worlds 5 and 6. World 6 has the lowest rate (84.2).
+1. **A bot on top of a hopper, dropper or sticky piston is "in air" to the mover and cannot start a move for 26 to 37 game minutes** (`r/old`, all three worlds).
+   - Example, world 5: `[move] Bd5h: no start at 46,-53,4 (in air, on hopper, body at -53.000, on the ground true)` (first at line 2,337, minute 18), then `closed in at 46 -53 4: no way out`. The same bot repeats `[path] Bd5h cause=f` 3,234 times, the last at minute 55.
+   - The same in world 6 (Bd6g, `on hopper`, body at -53.313, 1,888 `no start` lines from minute 57 to the end at 90) and world 4 (Bd4j on a hopper 184 times, minutes 19 to 45; Bd4l on a dropper 14 times and on a sticky piston once).
+   - So each world lost one bot of 12 for 26 to 37 game minutes. Whether that explains world 6's lower rate (84.2) is not shown.
    - The server says the body is on the ground; the mover's floor test does not count these blocks as floor. It is the same class as L2 of unit-102-limits ("in air, on smooth_quartz_stairs"). Cause in the code: **not looked for** (one real run, no iteration).
-   - These bots also make the high position corrections (604 to 2,758 per world, against 1 to 8 in eval-101's `a/old`). That they are the same bots is inferred, not counted.
+   - Position corrections are high on the region (604 to 2,758 per world, against 1 to 8 in eval-101's 4-bot `a/old`). They do not follow the f counts (world 6: 2,832 f, 604 corrections; world 4: 369 f, 2,333 corrections); their cause was not looked for.
 2. **The region's containers are never placed** by the old builder in 90 minutes (65 to 69 of 69 `not_placed`), the same as in eval-101 and in every simulated `a/old` run. It is a limit of how far the old builder gets, not a fill fault: no container is `empty`, `short` or `foreign`.
 3. **`c/old` world 1: one container goal, 79 failed searches of cause d** (`Bd1a` at 79,99,-37, purpose `container`). The cause was not looked for.
 

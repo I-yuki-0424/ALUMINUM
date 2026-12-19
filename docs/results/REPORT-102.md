@@ -12,14 +12,14 @@ Rules for the figures (CLAUDE.md "Measurement validity"):
 
 1. **No build was finished**, simulated or real: every measured run ended `time_up` (the closed end states are new, section 2.1).
 2. The limits are 3 to 10 times longer. They show late faults L1 to L9: cells parked with no stance, temporaries never removed, built cells dug again. These are the reasons a build does not end.
-3. Retries now wait game ticks, not doubling seconds. The simulated runs show **no measurable gain**: the waits that cost time were not retries.
-4. Wrong containers are **gaps** (`empty`, `short`), not foreign items. The foreign items of CI-build had two causes; both are fixed.
+3. Retries now wait game ticks, not doubling seconds. **No gain was shown** (one seed per arm; the 5-seed runs have no before arm), and the waits that cost time were not retries.
+4. Wrong containers are **gaps** (`empty`, `short`), not foreign items. The foreign items of CI-build came three ways: two are fixed (one not re-run on its seed), and one source is not identified.
 5. "No movement path" now has one cause per failed search. It is **never the chunk border**. It is mostly the node limit, and one shut-in bot on the main storage (not fixed).
 6. The sweep builder is faster where the script can tell (`CONCLUSION a`, `d`), but **the default stays the old builder**.
 7. Real servers, old builder, 6 of 6 runs valid (section 3):
    - `CONCLUSION c/old: median 9.8` (natural, 4 bots, 120 min). What stands at the end agrees with the simulator.
    - `CONCLUSION r/old: median 97.7` (region, 12 bots, 90 min). No simulated twin.
-   - A real-only fault: bots on hoppers cannot move.
+   - A fault seen on the real region and not checked in the simulator under the same conditions: a bot on a hopper cannot start a move for 26 to 37 minutes.
 
 ## 2. The requests
 
@@ -160,7 +160,7 @@ Also found and fixed on the way:
 
 ### 2.5 Natural ground, many bots, real servers
 
-**Simulated** (eval-102-sim, label `eval-102-sim`, commit cdcc47d3, script lines as they stand):
+**Simulated** (eval-102-sim, label `eval-102-sim`, commit cdcc47d3; selected lines of its report, each as it stands, `e/old` from its later section; as of `849db269`):
 
 ```
 CONCLUSION a/old: median 10.9 new right cells per crew game minute, 95 % interval 8.2 to 14.1 (n=5 simulated seeds)
@@ -174,7 +174,7 @@ CONCLUSION b/old: INCONCLUSIVE: 0 valid simulated seeds of 5 planned; at least 5
 CONCLUSION f/old: INCONCLUSIVE: 0 valid simulated seeds of 5 planned; at least 5 needed
 ```
 
-- **Natural ground (c, 4 bots, 180 min):** both builders end at 1,421 to 1,430 of 1,501 right cells (long baseline, judge). c/old is INCONCLUSIVE because of F3, which is fixed since.
+- **Natural ground (c, 4 bots, 180 min):** the old builder ends at 1,423 to 1,428 of 1,501 right cells, the sweep at 1,421 to 1,430 (long baseline, judge). c/old is INCONCLUSIVE because of F3, which is fixed since.
 - **12 bots on natural ground (e):** INCONCLUSIVE, 1 of 10 runs in.
 - **12 bots on the whole blueprint (b), one seed each** (eval-102-whole, label `eval-102-whole`):
   - The old builder reached 75.5 new right cells per crew game minute at 300 min (judge; 4,896 → 27,527 right).
@@ -242,23 +242,24 @@ CONCLUSION overall: 2 of 2 conclusions stand
 
 **Against the simulator.**
 - **Natural ground agrees in what stands at the end.**
-  - Real: 1,405 to 1,415 right after 120 minutes. Simulated: 1,421 to 1,430 after 180 minutes.
+  - Real: 1,405 to 1,415 right after 120 minutes. Simulated (old builder): 1,423 to 1,428 after 180 minutes.
   - Wrong: 121 real against 111 simulated.
-  - Both crews stop gaining after about minute 30 to 90.
+  - Both crews gain little late: the real survey count changes little after minute 62 to 77, the simulated one after minute 90.
 - **12 bots on the region have no simulated twin.**
   - They built about 8,800 cells in 90 minutes. 4 bots built about 1,300 in 120 simulated minutes and about 450 in 30 real minutes.
   - Whether the simulator agrees is **not known**.
-- **Real-only fault: a bot standing on a hopper, dropper or sticky piston cannot start a move.**
-  - The mover logs `no start ... (in air, on hopper, ..., on the ground true)`, and the bot never moves again (cause f).
-  - It cost one bot of 12 for most of the run in worlds 5 and 6.
-  - The simulator shows cause f 2 times in 5 `a/old` runs. Cause not looked for: this was the one real run.
+- **A bot standing on a hopper, dropper or sticky piston cannot start a move.**
+  - The mover logs `no start ... (in air, on hopper, ..., on the ground true)`, and the bot repeats failed searches of cause f for 26 to 37 game minutes.
+  - One bot of 12 in each world.
+  - The simulator shows the same message 8 times in 2 of 5 `a/sweep` runs and never in `a/old`, whose 4 bots do not get that far. No simulated 12-bot region run exists, so it is not known whether this is real-only.
+  - Cause in the code not looked for: this was the one real run.
 
 **Answers this gives to the requests.**
 - Containers (2.3): no foreign item on a real world. Every wrong container is `not_placed`.
 - "No movement path" (2.4):
   - The chunk border is 0 on real worlds too, natural ground included.
   - Shut in is 0.
-  - On the region the largest class is a real-only one: f, from the hopper floor.
+  - On the real region the largest class is f, from the hopper floor.
 
 ## 4. Not done
 
@@ -270,4 +271,4 @@ CONCLUSION overall: 2 of 2 conclusions stand
   - The retry change against a before arm.
 - **No live-host measurement** of the retry timers.
 - **No simulated run of the region with 12 bots**, so the real `r/old` figure has nothing to be checked against.
-- **Not fixed.** R2 (shut in during a stroke; `noItem` give-ups), L1 to L3 (the build's end), the missed b ways, R4 (`[det]` of `d/old` seed 1), R5 (observers on real servers), and the new real-only fault R13 (a bot on a hopper, dropper or sticky piston cannot start a move).
+- **Not fixed.** R2 (shut in during a stroke; `noItem` give-ups), L1 to L3 (the build's end), the missed b ways, R4 (`[det]` of `d/old` seed 1), R5 (observers on real servers), and the new fault R13 (a bot on a hopper, dropper or sticky piston cannot start a move; seen on real servers).

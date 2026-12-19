@@ -1,6 +1,6 @@
 # HANDOFF: current session state (TASK-20261218-102, updated 2026-12-19)
 
-## 2026-12-19: START HERE (TASK-20261218-102, plan 102, PRs 152-162 and this one)
+## 2026-12-19: START HERE (TASK-20261218-102, plan 102, PRs 154-162 and this one)
 
 **Read [docs/results/REPORT-102.md](docs/results/REPORT-102.md)**: for each request of plan 102 (longer limits, game-tick retries, containers, "no movement path", natural, many bots and real runs, the default builder,
 branch routing) it gives the cause, the fix, the evidence and what is open. The real-server runs are in [docs/results/eval-102-real.md](docs/results/eval-102-real.md).
@@ -15,7 +15,7 @@ branch routing) it gives the cause, the fix, the evidence and what is open. The 
 - **Default builder:** still the old one. eval-102-sim: "sweep is higher" on a and d, but the whole blueprint and natural ground are INCONCLUSIVE, and no build finishes.
 - **Does not work:** no build finished, simulated or real (every run `time_up`). Late faults L1 to L3 (no stance, temporaries left, built cells dug again) hold the end.
 - **Next:** REMAINING-WORK section 3a, the second table.
-  - R13 is new: a bot on a hopper cannot move, real servers only.
+  - R13 is new: a bot on a hopper cannot start a move (26 to 37 game minutes on the real region; not checked in a 12-bot simulated run).
   - Then R2, the measurements of R10 still missing (simulated 12 bots on the region, the whole blueprint), and R1 (no backup of the live worlds).
 - **Hazards:**
   - Six real worlds at once kept 20 ticks/s, but memory in use rose from 19 to about 45 GB of 62 (`free -g`), with swap in use: no build or bench beside such a batch.
