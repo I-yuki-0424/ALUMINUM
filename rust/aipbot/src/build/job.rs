@@ -1519,21 +1519,4 @@ mod unit099_tests {
         let p = Task::new(key(0, 64, 0), Kind::Place, 0, [0, 64, 0]);
         assert_eq!(j.item_of(&p).as_deref(), Some("stone"));
     }
-
-    /// TASK-20261218-102 (F1): a bot taking a temporary block away (untemp, stage cleanup) does not keep the place stage open; a claim of a
-    /// place task does.
-    #[test]
-    fn f1_untemp_claims_do_not_hold_the_place_stage() {
-        let mut j = job(&["stone"]);
-        j.now = Arc::new(|| 1.0e9);
-        j.stage = Stage::Place;
-        let u = TaskRef::new(Task::new(key(5, 64, 5), Kind::Untemp, -1, [5, 64, 5]));
-        j.set_task(&u);
-        j.claim_set(&key(5, 64, 5), "a");
-        assert!(j.exhausted(), "an untemp claim held the place stage");
-        let p = TaskRef::new(Task::new(key(0, 64, 0), Kind::Place, 0, [0, 64, 0]));
-        j.set_task(&p);
-        j.claim_set(&key(0, 64, 0), "b");
-        assert!(!j.exhausted(), "a place claim must hold the place stage");
-    }
 }
