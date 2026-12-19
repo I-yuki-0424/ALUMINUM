@@ -185,7 +185,7 @@ CONCLUSION f/old: INCONCLUSIVE: 0 valid simulated seeds of 5 planned; at least 5
 
 ### 2.6 The default builder
 
-**Decision: not switched. The default stays the old builder; `BUILD_SWEEP=1` stays opt-in** (eval-102-sim, "Decision on the default builder").
+**[Replaced by the rule of 2026-12-19, see the end of this section.]** Decision at the time: not switched. The default stays the old builder; `BUILD_SWEEP=1` stays opt-in** (eval-102-sim, "Decision on the default builder").
 
 For the sweep:
 ```
@@ -200,6 +200,12 @@ What blocks the switch:
 - The gate's baseline was measured with the sweep off.
 
 The real runs of section 3 therefore ran the old builder.
+
+**Rule of 2026-12-19 (replaces the "not switched" reasoning above; EVALUATION-v1.md).** The four blockers applied to the old builder too (c, b and "finished" fail for it as well; the baseline and b are work to do). `scripts/eval/report.py` on eval-102-sim now prints:
+```
+DECISION default: sweep (sweep is higher on a, d, lower on none; no difference shown on e; conditions without a number (c, b, f) do not block; the criterion "finished" is failed by both arms on a, d, c, e and does not block; reversed when a valid run shows sweep lower than old on any condition or old finishes where sweep does not)
+```
+The sweep builder is therefore the default by the rule. The switch itself (the `BUILD_SWEEP` default in `rust/aipbot/src/build/sweep/drive.rs:61`) is a one-line code change, left for the next code task together with a new CI baseline.
 
 ### 2.7 Branch routing
 

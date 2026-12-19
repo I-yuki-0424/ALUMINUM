@@ -173,6 +173,8 @@ Its results are under "e results" at the end of this page, if they were in when 
 
 ## Decision on the default builder
 
+**[Replaced by the rule of 2026-12-19, see "Decision under the rule of 2026-12-19" below.]**
+
 **Not switched. `BUILD_SWEEP=1` stays opt-in.**
 
 **What holds:**
@@ -194,6 +196,17 @@ Its results are under "e results" at the end of this page, if they were in when 
 - Run b (and f) on a free PC: `EVAL_ONLY="b"`, about 10 hours. Use a new label, or this one once e is done.
 - Fix F3 and F1.
 - Then judge the switch by the same rule.
+
+### Decision under the rule of 2026-12-19
+
+The reasoning above ("Not switched", four blockers) is **replaced** by the rule in EVALUATION-v1.md ("The decision rule"); it is kept as it was written. Blockers 2 and 3 apply to the old builder as well, and 1 and 4 are work to do, not evidence for it.
+`python3 scripts/eval/report.py` on this evaluation now prints, quoted as it stands:
+
+```
+DECISION default: sweep (sweep is higher on a, d, lower on none; no difference shown on e; conditions without a number (c, b, f) do not block; the criterion "finished" is failed by both arms on a, d, c, e and does not block; reversed when a valid run shows sweep lower than old on any condition or old finishes where sweep does not)
+```
+
+So the sweep builder is the default by the rule. The switch itself (the `BUILD_SWEEP` default in `rust/aipbot/src/build/sweep/drive.rs:61`) is a one-line code change for the next code task; nothing was switched here. It needs a new simulated CI baseline (blocker 4) in the same task.
 
 ## e results
 
