@@ -15,4 +15,6 @@ flowchart TB
   FL["flows/render.sh"] --> FM["flows/render.mjs, flows/mermaid.json<br/>pinned browser image"]
   FM --> FC["flows/check.py inventory(), check_diagram()"]
   PB["by hand: print_banner.sh, set-remotes.ps1, endgatewayportallocation.py<br/>the list of the scripts: README.md"]:::off
+  HK["hooks/install.sh: core.hooksPath"] --> HP["hooks/pre-push: rust/ or tools/sim/ pushed"]
+  HP --> HC["hooks/pre-push-check: cargo fmt --check, cargo clippy -D warnings<br/>the same script as the CI job aipbot"]
 classDef off stroke-dasharray:5 4,fill:#fff
