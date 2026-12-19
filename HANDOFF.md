@@ -1,5 +1,12 @@
 # HANDOFF: current session state (TASK-20261218-102, updated 2026-12-19)
 
+## 2026-12-19: plan 103 rules (TASK-20261219-103, binding; CLAUDE.md "Shortfalls, decisions, blockers")
+
+- Resource shortfalls are solved, not handed over: free rebuildable files or move the job to the PC, then continue (the gate does it for itself, plan 103 t1).
+- A decision task decides: compare with the incumbent, pick on the evidence, say what would reverse it (`DECISION` line of `scripts/eval/report.py`, t2).
+- A blocker of the end condition is fixed in the task; "open" only with the fix attempted, its result and file:line.
+- PRs: plan 103 t1 (gate disk handling), t2 (decision rule), t3 (these policies), all to `main-stage`.
+
 ## 2026-12-19: START HERE (TASK-20261218-102, plan 102, PRs 154-162 and this one)
 
 **Read [docs/results/REPORT-102.md](docs/results/REPORT-102.md)**: for each request of plan 102 (longer limits, game-tick retries, containers, "no movement path", natural, many bots and real runs, the default builder,
@@ -8,7 +15,7 @@ branch routing) it gives the cause, the fix, the evidence and what is open. The 
 - **State at 14:40:**
   - `main` = creative = survival = hub = `a1e78b6f` (gate PASS 2026-12-18).
   - `main-stage` = `849db269` (every plan-102 fix), **not judged**: the gate refuses to start, `CANNOT RUN: only 51 GB free on the disk, needs 60`.
-  - So no plan-102 fix is in `main` or on the live worlds. **First free disk space** (about 10 GB; never the owner's files). The gate then judges `main-stage` by itself.
+  - So no plan-102 fix was in `main` or on the live worlds then. The gate now frees rebuildable disk itself (plan 103 t1; rule of 2026-12-19 above).
 - **Real servers** (old builder, 3 new worlds each, 6 of 6 valid, commit `f892af41` = `849db269` + plan file):
   - `CONCLUSION c/old: median 9.8 new right cells per crew game minute, 95 % interval 9.8 to 9.9 (n=3 real worlds)` (iron farm, natural, 4 bots, 120 min). What stands at the end agrees with the simulator.
   - `CONCLUSION r/old: median 97.7 new right cells per crew game minute, 95 % interval 84.2 to 98.1 (n=3 real worlds)` (main-storage region, flat, 12 bots, 90 min). No simulated twin.
@@ -35,7 +42,7 @@ branch routing) it gives the cause, the fix, the evidence and what is open. The 
 - **Conclusions:** only from `scripts/eval/run.sh` (at least 5 seeds, 3 real worlds); quote its `CONCLUSION` lines.
 - **Next:** REMAINING-WORK section 3a. First R1 (the live worlds have **no backup**), then R2 (shut-in bot, strokes given up), R4 (the `[det]` mismatch), R5 (observers on real servers), R6 (`projected_min` is wrong in the sweep runs).
 - **Hazards:**
-  - Start no full Rust test build on the VPS while the gate runs (its bot tests take about 44 GB). A full disk makes the gate refuse a good commit.
+  - Disk: the gate's bot tests take about 44 GB. A shortfall is solved by freeing rebuildable files or moving the job to the PC (rule of 2026-12-19, plan 103 t1), not by waiting.
   - msbench beside other msbench runs: set `BENCH_ENV=MS_OWN_SRC=1`, or a run may execute another tree. The evaluation runner does it.
   - A new file under `scripts/`, `tests/`, `rust/` or `tools/sim` needs a row in `docs/flows/coverage.tsv`: `python3 scripts/flows/check.py --strict`.
   - `aipsim-human` (the owner's play server) keeps its world in memory only: never restart it.

@@ -8,6 +8,22 @@ this file**, this file wins over the parent file. MASTER_GUIDANCE holds the beha
 git, task tracking, response format); this file holds the commands and the map of the code, so it does not repeat the rules. Read the XML
 when a task touches tokens, scheduling, tracking or git hygiene.
 
+## Shortfalls, decisions, blockers (owner 2026-12-19, binding; TASK-20261219-103)
+
+- **Resource shortfalls are solved, never handed to the owner.** Disk, slots or memory short on the VPS: delete what is rebuildable and unused (cargo `target/`
+  dirs, source copies, temp dirs, dangling images), move the job to the owner's PC (WSL, over 1 TB free; the 50 % thread and memory share stays), and continue.
+  NOT cache, never deleted: run folders cited as evidence, docker volumes, world data, the owner's files. A refusal or a question to the owner remains only when
+  both machines are still short after that. The gate frees its own disk (plan 103 t1, `scripts/ops/gate.sh`). Replaces "start no full Rust build while the gate runs" and
+  "first free disk space" of 2026-12-18/19.
+- **A decision task decides.** "Not decided" and "stays as it is until more evidence" are not outcomes. Compare against the incumbent: a criterion the incumbent also
+  fails cannot block the candidate; INCONCLUSIVE or unmeasured conditions are not a veto; missing measurements are named as follow-up work, not as blockers. Pick the
+  better option on the evidence there is and say what result would reverse it. The mechanical form is the `DECISION` line of `scripts/eval/report.py` (plan 103 t2).
+  The Measurement validity rules below say what a NUMBER may claim; they do not stop a decision.
+- **A defect that blocks the task's end condition is fixed in that task.** Finding a blocker is the start of the fix, not an item for the report. A report may call
+  such a defect open only with the fix attempted: what was tried, its measured result, and file:line where it stands. "Did not finish" with a known cause left
+  untouched is not a result. A task's done criterion is the outcome the owner asked for (a build ends `finished`, the gate passes), never "report written" or
+  "unit page written". Questions to the owner remain only for a charge, irreversible data loss, public exposure or third parties.
+
 ## JavaScript is frozen (owner 2026-12-03, binding)
 
 Rust is the main language. No fixes and no features in the JS bot body (`src/build/`, `src/work/` bot logic, `src/skills/`, `src/nav/`, `src/experts/`, `src/stack/`), and no
@@ -26,7 +42,8 @@ When cleaning worktrees, never remove one that a running jobd job uses (land job
 
 - **Acceptance is "mostly works, runs end to end", not 100 % per part.** B2 (and work like it) is accepted when every T26 test runs to a verdict without
   harness crashes or hangs and reaches >= 80 % on an equal-seed Rust-server sweep (one plan expansion for both arms), and the one real run per task
-  agrees. Remaining failures become known issues in REMAINING-WORK; do not keep iterating one part toward 100 %.
+  agrees. "Do not iterate toward 100 %" is about the RATES of parts that already run end to end: their leftover failures go to REMAINING-WORK as known issues.
+  A blocker of the end condition (a build that never finishes, a gate that cannot pass) is never such an issue: it is fixed in the task (rule of 2026-12-19 above).
 - **main is always in its best state.** Nobody pushes to main directly, the owner included: push to `main-stage` (or merge into it); the VPS gate tests
   it and advances main only when every check passes (GitHub branch protection requires the gate's status). Unit branches land on a local branch,
   then go to `main-stage`, never straight to main.
@@ -71,7 +88,7 @@ and a change is merged only when all three hold:
 ```bash
 # Rust builds and tests go through scripts/pc/rust.sh: heavy jobs are spread over the VPS and the owner's PC by free capacity (owner 2026-12-14, binding: "the server alone doesn't have enough resources,
 # so use the PCs too ... Distribute the load"): scripts/pc/host.sh keeps a slot table per machine, a job goes to the machine with the larger free share and waits only when both are full; prints
-# `[host] pc|vps (free: pc a/b, vps c/d)`; nice 10, RUST_JOBS 4 on the PC, 6 on the VPS; the PC has ONE shared budget (owner 2026-12-15, until told otherwise: all our job kinds together use at most 50 % of its threads and memory, `scripts/pc/share.sh`, PC_SHARE; a larger request is cut with a message), exit 75 = busy; RUST_ON=vps|pc pins a host (only for same-host speed comparisons; the same for MSBENCH_ON); `scripts/pc/host.sh --selftest`:
+# `[host] pc|vps (free: pc a/b, vps c/d)`; nice 10, RUST_JOBS 4 on the PC, 6 on the VPS; the PC has ONE shared budget (owner 2026-12-15, until told otherwise: all our job kinds together use at most 50 % of its threads and memory, `scripts/pc/share.sh`, PC_SHARE; a larger request is cut with a message), exit 75 = busy (both full: retry; a short VPS disk is freed or the job moved to the PC, never handed to the owner, 2026-12-19); RUST_ON=vps|pc pins a host (only for same-host speed comparisons; the same for MSBENCH_ON); `scripts/pc/host.sh --selftest`:
 scripts/pc/gate.sh FILTER MIN                 # the working tree: tools/sim builds without warnings, every test passes, >= MIN test names contain FILTER
 DIRTY=1 scripts/pc/rust.sh run 'cd tools/sim && cargo +1.99.1 test --release -q NAME'    # one test; `scripts/pc/rust.sh test` = the full suite (about 1 h)
 # 1. differential test (docs/proposed/fabric-engine/dt.md): the same scenario on a throwaway real server (docker, tools/dt-mod) and on the Rust server

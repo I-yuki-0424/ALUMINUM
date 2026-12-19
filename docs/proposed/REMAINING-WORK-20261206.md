@@ -93,7 +93,7 @@ Evidence for each: [REPORT-101](../results/REPORT-101.md) sections 2, 4 and 7. W
 | R6 | `projected_min` of msbench is wrong when the job reports `right` 0 (every whole-blueprint sweep run); the report shows strokes given up as `n/a` although the log has them | P1 | fix `build_t.js` and `scripts/eval/report.py`, with a test |
 | R7 | Time without a new cell: aim 60 s missed; natural ground up to 1,543 s (hill) and 709 s | P2 | `scripts/sim/stall_report.py` on the two runs |
 | R8 | Planning takes about 127 s for the region on real servers, the simulator charges 16 s | P2 | measure per blueprint, then charge that |
-| R9 | The gate: tests without python3, a browser, the cached world or recordings count as passed; a full disk is FAIL instead of ERROR | P2 | make a skipped test visible in the verdict |
+| R9 | The gate: tests without python3, a browser, the cached world or recordings count as passed; a full disk is FAIL instead of ERROR (disk part: plan 103 t1, the gate frees rebuildable files) | P2 | make a skipped test visible in the verdict |
 | R10 | No evaluation yet: 24 bots, over 30 minutes, the sweep builder on real natural ground, the whole blueprint on a real server, the T26 tests on today's code | P2 | plans for `scripts/eval/run.sh` |
 | R11 | 12 open ends of the diagrams ([flows/README](../flows/README.md)), R1 among them | P2 | one fix each |
 | R12 | README, `PLAN-20261212.md` and `CLAUDE.md` still carry withdrawn figures or old rules ("6 h", "the one real run") | P2 | small documents change |
@@ -110,7 +110,7 @@ Evidence for each: [REPORT-101](../results/REPORT-101.md) sections 2, 4 and 7. W
 | R10 | **in part.** Done: 120 game minutes on real natural ground (old builder, 4 bots) and 12 bots on the real region (90 min), 3 worlds each, all valid. Not done: 24 or 50 bots, the sweep builder on real natural ground, the whole blueprint on a real server, the T26 tests on today's code; simulated b, e, f, g are INCONCLUSIVE | eval-102-real, eval-102-sim, eval-102-whole |
 | R13 | new, **open** (above) | eval-102-real finding 1 |
 
-The gate has not judged `main-stage` since plan 102's merges: it needs 60 GB free and the disk has about 50 GB (`CANNOT RUN` in `aip-gate.service`). Until then none of these fixes is in `main` or on the live worlds.
+The gate did not judge `main-stage` after plan 102's merges (`CANNOT RUN`, disk short). Rule of 2026-12-19: a shortfall is solved, not waited on; the gate frees rebuildable files itself (plan 103 t1).
 
 ## 4. P0: small, blocking or protecting data
 
