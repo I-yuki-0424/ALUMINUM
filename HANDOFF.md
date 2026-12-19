@@ -1,17 +1,15 @@
-# HANDOFF: current state (updated 2026-12-19)
+# HANDOFF: current state (updated 2026-12-20)
 
 ## State
 
-- `main` = live worlds = hub = `a1e78b6f` (gate PASS 2026-12-18).
-- `main-stage` = `b1153eff` (plans 102 and 103): gate **FAIL**, `scripts/bot/test.sh failed (exit 101)`.
-  Details: `/mnt/data/forgeaip-play/ops/gate/last.json`. Fixing it comes before any other work.
-- Default builder: the old one (drive). No build has finished, simulated or real (every run `time_up`).
+- `main` = `main-stage` = live worlds = hub = `faf325c3` (gate PASS 2026-12-19, plans 102-105; deployed by `aip-deploy`).
+- The gate now runs static (fmt, clippy) first and has a docs-only path (plan 105). Before pushing to `main-stage`, run the gate's checks on the same commit.
+- Default builder: the sweep builder (`BUILD_SWEEP=0` = the old one). No build has finished, simulated or real (every run `time_up`).
 
 ## Next
 
-1. Make the gate pass on `main-stage` so plan 102/103 reach `main`.
-2. R13 (REMAINING-WORK 3a): a bot on a hopper cannot start a move.
-3. R1: the live worlds have no backup; then R2 (shut-in bot, strokes given up).
+1. R13 (REMAINING-WORK 3a): a bot on a hopper cannot start a move.
+2. R1: the live worlds have no backup; then R2 (shut-in bot, strokes given up).
 
 ## Hazards
 
@@ -22,3 +20,4 @@
 - `aipsim-human` (the owner's play server) keeps its world in memory only: never restart it.
 - Never `pkill -f` by pattern. Cancelled sweeps leave PC containers `sweep-<label>-*`: kill them by name.
 - A PR aimed at `main` never merges: target `main-stage` (`gh pr edit N --base main-stage`).
+- The deployed gate needs `GATE_BASE_GB` + `GATE_RUST_GB` free on / (or the PC for Rust); the disk was at 6 GB on 2026-12-19 from stale `tmp/aipbot-target-*`.
