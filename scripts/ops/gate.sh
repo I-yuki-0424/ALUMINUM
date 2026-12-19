@@ -5,14 +5,17 @@
 #   nothing to do   main-stage missing, S == M, S already in main, or S already judged (state.json)
 #   FAIL at once    M is not an ancestor of S ("not based on main")
 #   checks          in a detached worktree at S, stopping at the first failure: (a) npm test (node:20-slim, no network); (b) npm audit --omit=dev
-#                   (high/critical = FAIL); (c) scripts/bot/test.sh; (d) NAME=gate scripts/pc/validate.sh fast 14 (last line `VERDICT: OK`);
+#                   (high/critical = FAIL); (c) fmt, clippy and every test of rust/aipbot through scripts/pc/rust.sh (the gate's persistent target, incremental; the VPS or the PC); (d) NAME=gate scripts/pc/validate.sh fast 14 (last line `VERDICT: OK`);
 #                   (e) the simulated CI on several seeds (SEEDS=5 RERUN=1 REF=<sha> scripts/sim/ci.sh), judged by scripts/ci/judge.py against the limits that S
 #                   carries in scripts/ci/baseline.json: absolute numbers, never main's last result.
 # Three outcomes: PASS (the status names the score, e.g. `9/11 pass, 2 known failures within limits`), FAIL (status failure, <= 140 characters naming the check; S is
 # never judged again) and ERROR (something outside the commit failed: npm ci, the audit service, GitHub): not judged, the next run tries again. A PASS whose status or push
 # failed is kept as "unpublished" and only published again; success is set only on a commit that main can still fast-forward to.
-# A gate that CANNOT run says so on the commit (status `error` with the reason): less than GATE_MIN_FREE_GB (60) GB free on / after the stale build caches were
-# deleted, another gate run or the simulated CI's lock holding for GATE_LOCK_MAX (10800) s, main not protected on GitHub, a second ERROR in a row.
+# Disk (plan 103, 2026-12-19): the gate never stops for disk space it could make itself. Before every run it deletes every build cache that nothing uses, whatever its age (scripts/ops/prune.sh:
+# aip/target/*, aip/src/*, tmp/aipbot-*, dangling docker images; the gate's own target last). Its floor is what the run needs on the VPS: GATE_BASE_GB (npm, simulated CI) plus GATE_RUST_GB for the
+# Rust target while Rust runs there. Short of the full floor with the PC reachable, the Rust checks (c) and (d) are pinned to the PC (RUST_ON=pc). `cannot disk` (status `error`) remains only for
+# the PC away or out of disk AND the VPS below the floor after pruning; a low disk is never a FAIL. A gate that CANNOT run says so on the commit (status `error` with the reason): that,
+# another gate run or the simulated CI's lock holding for GATE_LOCK_MAX (10800) s, main not protected on GitHub, a second ERROR in a row. rust.sh exit 75 (both machines full) is an ERROR, not a FAIL.
 # State, reports: $GATE_ROOT (/mnt/data/forgeaip-play/ops/gate): state.json, last.json, cannot.json (the last reason it could not run), progress.json (the check that runs now), runs/<time>-<sha8>.{log,json},
 # repo/ (own clone), wt/ (the worktree), nm/<lock hash>/ (node_modules per package-lock.json), simci/ (the gate's own simulated-CI history), simci-repo/ (ci.sh's clone).
 set -uo pipefail
@@ -22,19 +25,18 @@ GH_REPO=I-yuki-0424/ALUMINUM
 CONTEXT=aip-gate
 NPM_IMG=node:20-slim
 ROOT=${GATE_ROOT:-/mnt/data/forgeaip-play/ops/gate}
-MIN_FREE_GB=${GATE_MIN_FREE_GB:-60}
 LOCK_MAX=${GATE_LOCK_MAX:-10800}
-TARGETS=/mnt/data/forgeaip-play/aip/target      # the build caches of scripts/pc/rust.sh, one folder per name
 SEEDS=5                                         # seeds per test in the simulated CI (baseline.json lists them)
 export GIT_LFS_SKIP_SMUDGE=1 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/1000} DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/1000/docker.sock}
 
+. "$HERE/scripts/ops/prune.sh"      # free_gb, cache_in_use, prune_for, GATE_BASE_GB, GATE_RUST_GB
+. "$HERE/scripts/pc/host.sh"         # pc_up (is the PC there, has it disk)
 say() { echo "[gate $(date '+%F %T')] $*"; }
 die() { echo "gate: $*" >&2; exit 2; }
 valid_root() { [[ $1 =~ ^/[A-Za-z0-9._/-]+$ && $1 != *..* ]]; }
 is_sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
 
 # ---- decision logic (pure: used by the run and by --selftest) -------------------------------------------------------------------------------
-free_gb() { df -BG --output=avail "$1" 2>/dev/null | tail -1 | tr -dc 0-9; }
 disk_ok() { [[ ${1:-} =~ ^[0-9]+$ ]] && [ "$1" -ge "$2" ]; }                       # disk_ok FREE_GB MIN_GB
 judged() { [ -f "$1" ] && jq -e --arg s "$2" '.judged[$s] // empty' "$1" >/dev/null 2>&1; }   # judged STATE SHA
 # decide REPO S M STATE -> one word: judge | notbased | publish | none:<why>
@@ -60,29 +62,6 @@ protection_state() {
     elif .allow_force_pushes.enabled != false then "missing:force pushes are allowed"
     elif .allow_deletions.enabled != false then "missing:deletion is allowed"
     else "ok" end' <<< "$1" 2>/dev/null || echo unreadable
-}
-# cache_in_use DIR: a process of ours names the folder (CARGO_TARGET_DIR, an argument) or has its working directory in it, or a container mounts it
-cache_in_use() {
-  local d=$1 p m
-  grep -lsaF -f <(printf '%s' "$d") /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | grep -q . && return 0      # (the pattern by file: grep must not find itself)
-  for p in /proc/[0-9]*/cwd; do case "$(readlink "$p" 2>/dev/null)/" in "$d"/*) return 0;; esac; done
-  m=$(docker ps -q | xargs -r docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}') || return 0         # no answer from docker: not known to be free
-  while read -r p; do case "$p/" in "$d"/*) return 0;; esac; done <<< "$m"
-  return 1
-}
-# prune_caches DIR: deletes the build caches in DIR that nothing wrote to for 3 days; never gate, main-merge, a link, or one in use
-prune_caches() {
-  local d n
-  [ -d "$1" ] || return 0
-  for d in "$1"/*; do
-    n=${d##*/}
-    [ -d "$d" ] && [ ! -L "$d" ] && [[ $n =~ ^[A-Za-z0-9._-]+$ ]] || continue
-    case $n in gate|main-merge) continue;; esac
-    [ -z "$(find "$d" -maxdepth 4 -mmin -4320 -print -quit 2>&1)" ] || continue
-    cache_in_use "$d" && { say "cache $n: in use, kept"; continue; }
-    say "disk low: deleting the build cache $n ($(du -sh "$d" 2>/dev/null | cut -f1), unused for 3 days)"
-    rm -rf -- "$d"
-  done
 }
 # held_for FILE: seconds since the lock holder wrote FILE (its start); a holder that wrote none counts from the first time it is seen
 held_for() { local t; t=$(cat "$1" 2>/dev/null); [[ $t =~ ^[0-9]+$ ]] || { t=$(date +%s); echo "$t" > "$1"; }; echo $(( $(date +%s) - t )); }
@@ -253,25 +232,44 @@ checks_ad() {   # the worktree at S and the checks (a) to (d); sets NMD
   [ "$n" = 0 ] || { check_done npm-audit fail $(( $(date +%s) - t )) "$n high/critical"; finish FAIL "npm audit: $n high/critical advisories"; return 1; }
   check_done npm-audit ok $(( $(date +%s) - t )) "$(jq -c '.metadata.vulnerabilities' "$ROOT/runs/$TAG.audit.json")"
 
-  # (c) the bot host's checks
-  t=$(date +%s); step 3 "bot host tests"; say "(c) scripts/bot/test.sh"
-  (cd "$WT" && nice -n 10 timeout 3h scripts/bot/test.sh) > "$ROOT/runs/$TAG.bottest.log" 2>&1; rc=$?
+  # (c) the bot host's checks, through rust.sh: the gate's persistent target (incremental), the cached corpus, world and capture of the parity and host_sim tests (FX_CHECK=1 refreshes the PC's copies)
+  t=$(date +%s); step 3 "bot host tests"; say "(c) NAME=gate scripts/pc/rust.sh run 'cargo fmt --check, clippy -D warnings, test' of rust/aipbot (RUST_ON=$GATE_RUST_ON)"
+  (cd "$WT" && NAME=gate RUST_ON=$GATE_RUST_ON FX_CHECK=1 nice -n 10 timeout 3h scripts/pc/rust.sh run 'cd rust/aipbot && cargo +1.99.1 fmt --check && cargo +1.99.1 clippy -q --all-targets -- -D warnings && cargo +1.99.1 test -q') > "$ROOT/runs/$TAG.bottest.log" 2>&1; rc=$?
   tail -8 "$ROOT/runs/$TAG.bottest.log"
-  [ "$rc" = 0 ] || { check_done bot-test fail $(( $(date +%s) - t )) "exit $rc"; finish FAIL "scripts/bot/test.sh failed (exit $rc)"; return 1; }
+  [ "$rc" != 75 ] || { check_done bot-test error $(( $(date +%s) - t )) "rust.sh busy"; finish ERROR "Rust checks: both machines busy (rust.sh exit 75)"; return 1; }
+  [ "$rc" = 0 ] || { check_done bot-test fail $(( $(date +%s) - t )) "exit $rc"; finish FAIL "rust/aipbot checks failed (exit $rc)"; return 1; }
   check_done bot-test ok $(( $(date +%s) - t ))
 
   # (d) the merge gate of the Rust server
   t=$(date +%s); step 4 "Rust server checks"; say "(d) NAME=gate scripts/pc/validate.sh fast 14"
-  (cd "$WT" && NAME=gate nice -n 10 timeout 5h scripts/pc/validate.sh fast 14) > "$ROOT/runs/$TAG.validate.log" 2>&1
+  (cd "$WT" && NAME=gate RUST_ON=$GATE_RUST_ON nice -n 10 timeout 5h scripts/pc/validate.sh fast 14) > "$ROOT/runs/$TAG.validate.log" 2>&1
   tail -12 "$ROOT/runs/$TAG.validate.log"
   out=$(grep -v '^[[:space:]]*$' "$ROOT/runs/$TAG.validate.log" | tail -1)
+  validate_ok "$ROOT/runs/$TAG.validate.log" || ! grep -q 'no free slot on either machine\|pc busy: no room' "$ROOT/runs/$TAG.validate.log" || { check_done validate error $(( $(date +%s) - t )) "rust.sh busy"; finish ERROR "Rust server checks: both machines busy (rust.sh exit 75)"; return 1; }
   validate_ok "$ROOT/runs/$TAG.validate.log" || { check_done validate fail $(( $(date +%s) - t )) "$out"; finish FAIL "validate.sh: ${out:-no verdict (timeout?)}"; return 1; }
   check_done validate ok $(( $(date +%s) - t ))
 }
 
+# disk_plan: frees the VPS disk and decides where Rust runs: sets GATE_RUST_ON (auto | pc) and returns 0, or returns 1 with DISK_WHY (the one case of `cannot disk`)
+#   1. prune every unused build cache (any age; the gate's own target kept) down to the full floor GATE_BASE_GB + GATE_RUST_GB: Rust runs wherever host.sh picks;
+#   2. short, PC up: prune to the base floor alone (the gate's target too, if that is the only way) and pin Rust to the PC;
+#   3. short, PC away or out of disk: prune once more, the gate's own target included; below the full floor still: cannot.
+disk_plan() {
+  local full=$((GATE_BASE_GB + GATE_RUST_GB)) f
+  GATE_RUST_ON=auto
+  PRUNE_KEEP_GATE=1 prune_for "$full"; f=$(free_gb /); disk_ok "$f" "$full" && return 0
+  if pc_up; then
+    prune_for "$GATE_BASE_GB"; f=$(free_gb /)
+    disk_ok "$f" "$GATE_BASE_GB" && { GATE_RUST_ON=pc; say "disk: ${f} GB free (< $full): the Rust checks run on the PC"; return 0; }
+    DISK_WHY="only ${f:-?} GB free on the VPS after deleting every unused build cache, the base floor is $GATE_BASE_GB GB (PC is up)"; return 1
+  fi
+  prune_for "$full"; f=$(free_gb /); disk_ok "$f" "$full" && return 0
+  DISK_WHY="only ${f:-?} GB free on the VPS after deleting every unused build cache (needs $full), and the PC is not usable: ${PC_WHY:-no answer}"; return 1
+}
+
 main() {
   valid_root "$ROOT" || die "bad GATE_ROOT"
-  [[ $MIN_FREE_GB =~ ^[0-9]{1,4}$ ]] || die "bad GATE_MIN_FREE_GB"
+  [[ $GATE_BASE_GB =~ ^[0-9]{1,4}$ && $GATE_RUST_GB =~ ^[0-9]{1,4}$ ]] || die "bad GATE_BASE_GB or GATE_RUST_GB"
   mkdir -p "$ROOT/runs" || die "cannot make $ROOT"
   REPO=$ROOT/repo; WT=$ROOT/wt; STATE=$ROOT/state.json
   st_init
@@ -301,7 +299,7 @@ main() {
     say "main-stage ${S:-none} main ${M:-none}: $d"
     case $d in
       judge) say "would run in $WT at ${S:0:8}: protection of main ($(protection_state "$(gh_protection)")), npm test, npm audit, scripts/bot/test.sh, validate.sh fast 14, simulated CI on $SEEDS seeds; on PASS: status success + push ${S:0:8} to main"
-             disk_ok "$(free_gb /)" "$MIN_FREE_GB" || say "would first delete stale build caches: only $(free_gb /) GB free (< $MIN_FREE_GB)";;
+             disk_ok "$(free_gb /)" $((GATE_BASE_GB + GATE_RUST_GB)) || say "would first delete every unused build cache: only $(free_gb /) GB free (< $((GATE_BASE_GB + GATE_RUST_GB))), then pin Rust to the PC if still short";;
       notbased) say "would set status failure on ${S:0:8}: not based on main";;
       publish) say "would publish the earlier PASS of ${S:0:8} (status + push)";;
     esac
@@ -309,9 +307,10 @@ main() {
   fi
   case $d in none:*) exit 0;; esac
   free=$(free_gb /)
-  if [ "$d" = judge ] && ! disk_ok "$free" "$MIN_FREE_GB"; then
-    prune_caches "$TARGETS"; free=$(free_gb /)
-    disk_ok "$free" "$MIN_FREE_GB" || { cannot disk "only ${free:-?} GB free on the disk, needs $MIN_FREE_GB"; exit 1; }
+  GATE_RUST_ON=auto
+  if [ "$d" = judge ]; then
+    disk_plan || { cannot disk "$DISK_WHY"; exit 1; }
+    free=$(free_gb /)
   fi
   is_sha "$S" && is_sha "$M" || die "bad refs"
   [ "$d" = notbased ] || check_protection || exit 1
@@ -398,25 +397,45 @@ PY
   t "protection without the check"         '[[ $(protection_state "{$u,\"enforce_admins\":{\"enabled\":true},$n}") == missing:*aip-gate* ]]'
   t "protection without the admins"        '[[ $(protection_state "{$u,$c,\"enforce_admins\":{\"enabled\":false},$n}") == missing:*admins* ]]'
   t "protection not readable"              '[ "$(protection_state "")" = unreadable ] && [ "$(protection_state "{\"message\":\"Server Error\"}")" = unreadable ]'
-  # the build caches: old ones go; gate, main-merge, a recent one and one in use stay
-  local x=$tmp/target k; for k in old gate main-merge recent deep busy; do mkdir -p "$x/$k/host/release"; touch "$x/$k/host/release/f"; done
-  find "$x" -mindepth 1 -exec touch -d '4 days ago' {} +; touch "$x/recent/.used" "$x/deep/host/release/f"; ln -s "$x/old" "$x/link"
-  ( cd "$x/busy" && exec sleep 60 ) & local sl=$!; sleep 0.2
-  prune_caches "$x" > "$tmp/prune.log"; kill "$sl" 2>/dev/null
-  t "only the stale cache is deleted"      '[ "$(ls "$x" | tr "\n" " ")" = "busy deep gate link main-merge recent " ]'
+  # the build caches (plan 103): the rule ignores age (a 4-day-old and a 1-hour-old cache go), keeps one in use, one written a minute ago, a link, the gate's own target (until it is the only way), and stops once the need is met
+  local pb=$tmp/pb k; mkdir -p "$pb/tmp"
+  mkprune() { rm -rf "$pb"; for k in old hour gate main-merge recent busy; do mkdir -p "$pb/aip/target/$k/host/release"; touch "$pb/aip/target/$k/host/release/f"; done
+              mkdir -p "$pb/aip/src/a" "$pb/aip/src/b" "$pb/tmp/aipbot-x" "$pb/tmp/aipbot-target-y" "$pb/tmp/keep-me"; ln -s "$pb/aip/target/old" "$pb/aip/target/link"
+              find "$pb" -mindepth 1 ! -type l -exec touch -d '4 days ago' {} +; find "$pb/aip/target/hour" -exec touch -d '1 hour ago' {} +; touch "$pb/aip/target/recent" "$pb/aip/target/recent/host"; }
+  ( cd "$pb" 2>/dev/null; true ); mkprune; mkdir -p "$pb/aip/target/busy"; ( cd "$pb/aip/target/busy" && exec sleep 60 ) & local sl=$!; sleep 0.2
+  ( free_gb() { echo 1; }; PRUNE_BASE=$pb PRUNE_DOCKER=0 PRUNE_KEEP_GATE=1 prune_for 9999 ) 2> "$tmp/prune.log"
+  t "prune ignores age, keeps in use / recent / a link / the gate" '[ "$(ls "$pb/aip/target" | tr "\n" " ")" = "busy gate link recent " ] && [ -z "$(ls "$pb/aip/src")" ] && [ "$(ls "$pb/tmp" | tr "\n" " ")" = "keep-me " ]'
+  t "prune says what it kept"             'grep -q "busy: in use, kept" "$tmp/prune.log"'
+  ( free_gb() { echo 1; }; PRUNE_BASE=$pb PRUNE_DOCKER=0 prune_for 9999 ) 2>/dev/null
+  t "the gate's own target goes last, when it is the only way" '[ "$(ls "$pb/aip/target" | tr "\n" " ")" = "busy link recent " ]'
+  mkprune; mkdir -p "$pb/aip/target/busy"
+  ( free_gb() { [ -d "$pb/aip/target/main-merge" ] && echo 10 || echo 50; }; PRUNE_BASE=$pb PRUNE_DOCKER=0 prune_for 40 ) 2>/dev/null
+  t "prune stops once the need is met"    '[ -d "$pb/aip/target/old" ] && [ -d "$pb/aip/src/a" ] && [ ! -d "$pb/aip/target/main-merge" ]'
+  ( free_gb() { echo 50; }; PRUNE_BASE=$pb PRUNE_DOCKER=0 prune_for 40 ) 2>/dev/null
+  t "enough room: nothing is touched"     '[ -d "$pb/aip/target/old" ] && [ -d "$pb/tmp/aipbot-x" ]'
+  kill "$sl" 2>/dev/null
   # whole runs of main(): a bare repository stands in for GitHub, gh and the long checks are stubs; $tmp/st = the statuses set
   git init -q --bare "$tmp/hub.git"; git -C "$tmp/r" push -q "$tmp/hub.git" "$A:refs/heads/main" "$B:refs/heads/main-stage"
   gate() {   # gate ROOT [STUB ...]: one run of main() in a subshell
-    ( ROOT=$tmp/$1; URL=$tmp/hub.git; DRY=0; TARGETS=$tmp/none; shift
-      gh_status() { echo "$2 ${1:0:8} $3" >> "$tmp/st"; }; gh_protection() { echo "{$u,$c,\"enforce_admins\":{\"enabled\":true},$n}"; }; free_gb() { echo 100; }; summary() { cp "$ROOT/progress.json" "$ROOT/progress.seen" 2>/dev/null; }
+    ( ROOT=$tmp/$1; URL=$tmp/hub.git; DRY=0; shift
+      gh_status() { echo "$2 ${1:0:8} $3" >> "$tmp/st"; }; gh_protection() { echo "{$u,$c,\"enforce_admins\":{\"enabled\":true},$n}"; }; free_gb() { echo 100; }; prune_for() { :; }; pc_up() { return 0; }; summary() { cp "$ROOT/progress.json" "$ROOT/progress.seen" 2>/dev/null; }
       checks_ad() { mkdir -p "$WT/scripts/ci"; cp "$tmp/base-ok.json" "$WT/scripts/ci/baseline.json"; NMD=x; }; sim_ci() { echo "$tmp/run-ok.json"; }
       local e; for e in "$@"; do eval "$e"; done; main ) >> "$tmp/gate.log" 2>&1; }
   hub() { git -C "$tmp/hub.git" rev-parse "$1"; }
   local b8=${B:0:8}
-  : > "$tmp/st"; gate g1 'free_gb() { echo 59; }'; gate g1 'free_gb() { echo 59; }'
-  t "low disk: status error, once"         '[ "$(cat "$tmp/st")" = "error $b8 aip-gate cannot run: only 59 GB free on the disk, needs 60" ]'
-  : > "$tmp/st"; gate g1 'free_gb() { [ -e "$tmp/freed" ] && echo 70 || echo 59; }' 'prune_caches() { touch "$tmp/freed"; }' 'run_checks() { echo ran >> "$tmp/st"; }'
-  t "low disk: caches go first, then it runs" '[ "$(tail -1 "$tmp/st")" = ran ]'
+  # disk (plan 103): the full floor is GATE_BASE_GB + GATE_RUST_GB (35); below it with the PC up Rust is pinned to the PC; with the PC away it is `cannot`; never a FAIL
+  : > "$tmp/st"; gate g1 'free_gb() { echo 25; }' 'pc_up() { return 1; }' 'PC_WHY="PC did not answer within 8 s"'; gate g1 'free_gb() { echo 25; }' 'pc_up() { return 1; }'
+  t "low disk, PC away: status error, once" '[ "$(cat "$tmp/st")" = "error $b8 aip-gate cannot run: only 25 GB free on the VPS after deleting every unused build cache (needs 35), and the PC is not usable: PC did not answer within 8 s" ]'
+  : > "$tmp/st"; gate g1b 'free_gb() { echo 25; }' 'pc_up() { return 1; }' 'run_checks() { echo "ran $GATE_RUST_ON" >> "$tmp/st"; }'
+  t "low disk never produces a FAIL (PC away)" '! grep -q "^failure\|^success\|^ran" "$tmp/st"'
+  : > "$tmp/st"; gate g1c 'free_gb() { echo 25; }' 'run_checks() { echo "ran $GATE_RUST_ON" >> "$tmp/st"; }'
+  t "low disk, PC up: Rust runs on the PC" '[ "$(tail -1 "$tmp/st")" = "ran pc" ] && ! grep -q "^failure\|^error" "$tmp/st"'
+  : > "$tmp/st"; gate g1d 'free_gb() { echo 10; }' 'run_checks() { echo "ran $GATE_RUST_ON" >> "$tmp/st"; }'
+  t "below the base floor even with the PC up: cannot, not FAIL" 'grep -q "^error $b8 aip-gate cannot run: only 10 GB free on the VPS after deleting every unused build cache, the base floor is 15 GB" "$tmp/st" && ! grep -q "^failure\|^ran" "$tmp/st"'
+  : > "$tmp/st"; gate g1e 'free_gb() { [ -e "$tmp/freed" ] && echo 70 || echo 25; }' 'prune_for() { touch "$tmp/freed"; }' 'run_checks() { echo "ran $GATE_RUST_ON" >> "$tmp/st"; }'
+  t "low disk: caches go first, then Rust runs where host.sh picks" '[ "$(tail -1 "$tmp/st")" = "ran auto" ]'
+  : > "$tmp/st"; gate g1f 'free_gb() { echo 70; }' 'run_checks() { echo "ran $GATE_RUST_ON" >> "$tmp/st"; }'
+  t "enough disk: nothing pinned"         '[ "$(tail -1 "$tmp/st")" = "ran auto" ]'
   : > "$tmp/st"; gate g2 'gh_protection() { echo "{\"message\":\"Branch not protected\"}"; }'
   t "main unprotected: status error, main stays" '[ "$(cat "$tmp/st")" = "error $b8 aip-gate cannot run: branch protection of main: main is not protected" ] && [ "$(hub main)" = "$A" ]'
   mkdir -p "$tmp/g3"; ( flock 9; exec sleep 60 ) 9>"$tmp/g3/lock" & sl=$!; sleep 0.2

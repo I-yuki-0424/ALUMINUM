@@ -630,3 +630,4 @@ tools/tblog/	ops/learning-tools.mmd
 tools/tickrate/	ops/learning-tools.mmd
 tools/train-dash/	ops/learning-tools.mmd
 tools/wg-oracle-mod/	tests/worldgen-oracle.mmd
+scripts/ops/prune.sh	ops/gate-run.mmd
