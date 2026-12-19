@@ -15,7 +15,7 @@ run is reported on its own:
 | run | arm, start seed | PC job | end state | game min reached | server: right at start / end | new right cells per crew game minute | validity |
 | :-- | :-- | :-- | :-- | --: | :-- | --: | :-- |
 | 1 | old, 1 | `1219-040938-b12-exbcq-dbf5e5e73963` | time_up | 300 | 4,896 / 27,527 | 75.5 | VALID |
-| 2 | sweep, 1 | `1219-041058-b12-ex28z-dbf5e5e73963` | running; probably cut by its wall cap near minute 265 (no `[validity] INVALID` line up to the snapshot) | 145 at 10:24 | 4,896 / not judged yet | none yet | none yet |
+| 2 | sweep, 1 | `1219-041058-b12-ex28z-dbf5e5e73963` | running; may be cut by its wall cap at 13:45 (no `[validity] INVALID` line up to minute 145) | 145 at 10:24, 182 at 11:02 | 4,896 / not judged yet | none yet | none yet |
 | 3 | old, 2 | `1219-081445-b12-ex2old-dbf5e5e73963` | queued on the PC, not started | 0 | | | |
 | 4 | sweep, 2 | `1219-081445-b12-ex2swp-dbf5e5e73963` | queued on the PC, not started | 0 | | | |
 | 5 | sweep, 1 (attempt 2, `CAP=600`) | queued on the PC behind run 4 (job in `$AIP_DATA/t26/out/msbench-pc/*-ex1sw2-*`) | queued, not started | 0 | | | |
@@ -183,9 +183,9 @@ RESULT validity=VALID progress=timeout correct=no wrong=274053 unbuilt=272739 mi
 **State at the snapshot.**
 - The run started at 08:39 and is still running on the PC. It had no RESULT yet, so there is no server count past the start and no rate.
 - Server at the start: `[judge] start: 4896/300650 of the blueprint's non-air cells right` (the same site as run 1).
-- **It will probably not reach minute 300.**
-  - Since minute 124 it has run at about 95 s of wall time per game minute.
-  - Its wall cap (`CAP=300`, set by the plan) ends the container at about 13:45 (it started at 08:45), near game minute 265 at that pace.
+- **Whether it reaches minute 300 is open.** Later sample: game minute 182 at 11:02.
+  - Wall time per 30 game minutes: 120 to 150 took 45.5 min (91 s per game minute, during the closed-in loop); 150 to 180 took 27.6 min (55 s).
+  - Its wall cap (`CAP=300`, set by the plan) ends the container at about 13:45 (it started at 08:45). At 55 s per game minute it reaches 300 at about 12:50; at 95 s it is cut near minute 250.
   - A run cut by the wall cap ends `valid=no why=wall_cap end=hung` (msbench.sh header): INVALID, no rate.
   - With `CKPT=0` it cannot be continued, so it would have to run again from minute 0 with a larger `CAP`.
   - The fetcher brings back whatever it ends with.
