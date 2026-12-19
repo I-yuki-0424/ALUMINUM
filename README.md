@@ -75,7 +75,7 @@ The builder rates of 2026-12-16 are cells the server confirmed. The older ones w
 
 | Item | Measure | Value | Where |
 | :-- | :-- | :-- | :-- |
-| Builder, whole main storage, Rust server, 30 game minutes, items from the chests (2026-12-16, `valid=yes`, one run each) | new right cells per crew game minute, server-judged | old builder (the default), 12 bots: 138; sweep builder (`BUILD_SWEEP=1`), 12 bots: 522, 24 bots: 643. 1,002 are needed for 5 hours: **not reached** (1.6x short). Projected finish 28 h / 9.0 h / 6.5 h, without the cells outside the strokes | `docs/proposed/build-order/unit-sweep.md` |
+| Builder, whole main storage, Rust server, 30 game minutes, items from the chests (2026-12-16, `valid=yes`, one run each) | new right cells per crew game minute, server-judged | old builder (the default then), 12 bots: 138; sweep builder (the default since 2026-12-19), 12 bots: 522, 24 bots: 643. 1,002 are needed for 5 hours: **not reached** (1.6x short). Projected finish 28 h / 9.0 h / 6.5 h, without the cells outside the strokes | `docs/proposed/build-order/unit-sweep.md` |
 | Builder, real server, 12 bots, whole blueprint | blocks per bot-minute (builder's own count) | 0.66 (1,676 blocks in 211 minutes; the host was killed by the OOM killer at 3 GB) | `unit-msbench.md` |
 | Where real bot time went (the run above, 12 bots) | share of counted bot time | supply trips 35 %, idle 29 %, walking 32 %, placing 0.9 % | design notes of 12-12, summarised in `PLAN-20261212.md` |
 | Static order planner | dry-build faults on a small CI blueprint packed with circuit components and the like (8 areas) | 58, not clean; rails are the main open class | `docs/proposed/build-order/unit-plan.md` |
