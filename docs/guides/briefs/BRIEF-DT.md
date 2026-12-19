@@ -20,6 +20,6 @@ step, every difference listed) and lists what still differs and why.
   must change because vanilla behaviour was wrong before, say so in your report with the reason, do not silently update it.
 - Efficiency matters (owner 2026-12-06): no per-tick allocation or whole-level scan where vanilla has none; keep new code O(what changed).
 - At the end update the result table and the "Remaining differences" table of docs/proposed/fabric-engine/dt.md for your scenarios (only
-  your rows: other units edit other rows) and write docs/proposed/fabric-engine/unit-<id>.md.
+  your rows: other units edit other rows).
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Wait script for long foreground waits is not needed: run
   everything in the foreground with the Bash timeout 600000.

@@ -20,7 +20,6 @@ vanilla code: you make existing code cheaper WITHOUT changing what it computes.
   or a packet order. No `unsafe`, no new dependencies (both crates are std only), no speculative rewrites: small, local, readable.
 - Do not touch files outside your scope (your brief lists it): other units edit tools/sim/src/serve/** and others in parallel; keep your
   diffs small and local so they merge cleanly. Do not reformat.
-- Write docs/proposed/efficiency/unit-<id>.md: the measurement method, the table before/after per fix, what you looked at and left
-  alone and why, and a list of further candidates you did not have time for (file:line, expected gain). Commit it.
+- No unit page: the before/after table and further candidates (file:line, expected gain) go in the PR description, at most 10 lines.
 - Commit format `TASK:20261206-093 perf: <what> (unit <id>): <measured gain>` ending with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Return once, with: commits, the before/after table, tests run, what is left.

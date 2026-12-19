@@ -35,7 +35,7 @@ GitHub shows this repo as public. (The VPS-wide `/home/coder/projects/CLAUDE.md`
 - Message: `TASK:<task-id> <type>: <what and why>`, for example `TASK:20261208-094 fix: ...`. The types are fix, feat, perf, test, docs and chore.
   Use the task id of the work (the schedule / `docs/proposed/REMAINING-WORK-20261206.md`), or `TASK:owner` if there is none.
 - One coherent change per commit.
-- A behaviour change and its unit page under `docs/proposed/...` go in together.
+- A behaviour change and the doc line describing that behaviour go in together. No new unit pages or report documents.
 
 ## 4. Toolchain and builds
 
@@ -103,7 +103,7 @@ It must behave exactly like vanilla Fabric 1.21.1: block for block, packet for p
 
 ## 9. Handing a branch to Claude
 
-Push the branch and tell the session which branch it is and what it is for. Claude then runs the gates and the sweep, reports, and pushes
+Push the branch and tell the session which branch it is and what it is for. Claude then runs the gates and the sweep, reports in the PR description, and pushes
 it to `main-stage`; the gate moves it to `main` when every check passes.
 
 - To have Claude continue your work, say so. Otherwise it treats `fix/*` and `owner/*` as yours and only reads them.
