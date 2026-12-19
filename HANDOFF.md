@@ -3,13 +3,14 @@
 ## State
 
 - `main` = live worlds = hub = `a1e78b6f` (gate PASS 2026-12-18).
-- `main-stage` = `b1153eff` (plans 102 and 103): gate **FAIL**, `scripts/bot/test.sh failed (exit 101)`.
-  Details: `/mnt/data/forgeaip-play/ops/gate/last.json`. Fixing it comes before any other work.
-- Default builder: the old one (drive). No build has finished, simulated or real (every run `time_up`).
+- `main-stage` = plans 102-104. Gate FAIL on `b1153eff` (clippy `collapsible_if`, claim.rs:807; fixed by PR 172) and on `9a68c16f`
+  (`tests/test_flows_pure.js`: no TEST-COVERAGE row for the new gate check `static`; fixed by the plan-104 docs PR). Details: `/mnt/data/forgeaip-play/ops/gate/last.json`.
+- Default builder: sweep (`BUILD_SWEEP=0` = the old one alone, PR 173). No build has finished, simulated or real (every run `time_up`).
+- Guards (plan 104): GitHub CI job `aipbot` and `scripts/hooks/pre-push` run fmt + clippy; the gate runs them first as check `static`.
 
 ## Next
 
-1. Make the gate pass on `main-stage` so plan 102/103 reach `main`.
+1. Watch the gate judge the head of `main-stage`; fix whatever it names before other work.
 2. R13 (REMAINING-WORK 3a): a bot on a hopper cannot start a move.
 3. R1: the live worlds have no backup; then R2 (shut-in bot, strokes given up).
 
