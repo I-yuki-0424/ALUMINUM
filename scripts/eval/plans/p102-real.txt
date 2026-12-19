@@ -1,0 +1,11 @@
+# scripts/eval/run.sh scripts/eval/plans/p102-real.txt   the real-server confirmation of TASK-20261218-102 (task t7, docs/results/eval-102-real.md): three new Fabric 1.21.1 test worlds per
+# condition, the default (old) builder, the build limits of unit-102-limits.md. Both conditions run at the same time on separate worlds: two runners, one label each,
+#   EVAL_ONLY=c EVAL_FIRST_WORLD=1 scripts/eval/run.sh scripts/eval/plans/p102-real.txt --label eval-102-real-c
+#   EVAL_ONLY=r EVAL_FIRST_WORLD=4 scripts/eval/run.sh scripts/eval/plans/p102-real.txt --label eval-102-real-r
+# whose runs/ folders are then put under one folder eval-102-real (plan.json: the c/old entry of -c and the r/old entry of -r, each label draws its own world:new seeds) for scripts/eval/report.py.
+# condition | tool | arguments | seeds or worlds | n
+# Set first (files of the owner's, never in the repository): EVAL_MAIN_STORAGE, EVAL_IRONFARM (easy-ironfarm-lowcost)
+# (c) the iron farm on three new natural worlds, 4 bots, 120 game minutes (set beside the simulated c/old of eval-102-sim)
+c/old | suite | LITEMATIC=${EVAL_IRONFARM} BOTS=4 SEED_SITE=1 LIMIT_MIN=120 TOOL_VOL=2000 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 BUDGET_WALL_X=20 PROGRESS_MS=30000 REPLAY_PIN=eval102 SPEED=1 MEM=5g | world:new | 3
+# (r) the region of the main storage on three new superflat worlds, 12 bots, 90 game minutes (no simulated condition at 12 bots on the region: set beside a/old, 4 bots)
+r/old | suite | LITEMATIC=${EVAL_MAIN_STORAGE} BOTS=12 REGION=202,30,172,281,53,196 FLAT=1 LIMIT_MIN=90 WRAP_MIN=0 EARLY=0 TEMP_BLOCK=packed_mud AIPBOT_VIEW_DISTANCE=32 BUDGET_WALL_X=20 PROGRESS_MS=30000 REPLAY_PIN=eval102 SPEED=1 MEM=5g | world:new | 3
