@@ -50,6 +50,11 @@ const EVAL: usize = 4;
 const SMALL_BATCH: usize = 2;
 /// (TASK-20261218-102, F1) How far a bot with nothing else goes for a temporary block (blocks; the claim's wide pass goes as far).
 const FAR_UNTEMP: f64 = 200.0;
+/// (TASK-20261218-102, F1) `BUILD_FAR_UNTEMP=1`: a bot with nothing else to claim takes temporary blocks up to `FAR_UNTEMP` away. Off by
+/// default: not measured yet (docs/proposed/sim-real/unit-102-finish.md).
+fn far_untemp_on() -> bool {
+    std::env::var("BUILD_FAR_UNTEMP").is_ok_and(|v| v == "1")
+}
 
 /// (unit scale) seed score bonus per doable place cell in the seed's 3x3x3 block of 4-cell grid cells, and its cap
 const DENSE_W: f64 = 0.5;
@@ -794,9 +799,9 @@ impl BuildJob {
                     || (tk.y - me.1).abs() <= super::tour::TOUR_HELP_DY
             });
         }
-        // (TASK-20261218-102, F1) a bot with nothing else takes a temporary block further away than 24 blocks: in eval-102 the crews
-        // stood idle on the ground while the temporaries of columns 30-50 blocks up stayed, never tried, until the time was up
-        if ready.is_empty() && !self.wrapping {
+        // (TASK-20261218-102, F1, BUILD_FAR_UNTEMP=1) a bot with nothing else takes a temporary block further away than 24 blocks: in
+        // eval-102 the crews stood idle on the ground while the temporaries of columns 30-50 blocks up stayed, never tried, until time up
+        if ready.is_empty() && !self.wrapping && far_untemp_on() {
             self.far_untemps(bot, me, now, &mut ready);
         }
         if tour.is_some() {
