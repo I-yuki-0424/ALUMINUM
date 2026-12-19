@@ -1,6 +1,6 @@
-//! The sweep builder inside a build job (BUILD_SWEEP=1): the plan made once off the game loop, the strokes run by the whole crew, the cells
+//! The sweep builder inside a build job (the default; BUILD_SWEEP=0 = the old builder alone): the plan made once off the game loop, the strokes run by the whole crew, the cells
 //! outside them left to the ordinary builder. The ordinary drive (`build/drive/run.rs`) calls [`Sweep::turn`] once per round of its loop: a turn
-//! runs one stroke (true) or has nothing for this bot (false), and the drive goes on with what [`Hold`] lets it have. Without BUILD_SWEEP a
+//! runs one stroke (true) or has nothing for this bot (false), and the drive goes on with what [`Hold`] lets it have. With BUILD_SWEEP=0 (or BUILD_PLAN) a
 //! crew has no [`Sweep`] and the drive never asks. Overview: docs/proposed/build-order/unit-sweep.md.
 
 use super::crew::{Board, Take, NO_WAY, STALL_MS};
@@ -56,9 +56,10 @@ const SINGLES: usize = 8;
 /// The temporary blocks carried to climb to a lane, and to come down from it (TASK-102: the walks keep the way down, [`Mover::walk_temps`]).
 const CLIMB: i32 = 128;
 
-/// Is the sweep builder chosen? BUILD_PLAN goes before it.
+/// Is the sweep builder chosen? BUILD_PLAN goes before it; BUILD_SWEEP=0 turns it off (TASK-20261219-104: the default, as eval-102 decided).
 pub fn selected() -> bool {
-    crate::build::line::selected().is_none() && std::env::var("BUILD_SWEEP").is_ok_and(|v| v == "1")
+    crate::build::line::selected().is_none()
+        && !std::env::var("BUILD_SWEEP").is_ok_and(|v| v == "0")
 }
 
 // ---- what the strokes keep from the rest of the crew's work -------------------------------------------------------------------------------

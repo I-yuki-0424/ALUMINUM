@@ -108,7 +108,7 @@ for c in plan:
         if not dry and not os.path.isfile(a.get('MS_LITEMATIC', '')):
             die(f'{c["name"]}: MS_LITEMATIC is not a file')
         bots = a.get('BOTS', '12')
-        sweep = a.get('BUILD_SWEEP') == '1' or 'BUILD_SWEEP=1' in a.get('BENCH_ENV', '').split()
+        sweep = a.get('BUILD_SWEEP') != '0' and 'BUILD_SWEEP=0' not in a.get('BENCH_ENV', '').split() and not a.get('MS_PLAN')   # the default (TASK-20261219-104)
         if 3 + 1 + len(bots) + (6 if a.get('REGION') else 0) + (2 if sweep else 0) + 6 + (6 if c['kind'] == 'world' else 0) > 24:
             die(f'{c["name"]}: BOTS, REGION, BUILD_SWEEP and a world seed together make ci.sh\'s label too long')
     else:
