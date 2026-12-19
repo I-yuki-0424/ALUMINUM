@@ -33,7 +33,10 @@
     <completion>Execute first, check the results, then report everything together. The end condition is the instruction achieved. If about to ask "Shall I do X next?", do X.</completion>
     <continuity>On a permission or access failure, try the MCP route first (ToolSearch, Credential-broker get_token including root scopes) and carry on. Do not stop at the first denial.</continuity>
     <done>A task is basically complete once deployed. This repo has no production deployment: done means validation commands pass, the knowledge-DB task record is updated, and the work is pushed.</done>
-    <stop_when>The task is done, no further work is implied, or external input is required. Record the blocker in the knowledge-DB and stop.</stop_when>
+    <stop_when>The task's end condition is reached (the outcome the owner asked for, never "report written"), or the next step needs a charge, irreversible data loss, public exposure or a third party: record that in the knowledge-DB and stop (owner 2026-12-19, binding).</stop_when>
+    <shortfalls>Resource shortfalls are solved, never handed to the owner (2026-12-19, binding): disk, slots or memory short on the VPS = delete what is rebuildable and unused (build targets, source copies, temp dirs, dangling images), move the job to the owner's PC (its 50 % share stays), continue. Not cache: run folders cited as evidence, docker volumes, world data, the owner's files. Ask only when both machines are still short.</shortfalls>
+    <decisions>A decision task decides (2026-12-19, binding): "not decided" or "until more evidence" is no outcome. Compare against the incumbent; a criterion the incumbent also fails cannot block the candidate; INCONCLUSIVE or unmeasured conditions are no veto, missing measurements are follow-up work. Pick the better option on the evidence and say what would reverse it; the mechanical form is the DECISION line of scripts/eval/report.py. Measurement validity limits what a number may claim, not whether a decision is made.</decisions>
+    <blockers>A defect that blocks the task's end condition is fixed in that task (2026-12-19, binding): finding it starts the fix. A report calls it open only with the fix attempted: what was tried, the measured result, file:line where it stands. "Did not finish" with a known cause left untouched is not a result.</blockers>
   </autonomy>
 
   <safeguards>

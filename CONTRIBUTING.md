@@ -77,7 +77,7 @@ It must behave exactly like vanilla Fabric 1.21.1: block for block, packet for p
 - A ported mechanic is proved against the real server with a differential scenario (`docs/proposed/fabric-engine/dt.md`,
   `STRICT=1 scripts/dt/check.sh NAME`), not by reasoning.
 - The per-seed generation cache (`/mnt/data/forgeaip-play/sim/gencache`) is keyed by a hash of all `tools/sim` sources, so it never
-  serves stale chunks. Delete it only to free disk.
+  serves stale chunks. It is rebuildable: delete it when the disk runs short.
 
 ## 7. Rules for the bots
 
@@ -98,7 +98,8 @@ It must behave exactly like vanilla Fabric 1.21.1: block for block, packet for p
   a world only when its bots have no running job, at most 6 h late). A manual `scripts/t26/console.sh deploy` from your checkout mounts
   your checkout until the next deploy tick: stop `aip-deploy.timer` first if you need that (`scripts/sim/human.sh` is not managed).
 - Stop containers by name, never by image (`docker kill <name>`): the production console shares the node image.
-- Disk fills up with cargo `target/` folders. Reuse an existing target dir, and remove a worktree when its branch has landed.
+- Disk fills up with cargo `target/` folders. Reuse an existing target dir, and remove a worktree when its branch has landed. When the VPS disk runs short, delete
+  rebuildable files (targets, source copies, temp dirs, dangling images; never evidence run folders, volumes, world data or your files) or run on the PC (CLAUDE.md, 2026-12-19).
 
 ## 9. Handing a branch to Claude
 
