@@ -631,3 +631,6 @@ tools/tickrate/	ops/learning-tools.mmd
 tools/train-dash/	ops/learning-tools.mmd
 tools/wg-oracle-mod/	tests/worldgen-oracle.mmd
 scripts/ops/prune.sh	ops/gate-run.mmd
+scripts/hooks/pre-push	ops/dev-tools.mmd
+scripts/hooks/pre-push-check	ops/dev-tools.mmd
+scripts/hooks/install.sh	ops/dev-tools.mmd

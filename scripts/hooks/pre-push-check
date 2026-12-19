@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# The two static checks of rust/aipbot (the gate's cheap part); the CI job `aipbot` and the pre-push hook run exactly this (plan 104 t2).
+# Shared target dir $AIP_DATA/aip/target/hook unless CARGO_TARGET_DIR is set; exit non-zero names file:line in the compiler output.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+. "$root/scripts/env.sh"
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$AIP_DATA/aip/target/hook}
+mkdir -p "$CARGO_TARGET_DIR"
+cd "$root/rust/aipbot" || exit 2
+cargo fmt --check || { echo "pre-push-check: cargo fmt --check failed in rust/aipbot (run cargo fmt)" >&2; exit 1; }
+cargo clippy --all-targets -- -D warnings || { echo "pre-push-check: cargo clippy failed in rust/aipbot (file:line above)" >&2; exit 1; }
