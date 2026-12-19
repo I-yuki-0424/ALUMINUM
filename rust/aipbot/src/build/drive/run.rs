@@ -1110,6 +1110,7 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             }
             idle += 1;
             let ti = dx.now();
+            open_report(dx, mv);
             let (stage, wrapping, endgame) = {
                 let job = dx.crew.job();
                 (job.stage, job.wrapping, job.endgame)
@@ -1551,6 +1552,53 @@ fn _send_check(crew: Arc<Crew>, io: Arc<Io>, rules: Arc<Rules>) {
 
 #[allow(dead_code)]
 type Unused = (Arc<Mutex<FeedState>>, Option<Vec<Done>>);
+
+/// (TASK-20261218-102, F1) Game ms between two `[open]` reports of every open task and what holds it (`BUILD_OPEN_MIN`; unset or 0: none).
+fn open_every_ms() -> f64 {
+    js::number_or(std::env::var("BUILD_OPEN_MIN").ok().as_deref(), 0.0) * 60000.0
+}
+
+/// (TASK-20261218-102, F1) An idle bot writes the `[open]` report when one is due: the counts by class, then one line per task (at most
+/// 120). Read only (`BuildJob::open_report`): the run is the same with it.
+fn open_report(dx: &Dx, mv: &Mover<DriveHooks>) {
+    let every = open_every_ms();
+    if every <= 0.0 {
+        return;
+    }
+    let now = dx.now();
+    {
+        let mut job = dx.crew.job();
+        if job.open_at > 0.0 && now - job.open_at < every {
+            return;
+        }
+        job.open_at = now;
+    }
+    let pn = super::work::pool_names(dx);
+    let mine: HashSet<Cell> = mv.mine.keys().copied().collect();
+    let bot = dx.io.bot();
+    let job = dx.crew.job();
+    let mut b = super::work::dbot(dx, &bot, &job, pn, &mv.facts, &mine);
+    let (by, lines) = job.open_report(&mut b, now);
+    let n: f64 = by.iter().map(|(_, v)| *v).sum();
+    let mut out = vec![format!(
+        "[open] {} min by {}: {} tasks, stage {}, wrapping {}, endgame {}: {}",
+        js::num_str(((now - job.started) / 60000.0).floor()),
+        dx.name,
+        js::num_str(n),
+        job.stage.name(),
+        job.wrapping,
+        job.endgame,
+        crate::build::job::counts_json(&by)
+    )];
+    for l in lines.iter().take(120) {
+        out.push(format!("[open]   {l}"));
+    }
+    drop(job);
+    drop(bot);
+    for l in out {
+        dx.say(&l);
+    }
+}
 
 #[cfg(test)]
 mod tests {

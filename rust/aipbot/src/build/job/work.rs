@@ -259,6 +259,11 @@ impl BuildJob {
         if self.front_dirty && self.ms() - self.front_at > 1500.0 {
             self.frontier_now();
         }
+        self.top_at_ro(x, y, z)
+    }
+
+    /// `top_at` as it stands, without bringing the frontier up to date (the open-task report reads it and must not change the job).
+    pub fn top_at_ro(&self, x: i32, y: i32, z: i32) -> f64 {
         if let (Some(b), Some((nx, nz, _))) = (self.band_of(y), &self.local) {
             let tx = (x - self.t.bx[0]).div_euclid(TILE);
             let tz = (z - self.t.bx[2]).div_euclid(TILE);
@@ -802,6 +807,201 @@ impl BuildJob {
             }
         }
         "ready".into()
+    }
+
+    /// (TASK-20261218-102, F1) Every open task with what holds it now, as the claim would see it (`bot`'s view; read only: nothing of the
+    /// job changes, so a run with the report is the run without it). Returns the counts by class and one line per task (k kind block: class).
+    pub fn open_report<B: JobBot>(&self, bot: &mut B, now: f64) -> (Counts, Vec<String>) {
+        let mut by = Counts::new();
+        let mut lines: Vec<(String, String)> = Vec::new();
+        let near = |c: Cell| -> (f64, i32) {
+            let mut d = f64::INFINITY;
+            let mut dy = i32::MAX;
+            for b in self.bots.values() {
+                if let Some(p) = b.pos {
+                    d = d.min(js::hypot3(
+                        f64::from(c.0 - p.0),
+                        f64::from(c.1 - p.1),
+                        f64::from(c.2 - p.2),
+                    ));
+                    dy = dy.min((c.1 - p.1).abs());
+                }
+            }
+            (d, dy)
+        };
+        for tr in self.tasks.values() {
+            let tk = tr.snap();
+            let c = (tk.x, tk.y, tk.z);
+            let block = if tk.i >= 0 {
+                S::bare(&self.want(&tk).name).to_string()
+            } else {
+                tk.kind.name().to_string()
+            };
+            let class: String = if self.claims.has(&tk.k) {
+                "claimed".into()
+            } else if let Some(p) = self.parked.get(&tk.k) {
+                format!("parked: {}", head(&hash_digits(p), 48))
+            } else if self.cool.get(&tk.k).copied().unwrap_or(0.0) > now {
+                "cooling".into()
+            } else if tk.kind == Kind::Untemp {
+                let (d, _) = near(c);
+                let up = key(tk.x, tk.y + 1, tk.z);
+                if self.task(&up).is_some_and(|u| u.get().kind == Kind::Untemp) {
+                    "untemp: under another temporary block".into()
+                } else if !self.untemps.has(tr) {
+                    "untemp: not offered".into()
+                } else if d > 24.0 && !self.wrapping {
+                    "untemp: no bot within 24".into()
+                } else if self.no_stance.has(&tk.k) {
+                    "untemp: no stance".into()
+                } else {
+                    "untemp: ready".into()
+                }
+            } else if tk.kind == Kind::Contents {
+                match tk.goal {
+                    Some(gi) if !self.contents_first_open(gi, &|_| false).is_empty() => {
+                        "contents: waits for the sorter's lower hopper".into()
+                    }
+                    Some(gi) => match self.contents_wait(gi, &mut |c| bot.seen(c.0, c.1, c.2)) {
+                        Some(w) if self.still_building() => {
+                            format!(
+                                "contents: items would not stay: {}",
+                                head(&hash_digits(&w), 40)
+                            )
+                        }
+                        _ => "contents: ready".into(),
+                    },
+                    None => "contents: no goal".into(),
+                }
+            } else if tk.kind == Kind::Place && self.rail_hold.contains(&tk.k) {
+                "rail: waits for its group's step".into()
+            } else if tk.stage() != self.stage && !tk.after.is_some_and(|a| a.stage() == self.stage)
+            {
+                format!("stage {}", tk.kind.stage().name())
+            } else if let Some(mw) = tk
+                .kind
+                .placing()
+                .then(|| self.machine_waits(tr, now))
+                .flatten()
+            {
+                format!("machine: {mw}")
+            } else if tk.kind == Kind::Place
+                && self.col_cells.as_ref().is_some_and(|s| s.contains(&c))
+            {
+                "a raised scaffolding column cell".into()
+            } else if tk.kind.placing() && self.head_waits(&tk, bot).is_some() {
+                "an observer waits for its piston head".into()
+            } else if let Some(w) = tk.wait_for.as_ref().filter(|w| {
+                tk.kind.placing()
+                    && self
+                        .task(w)
+                        .is_some_and(|wt| !self.parked.has(w) && !self.rests_on(&wt.snap(), &tk))
+            }) {
+                let wk = self
+                    .task(w)
+                    .map_or(String::new(), |t| t.get().kind.name().to_string());
+                format!("waits for task {wk}")
+            } else if tk.kind.placing() && tk.y as f64 > self.top_at_ro(tk.x, tk.y, tk.z) {
+                "above the window".into()
+            } else {
+                let mut dep: Option<String> = None;
+                if tk.kind == Kind::Place {
+                    if let Some(r) = self.recipe(&tk) {
+                        for d in &r.deps {
+                            let (x, y, z) = (tk.x + d[0], tk.y + d[1], tk.z + d[2]);
+                            let k = key(x, y, z);
+                            let want = self.t.at(x, y, z).cloned();
+                            let h = bot.seen(x, y, z);
+                            if matches!((&want, &h), (Some(w), Some(h)) if S::matches(w, h)) {
+                                continue;
+                            }
+                            let soft = r.soft.as_ref().is_some_and(|s| s.contains(d));
+                            let st = if self.parked.has(&k) {
+                                "parked".to_string()
+                            } else if self.claims.has(&k) {
+                                "claimed".to_string()
+                            } else if let Some(t) = self.task(&k) {
+                                format!("open {}", t.get().kind.name())
+                            } else {
+                                "no task".to_string()
+                            };
+                            let wn = want
+                                .as_ref()
+                                .map_or("air".into(), |w| S::bare(&w.name).to_string());
+                            dep = Some(format!(
+                                "waits for {} {wn} ({st}){}",
+                                if *d == [0, -1, 0] {
+                                    "the cell under it"
+                                } else {
+                                    "a dependency"
+                                },
+                                if soft { ", soft" } else { "" }
+                            ));
+                            break;
+                        }
+                    }
+                }
+                match dep {
+                    Some(d) => d,
+                    None => {
+                        let (_, dy) = near(c);
+                        let owners: Vec<&String> = self
+                            .tour
+                            .of
+                            .iter()
+                            .filter(|(_, &a)| {
+                                self.tour.areas.get(a).is_some_and(|a| a.has(c.0, c.1, c.2))
+                            })
+                            .map(|(n, _)| n)
+                            .collect();
+                        let ns = if self.no_stance.has(&tk.k) {
+                            ", no stance"
+                        } else {
+                            ""
+                        };
+                        if self.tour.areas.is_empty() {
+                            format!("ready{ns}")
+                        } else if owners.is_empty() {
+                            format!(
+                                "ready, in no bot's area, {}{ns}",
+                                if dy <= super::tour::TOUR_HELP_DY {
+                                    "a bot at its height"
+                                } else {
+                                    "no bot at its height"
+                                }
+                            )
+                        } else {
+                            format!("ready, in an area with a bot{ns}")
+                        }
+                    }
+                }
+            };
+            let kc = format!("{} {}", tk.kind.name(), class);
+            bump(&mut by, &kc, 1.0);
+            lines.push((
+                kc,
+                format!(
+                    "{} {} {block}: {class}{}",
+                    tk.k,
+                    tk.kind.name(),
+                    match self.fails.get(&tk.k) {
+                        Some(f) if *f != 0.0 => format!(" x{}", js::num_str(*f)),
+                        _ => String::new(),
+                    }
+                ),
+            ));
+        }
+        for (k, why) in self.parked.iter() {
+            if self.tasks.has(k) {
+                continue;
+            }
+            let kc = format!("no task, parked: {}", head(&hash_digits(why), 48));
+            bump(&mut by, &kc, 1.0);
+            lines.push((kc, format!("{k}: parked: {}", head(why, 100))));
+        }
+        by.sort_by(|a, b| js_cmp(b.1 - a.1));
+        lines.sort_by(|a, b| a.0.cmp(&b.0));
+        (by, lines.into_iter().map(|l| l.1).collect())
     }
 
     /// `leftover(bot)`: every task left with why it is left.

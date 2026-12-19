@@ -750,6 +750,8 @@ pub struct BuildJob {
     bands: Vec<(i32, i32)>,
     /// The cells of the target's scaffolding columns above their foot: raised from the foot (`drive::column`), never claimed.
     col_cells: Option<HashSet<Cell>>,
+    /// (TASK-20261218-102) game ms of the last `[open]` report (drive/run.rs)
+    pub open_at: f64,
     band_low: Vec<Vec<f64>>,
     pub frontier_max: f64,
     front_dirty: bool,
@@ -928,6 +930,7 @@ impl BuildJob {
             local: None,
             bands: Vec::new(),
             col_cells: None,
+            open_at: 0.0,
             band_low: Vec::new(),
             frontier_max: f64::INFINITY,
             front_dirty: false,
