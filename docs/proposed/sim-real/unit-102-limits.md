@@ -186,3 +186,13 @@ The hand-over waits belong to t2 (retry and wait timers). The "no way to the sta
 export EVAL_MAIN_STORAGE=... EVAL_IRONFARM=... EVAL_NATURAL_SEEDS=scripts/sim/natural-seeds.txt   # the owner's files
 scripts/eval/run.sh scripts/eval/plans/long-102.txt --label p102-long        # goes on where it stopped; five seeds take about 5 to 6 h on the VPS alone
 ```
+
+## 5. The long evaluation at these limits (task t6)
+
+`docs/results/eval-102-sim.md` (plan `scripts/eval/plans/p102-sim.txt`, label `eval-102-sim`, on the PC):
+- a, c and d have n=5 at `cdcc47d3`, with equal `[det]` on every repeat. Every run ended `time_up` except two: c/old on world 1910…, INVALID twice (diamond pickaxe lost at minute 180).
+- The script says "sweep is higher" on a (+196.8) and d (+0.7). c is INCONCLUSIVE (4 valid).
+- b, f and g (the whole blueprint at 12, 24 and 50 bots) were not run within the time box.
+- No run finished its build (L1 and L3 remain).
+- The default builder is not switched; the reasons are listed there.
+- A fix for the late tour-area idle was tried on d and taken out: no gain shown, and more wrong cells on the old builder.
